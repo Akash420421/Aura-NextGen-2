@@ -15,6 +15,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -42,6 +44,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.example.gemini.data.remote.AgyAccounts
 import com.example.gemini.data.remote.AgyHubClient
 import com.example.gemini.ui.components.AppToastHelper
@@ -58,12 +61,59 @@ private class AccountsAsk(
 )
 
 /**
- * Saved Antigravity logins and instant switching between them (~/.gemini/antigem-accounts).
+ * Popup dialog for managing and switching saved Google accounts (AntiGem style).
+ */
+@Composable
+fun SavedAccountsDialog(
+    entry: AgentStatusEntry?,
+    auth: AgyHubClient.AgyAuthInfo,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            AgyAccountsPanel(
+                entry = entry,
+                auth = auth,
+                onClose = onDismiss,
+                modifier = Modifier.padding(18.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Saved Antigravity logins card (used in Settings > Antigravity > CLI).
  */
 @Composable
 fun AgyAccountsCard(
     entry: AgentStatusEntry?,
     auth: AgyHubClient.AgyAuthInfo,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        AgyAccountsPanel(
+            entry = entry,
+            auth = auth,
+            onClose = null,
+            modifier = Modifier.padding(14.dp)
+        )
+    }
+}
+
+@Composable
+private fun AgyAccountsPanel(
+    entry: AgentStatusEntry?,
+    auth: AgyHubClient.AgyAuthInfo,
+    onClose: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val state by AgyAccounts.state.collectAsState()
@@ -74,6 +124,7 @@ fun AgyAccountsCard(
     var signInWhenSignedOut by remember { mutableStateOf(false) }
 
     LaunchedEffect(auth.isLoggedIn, auth.email) {
+        if (auth.email.isNotBlank()) AgyAccounts.fallbackEmail = auth.email
         AgyAccounts.refresh()
         if (auth.isLoggedIn && AgyAccounts.saveNextSignIn) {
             AgyAccounts.saveNextSignIn = false
@@ -103,7 +154,7 @@ fun AgyAccountsCard(
             when (err) {
                 null -> onOk()
                 is AgyAccounts.NotSavedException -> ask = AccountsAsk(
-                    title = "${err.email.ifBlank { "This account" }} isn't saved",
+                    title = "${err.email.ifBlank { auth.email.ifBlank { "This account" } }} isn't saved",
                     text = "Save it first so you can switch back to it later.",
                     confirm = "Save and ${action.lowercase()}",
                     other = "$action without saving",
@@ -159,176 +210,195 @@ fun AgyAccountsCard(
         }
     }
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
-        modifier = modifier.fillMaxWidth()
-    ) {
-        Column(Modifier.padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "Saved accounts",
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 14.sp,
-                    modifier = Modifier.weight(1f).semantics { heading() }
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Saved accounts",
+                fontWeight = FontWeight.Bold,
+                fontSize = if (onClose != null) 17.sp else 14.sp,
+                modifier = Modifier.weight(1f).semantics { heading() }
+            )
+            if (busy) {
+                CircularProgressIndicator(
+                    Modifier.size(16.dp).semantics { contentDescription = "Loading" },
+                    strokeWidth = 2.dp
                 )
-                if (busy) {
-                    CircularProgressIndicator(
-                        Modifier.size(16.dp).semantics { contentDescription = "Loading" },
-                        strokeWidth = 2.dp
-                    )
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        val st = state
+        when {
+            st == null && error != null -> {
+                Text(
+                    error.orEmpty(),
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = { AgyAccounts.refresh() }) { Text("Retry") }
+                    onClose?.let { close -> TextButton(onClick = close) { Text("Close") } }
                 }
             }
-            Spacer(Modifier.height(6.dp))
-            val st = state
-            when {
-                st == null && error != null -> {
-                    Text(
-                        error.orEmpty(),
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
-                    )
-                    TextButton(onClick = { AgyAccounts.refresh() }) { Text("Retry") }
+            st == null -> {
+                Text("Loading…", fontSize = 12.5.sp, color = subtle)
+                onClose?.let { close ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = close) { Text("Close") }
+                    }
                 }
-                st == null -> Text("Loading…", fontSize = 12.5.sp, color = subtle)
-                !st.supported -> Text(
+            }
+            !st.supported -> {
+                Text(
                     "Account switching stores copies of the local CLI login file.",
                     fontSize = 12.5.sp,
                     color = subtle
                 )
-                else -> {
-                    Text(
-                        "Keep multiple Google accounts saved and switch without signing out.",
-                        fontSize = 12.sp,
-                        color = subtle
-                    )
-                    if (st.current.signedIn && !st.current.saved) {
-                        Spacer(Modifier.height(10.dp))
-                        Row(
-                            Modifier.semantics(mergeDescendants = true) { },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    st.current.email.ifBlank { "Signed-in account" },
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    "Signed in now · not saved yet",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.tertiary
-                                )
-                            }
-                            TextButton(enabled = !busy, onClick = {
-                                AgyAccounts.saveCurrent { err ->
-                                    if (err == null) {
-                                        AppToastHelper.showToast("Saved ${st.current.email}", ChatToastType.SUCCESS)
-                                    } else {
-                                        failed(err)
-                                    }
-                                }
-                            }) { Text("Save") }
-                        }
+                onClose?.let { close ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = close) { Text("Close") }
                     }
-                    st.accounts.forEach { acc ->
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            Modifier.semantics(mergeDescendants = true) { },
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                modifier = Modifier.size(30.dp).clearAndSetSemantics { }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        acc.name.trim().take(1).uppercase().ifBlank { "?" },
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    acc.name,
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    if (acc.active) "Signed in now"
-                                    else "Last used ${formatAccountTime(acc.usedAt.takeIf { it > 0 } ?: acc.savedAt)}",
-                                    fontSize = 11.5.sp,
-                                    color = if (acc.active) MaterialTheme.colorScheme.primary else subtle
-                                )
-                            }
-                            if (acc.active) {
-                                Text(
-                                    "Active",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(horizontal = 8.dp)
-                                )
-                            } else {
-                                TextButton(enabled = !busy, onClick = { switchTo(acc) }) { Text("Switch") }
-                            }
-                            IconButton(
-                                enabled = !busy,
-                                onClick = {
-                                    ask = AccountsAsk(
-                                        title = "Delete saved copy of ${acc.name}?",
-                                        text = if (acc.active) {
-                                            "It stays signed in; only the saved copy is removed."
-                                        } else {
-                                            "To use this account again later, you'll need to sign in again."
-                                        },
-                                        confirm = "Delete",
-                                        destructive = true,
-                                        onConfirm = {
-                                            AgyAccounts.delete(acc.email) { err -> if (err != null) failed(err) }
-                                        }
-                                    )
-                                },
-                                modifier = Modifier.size(34.dp)
-                            ) {
-                                Icon(
-                                    Icons.Outlined.Delete,
-                                    contentDescription = "Delete saved copy",
-                                    tint = subtle,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (st.accounts.isEmpty() && !(st.current.signedIn && !st.current.saved)) {
-                        Spacer(Modifier.height(8.dp))
-                        Text("No saved accounts yet", fontSize = 12.5.sp, color = subtle)
-                    }
+                }
+            }
+            else -> {
+                Text(
+                    "Keep multiple Google accounts saved and switch between them. Antigravity uses the new one right away.",
+                    fontSize = 12.sp,
+                    color = subtle
+                )
+                if (st.current.signedIn && !st.current.saved) {
                     Spacer(Modifier.height(10.dp))
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        Modifier.semantics(mergeDescendants = true) { },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(enabled = !busy, onClick = { addAccount() }) { Text("Add account") }
-                        if (error != null) {
+                        Column(Modifier.weight(1f)) {
                             Text(
-                                error.orEmpty(),
+                                st.current.email.ifBlank { auth.email.ifBlank { "Signed-in account" } },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "Signed in now · not saved yet",
                                 fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.error,
-                                maxLines = 2,
-                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                                color = MaterialTheme.colorScheme.tertiary
+                            )
+                        }
+                        TextButton(enabled = !busy, onClick = {
+                            AgyAccounts.saveCurrent { err ->
+                                if (err == null) {
+                                    AppToastHelper.showToast("Saved ${st.current.email.ifBlank { auth.email }}", ChatToastType.SUCCESS)
+                                } else {
+                                    failed(err)
+                                }
+                            }
+                        }) { Text("Save") }
+                    }
+                }
+                st.accounts.forEach { acc ->
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        Modifier.semantics(mergeDescendants = true) { },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
+                            modifier = Modifier.size(32.dp).clearAndSetSemantics { }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    acc.name.trim().take(1).uppercase().ifBlank { "?" },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                acc.name,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                if (acc.active) "Signed in now"
+                                else "Last used ${formatAccountTime(acc.usedAt.takeIf { it > 0 } ?: acc.savedAt)}",
+                                fontSize = 11.5.sp,
+                                color = if (acc.active) MaterialTheme.colorScheme.primary else subtle
+                            )
+                        }
+                        if (acc.active) {
+                            Text(
+                                "Active",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            )
+                        } else {
+                            TextButton(enabled = !busy, onClick = { switchTo(acc) }) { Text("Switch") }
+                        }
+                        IconButton(
+                            enabled = !busy,
+                            onClick = {
+                                ask = AccountsAsk(
+                                    title = "Delete saved copy of ${acc.name}?",
+                                    text = if (acc.active) {
+                                        "It stays signed in; only the saved copy is removed."
+                                    } else {
+                                        "To use this account again later, you'll need to sign in again."
+                                    },
+                                    confirm = "Delete",
+                                    destructive = true,
+                                    onConfirm = {
+                                        AgyAccounts.delete(acc.email) { err -> if (err != null) failed(err) }
+                                    }
+                                )
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(
+                                Icons.Outlined.Delete,
+                                contentDescription = "Delete saved copy",
+                                tint = subtle,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
+                }
+                if (st.accounts.isEmpty() && !(st.current.signedIn && !st.current.saved)) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("No saved accounts yet", fontSize = 12.5.sp, color = subtle)
+                }
+                Spacer(Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedButton(enabled = !busy, onClick = { addAccount() }) { Text("Add account") }
+                    Spacer(Modifier.weight(1f))
+                    onClose?.let { close -> TextButton(onClick = close) { Text("Close") } }
+                }
+                if (error != null) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        error.orEmpty(),
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
                 }
             }
         }

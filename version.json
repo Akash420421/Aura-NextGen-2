@@ -1,13 +1,12 @@
 {
-  "version_code": 252,
-  "version_name": "2.4.12",
+  "version_code": 253,
+  "version_name": "2.4.13",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.12 — Multi-Account Switcher, AntiGem Hybrid Memory, Video UI/UX Fixes, Morphing Orb & Permission Popups",
-    "Ported AntiGem multi-account switcher & clean account-switch/logout workspace reset to New Chat",
-    "Added AgentMemory bridge store/sync/chips & fixed AuraMemoryV2 Hindi name extraction and voice greeting",
-    "Refined Chat UI (StepGroupPill, clean spinner, no row dots/exit badges, clickable workspace files, Web Search pill/chips, fixed blank browser screenshots, Morphing Circle-Triangle Orb)",
-    "Fixed speaker routing, added Material 3 in-app permission popups for DND/WriteSettings/Accessibility, improved Chrome form grounding & voice intelligence prompt"
+    "Aura AI v2.4.13 — AntiGem-Style Account Switcher, CLI 1.2.16 Save Fix, Clean Thought-Folded Web Search & Single Image Fix",
+    "Redesigned Accounts dialog with inline Switch popup (no CLI/Settings clutter), auto-refresh on bridge startup, and email fallback for older CLI login tokens",
+    "Removed Worked Xs summary pill, folded Web Search cards cleanly inside Thought for Xs accordion, replaced dark search output box with clean Material surface card",
+    "Deduplicated identical generated images within assistant turns"
   ],
   "is_critical": false
 }

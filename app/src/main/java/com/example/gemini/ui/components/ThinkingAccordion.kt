@@ -30,7 +30,8 @@ fun ThinkingAccordion(
     thoughtText: String,
     durationMs: Long?,
     isStreaming: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    attachedTools: List<com.example.gemini.domain.model.ToolCall> = emptyList()
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var hasUserManuallyToggled by remember { mutableStateOf(false) }
@@ -118,14 +119,24 @@ fun ThinkingAccordion(
                 Spacer(modifier = Modifier.width(10.dp))
 
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = thoughtText,
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = 12.sp,
-                        lineHeight = 17.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    if (thoughtText.isNotBlank()) {
+                        Text(
+                            text = thoughtText,
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = 12.sp,
+                            lineHeight = 17.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (attachedTools.isNotEmpty()) {
+                        if (thoughtText.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        attachedTools.forEach { tc ->
+                            AgentToolCallCard(toolCall = tc)
+                        }
+                    }
                 }
             }
         }

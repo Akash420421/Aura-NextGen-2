@@ -1062,7 +1062,7 @@ fun ChatScreen(
         ChatFeedCache.buildFeedItems(messages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
     }
     val feedItems = remember(rawFeedItems, expandedStepGroups, messages) {
-        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
+        StepGroups.apply(rawFeedItems, enabled = false, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
     }
 
     // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom

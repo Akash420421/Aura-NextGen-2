@@ -117,7 +117,12 @@ sealed class MarkdownBlock {
     @androidx.compose.runtime.Immutable
     data class Alert(val type: AlertType, val title: String? = null, val text: String) : MarkdownBlock()
     @androidx.compose.runtime.Immutable
-    data class AgentThought(val thought: String, val durationMs: Long? = null, val isStreaming: Boolean = false) : MarkdownBlock()
+    data class AgentThought(
+        val thought: String,
+        val durationMs: Long? = null,
+        val isStreaming: Boolean = false,
+        val attachedTools: List<com.example.gemini.domain.model.ToolCall> = emptyList()
+    ) : MarkdownBlock()
     @androidx.compose.runtime.Immutable
     data class AgentTool(val toolCall: com.example.gemini.domain.model.ToolCall) : MarkdownBlock()
     @androidx.compose.runtime.Immutable
@@ -189,7 +194,8 @@ fun MarkdownBlockView(
                 thoughtText = block.thought,
                 durationMs = block.durationMs,
                 isStreaming = block.isStreaming,
-                modifier = modifier.padding(vertical = 1.dp)
+                modifier = modifier.padding(vertical = 1.dp),
+                attachedTools = block.attachedTools
             )
         }
         is MarkdownBlock.AgentTool -> {
@@ -3010,6 +3016,14 @@ fun parseMarkdownBlocks(
     toolCalls: List<com.example.gemini.domain.model.ToolCall> = emptyList()
 ): List<MarkdownBlock> {
     val result = mutableListOf<MarkdownBlock>()
+    val seenImageKeys = HashSet<String>()
+
+    fun addUniqueImage(alt: String, url: String) {
+        val norm = url.trim().substringBefore('?').substringBefore('#')
+        val key = norm.substringAfterLast('/').ifBlank { norm }.lowercase()
+        if (key.isNotBlank() && !seenImageKeys.add(key)) return
+        result.add(MarkdownBlock.Image(alt = alt, url = url))
+    }
 
     fun addThought(thought: String, duration: Long?, streaming: Boolean) {
         val prev = result.lastOrNull()
@@ -3346,7 +3360,7 @@ fun parseMarkdownBlocks(
                     )
                 )
             } else {
-                result.add(MarkdownBlock.Image(alt = alt, url = imgUrl))
+                addUniqueImage(alt = alt, url = imgUrl)
             }
             i++
             continue
@@ -3376,7 +3390,7 @@ fun parseMarkdownBlocks(
                     )
                 )
             } else {
-                result.add(MarkdownBlock.Image(alt = alt, url = url))
+                addUniqueImage(alt = alt, url = url)
             }
             i++
             continue
@@ -3387,7 +3401,7 @@ fun parseMarkdownBlocks(
         if (linkImgMatch != null) {
             val alt = linkImgMatch.groupValues[1]
             val url = linkImgMatch.groupValues[2]
-            result.add(MarkdownBlock.Image(alt = alt, url = url))
+            addUniqueImage(alt = alt, url = url)
             i++
             continue
         }
@@ -3396,7 +3410,7 @@ fun parseMarkdownBlocks(
         val bareImageMatch = Regex("^\\s*((?:https?://|file://)\\S+\\.(?:png|jpe?g|webp|gif|svg)(?:\\?\\S*)?)\\s*$", RegexOption.IGNORE_CASE).find(line)
         if (bareImageMatch != null) {
             val url = bareImageMatch.groupValues[1]
-            result.add(MarkdownBlock.Image(alt = "", url = url))
+            addUniqueImage(alt = "", url = url)
             i++
             continue
         }

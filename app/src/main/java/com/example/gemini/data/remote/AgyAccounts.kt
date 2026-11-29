@@ -66,6 +66,29 @@ object AgyAccounts {
     @Volatile
     var saveNextSignIn = false
 
+    /** Signed-in email from AgyHub auth info, used when older CLI login files (e.g. 1.2.16) omit id_token_email. */
+    @Volatile
+    var fallbackEmail: String = ""
+
+    @Volatile
+    private var watcherStarted = false
+
+    fun ensureAutoRefresh() {
+        if (watcherStarted) return
+        watcherStarted = true
+        scope.launch {
+            var wasOnline = AgyBridgeService.instance.systemConnectionState.value.isBridgeOnline
+            AgyBridgeService.instance.systemConnectionState.collect { st ->
+                val nowOnline = st.isBridgeOnline
+                if (nowOnline && !wasOnline) {
+                    runCatching { call(null) }
+                        .onSuccess { _state.value = it; _error.value = null }
+                }
+                wasOnline = nowOnline
+            }
+        }
+    }
+
     private fun base() = AuthPreferences.currentBridgeHttpUrl.trimEnd('/')
 
     private fun parse(o: JSONObject): State {
@@ -101,7 +124,13 @@ object AgyAccounts {
     }
 
     private fun call(action: String?, body: JSONObject? = null): State {
-        val url = if (action == null) "${base()}/api/agy/accounts" else "${base()}/api/agy/accounts/$action"
+        val fb = fallbackEmail.trim()
+        val url = if (action == null) {
+            val baseUrl = "${base()}/api/agy/accounts"
+            if (fb.isNotBlank()) "$baseUrl?email=${java.net.URLEncoder.encode(fb, "UTF-8")}" else baseUrl
+        } else {
+            "${base()}/api/agy/accounts/$action"
+        }
         val req = Request.Builder().url(url).apply {
             if (body != null) post(body.toString().toRequestBody(jsonType)) else get()
         }.build()
@@ -112,7 +141,8 @@ object AgyAccounts {
             }
             val o = runCatching { JSONObject(text) }.getOrElse { error("The bridge answered HTTP ${r.code}") }
             if (r.code == 409 && o.optString("error") == "current_not_saved") {
-                throw NotSavedException(o.optString("email"))
+                val reported = o.optString("email").ifBlank { fb }
+                throw NotSavedException(reported)
             }
             if (!r.isSuccessful || !o.optBoolean("success")) {
                 error(o.optString("error").ifBlank { "The bridge answered HTTP ${r.code}" })
@@ -122,7 +152,11 @@ object AgyAccounts {
     }
 
     fun refresh() {
+        ensureAutoRefresh()
         scope.launch {
+            if (!AgyBridgeService.instance.systemConnectionState.value.isBridgeOnline) {
+                AgyBridgeService.instance.awaitBridgeReady(timeoutMs = 5_000L)
+            }
             runCatching { call(null) }
                 .onSuccess { _state.value = it; _error.value = null }
                 .onFailure { _error.value = it.message ?: it.javaClass.simpleName }
@@ -131,19 +165,35 @@ object AgyAccounts {
 
     private fun perform(action: String, body: JSONObject, accountChanged: Boolean, onDone: (Throwable?) -> Unit) {
         if (_busy.value) return
+        ensureAutoRefresh()
         _busy.value = true
         scope.launch {
+            if (!AgyBridgeService.instance.systemConnectionState.value.isBridgeOnline) {
+                AgyBridgeService.instance.awaitBridgeReady(timeoutMs = 5_000L)
+            }
             val res = runCatching { call(action, body) }
             res.onSuccess { _state.value = it; _error.value = null }
             if (res.isSuccess && accountChanged) AgyBridgeService.instance.notifyAgyAccountChanged()
             _busy.value = false
             val err = res.exceptionOrNull()
-            if (err != null && err !is NotSavedException) _error.value = err.message ?: err.javaClass.simpleName
+            if (err is NotSavedException) {
+                _error.value = null
+            } else if (err != null) {
+                _error.value = err.message ?: err.javaClass.simpleName
+            }
             kotlinx.coroutines.withContext(Dispatchers.Main) { onDone(err) }
         }
     }
 
-    fun saveCurrent(onDone: (Throwable?) -> Unit = {}) = perform("save", JSONObject(), accountChanged = false, onDone)
+    fun saveCurrent(onDone: (Throwable?) -> Unit = {}) = perform(
+        "save",
+        JSONObject().apply {
+            val fb = fallbackEmail.trim()
+            if (fb.isNotBlank()) put("email", fb)
+        },
+        accountChanged = false,
+        onDone
+    )
 
     fun switchTo(
         email: String,
@@ -152,7 +202,13 @@ object AgyAccounts {
         onDone: (Throwable?) -> Unit = {}
     ) = perform(
         "switch",
-        JSONObject().put("email", email).put("saveCurrent", saveCurrent).put("force", force),
+        JSONObject().apply {
+            put("email", email)
+            put("saveCurrent", saveCurrent)
+            put("force", force)
+            val fb = fallbackEmail.trim()
+            if (fb.isNotBlank()) put("currentEmail", fb)
+        },
         accountChanged = true,
         onDone
     )
@@ -164,7 +220,12 @@ object AgyAccounts {
         onDone: (Throwable?) -> Unit = {}
     ) = perform(
         "clear",
-        JSONObject().put("saveCurrent", saveCurrent).put("force", force),
+        JSONObject().apply {
+            put("saveCurrent", saveCurrent)
+            put("force", force)
+            val fb = fallbackEmail.trim()
+            if (fb.isNotBlank()) put("email", fb)
+        },
         accountChanged = true
     ) { err ->
         if (err == null) saveNextSignIn = true

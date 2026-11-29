@@ -543,24 +543,25 @@ fun AgentToolCallCard(
                 }
             }
 
-        // Expanded Terminal / Tool Output
+        // Expanded Terminal / Tool Output (Web Search & Read Page use a clean surface card instead of dark terminal)
         AnimatedVisibility(
             visible = isExpanded,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
+            val isWebCard = isSearch || isReader
             Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = com.example.gemini.theme.AppColors.terminalBg,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)),
+                shape = RoundedCornerShape(12.dp),
+                color = if (isWebCard) MaterialTheme.colorScheme.surfaceContainerLow else com.example.gemini.theme.AppColors.terminalBg,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isWebCard) 0.35f else 0.2f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(start = if (isWebCard) 0.dp else 12.dp, top = 4.dp, bottom = 4.dp)
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp)
+                        .padding(12.dp)
                 ) {
                     // Command Bar with copy
                     Row(
@@ -569,8 +570,8 @@ fun AgentToolCallCard(
                     ) {
                         val commandPrefix = when {
                             isSystemNotice -> "Notification: ${toolCall.command}"
-                            isSearch -> "Search Query: \"${toolCall.command}\""
-                            isReader -> "URL: ${toolCall.command}"
+                            isSearch -> "Web results"
+                            isReader -> hostOfUrl(toolCall.command).ifBlank { toolCall.command }
                             isMath -> "CAS Expr: ${toolCall.command}"
                             isViewFile -> "File: ${toolCall.command}"
                             isEditFile -> "File: ${toolCall.command}"
@@ -584,15 +585,15 @@ fun AgentToolCallCard(
                         Text(
                             text = commandPrefix,
                             fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 11.5.sp,
-                            color = ClaudeTerracotta,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = if (isWebCard) 12.sp else 11.5.sp,
+                            color = if (isWebCard) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f) else ClaudeTerracotta,
                             modifier = Modifier.weight(1f)
                         )
 
                         if (toolCall.durationMs != null && toolCall.durationMs > 0) {
                             Text(
-                                text = "⏱️ ${formatDuration(toolCall.durationMs)}",
+                                text = formatDuration(toolCall.durationMs),
                                 fontSize = 11.sp,
                                 fontFamily = FontFamily.Monospace,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
@@ -612,7 +613,7 @@ fun AgentToolCallCard(
                             Icon(
                                 imageVector = Icons.Outlined.ContentCopy,
                                 contentDescription = "Copy Output",
-                                tint = Color.Gray,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -625,7 +626,7 @@ fun AgentToolCallCard(
                             isRunning && isViewFile -> "Reading file contents..."
                             isRunning && isEditFile -> "Applying file modifications..."
                             isRunning && isListDir -> "Scanning directory..."
-                            isRunning && (isFind || isGrep) -> "Searching..."
+                            isRunning && (isFind || isGrep || isSearch) -> "Searching..."
                             isRunning && isGenImg -> "Generating image..."
                             isRunning && isMcp -> "Executing MCP tool..."
                             isRunning && isBash -> "Running in Termux..."
@@ -641,9 +642,19 @@ fun AgentToolCallCard(
                         }
                         Text(
                             text = emptyMessage,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            color = Color.Gray
+                            fontFamily = if (isWebCard) FontFamily.Default else FontFamily.Monospace,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (isWebCard) {
+                        val readable = remember(toolCall.output) { formatWebOutputSnippet(toolCall.output) }
+                        Text(
+                            text = readable,
+                            fontFamily = FontFamily.Default,
+                            fontSize = 12.sp,
+                            lineHeight = 17.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                            modifier = Modifier.fillMaxWidth()
                         )
                     } else {
                         Text(
@@ -690,4 +701,14 @@ private fun extractWebSourcesForTool(toolCall: ToolCall, isReader: Boolean): Lis
     if (isReader) addUrl(toolCall.command)
     WEB_URL_REGEX.findAll(toolCall.output).forEach { addUrl(it.value) }
     return urls.entries.map { (host, url) -> WebSourceChip(host, url) }
+}
+
+private fun formatWebOutputSnippet(raw: String): String {
+    return raw
+        .replace(Regex("""\[([^\]\n]+)\]\((https?://[^)\s]+)\)"""), "$1")
+        .replace(Regex("""(?m)^\s*#{1,6}\s+"""), "")
+        .replace("**", "")
+        .replace(Regex("""\n{3,}"""), "\n\n")
+        .trim()
+        .take(1800)
 }

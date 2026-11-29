@@ -13,6 +13,7 @@ package handlers
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -61,9 +62,58 @@ type agySavedAccount struct {
 	file    string
 }
 
+func agyJwtEmail(raw string) string {
+	parts := strings.Split(strings.TrimSpace(raw), ".")
+	if len(parts) < 2 {
+		return ""
+	}
+	payload := strings.TrimRight(parts[1], "=")
+	b, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		b, err = base64.StdEncoding.DecodeString(parts[1])
+		if err != nil {
+			return ""
+		}
+	}
+	var claims map[string]interface{}
+	if json.Unmarshal(b, &claims) != nil {
+		return ""
+	}
+	for _, k := range []string{"email", "preferred_username"} {
+		if s, _ := claims[k].(string); strings.Contains(s, "@") {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
+}
+
 func agyTokenEmail(t map[string]interface{}) string {
-	s, _ := t["id_token_email"].(string)
-	return strings.TrimSpace(s)
+	if t == nil {
+		return ""
+	}
+	for _, k := range []string{"id_token_email", "email", "account_email", "user_email", "userEmail"} {
+		if s, _ := t[k].(string); strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	if s, _ := t["id_token"].(string); s != "" {
+		if e := agyJwtEmail(s); e != "" {
+			return e
+		}
+	}
+	if inner, _ := t["token"].(map[string]interface{}); inner != nil {
+		for _, k := range []string{"id_token_email", "email", "account_email", "user_email"} {
+			if s, _ := inner[k].(string); strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+		if s, _ := inner["id_token"].(string); s != "" {
+			if e := agyJwtEmail(s); e != "" {
+				return e
+			}
+		}
+	}
+	return ""
 }
 
 func agyTokenMethod(t map[string]interface{}) string {
@@ -199,13 +249,29 @@ func (h *Handler) writeAgySaved(acc agySavedAccount) error {
 }
 
 // saveLiveLocked saves the signed-in login (updating the copy of the same email). Returns its email.
-func (h *Handler) saveLiveLocked(live map[string]interface{}, saved []agySavedAccount) (string, error) {
+func (h *Handler) saveLiveLocked(live map[string]interface{}, saved []agySavedAccount, fallbackEmail string) (string, error) {
 	email := agyTokenEmail(live)
+	if email == "" {
+		email = strings.TrimSpace(fallbackEmail)
+	}
+	if email == "" {
+		key := agyTokenKey(live)
+		for _, s := range saved {
+			if key != "" && agyTokenKey(s.Token) == key && strings.TrimSpace(s.Email) != "" {
+				email = strings.TrimSpace(s.Email)
+				break
+			}
+		}
+	}
 	if email == "" {
 		return "", errors.New("this login has no email in it, so it can't be saved")
 	}
+	cleanTok := agyCleanToken(live)
+	if agyTokenEmail(cleanTok) == "" {
+		cleanTok["id_token_email"] = email
+	}
 	now := time.Now().UnixMilli()
-	acc := agySavedAccount{Name: email, Email: email, SavedAt: now, UsedAt: now, Token: agyCleanToken(live), file: h.agyAccountFile(email)}
+	acc := agySavedAccount{Name: email, Email: email, SavedAt: now, UsedAt: now, Token: cleanTok, file: h.agyAccountFile(email)}
 	for _, s := range saved {
 		if strings.EqualFold(s.Email, email) {
 			acc.Name, acc.UsedAt, acc.file = s.Name, s.UsedAt, s.file
@@ -238,13 +304,13 @@ func (h *Handler) keepLiveFreshLocked(live map[string]interface{}, saved []agySa
 	email := agyTokenEmail(live)
 	for _, s := range saved {
 		if email != "" && strings.EqualFold(s.Email, email) {
-			_, _ = h.saveLiveLocked(live, saved)
+			_, _ = h.saveLiveLocked(live, saved, email)
 			return
 		}
 	}
 }
 
-func (h *Handler) agyAccountsState() map[string]interface{} {
+func (h *Handler) agyAccountsState(fallbackEmail string) map[string]interface{} {
 	live, liveErr := readAgyTokenFile(h.agyLiveTokenPath())
 	saved := h.readAgySavedAccounts()
 	h.keepLiveFreshLocked(live, saved)
@@ -252,15 +318,27 @@ func (h *Handler) agyAccountsState() map[string]interface{} {
 		saved = h.readAgySavedAccounts()
 	}
 
+	liveKey := agyTokenKey(live)
 	current := map[string]interface{}{"signedIn": live != nil}
 	if live != nil {
-		current["email"] = agyTokenEmail(live)
+		liveEmail := agyTokenEmail(live)
+		if liveEmail == "" {
+			for _, s := range saved {
+				if agyTokenKey(s.Token) == liveKey && strings.TrimSpace(s.Email) != "" {
+					liveEmail = s.Email
+					break
+				}
+			}
+		}
+		if liveEmail == "" {
+			liveEmail = strings.TrimSpace(fallbackEmail)
+		}
+		current["email"] = liveEmail
 		current["authMethod"] = agyTokenMethod(live)
 		current["saved"] = liveIsSaved(live, saved)
 	} else if liveErr != nil && !errors.Is(liveErr, os.ErrNotExist) {
 		current["error"] = liveErr.Error()
 	}
-	liveKey := agyTokenKey(live)
 	list := make([]map[string]interface{}, 0, len(saved))
 	for _, s := range saved {
 		list = append(list, map[string]interface{}{
@@ -281,7 +359,8 @@ func (h *Handler) agyAccountsState() map[string]interface{} {
 }
 
 type agyAccountsReq struct {
-	Email string `json:"email"`
+	Email        string `json:"email"`
+	CurrentEmail string `json:"currentEmail"`
 	// SaveCurrent saves the signed-in login first; Force goes on without saving it.
 	SaveCurrent bool `json:"saveCurrent"`
 	Force       bool `json:"force"`
@@ -298,7 +377,7 @@ func (h *Handler) AgyAccountsHandler(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusMethodNotAllowed, map[string]interface{}{"success": false, "error": "method not allowed"})
 			return
 		}
-		writeJSON(w, http.StatusOK, h.agyAccountsState())
+		writeJSON(w, http.StatusOK, h.agyAccountsState(strings.TrimSpace(r.URL.Query().Get("email"))))
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -311,6 +390,10 @@ func (h *Handler) AgyAccountsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var req agyAccountsReq
 	_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&req)
+	currentFallback := strings.TrimSpace(req.CurrentEmail)
+	if currentFallback == "" && action != "switch" {
+		currentFallback = strings.TrimSpace(req.Email)
+	}
 
 	fail := func(code int, msg string) {
 		writeJSON(w, code, map[string]interface{}{"success": false, "error": msg})
@@ -324,14 +407,17 @@ func (h *Handler) AgyAccountsHandler(w http.ResponseWriter, r *http.Request) {
 			return true
 		}
 		email := agyTokenEmail(live)
+		if email == "" {
+			email = currentFallback
+		}
 		for _, s := range saved {
 			if email != "" && strings.EqualFold(s.Email, email) {
-				_, _ = h.saveLiveLocked(live, saved) // same account signed in again: refresh its copy
+				_, _ = h.saveLiveLocked(live, saved, email) // same account signed in again: refresh its copy
 				return true
 			}
 		}
 		if req.SaveCurrent {
-			if _, err := h.saveLiveLocked(live, saved); err != nil {
+			if _, err := h.saveLiveLocked(live, saved, currentFallback); err != nil {
 				fail(http.StatusInternalServerError, err.Error())
 				return false
 			}
@@ -350,7 +436,7 @@ func (h *Handler) AgyAccountsHandler(w http.ResponseWriter, r *http.Request) {
 			fail(http.StatusBadRequest, "agy is not signed in")
 			return
 		}
-		if _, err := h.saveLiveLocked(live, saved); err != nil {
+		if _, err := h.saveLiveLocked(live, saved, currentFallback); err != nil {
 			fail(http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -416,7 +502,7 @@ func (h *Handler) AgyAccountsHandler(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusNotFound, "unknown action "+action)
 		return
 	}
-	writeJSON(w, http.StatusOK, h.agyAccountsState())
+	writeJSON(w, http.StatusOK, h.agyAccountsState(currentFallback))
 }
 
 // agyLiveIdentity is the fingerprint of the signed-in login ("" when signed out), for the watcher.

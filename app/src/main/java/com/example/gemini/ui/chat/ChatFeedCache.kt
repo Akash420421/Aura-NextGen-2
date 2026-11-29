@@ -373,12 +373,24 @@ object ChatFeedCache {
         var turnFirstAssistantId: String? = null
 
         fun flushTurn() {
+            val attachedWebTools = ArrayList<com.example.gemini.domain.model.ToolCall>()
+            val remainingItems = ArrayList<ChatFeedItem>(turnItems.size)
+            val seenImages = HashSet<String>()
+
             if (turnThoughts.isNotEmpty()) {
+                for (item in turnItems) {
+                    val tool = ((item as? ChatFeedItem.AssistantBlock)?.block as? MarkdownBlock.AgentTool)?.toolCall
+                    if (tool != null && (tool.toolType == ToolType.SEARCH_WEB || tool.toolType == ToolType.READ_URL)) {
+                        attachedWebTools += tool
+                    } else {
+                        remainingItems += item
+                    }
+                }
                 val merged = turnThoughts.map { it.thought.trim() }.filter { it.isNotBlank() }
                     .distinct().joinToString("\n\n")
                 val duration = turnThoughts.mapNotNull { it.durationMs }.filter { it > 0 }.sum().takeIf { it > 0 }
                 val streaming = turnThoughts.any { it.isStreaming }
-                if (merged.isNotBlank() || streaming) {
+                if (merged.isNotBlank() || streaming || attachedWebTools.isNotEmpty()) {
                     val ownerId = turnFirstAssistantId ?: "turn_${result.size}"
                     addItem(
                         ChatFeedItem.AssistantBlock(
@@ -387,15 +399,26 @@ object ChatFeedCache {
                             block = MarkdownBlock.AgentThought(
                                 thought = merged.ifBlank { "Thinking..." },
                                 durationMs = duration,
-                                isStreaming = streaming
+                                isStreaming = streaming,
+                                attachedTools = attachedWebTools
                             ),
                             isFirst = true,
-                            isLast = turnItems.isEmpty()
+                            isLast = remainingItems.isEmpty()
                         )
                     )
                 }
+            } else {
+                remainingItems.addAll(turnItems)
             }
-            for (item in turnItems) addItem(item)
+            for (item in remainingItems) {
+                val img = ((item as? ChatFeedItem.AssistantBlock)?.block as? MarkdownBlock.Image)
+                if (img != null) {
+                    val norm = img.url.trim().substringBefore('?').substringBefore('#')
+                    val key = norm.substringAfterLast('/').ifBlank { norm }.lowercase()
+                    if (key.isNotBlank() && !seenImages.add(key)) continue
+                }
+                addItem(item)
+            }
             turnItems.clear()
             turnThoughts.clear()
             turnFirstAssistantId = null

@@ -28,8 +28,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
 import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -42,6 +42,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -196,11 +199,12 @@ fun AccountsDialog(
     onCodexSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    // `agy --version`, asked from the bridge (this phone's or the server's) each time the dialog opens
-    val agyCli by com.example.gemini.data.remote.BridgeInfo.agyCli.collectAsState()
-    LaunchedEffect(Unit) { com.example.gemini.data.remote.BridgeInfo.refreshAgyCli() }
-    val agyVersion = agyCli?.takeIf { it.installed }?.version?.let { v ->
-        Regex("\\d+(\\.\\d+)+\\S*").find(v)?.value ?: v.takeIf { it.isNotBlank() }
+    var showSavedAccounts by remember { mutableStateOf(false) }
+    LaunchedEffect(agyAuth.isLoggedIn, agyAuth.email) {
+        if (agyAuth.email.isNotBlank()) {
+            com.example.gemini.data.remote.AgyAccounts.fallbackEmail = agyAuth.email
+        }
+        com.example.gemini.data.remote.AgyAccounts.refresh()
     }
     Dialog(onDismissRequest = onDismiss) {
         Card(
@@ -230,36 +234,44 @@ fun AccountsDialog(
                         title = if (entry.isReady) agyAuth.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
                         subtitle = if (entry.isReady) agyAuth.email.ifBlank { null } else entry.detail,
                         facts = if (entry.isReady) listOfNotNull(
-                            agyAuth.userTier.ifBlank { agyAuth.planName }.ifBlank { null },
-                            agyVersion?.let { "CLI $it" }
-                        ) else listOfNotNull(agyVersion?.let { "CLI $it" })
+                            agyAuth.userTier.ifBlank { agyAuth.planName }.ifBlank { null }
+                        ) else emptyList()
                     ) {
                         when {
                             entry.isReady -> {
-                                if (agyAuth.upgradeSubscriptionUri.isNotBlank()) {
-                                    SectionButton(agyAuth.upgradeSubscriptionText.ifBlank { "Manage plan" }, Icons.AutoMirrored.Outlined.OpenInNew) {
-                                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(agyAuth.upgradeSubscriptionUri))) }
-                                    }
-                                }
                                 SectionButton("Sign out", Icons.AutoMirrored.Outlined.Logout, danger = true) {
                                     onAgySignOut()
                                     onDismiss()
+                                }
+                                SectionButton("Switch", Icons.Outlined.SwapHoriz) {
+                                    showSavedAccounts = true
                                 }
                             }
                             entry.pending && entry.action != null -> {
                                 entry.action.let { SectionButton(it.label, primary = AgentKind.AGY.accent()) { it.onClick() } }
                                 SectionButton("Cancel") { onAgyCancelSignIn() }
                             }
-                            else -> entry.action?.let {
-                                SectionButton(it.label, primary = AgentKind.AGY.accent()) {
-                                    it.onClick()
-                                    onDismiss()
+                            else -> {
+                                entry.action?.let {
+                                    SectionButton(it.label, primary = AgentKind.AGY.accent()) {
+                                        it.onClick()
+                                        onDismiss()
+                                    }
+                                }
+                                SectionButton("Switch", Icons.Outlined.SwapHoriz) {
+                                    showSavedAccounts = true
                                 }
                             }
                         }
                     }
-                    Spacer(Modifier.height(10.dp))
-                    AgyAccountsCard(entry = entry, auth = agyAuth)
+                }
+
+                if (showSavedAccounts) {
+                    SavedAccountsDialog(
+                        entry = agy,
+                        auth = agyAuth,
+                        onDismiss = { showSavedAccounts = false }
+                    )
                 }
 
                 if (agy != null && claude != null) Spacer(Modifier.height(12.dp))
