@@ -1545,6 +1545,10 @@ class BrowserSessionManager private constructor() {
         val wv = tab.webView ?: return@withContext Result.failure(Exception("WebView not initialized"))
 
         try {
+            runCatching {
+                wv.onResume()
+                wv.resumeTimers()
+            }
             val width = if (wv.width > 0) wv.width else 1080
             val height = if (wv.height > 0) wv.height else 1920
 
@@ -1556,18 +1560,57 @@ class BrowserSessionManager private constructor() {
                 wv.layout(0, 0, width, height)
             }
 
-            val bitmap = if (fullPage) {
-                val scale = wv.scale.coerceAtLeast(1f)
-                val contentHeight = (wv.contentHeight * scale).toInt().coerceIn(height, 8000)
-                val bmp = Bitmap.createBitmap(width, contentHeight, Bitmap.Config.ARGB_8888)
+            // Wait up to two animation frames so Chromium flushes DOM paints before drawing
+            withTimeoutOrNull(500L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    wv.evaluateJavascript("(function(){try{requestAnimationFrame(function(){requestAnimationFrame(function(){})});}catch(e){}return '1';})()") {
+                        if (cont.isActive) cont.resume(Unit)
+                    }
+                }
+            }
+
+            if (!fullPage) {
+                BrowserCdp.session(tab)?.let { cdp ->
+                    val cdpBmp = runCatching {
+                        val r = cdp.send(
+                            "Page.captureScreenshot",
+                            JSONObject().put("format", "png").put("fromSurface", true),
+                            4_000
+                        )
+                        val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
+                        android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    }.getOrNull()
+                    if (cdpBmp != null && !isUniformBlankBitmap(cdpBmp)) {
+                        return@withContext Result.success(cdpBmp)
+                    }
+                    cdpBmp?.recycle()
+                }
+            }
+
+            fun renderSoftwareBitmap(): Bitmap {
+                val targetHeight = if (fullPage) {
+                    val scale = wv.scale.coerceAtLeast(1f)
+                    (wv.contentHeight * scale).toInt().coerceIn(height, 8000)
+                } else height
+                val bmp = Bitmap.createBitmap(width, targetHeight, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
                 wv.draw(canvas)
-                bmp
-            } else {
-                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(bmp)
-                wv.draw(canvas)
-                bmp
+                return bmp
+            }
+
+            var bitmap = renderSoftwareBitmap()
+            if (isUniformBlankBitmap(bitmap)) {
+                bitmap.recycle()
+                val prevLayer = wv.layerType
+                runCatching {
+                    if (prevLayer != View.LAYER_TYPE_SOFTWARE) wv.setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                    wv.invalidate()
+                }
+                kotlinx.coroutines.delay(350L)
+                bitmap = renderSoftwareBitmap()
+                runCatching {
+                    if (prevLayer != View.LAYER_TYPE_SOFTWARE) wv.setLayerType(prevLayer, null)
+                }
             }
 
             Result.success(bitmap)
@@ -1575,6 +1618,29 @@ class BrowserSessionManager private constructor() {
             Log.e(TAG, "Screenshot capture failed", e)
             Result.failure(e)
         }
+    }
+
+    private fun isUniformBlankBitmap(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 0 || h <= 0) return true
+        val sampleCols = 8
+        val sampleRows = 8
+        val first = bmp.getPixel(w / 2, h / 2)
+        for (ix in 0 until sampleCols) {
+            val x = ((ix + 0.5f) * w / sampleCols).toInt().coerceIn(0, w - 1)
+            for (iy in 0 until sampleRows) {
+                val y = ((iy + 0.5f) * h / sampleRows).toInt().coerceIn(0, h - 1)
+                val px = bmp.getPixel(x, y)
+                if (kotlin.math.abs(Color.red(px) - Color.red(first)) > 4 ||
+                    kotlin.math.abs(Color.green(px) - Color.green(first)) > 4 ||
+                    kotlin.math.abs(Color.blue(px) - Color.blue(first)) > 4
+                ) {
+                    return false
+                }
+            }
+        }
+        return true
     }
 
     /**

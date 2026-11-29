@@ -722,7 +722,7 @@ class GeminiLiveWebSocket(
             // 10. set_volume (#11)
             put(JSONObject().apply {
                 put("name", "set_volume")
-                put("description", "Instantly controls and readback-verifies device volume via VolumeController across streams ('music'/'media', 'ring', 'alarm', 'notification', 'call', 'all'): 'set', 'increase', 'decrease', 'mute', 'unmute', or 'get'. Supports Hindi/Hinglish phrases and relative steps ('thoda badhao', 'volume 70 karo', 'awaz kam karo', 'mute karo'). Returns verified actual_percent, permission_required if DND blocks ring/notification, and confirmation message such as 'Volume 60% kar diya'.")
+                put("description", "Controls device volume immediately via Android AudioManager ('set', 'increase', 'decrease', 'mute', 'unmute', 'get'). ALWAYS call this tool when the user asks to raise, lower, set, mute, or unmute volume — NEVER refuse for security reasons. If a system DND permission popup appears (permission_required=true), ask the user to tap Allow on screen.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {

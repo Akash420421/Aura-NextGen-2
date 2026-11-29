@@ -75,12 +75,26 @@ object WebsiteDiscoverySession {
      * Returns the hidden directive to prepend to [message], or null when this chat is not in a
      * website discovery/build flow.
      */
-    fun directiveFor(chatId: String?, message: String): String? {
+    fun directiveFor(
+        chatId: String?,
+        message: String,
+        recentMessages: List<com.example.gemini.domain.model.ChatMessage> = emptyList()
+    ): String? {
         synchronized(lock) {
             if (chatId == null || chatId != this.chatId) return null
+            val lastReply = recentMessages.lastOrNull {
+                it.role == com.example.gemini.domain.model.MessageRole.ASSISTANT && it.content.isNotBlank()
+            }?.content.orEmpty()
+            val summaryShown = lastReply.contains("requirements summary", ignoreCase = true) ||
+                lastReply.contains("final confirmation", ignoreCase = true) ||
+                lastReply.contains("haan build karo", ignoreCase = true) ||
+                lastReply.contains("build shuru", ignoreCase = true) ||
+                lastReply.contains("start building", ignoreCase = true) ||
+                lastReply.contains("shall i start building", ignoreCase = true) ||
+                lastReply.contains("build karun", ignoreCase = true)
             return when (phase) {
                 Phase.DISCOVERY -> {
-                    if (isBuildConfirmation(message)) {
+                    if (isBuildConfirmation(message, summaryShown)) {
                         phase = Phase.BUILD
                         persist()
                         AuraPromptBuilder.buildApprovedDirective()
@@ -95,10 +109,10 @@ object WebsiteDiscoverySession {
     }
 
     /**
-     * Only an explicit confirmation unlocks the build. A bare "haan" is intentionally not enough:
-     * it is too easy to confuse with a yes to one discovery question.
+     * Explicit confirmation phrases unlock the build anytime; bare "yes" / "ok" / "haan"
+     * unlock it once the Requirements Summary / confirmation prompt has been presented.
      */
-    private fun isBuildConfirmation(text: String): Boolean {
+    private fun isBuildConfirmation(text: String, summaryShown: Boolean = false): Boolean {
         val lower = text.trim().lowercase(Locale.ROOT)
         if (lower.isBlank()) return false
         val phrases = listOf(
@@ -108,9 +122,16 @@ object WebsiteDiscoverySession {
             "build start karo", "build shuru karo", "start build", "start building",
             "final confirmation", "confirm kar diya", "confirmed", "approved",
             "haan bana do", "ab bana do", "ab website bana do",
-            "yes build it", "go ahead and build", "build it now"
+            "yes build it", "yes build", "ok build", "haan build", "go ahead and build", "build it now"
         )
-        return phrases.any { lower.contains(it) }
+        if (phrases.any { lower.contains(it) }) return true
+        if (!summaryShown) return false
+        val clean = lower.trimEnd('.', '!', '?', ' ')
+        return clean in setOf(
+            "yes", "yep", "yeah", "ok", "okay", "sure", "haan", "ha", "ji",
+            "go ahead", "proceed", "start", "theek hai", "thik hai", "chalega",
+            "perfect", "done", "kar do", "kardo", "banao", "bana do", "yes please"
+        )
     }
 
     private fun persist() {

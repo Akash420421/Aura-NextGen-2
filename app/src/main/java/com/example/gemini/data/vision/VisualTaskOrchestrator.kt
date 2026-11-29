@@ -8,10 +8,12 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.gemini.AntiGemApplication
 import com.example.gemini.data.automation.AutomationAccessibilityService
 import com.example.gemini.data.automation.agent.*
 import com.example.gemini.data.automation.agent.SerializedActionExecutor
 import com.example.gemini.data.live.AuraLiveVoiceManager
+import com.example.gemini.data.permissions.AuraPermissionGate
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
@@ -95,10 +97,58 @@ class VisualTaskOrchestrator(
         )
     }
 
+    private fun requestAccessibilityPopup(actionDescription: String) {
+        AntiGemApplication.appContext?.let { ctx ->
+            AuraPermissionGate.requestAccessibility(ctx, actionDescription)
+        }
+    }
+
+    private fun realDisplayMetrics(service: AutomationAccessibilityService): DisplayMetrics {
+        val dm = DisplayMetrics()
+        val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+        @Suppress("DEPRECATION")
+        wm?.defaultDisplay?.getRealMetrics(dm)
+        if (dm.widthPixels <= 0 || dm.heightPixels <= 0) {
+            dm.setTo(service.resources.displayMetrics)
+        }
+        return dm
+    }
+
+    /** Matches an editable field overlapping, inline beside, or directly underneath a form label. */
+    private fun findNearbyEditableForLabel(
+        elements: List<UiElementInfo>,
+        editable: List<UiElementInfo>,
+        targetInputName: String
+    ): UiElementInfo? {
+        val label = groundingEngine.findTargetElement(elements, targetInputName) ?: return null
+        return editable
+            .mapNotNull { input ->
+                val overlapsHorizontally = minOf(input.bounds.right, label.bounds.right) > maxOf(input.bounds.left, label.bounds.left)
+                val sameLine = abs(input.bounds.centerY() - label.bounds.centerY()) <= 150
+                val verticalGap = input.bounds.top - label.bounds.bottom
+                val stackedBelow = verticalGap in -24..220 &&
+                    (overlapsHorizontally || abs(input.bounds.left - label.bounds.left) <= 240)
+                val intersects = Rect.intersects(input.bounds, label.bounds)
+                val score = when {
+                    intersects -> 0L
+                    sameLine -> abs(input.bounds.centerY() - label.bounds.centerY()).toLong()
+                    stackedBelow -> 200L + verticalGap.coerceAtLeast(0).toLong() +
+                        abs(input.bounds.left - label.bounds.left).toLong() / 4L
+                    else -> return@mapNotNull null
+                }
+                input to score
+            }
+            .minByOrNull { it.second }
+            ?.first
+    }
+
     /** Runs Spotify's search-and-play path locally so the model need not request each step. */
     suspend fun runSpotifySmartSearch(goal: String): TaskActionResult = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext TaskActionResult(false, "Accessibility Service is not running.", verified = false)
+        if (service == null) {
+            requestAccessibilityPopup("Spotify search & playback")
+            return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.", verified = false)
+        }
         val root = service.getActiveRootNode()
         if (root?.packageName?.toString()?.contains("spotify", true) != true) {
             return@withContext TaskActionResult(false, "Spotify is not the foreground app.", verified = false)
@@ -252,7 +302,10 @@ class VisualTaskOrchestrator(
     /** Processes an Instagram liked-items list only when each visible Unlike control can be verified. */
     suspend fun runInstagramBulkUnlike(goal: String): TaskActionResult = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext TaskActionResult(false, "Accessibility Service is not running.", verified = false)
+        if (service == null) {
+            requestAccessibilityPopup("Instagram automation")
+            return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.", verified = false)
+        }
         val task = AgentTaskEngine.begin(goal, "instagram-bulk-unlike")
         if (task.taskScope != AgentTaskEngine.TaskScope.ALL_MATCHING ||
             !goal.contains("instagram", true) || !goal.contains("unlike", true)) {
@@ -561,9 +614,10 @@ class VisualTaskOrchestrator(
         resetScrollCount()
         val service = AutomationAccessibilityService.instance
         if (service == null) {
+            requestAccessibilityPopup("Screen & Chrome button click")
             return@withContext TaskActionResult(
                 success = false,
-                message = "Accessibility Service is not enabled. Please enable it in Settings."
+                message = "Accessibility Service is not enabled. An in-app Allow Permission popup has been shown to the user."
             )
         }
 
@@ -689,13 +743,7 @@ class VisualTaskOrchestrator(
         // When Screen Share is active, Gemini can pass normalized coordinates (0-1000)
         // to directly tap any visual button, icon, or element with physical precision!
         if (x != null && y != null && x in 0..1000 && y in 0..1000 && screenCaptureManager.isSharing.value) {
-            val dm = DisplayMetrics()
-            val windowManager = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-            @Suppress("DEPRECATION")
-            windowManager?.defaultDisplay?.getRealMetrics(dm)
-            if (dm.widthPixels <= 0 || dm.heightPixels <= 0) {
-                dm.setTo(service.resources.displayMetrics)
-            }
+            val dm = realDisplayMetrics(service)
             var physicalX = (x / 1000f) * dm.widthPixels
             var physicalY = (y / 1000f) * dm.heightPixels
 
@@ -750,22 +798,14 @@ class VisualTaskOrchestrator(
             val isSubmitIntent = targetLower.contains("generate") || targetLower.contains("submit") ||
                     targetLower.contains("arrow") || targetLower.contains("create") || targetLower.contains("enter") || targetLower.contains("send")
 
-            // Snap to exact Google Flow arrow button if target is submit/generate or coordinates are in the bottom-right action bar
-            // Only in a browser, and NEVER while the keyboard is open (the fixed spot is then the keyboard's Enter key).
-            if ((isSubmitIntent || (x >= 800 && y >= 880)) && !service.isKeyboardVisible()) {
-                if (isBrowser) {
-                    val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
-                    val realDm = DisplayMetrics()
-                    @Suppress("DEPRECATION")
-                    wm?.defaultDisplay?.getRealMetrics(realDm) ?: run {
-                        realDm.widthPixels = dm.widthPixels
-                        realDm.heightPixels = 2408
-                    }
-                    val exactArrowX = realDm.widthPixels * 0.9333f // Exactly 1008 on 1080p
-                    val exactArrowY = realDm.heightPixels * 0.9440f // Exactly 2273 on 2408p
-                    Log.i(TAG, "Snapping Generate/Submit arrow click from ($physicalX, $physicalY) -> exact button center ($exactArrowX, $exactArrowY)")
-                    physicalX = exactArrowX
-                    physicalY = exactArrowY
+            // Inside Google Flow specifically, if visual hit missed an accessibility node, try resolving
+            // the visible submit/generate node rather than hardcoding static coordinates across all sites.
+            if (isBrowser && isSubmitIntent && hitElement == null && !service.isKeyboardVisible() &&
+                groundingEngine.isGoogleFlowSurface(elementsBeforeVisualTap)) {
+                val flowSubmit = groundingEngine.findTargetElement(elementsBeforeVisualTap, targetName)
+                if (flowSubmit != null && flowSubmit.isClickable) {
+                    physicalX = flowSubmit.bounds.exactCenterX()
+                    physicalY = flowSubmit.bounds.exactCenterY()
                 }
             }
 
@@ -1103,8 +1143,9 @@ class VisualTaskOrchestrator(
 
         val initialCheckedState = matchedMcqOpt?.isChecked ?: target.isEffectivelyChecked()
         AgentTaskEngine.setState(AgentTaskEngine.State.ACTING)
+        val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
         val isWhatsAppChatRow = rootPkg.contains("whatsapp", ignoreCase = true) &&
-            target.bounds.width() > (service.resources.displayMetrics.widthPixels * 0.40f) &&
+            target.bounds.width() > (screenW * 0.40f) &&
             target.bounds.top > 180 &&
             !target.viewId.contains("send", ignoreCase = true) &&
             !target.viewId.contains("menuitem", ignoreCase = true) &&
@@ -1112,7 +1153,6 @@ class VisualTaskOrchestrator(
         val clickOk = mutateUi("click:${target.primaryLabel}") {
             if (isWhatsAppChatRow) {
                 // #18: Strictly tap right-center (60% width) to avoid WhatsApp's left circular profile avatar!
-                val screenW = service.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
                 val safeX = (target.bounds.left + target.bounds.width() * 0.60f)
                     .coerceAtLeast(screenW * 0.30f)
                     .coerceAtMost(screenW * 0.85f)
@@ -1274,10 +1314,10 @@ class VisualTaskOrchestrator(
                         it.primaryLabel.contains(targetName, ignoreCase = true)
                 } ?: groundingEngine.findTargetElement(nonAvatarMatches, targetName)
                 if (contactNode != null) {
-                    val screenW = service.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+                    val contactScreenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
                     val rightCenterX = (contactNode.bounds.left + contactNode.bounds.width() * 0.62f)
-                        .coerceAtLeast(screenW * 0.30f)
-                        .coerceAtMost(screenW * 0.85f)
+                        .coerceAtLeast(contactScreenW * 0.30f)
+                        .coerceAtMost(contactScreenW * 0.85f)
                     val centerY = contactNode.bounds.exactCenterY()
                     service.clickAt(rightCenterX, centerY, 80L)
                     delay(500)
@@ -1431,7 +1471,10 @@ class VisualTaskOrchestrator(
         taskGoal: String = ""
     ): TaskActionResult = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext TaskActionResult(false, "Accessibility Service is not enabled.", verified = false)
+        if (service == null) {
+            requestAccessibilityPopup("MCQ option selection")
+            return@withContext TaskActionResult(false, "Accessibility Service is not enabled. Permission popup shown to the user.", verified = false)
+        }
 
         val selectResult = executeVerifiedMcqOptionSelection(service, optionTarget, taskGoal)
         if (!selectResult.success || selectResult.verified != true) {
@@ -1530,7 +1573,8 @@ class VisualTaskOrchestrator(
         resetScrollCount()
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            return@withContext TaskActionResult(false, "Accessibility Service is not running.")
+            requestAccessibilityPopup("Chrome / app form typing")
+            return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.")
         }
 
         // Resolve target input element
@@ -1635,14 +1679,7 @@ class VisualTaskOrchestrator(
                     matchingEditable.size == 1 -> matchingEditable.single()
                     matchingEditable.size > 1 -> null
                     editable.size == 1 -> editable.single()
-                    else -> {
-                        val anchor = groundingEngine.findTargetElement(elementsForTyping, targetInputName)
-                        val nearby = anchor?.let { label ->
-                            editable.filter { abs(it.bounds.centerY() - label.bounds.centerY()) <= 180 }
-                                .minByOrNull { abs(it.bounds.centerY() - label.bounds.centerY()) }
-                        }
-                        nearby
-                    }
+                    else -> findNearbyEditableForLabel(elementsForTyping, editable, targetInputName)
                 }
             } else null
             found?.takeIf {
@@ -1669,7 +1706,7 @@ class VisualTaskOrchestrator(
             Log.i(TAG, "Using real input bounds $realInputRect (ignoring model coordinates x=$x y=$y)")
         } else if (x != null && y != null && x in 0..1000 && y in 0..1000 &&
             (!(isGoogleFlowPage || isGoogleAiStudioPage) || screenCaptureManager.hasRecentFrame())) {
-            val dm = service.resources.displayMetrics
+            val dm = realDisplayMetrics(service)
             val physicalX = (x / 1000f) * dm.widthPixels
             val physicalY = (y / 1000f) * dm.heightPixels
             targetRect = Rect((physicalX - 40).toInt(), (physicalY - 30).toInt(), (physicalX + 40).toInt(), (physicalY + 30).toInt())
@@ -1705,11 +1742,7 @@ class VisualTaskOrchestrator(
                         val label = "${element.primaryLabel} ${element.viewId}".lowercase(Locale.ROOT)
                         label.contains(targetInputName.lowercase(Locale.ROOT))
                     }) {
-                    val anchor = groundingEngine.findTargetElement(elements, targetInputName)
-                    val nearby = anchor?.let { label ->
-                        editable.filter { abs(it.bounds.centerY() - label.bounds.centerY()) <= 180 }
-                            .minByOrNull { abs(it.bounds.centerY() - label.bounds.centerY()) }
-                    }
+                    val nearby = findNearbyEditableForLabel(elements, editable, targetInputName)
                     if (nearby == null) {
                         return@withContext TaskActionResult(
                             success = false,
@@ -1888,7 +1921,10 @@ class VisualTaskOrchestrator(
     suspend fun handleSwipeReel(direction: String = "up"): TaskActionResult = withContext(Dispatchers.IO) {
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext TaskActionResult(false, "Accessibility Service not running.")
+        if (service == null) {
+            requestAccessibilityPopup("Short-video swipe")
+            return@withContext TaskActionResult(false, "Accessibility Service not running. Permission popup shown to the user.")
+        }
 
         val dirLower = direction.trim().lowercase(Locale.ROOT)
         // Standard swipe_reel contract: "up" / "next" moves to NEXT reel (finger swipes upward),
@@ -1978,7 +2014,8 @@ class VisualTaskOrchestrator(
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            return@withContext TaskActionResult(false, "Accessibility Service not running.")
+            requestAccessibilityPopup("Screen scrolling")
+            return@withContext TaskActionResult(false, "Accessibility Service not running. Permission popup shown to the user.")
         }
 
         consecutiveScrollCount++
@@ -2076,7 +2113,8 @@ class VisualTaskOrchestrator(
         resetScrollCount()
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            return@withContext TaskActionResult(false, "Accessibility Service is not running.")
+            requestAccessibilityPopup("System navigation key")
+            return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.")
         }
 
         var success = service.performSystemGesture(key)
@@ -2099,7 +2137,10 @@ class VisualTaskOrchestrator(
      */
     suspend fun inspectScreen(waitForContent: Boolean = false): String = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext "Screen context unavailable: Accessibility Service is not active."
+        if (service == null) {
+            requestAccessibilityPopup("Screen inspection")
+            return@withContext "Screen context unavailable: Accessibility Service is not active. Permission popup shown to the user."
+        }
 
         // If a UI tap/scroll just happened very recently, briefly settle for WebView DOM / window transition
         val sinceMutationMs = System.currentTimeMillis() - service.lastMutationAt
@@ -2225,7 +2266,10 @@ class VisualTaskOrchestrator(
         appNumber: Int? = null
     ): TaskActionResult = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
-            ?: return@withContext TaskActionResult(false, "Accessibility Service is not running.")
+        if (service == null) {
+            AuraPermissionGate.requestAccessibility(context, "WhatsApp search & send")
+            return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.")
+        }
 
         val launched = com.example.gemini.data.automation.AppLauncher.launchApp(context, "WhatsApp", appNumber)
         if (!launched) {
@@ -2298,7 +2342,7 @@ class VisualTaskOrchestrator(
         val queryLower = recipientName.lowercase(Locale.ROOT).trim()
         val queryTokens = queryLower.split(Regex("\\s+")).filter { it.isNotBlank() }
 
-        val screenW = service.resources.displayMetrics.widthPixels.toFloat().coerceAtLeast(1f)
+        val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
         val nonAvatarCandidates = elemsNow.filter { el ->
             val vId = el.viewId.lowercase(Locale.ROOT)
             val desc = el.contentDescription.lowercase(Locale.ROOT)

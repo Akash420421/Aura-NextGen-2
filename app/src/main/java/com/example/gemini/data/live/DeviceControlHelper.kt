@@ -132,16 +132,16 @@ object DeviceControlHelper {
         if (VOLUME_QUESTION_CODE.containsMatchIn(normalized)) return null
 
         val clean = normalized
-            .replace(Regex("\\baawaz\\b|\\bawaaz\\b|\\bavaz\\b|\\bawaz\\b"), "awaz")
+            .replace(Regex("\\baawaz\\b|\\bawaaz\\b|\\bavaz\\b|\\bavaj\\b|\\bawaj\\b|\\bawaz\\b"), "awaz")
             .replace(Regex("\\bzyaada\\b|\\bjyada\\b|\\bzyada\\b"), "zyada")
-            .replace(Regex("\\bbadha\\s*do\\b|\\bbadhao\\b|\\bbadhaa\\s*do\\b"), "badhao")
-            .replace(Regex("\\bghata\\s*do\\b|\\bghatao\\b"), "ghatao")
-            .replace(Regex("\\bkam\\s*kar\\s*do\\b|\\bkam\\s*karo\\b|\\bkam\\s*kardo\\b"), "kam karo")
-            .replace(Regex("\\bkar\\s*do\\b|\\bkardo\\b"), "karo")
+            .replace(Regex("\\bbadha\\s*do\\b|\\bbadha\\s*de\\b|\\bbadha\\s*dena\\b|\\bbadhao\\b|\\bbadhaa\\s*do\\b"), "badhao")
+            .replace(Regex("\\bghata\\s*do\\b|\\bghata\\s*de\\b|\\bghatao\\b"), "ghatao")
+            .replace(Regex("\\bkam\\s*kar\\s*do\\b|\\bkam\\s*kar\\s*de\\b|\\bkam\\s*karo\\b|\\bkam\\s*kardo\\b|\\bkam\\s*kar\\b"), "kam karo")
+            .replace(Regex("\\bkar\\s*do\\b|\\bkar\\s*de\\b|\\bkardo\\b"), "karo")
 
         val stream = detectStreamInText(clean, normalizeStream(defaultStream))
         val hasVolumeAnchor = Regex(
-            "\\b(volume|vol|awaz|sound|audio|media|ringtone|alarm|music|speaker)\\b"
+            "\\b(volume|vol|awaz|sound|audio|media|ringtone|alarm|music|speaker|gana|gaana)\\b"
         ).containsMatchIn(clean)
 
         val stepMod: Int

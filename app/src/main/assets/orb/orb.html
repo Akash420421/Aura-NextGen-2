@@ -74,7 +74,7 @@ if (isEmbedded) {
   document.body.style.background = "transparent";
 }
 
-const FOV=45, VIS=3.1, ORBIT=28, COUNT=2800;
+const FOV=45, VIS=3.0, COUNT=2800;
 const STATES={
   idle:     {scale:1.00,speed:.28,cyan:.35,purple:.45,bright:1.00,glow:.45,ring:.15,wob:0},
   listening:{scale:1.05,speed:.85,cyan:1.00,purple:.25,bright:1.12,glow:.95,ring:.35,wob:0},
@@ -95,14 +95,15 @@ const camera=new THREE.PerspectiveCamera(FOV,1,.1,50);
 camera.position.set(0,0,6);
 
 /* Shared uniforms */
-const U={uTime:{value:0},uAmp:{value:0},uBass:{value:0},uHigh:{value:0},uCyan:{value:.35},uPurple:{value:.45},uBright:{value:1},uPx:{value:300},uCamZ:{value:6},DEEP:{value:new THREE.Color()},BLUE:{value:new THREE.Color()},CYAN:{value:new THREE.Color()},PURP:{value:new THREE.Color()}};
-const UNI="uniform float uTime,uAmp,uBass,uHigh,uCyan,uPurple,uBright,uPx,uCamZ;uniform vec3 DEEP,BLUE,CYAN,PURP;";
+const U={uTime:{value:0},uAmp:{value:0},uBass:{value:0},uHigh:{value:0},uCyan:{value:.35},uPurple:{value:.45},uBright:{value:1},uPx:{value:300},uCamZ:{value:6},uShapeMorph:{value:0},DEEP:{value:new THREE.Color()},BLUE:{value:new THREE.Color()},CYAN:{value:new THREE.Color()},PURP:{value:new THREE.Color()}};
+const UNI="uniform float uTime,uAmp,uBass,uHigh,uCyan,uPurple,uBright,uPx,uCamZ,uShapeMorph;uniform vec3 DEEP,BLUE,CYAN,PURP;";
 const PAL="";
 
-/* ---------- 3D particle volume ---------- */
-const partV=UNI+PAL+`attribute float aRnd;varying vec3 vC;varying float vA;
+/* ---------- 3D particle volume (Sphere <-> Triangle morph) ---------- */
+const partV=UNI+PAL+`attribute float aRnd;attribute vec3 aTriPos;varying vec3 vC;varying float vA;
 void main(){
- float base=length(position);vec3 d=position/base;float t=uTime;
+ vec3 basePos=mix(position,aTriPos,uShapeMorph);
+ float base=max(length(basePos),0.001);vec3 d=basePos/base;float t=uTime;
  float n=sin(d.x*3.+t*.8+aRnd*6.)*sin(d.y*3.-t*.6)*sin(d.z*3.+t*.5);
  float r=base*(1.+n*.05+uAmp*.1*aRnd+.015*sin(t*2.+aRnd*20.));
  vec4 mv=modelViewMatrix*vec4(d*r,1.);
@@ -116,14 +117,35 @@ void main(){
  gl_Position=projectionMatrix*mv;}`;
 const dotF="precision mediump float;varying vec3 vC;varying float vA;void main(){float d=length(gl_PointCoord-.5);gl_FragColor=vec4(vC,smoothstep(.5,.05,d)*vA);}";
 function buildParticles(){
-  const pos=new Float32Array(COUNT*3),rnd=new Float32Array(COUNT);
+  const pos=new Float32Array(COUNT*3),tri=new Float32Array(COUNT*3),rnd=new Float32Array(COUNT);
+  const TV=[
+    [0, 1.12, 0],
+    [0, -0.42, 1.02],
+    [-0.90, -0.42, -0.52],
+    [0.90, -0.42, -0.52]
+  ];
+  const TF=[[0,1,2],[0,2,3],[0,3,1],[1,3,2]];
   for(let i=0;i<COUNT;i++){
     const y=1-2*(i+.5)/COUNT,r=Math.sqrt(1-y*y),th=i*2.39996;
     const shell=.93+.07*Math.random();   /* outer skin + filled interior */
-    pos.set([Math.cos(th)*r*shell,y*shell,Math.sin(th)*r*shell],i*3);rnd[i]=Math.random();
+    pos.set([Math.cos(th)*r*shell,y*shell,Math.sin(th)*r*shell],i*3);
+    const f=TF[i%4];
+    let u=Math.random(),v=Math.random();
+    if(u+v>1){u=1-u;v=1-v;}
+    const w=1-u-v;
+    const A=TV[f[0]],B=TV[f[1]],C=TV[f[2]];
+    const tShell=.94+.06*Math.random();
+    tri.set([
+      (A[0]*w+B[0]*u+C[0]*v)*tShell,
+      (A[1]*w+B[1]*u+C[1]*v)*tShell,
+      (A[2]*w+B[2]*u+C[2]*v)*tShell
+    ],i*3);
+    rnd[i]=Math.random();
   }
   const g=new THREE.BufferGeometry();
-  g.setAttribute("position",new THREE.BufferAttribute(pos,3));g.setAttribute("aRnd",new THREE.BufferAttribute(rnd,1));
+  g.setAttribute("position",new THREE.BufferAttribute(pos,3));
+  g.setAttribute("aTriPos",new THREE.BufferAttribute(tri,3));
+  g.setAttribute("aRnd",new THREE.BufferAttribute(rnd,1));
   const p=new THREE.Points(g,new THREE.ShaderMaterial({vertexShader:partV,fragmentShader:dotF,uniforms:U,transparent:true,depthWrite:false}));
   p.frustumCulled=false;p.renderOrder=1;return p;
 }
@@ -131,45 +153,6 @@ function buildParticles(){
 const orb=new THREE.Group();
 const pointsMesh=buildParticles();
 orb.add(pointsMesh);scene.add(orb);
-
-/* ---------- Glow (outer halo only) ---------- */
-let glowMat,glow,ring1,ring2,orbitPts,ptData=[];
-function createGlow(){
-  glowMat=new THREE.ShaderMaterial({
-    vertexShader:"varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-    fragmentShader:`precision mediump float;varying vec2 vUv;uniform float uTime,uStrength,uMix;uniform vec3 uA,uB,uC;
-void main(){vec2 c=vUv-.5;float d=length(c)*2.,a=atan(c.y,c.x);
- float g=(d>.68?exp(-(d-.68)*6.5)*.75:0.)*smoothstep(1.,.78,d);
- vec3 col=mix(mix(uA,uB,.5+.5*sin(a+uTime*.4)),uC,uMix*(.5+.5*sin(a*2.-uTime*.6)));
- gl_FragColor=vec4(col,clamp(g*uStrength*.65,0.,.65));}`,
-    transparent:true,depthWrite:false,depthTest:false,uniforms:{uTime:{value:0},uStrength:{value:.5},uMix:{value:.3},uA:U.BLUE,uB:U.PURP,uC:U.CYAN}});
-  glow=new THREE.Mesh(new THREE.PlaneGeometry(VIS,VIS),glowMat);glow.position.z=-.05;glow.renderOrder=-2;scene.add(glow);
-}
-function createRing(r0,r1,segs,seed,alpha){
-  const m=new THREE.Mesh(new THREE.RingGeometry(r0,r1,96,1),new THREE.ShaderMaterial({
-    vertexShader:"varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}",
-    fragmentShader:`precision mediump float;varying vec2 vP;uniform float uAlpha,uSeed,uSegs;uniform vec3 uA,uB,uC;
-void main(){float a=atan(vP.y,vP.x);
- float m=smoothstep(-.25,.35,sin(a*uSegs+uSeed))*smoothstep(-.9,-.2,sin(a+uSeed*.7));
- vec3 col=mix(mix(uC,uA,.5+.5*sin(a+uSeed)),uB,.5+.5*sin(a*2.-uSeed));
- gl_FragColor=vec4(col,m*uAlpha);}`,
-    transparent:true,depthWrite:false,side:THREE.DoubleSide,uniforms:{uAlpha:{value:alpha},uSeed:{value:seed},uSegs:{value:segs},uA:U.BLUE,uB:U.PURP,uC:U.CYAN}}));
-  m.renderOrder=0;scene.add(m);return m;
-}
-function createParticles(){
-  const pos=new Float32Array(ORBIT*3),size=new Float32Array(ORBIT),alpha=new Float32Array(ORBIT),color=new Float32Array(ORBIT*3);
-  const pal=[[.1,.7,1],[.2,.4,1],[.55,.3,.95]];
-  for(let i=0;i<ORBIT;i++){color.set(pal[i%3],i*3);size[i]=.02+Math.random()*.045;
-    ptData.push({a:Math.random()*6.283,r:1.5+Math.random()*.55,sp:(.08+Math.random()*.18)*(Math.random()<.5?-1:1),ph:Math.random()*6.283,tilt:(Math.random()-.5)*1.2,y:(Math.random()-.5)*1.1,fs:.2+Math.random()*.4});}
-  const g=new THREE.BufferGeometry();
-  g.setAttribute("position",new THREE.BufferAttribute(pos,3));g.setAttribute("aSize",new THREE.BufferAttribute(size,1));
-  g.setAttribute("aAlpha",new THREE.BufferAttribute(alpha,1));g.setAttribute("aColor",new THREE.BufferAttribute(color,3));
-  orbitPts=new THREE.Points(g,new THREE.ShaderMaterial({
-    vertexShader:"attribute float aSize,aAlpha;attribute vec3 aColor;uniform float uPx;varying float vA;varying vec3 vC;void main(){vA=aAlpha;vC=aColor;vec4 mv=modelViewMatrix*vec4(position,1.);gl_PointSize=max(aSize*uPx/(-mv.z),1.);gl_Position=projectionMatrix*mv;}",
-    fragmentShader:dotF,transparent:true,depthWrite:false,uniforms:{uPx:U.uPx}}));
-  orbitPts.frustumCulled=false;orbitPts.renderOrder=3;scene.add(orbitPts);
-}
-createGlow();ring1=createRing(1.255,1.272,2,0,.5);ring2=createRing(1.38,1.388,3,2.1,.3);createParticles();
 
 /* ---------- Themes / background ---------- */
 const LIGHTPAL=[[.02,.06,.40],[.06,.20,.82],[.03,.50,.72],[.40,.12,.78]];
@@ -181,7 +164,8 @@ const THEMES={
 };
 let themeName="light";
 function setBlend(add){
-  [pointsMesh.material,orbitPts.material,glowMat,ring1.material,ring2.material].forEach(m=>{m.blending=add?THREE.AdditiveBlending:THREE.NormalBlending;m.needsUpdate=true;});
+  pointsMesh.material.blending=add?THREE.AdditiveBlending:THREE.NormalBlending;
+  pointsMesh.material.needsUpdate=true;
 }
 function applyTheme(name,custom){
   let t=THEMES[name]||THEMES.light;
@@ -237,9 +221,6 @@ function applyTheme(name,custom){
   r.setProperty("--fg",t.fg);r.setProperty("--sub",t.sub);r.setProperty("--glass",t.glass);r.setProperty("--gb",t.gb);r.setProperty("--chip",t.chip);
   r.setProperty("--t1",t.t[0]);r.setProperty("--t2",t.t[1]);r.setProperty("--t3",t.t[2]);r.setProperty("--sh",t.sh);
   ["DEEP","BLUE","CYAN","PURP"].forEach((k,i)=>U[k].value.setRGB(t.pal[i][0],t.pal[i][1],t.pal[i][2]));
-  const oc=orbitPts.geometry.attributes.aColor,cols=[t.pal[2],t.pal[1],t.pal[3]];
-  for(let i=0;i<ORBIT;i++) oc.setXYZ(i,cols[i%3][0],cols[i%3][1],cols[i%3][2]);
-  oc.needsUpdate=true;
   setBlend(t.add);
   document.querySelectorAll("[data-t]").forEach(b=>b.classList.toggle("on",!custom&&b.dataset.t===themeName));
 }
@@ -350,33 +331,13 @@ function updateOrb(dt){
   U.CYAN.value.copy(_cCyan);
   U.PURP.value.copy(_cPurp);
 
-  if (orbitPts && orbitPts.geometry && orbitPts.geometry.attributes && orbitPts.geometry.attributes.aColor) {
-    const oc = orbitPts.geometry.attributes.aColor;
-    for(let i = 0; i < ORBIT; i++) {
-      const ptCol = (i % 3 === 0) ? _cCyan : (i % 3 === 1 ? _cBlue : _cPurp);
-      oc.setXYZ(i, ptCol.r, ptCol.g, ptCol.b);
-    }
-    oc.needsUpdate = true;
-  }
-
-  glowMat.uniforms.uTime.value=time;glowMat.uniforms.uMix.value=cur.cyan;
-  glowMat.uniforms.uStrength.value=cur.glow+audio.level*.6+idlePulse*2;
-  const pulse=cur.ring*.5*(.5+.5*Math.sin(time*4))+audio.bass*.8;
-  ring1.rotation.z=r1a;ring2.rotation.z=r2a;
-  ring1.scale.setScalar(s*(1+pulse*.03));ring2.scale.setScalar(s*(1+pulse*.02));
-  ring1.material.uniforms.uAlpha.value=.4+cur.ring*.3+audio.level*.35;
-  ring2.material.uniforms.uAlpha.value=.22+cur.ring*.2+audio.level*.2;
-}
-function updateParticles(dt){
-  const P=orbitPts.geometry.attributes,boost=.6+cur.speed*.8+(state==="thinking"?1.2:0);
-  for(let i=0;i<ORBIT;i++){
-    const d=ptData[i];d.a+=d.sp*dt*boost;
-    const r=d.r+Math.sin(time*d.fs+d.ph)*.12-(state==="thinking"?.15:0)+audio.level*.1;
-    const x=Math.cos(d.a)*r,z=Math.sin(d.a)*r*.6,y=d.y*.8+Math.sin(d.a*1.3+d.ph)*.18+x*d.tilt*.25;
-    P.position.setXYZ(i,x,y,z);
-    P.aAlpha.setX(i,Math.pow(.5+.5*Math.sin(time*d.fs*1.6+d.ph),1.5)*(.55+cur.glow*.3));
-  }
-  P.position.needsUpdate=true;P.aAlpha.needsUpdate=true;
+  // Smooth Circle <-> Triangle morph (11s period with hold at both shapes)
+  const p=(time%11.0)/11.0;
+  let m=0;
+  if(p>=0.32 && p<0.50){const u=(p-0.32)/0.18; m=u*u*(3-2*u);}
+  else if(p>=0.50 && p<0.82){m=1;}
+  else if(p>=0.82){const u=(p-0.82)/0.18; m=1-u*u*(3-2*u);}
+  U.uShapeMorph.value=m;
 }
 
 /* ---------- Resize / loop ---------- */
@@ -397,7 +358,7 @@ function animate(now){
   if(isOrbPaused) return;
   animId=requestAnimationFrame(animate);
   const dt=Math.min((now-last)/1000,.05);last=now;
-  updateOrb(dt);updateParticles(dt);renderer.render(scene,camera);
+  updateOrb(dt);renderer.render(scene,camera);
 }
 
 window.pauseOrb = function() {

@@ -61,6 +61,7 @@ fun SystemAuthorizationsScreen(
     var hasBluetooth by remember { mutableStateOf(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) hasPerm(context, Manifest.permission.BLUETOOTH_CONNECT) else true) }
     var hasBattery by remember { mutableStateOf(isIgnoringBattery(context)) }
     var hasSettings by remember { mutableStateOf(if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.System.canWrite(context) else true) }
+    var hasDndPolicy by remember { mutableStateOf(isDndPolicyGranted(context)) }
     var hasNotifListener by remember { mutableStateOf(isNotifListenerEnabled(context)) }
 
     fun refreshAll() {
@@ -75,6 +76,7 @@ fun SystemAuthorizationsScreen(
         hasBluetooth = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) hasPerm(context, Manifest.permission.BLUETOOTH_CONNECT) else true
         hasBattery = isIgnoringBattery(context)
         hasSettings = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.System.canWrite(context) else true
+        hasDndPolicy = isDndPolicyGranted(context)
         hasNotifListener = isNotifListenerEnabled(context)
     }
 
@@ -352,6 +354,19 @@ fun SystemAuthorizationsScreen(
                 )
             }
 
+            // Card 14: Do Not Disturb Access
+            item {
+                AuthCard(
+                    title = "Do Not Disturb Access",
+                    description = "Allows Aura to mute/unmute ringtone, toggle Silent or Do Not Disturb mode, and adjust protected audio streams cleanly.",
+                    granted = hasDndPolicy,
+                    icon = Icons.Outlined.DoNotDisturbOn,
+                    onAction = {
+                        openDndPolicySettings(context)
+                    }
+                )
+            }
+
             // Bottom Buttons
             item {
                 Spacer(modifier = Modifier.height(10.dp))
@@ -528,6 +543,23 @@ private fun isA11yEnabled(context: Context): Boolean =
 private fun isNotifListenerEnabled(context: Context): Boolean {
     val flat = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
     return flat.contains(context.packageName)
+}
+
+private fun isDndPolicyGranted(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+    return runCatching {
+        context.getSystemService(android.app.NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
+    }.getOrDefault(false)
+}
+
+private fun openDndPolicySettings(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+    try {
+        val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(intent)
+    } catch (_: Exception) {}
 }
 
 private fun requestOverlay(context: Context) {

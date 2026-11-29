@@ -1,12 +1,13 @@
 {
-  "version_code": 251,
-  "version_name": "2.4.11",
+  "version_code": 252,
+  "version_name": "2.4.12",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.11 — Dedicated VolumeController, Full Hinglish/English Volume Parsing, DND/SecurityException Guidance & Live Communication Stream Sync",
-    "Added VolumeController helper using applicationContext AudioManager + FLAG_SHOW_UI + min..max clamping + mute/unmute memory + debug logging without touching flashlight/brightness",
-    "Added Hindi/Hinglish/English natural volume command parsing across Live Voice fallback, set_volume, Text Chat, and android_set_volume MCP tool",
-    "Added separate SecurityException & DND policy access check/guidance + API 31+ communicationDevice STREAM_VOICE_CALL mirroring"
+    "Aura AI v2.4.12 — Multi-Account Switcher, AntiGem Hybrid Memory, Video UI/UX Fixes, Morphing Orb & Permission Popups",
+    "Ported AntiGem multi-account switcher & clean account-switch/logout workspace reset to New Chat",
+    "Added AgentMemory bridge store/sync/chips & fixed AuraMemoryV2 Hindi name extraction and voice greeting",
+    "Refined Chat UI (StepGroupPill, clean spinner, no row dots/exit badges, clickable workspace files, Web Search pill/chips, fixed blank browser screenshots, Morphing Circle-Triangle Orb)",
+    "Fixed speaker routing, added Material 3 in-app permission popups for DND/WriteSettings/Accessibility, improved Chrome form grounding & voice intelligence prompt"
   ],
   "is_critical": false
 }

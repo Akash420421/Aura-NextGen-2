@@ -976,16 +976,14 @@ object BrowserMcp {
     private suspend fun captureRaw(context: Context, tab: BrowserTabSession): Raw {
         val vp = agent(context, tab, "viewport")
         var bmp: Bitmap? = null
-        // DevTools draws exactly what is shown; off-screen tabs are drawn by the WebView itself
-        if (tab.isOnScreen) {
-            BrowserCdp.session(tab)?.let { cdp ->
-                bmp = runCatching {
-                    val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
-                        .put("fromSurface", true).put("captureBeyondViewport", false), 6_000)
-                    val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }.getOrNull()
-            }
+        // DevTools draws Chromium's real surface whenever attached (on-screen or background tab)
+        BrowserCdp.session(tab)?.let { cdp ->
+            bmp = runCatching {
+                val r = cdp.send("Page.captureScreenshot", JSONObject().put("format", "jpeg").put("quality", 90)
+                    .put("fromSurface", true).put("captureBeyondViewport", false), 6_000)
+                val bytes = Base64.decode(r.getString("data"), Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
         }
         val bitmap = bmp ?: manager.captureScreenshot(tab.id, false, 90).getOrElse { throw ToolError("Could not capture the page: ${it.message}") }
         return Raw(bitmap, vp)

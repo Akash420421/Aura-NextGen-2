@@ -330,10 +330,16 @@ class VolumeController(context: Context) {
             )
         }
 
-        // Guard DND-protected streams before attempting AudioManager write so we give clear permission guidance
+        // Guard DND-protected streams before attempting AudioManager write: show in-app permission popup instead of silent Settings jump
         if (isDndSensitiveStream(streamType) && isDndBlockingNonMediaChanges() && !hasNotificationPolicyAccess()) {
             Log.w(TAG, "DND active without ACCESS_NOTIFICATION_POLICY for $label")
-            openNotificationPolicySettings()
+            com.example.gemini.data.permissions.AuraPermissionGate.requestDndAccess(
+                context = appContext,
+                actionDescription = "$label volume badalne",
+                onRetry = {
+                    applyStreamChange(label, streamType, action, requestedPercent, stepPercent, steps, silentFeedback)
+                }
+            )
             return DeviceControlHelper.evaluateVolumeOutcome(
                 streamLabel = label,
                 action = action,
@@ -342,7 +348,7 @@ class VolumeController(context: Context) {
                 beforeStep = beforeVol,
                 afterStep = beforeVol,
                 maxStep = maxVol,
-                securityError = "Do Not Disturb access grant nahi hai (Notification Policy Settings khol di hai)"
+                securityError = "Do Not Disturb Access permission required — Allow popup screen par dikha diya gaya hai"
             )
         }
 
@@ -427,7 +433,13 @@ class VolumeController(context: Context) {
             secErr = se.message ?: "Do Not Disturb policy restriction"
             Log.w(TAG, "SecurityException changing $label volume: $secErr", se)
             if (isDndSensitiveStream(streamType) && !hasNotificationPolicyAccess()) {
-                openNotificationPolicySettings()
+                com.example.gemini.data.permissions.AuraPermissionGate.requestDndAccess(
+                    context = appContext,
+                    actionDescription = "$label volume change",
+                    onRetry = {
+                        applyStreamChange(label, streamType, action, requestedPercent, stepPercent, steps, silentFeedback)
+                    }
+                )
             }
         } catch (e: Exception) {
             secErr = e.message ?: "AudioService error"

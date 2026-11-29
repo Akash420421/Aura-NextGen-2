@@ -144,13 +144,8 @@ fun AgentToolCallCard(
     val authPrefs = remember(context) { com.example.gemini.data.preferences.AuthPreferences(context) }
     val isDevMode by authPrefs.isDevModeEnabled.collectAsState(initial = false)
 
-    // Hide non-interactive technical tool calls from normal chat view
-    if (!isDevMode && !isPendingApproval && !isImageOutput) {
-        return
-    }
-
-    // In normal user view, ONLY show the creation skeleton while an image generation call is actively running.
-    // Finished image outputs render via stable MarkdownImageView blocks; never pop-in a temporary loading card on scroll.
+    // In normal user view, show creation skeleton while image generation is actively running;
+    // finished images render via stable MarkdownImageView blocks.
     if (!isDevMode && isImageOutput) {
         if (isGenImg && isRunning) {
             ImageGeneratingSkeletonCard(
@@ -216,8 +211,112 @@ fun AgentToolCallCard(
             .fillMaxWidth()
             .padding(vertical = 2.dp)
     ) {
-        // Flat, borderless single-line Header Row (shown in Dev Mode or for Pending Approvals)
-        if (isDevMode || isPendingApproval) {
+        // Grok/Gemini-style Web Search pill & clickable domain source chips
+        if (isSearch || isReader) {
+            val webSources = remember(toolCall.output, toolCall.command, isSearch, isReader) {
+                extractWebSourcesForTool(toolCall, isReader)
+            }
+            Surface(
+                onClick = { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 3.dp)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (isReader) Icons.Outlined.Language else Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = if (isRunning) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        val labelText = when {
+                            isRunning && isSearch -> "Searching \"${toolCall.command}\"..."
+                            isRunning && isReader -> "Reading ${hostOfUrl(toolCall.command).ifBlank { toolCall.command }}..."
+                            isSearch -> "Searched \"${toolCall.command}\""
+                            else -> "Read ${hostOfUrl(toolCall.command).ifBlank { toolCall.command }}"
+                        }
+                        Text(
+                            text = labelText,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (isRunning) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (toolCall.durationMs != null && toolCall.durationMs > 0) {
+                            Text(
+                                text = formatDuration(toolCall.durationMs),
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.padding(horizontal = 6.dp)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (isExpanded) "Collapse" else "Expand",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            modifier = Modifier
+                                .size(17.dp)
+                                .rotate(rotation)
+                        )
+                    }
+                    if (!isRunning && webSources.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(7.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            webSources.take(8).forEach { src ->
+                                Surface(
+                                    onClick = {
+                                        runCatching {
+                                            context.startActivity(
+                                                Intent(Intent.ACTION_VIEW, Uri.parse(src.url))
+                                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Language,
+                                            contentDescription = null,
+                                            tint = GeminiBlue,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = src.host,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } else {
+            // Flat, borderless single-line Header Row (no colored indicator dots, no right exit-code badge clutter)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -226,167 +325,92 @@ fun AgentToolCallCard(
                     .padding(horizontal = 4.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-            // Frontend Expand Chevron (-> / rotating arrow)
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = if (isExpanded) "Collapse" else "Expand",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .size(16.dp)
-                    .rotate(rotation)
-            )
-
-            Spacer(modifier = Modifier.width(4.dp))
-
-            val isTimer = toolCall.command.contains("timer", ignoreCase = true) || toolCall.command.contains("schedule", ignoreCase = true)
-            val toolIcon = when {
-                isSystemNotice -> if (isTimer) Icons.Outlined.Schedule else Icons.Outlined.Notifications
-                isSearch -> Icons.Outlined.Search
-                isReader -> Icons.Outlined.Language
-                isMath -> Icons.Outlined.Functions
-                isViewFile -> Icons.Default.Description
-                isEditFile -> Icons.Default.Edit
-                isListDir -> Icons.Default.Folder
-                isFind || isGrep -> Icons.Default.Search
-                isGenImg -> Icons.Default.Image
-                isMcp -> Icons.Default.Build
-                else -> Icons.Default.Terminal
-            }
-
-            // Tool / State Icon
-            if (isPendingApproval) {
                 Icon(
-                    imageVector = Icons.Default.HourglassEmpty,
-                    contentDescription = "Pending Approval",
-                    tint = com.example.gemini.theme.AppColors.warning,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (isRunning) {
-                Icon(
-                    imageVector = toolIcon,
-                    contentDescription = "Running",
-                    tint = ClaudeTerracotta,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (isSuccess) {
-                Icon(
-                    imageVector = toolIcon,
-                    contentDescription = null,
-                    tint = QuotaGreen,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (isTerminated) {
-                Icon(
-                    imageVector = Icons.Default.Cancel,
-                    contentDescription = "Terminated",
-                    tint = com.example.gemini.theme.AppColors.danger,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (isRejected) {
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Rejected",
-                    tint = Color.Gray,
-                    modifier = Modifier.size(14.dp)
-                )
-            } else if (isFailed) {
-                Icon(
-                    imageVector = Icons.Default.Warning,
-                    contentDescription = "Failed",
-                    tint = Color.Red,
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Action Verb
-            Text(
-                text = actionPrefix,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = actionColor
-            )
-
-            Spacer(modifier = Modifier.width(6.dp))
-
-            // Command / Target argument
-            Text(
-                text = toolCall.command,
-                fontFamily = if (isBash || isMcp || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Normal,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            // Pristine Circular Terminate (Stop) Button while Running
-            if (isRunning && onTerminate != null && isBash) {
-                Box(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(com.example.gemini.theme.AppColors.danger.copy(alpha = 0.18f))
-                        .clickable(
-                            role = androidx.compose.ui.semantics.Role.Button,
-                            onClick = { onTerminate(toolCall) }
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Stop,
-                        contentDescription = "Stop command",
-                        tint = com.example.gemini.theme.AppColors.danger,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
+                        .size(16.dp)
+                        .rotate(rotation)
+                )
+
                 Spacer(modifier = Modifier.width(6.dp))
-            }
 
-            // Duration
-            if (toolCall.durationMs != null && toolCall.durationMs > 0) {
+                // Only show status icon for Pending Approval / Failures (omit green/blue dots on normal rows)
+                if (isPendingApproval) {
+                    Icon(
+                        imageVector = Icons.Default.HourglassEmpty,
+                        contentDescription = "Pending Approval",
+                        tint = com.example.gemini.theme.AppColors.warning,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                } else if (isTerminated || isFailed) {
+                    Icon(
+                        imageVector = if (isTerminated) Icons.Default.Cancel else Icons.Default.Warning,
+                        contentDescription = if (isTerminated) "Stopped" else "Failed",
+                        tint = com.example.gemini.theme.AppColors.danger,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+
+                // Action Verb
                 Text(
-                    text = formatDuration(toolCall.durationMs),
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(horizontal = 4.dp)
+                    text = actionPrefix,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = actionColor
                 )
-            }
 
-            // Exit Code Badge
-            if (isTerminated) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Red.copy(alpha = 0.12f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
-                    Text(
-                        text = "stopped",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.Red
-                    )
+                Spacer(modifier = Modifier.width(6.dp))
+
+                // Command / Target argument
+                Text(
+                    text = toolCall.command,
+                    fontFamily = if (isBash || isMcp || isViewFile || isEditFile) FontFamily.Monospace else FontFamily.Default,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+
+                // Pristine Circular Terminate (Stop) Button while Running
+                if (isRunning && onTerminate != null && isBash) {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(com.example.gemini.theme.AppColors.danger.copy(alpha = 0.18f))
+                            .clickable(
+                                role = androidx.compose.ui.semantics.Role.Button,
+                                onClick = { onTerminate(toolCall) }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "Stop command",
+                            tint = com.example.gemini.theme.AppColors.danger,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
                 }
-            } else if (toolCall.exitCode != null && !isRunning && !isPendingApproval && !isRejected) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(if (isSuccess) QuotaGreen.copy(alpha = 0.12f) else Color.Red.copy(alpha = 0.12f))
-                        .padding(horizontal = 4.dp, vertical = 1.dp)
-                ) {
+
+                // Duration
+                if (toolCall.durationMs != null && toolCall.durationMs > 0) {
                     Text(
-                        text = "exit ${toolCall.exitCode}",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (isSuccess) QuotaGreen else Color.Red
+                        text = formatDuration(toolCall.durationMs),
+                        fontSize = 10.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     )
                 }
             }
-        }
         }
 
         // Always-visible Image Preview in Dev Mode for image outputs
@@ -519,9 +543,8 @@ fun AgentToolCallCard(
                 }
             }
 
-        // Expanded Terminal / Tool Output (only rendered in Developer Mode)
-        if (isDevMode) {
-            AnimatedVisibility(
+        // Expanded Terminal / Tool Output
+        AnimatedVisibility(
             visible = isExpanded,
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
@@ -637,7 +660,6 @@ fun AgentToolCallCard(
                 }
             }
         }
-        }
     }
 
     if (showFullScreenViewer) {
@@ -648,4 +670,24 @@ fun AgentToolCallCard(
             onDismiss = { showFullScreenViewer = false }
         )
     }
+}
+
+private data class WebSourceChip(val host: String, val url: String)
+
+private val WEB_URL_REGEX = Regex("https?://[^\\s)\\]>\"]+", RegexOption.IGNORE_CASE)
+
+private fun hostOfUrl(url: String): String =
+    runCatching { java.net.URI(url.trim()).host?.removePrefix("www.").orEmpty() }.getOrDefault("")
+
+private fun extractWebSourcesForTool(toolCall: ToolCall, isReader: Boolean): List<WebSourceChip> {
+    val urls = LinkedHashMap<String, String>()
+    fun addUrl(raw: String) {
+        val u = raw.trim().trimEnd('.', ',', ';', ')', ']')
+        if (!u.startsWith("http://") && !u.startsWith("https://")) return
+        val host = hostOfUrl(u).ifBlank { return }
+        urls.putIfAbsent(host.lowercase(), u)
+    }
+    if (isReader) addUrl(toolCall.command)
+    WEB_URL_REGEX.findAll(toolCall.output).forEach { addUrl(it.value) }
+    return urls.entries.map { (host, url) -> WebSourceChip(host, url) }
 }

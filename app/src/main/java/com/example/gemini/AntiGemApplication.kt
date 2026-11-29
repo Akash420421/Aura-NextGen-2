@@ -1,6 +1,7 @@
 package com.example.gemini
 
 import android.app.Application
+import android.content.Context
 import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
@@ -37,6 +38,7 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        appContext = applicationContext
         if (CrashLogger.isCrashProcess(this)) return
         CrashLogger.install(this)
         // loads the saved server addresses, Remote mode and the SSH key into memory before anything connects
@@ -59,6 +61,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
             .onFailure { CrashLogger.recordNonFatal(this, "JarvisPreferences.init", it) }
         runCatching { com.example.gemini.data.memory.AuraMemoryV2.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AuraMemoryV2.init", it) }
+        runCatching { com.example.gemini.data.memory.AgentMemory.init(this) }
+            .onFailure { CrashLogger.recordNonFatal(this, "AgentMemory.init", it) }
         runCatching { com.example.gemini.data.website.WebsiteDiscoverySession.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "WebsiteDiscoverySession.init", it) }
         // the cloud project new Antigravity chats start in (Remote Agents), before the first chat is created
@@ -100,7 +104,11 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
         }
     }.getOrDefault(false)
 
-    private companion object {
+    companion object {
+        @Volatile
+        var appContext: Context? = null
+            private set
+
         // SHA-256 of the release.jks certificate (alias "antigem"). Public, safe to commit.
         const val RELEASE_CERT_SHA256 = "CCF2C681063BA941641519E4EAC7F024E92880CCD06EED5070DAA9717380F315"
     }

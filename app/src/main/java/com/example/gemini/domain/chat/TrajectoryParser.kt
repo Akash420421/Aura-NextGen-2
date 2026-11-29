@@ -766,12 +766,29 @@ object TrajectoryParser {
             val sw = step.optJSONObject("searchWeb") ?: JSONObject()
             val query = sw.optString("query", "")
             val summary = sw.optString("summary", sw.optString("output", step.optString("content", "")))
+            val docs = sw.optJSONArray("webDocuments") ?: sw.optJSONArray("web_documents")
+            val formatted = buildString {
+                if (summary.isNotBlank()) append(summary)
+                if (docs != null && docs.length() > 0) {
+                    if (isNotEmpty()) append("\n\n")
+                    for (i in 0 until docs.length()) {
+                        val d = docs.optJSONObject(i) ?: continue
+                        val url = d.optString("url", "").trim()
+                        val title = d.optString("title", url).trim()
+                        val snippet = d.optString("summary", d.optString("text", "")).trim()
+                        if (url.isNotBlank() || title.isNotBlank()) {
+                            append("• $title ($url)\n")
+                            if (snippet.isNotBlank()) append("  $snippet\n")
+                        }
+                    }
+                }
+            }.trim()
             return ToolCall(
                 id = makeToolId("tool_web_"),
                 name = "web_search",
                 command = query.ifBlank { toolSummary.ifBlank { "Web Search" } },
-                output = summary.ifBlank { toolAction },
-                status = resolveStatus(summary.isNotBlank())
+                output = formatted.ifBlank { toolAction },
+                status = resolveStatus(formatted.isNotBlank())
             )
         }
 

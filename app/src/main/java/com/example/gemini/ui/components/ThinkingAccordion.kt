@@ -77,13 +77,6 @@ fun ThinkingAccordion(
             Spacer(modifier = Modifier.width(6.dp))
 
             if (isStreaming) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(ClaudeTerracotta)
-                )
-                Spacer(modifier = Modifier.width(5.dp))
                 Text(
                     text = "Thinking...",
                     fontSize = 12.5.sp,

@@ -378,6 +378,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** New chat with [agent] (e.g. `/clear` in a Claude chat), without changing the new-chat default. */
     fun startNewChat(agent: AgentKind) {
+        flushMemoryWait()
         // Fresh chat must start with a clean project context slate so old chats never leak in.
         com.example.gemini.data.live.AuraAgentEventBus.clearActiveProject()
         when (agent) {
@@ -408,6 +409,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
     fun selectConversation(id: String) {
+        flushMemoryWait()
         com.example.gemini.data.live.AuraAgentEventBus.clearActiveProjectIfDifferentSession(id)
         if (com.example.gemini.data.live.VoiceSessionStore.hasSession(id)) {
             com.example.gemini.data.live.AuraAgentEventBus.clearActiveProject()
@@ -463,10 +465,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // files the app copied for this chat go with it (never the user's own files picked in Files)
         val copies = com.example.gemini.data.files.AttachedFiles.takeCopiesOf(getApplication(), id)
         if (copies.isNotEmpty()) viewModelScope.launch(Dispatchers.IO) { com.example.gemini.data.files.FileExplorerApi.delete(copies) }
+        com.example.gemini.data.memory.MemorySync.onChatDeleted(id)
         // Jarvis forgets it too: a deleted Jarvis chat is replaced by a new one on the next message
         com.example.gemini.data.jarvis.JarvisController.onChatDeleted(id)
     }
     fun forkConversation(id: String) {
+        flushMemoryWait()
         if (agentOf(id) == AgentKind.CODEX) {
             agyBackend.detach()
             claudeBackend.detach()
@@ -527,28 +531,65 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val jarvis = com.example.gemini.data.jarvis.JarvisController
         val chatId = currentConversation.value?.id
         // Website discovery gate: while collecting requirements, forbid building until explicit final confirmation.
-        val websiteNote = com.example.gemini.data.website.WebsiteDiscoverySession.directiveFor(chatId, content)
+        val websiteNote = com.example.gemini.data.website.WebsiteDiscoverySession.directiveFor(chatId, content, messages.value)
         val withWebsite = if (websiteNote != null && !withVol.contains("[WEBSITE DISCOVERY MODE]")) {
             "$websiteNote\n\n$withVol"
         } else withVol
         val intercepted = (if (jarvis.isAttached) jarvis.interceptScreenMessage(chatId, withWebsite) else withWebsite) ?: return
-        rememberCopies(chatId, refs)
-        // a normal chat (a Jarvis chat carries its own guide instead): the app's global context goes in front
-        val it = if (intercepted === withWebsite) withGlobalContext(chatId, withWebsite) else intercepted
-        // Automatically extract & merge durable facts/preferences/reminders from text chat in background
+        val normal = intercepted === withWebsite
         if (!jarvis.isAttached && content.isNotBlank()) {
-            com.example.gemini.data.memory.AuraMemoryV2.processCompletedTurnAsync(
-                context = getApplication(),
-                userInput = content,
-                isVoice = false
-            )
+            com.example.gemini.data.memory.AuraMemoryV2.learnExplicitIdentityAsync(getApplication(), content)
         }
+        val send: (String?) -> Unit = { memory ->
+            rememberCopies(chatId, refs)
+            val prompt = if (normal) withGlobalContext(chatId, withWebsite) else intercepted
+            val finalPrompt = if (memory != null) PromptExpansion.hidden(memory) + prompt else prompt
+            dispatchPrompt(finalPrompt)
+        }
+        memoryWait?.let { w -> w.queue += send; return }
+        val conv = currentConversation.value
+        val hasEarlier = messages.value.any { m -> m.role == MessageRole.USER }
+        if (!normal || conv == null || conv.cloudProjectId != null || !com.example.gemini.data.memory.AgentMemory.wants(conv.agent, chatId, hasEarlier)) {
+            send(null)
+            return
+        }
+        val wait = MemoryWait(chatId).also { it.queue += send }
+        memoryWait = wait
+        wait.job = viewModelScope.launch {
+            val memory = withTimeoutOrNull(com.example.gemini.data.memory.AgentMemory.waitMs() + 500) {
+                com.example.gemini.data.memory.AgentMemory.contextFor(conv.agent, conv.workspaceUri, content)
+            }
+            finishMemoryWait(wait, memory)
+        }
+    }
+
+    private fun dispatchPrompt(prompt: String) {
         when {
-            isClaudeActive -> claudeBackend.sendMessage(it)
-            isOpenCodeActive -> openCodeBackend.sendMessage(it)
-            isCodexActive -> codexBackend.sendMessage(it)
-            else -> agyBackend.sendMessage(it)
+            isClaudeActive -> claudeBackend.sendMessage(prompt)
+            isOpenCodeActive -> openCodeBackend.sendMessage(prompt)
+            isCodexActive -> codexBackend.sendMessage(prompt)
+            else -> agyBackend.sendMessage(prompt)
         }
+    }
+
+    private class MemoryWait(val chatId: String?) {
+        val queue = mutableListOf<(String?) -> Unit>()
+        var job: Job? = null
+    }
+
+    private var memoryWait: MemoryWait? = null
+
+    private fun finishMemoryWait(wait: MemoryWait, memory: String?) {
+        if (memoryWait !== wait) return
+        memoryWait = null
+        wait.queue.forEachIndexed { i, send -> send(if (i == 0) memory else null) }
+        if (memory != null) com.example.gemini.data.memory.AgentMemory.markSent(wait.chatId ?: currentConversation.value?.id)
+    }
+
+    private fun flushMemoryWait() {
+        val wait = memoryWait ?: return
+        wait.job?.cancel()
+        finishMemoryWait(wait, null)
     }
 
     /** The copies a sent message uses are kept under its chat (a new chat once it has its id), so deleting the chat deletes them. */
@@ -582,7 +623,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Editing the first message drops the hidden context with it: send it again with the next message. */
     private fun forgetContextIfFirst(targetId: String) {
         val firstUser = messages.value.firstOrNull { it.role == MessageRole.USER } ?: return
-        if (firstUser.id == targetId) com.example.gemini.data.context.GlobalContext.forget(currentConversation.value?.id)
+        if (firstUser.id == targetId) {
+            val chatId = currentConversation.value?.id
+            com.example.gemini.data.context.GlobalContext.forget(chatId)
+            com.example.gemini.data.memory.AgentMemory.forget(chatId)
+        }
     }
 
     val isTranscribingAudio = agyBackend.isTranscribingAudio
@@ -1488,6 +1533,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         agyBackend.start()
+        com.example.gemini.data.memory.MemorySync.start(this)
         if (isClaudeEnabled) claudeBackend.start()
         if (isOpenCodeEnabled) openCodeBackend.start()
         if (isCodexEnabled) codexBackend.start()

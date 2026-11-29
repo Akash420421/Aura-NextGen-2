@@ -1,16 +1,13 @@
 {
-  "version_code": 246,
-  "version_name": "2.4.6",
+  "version_code": 252,
+  "version_name": "2.4.12",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.6 — Phone Automation & App Control Overhaul (Fixes 15–21)",
-    "Instagram Reels: Bottom nav Reels tab grounding and 200ms upward flick with reel advancement verification",
-    "Instagram DM Target Validation: Excluded bottom nav tabs from contact search; hard abort guard against injecting chat messages into search bars",
-    "Enhanced Scroll & Continuous Auto-Scroll: Re-calibrated scroll distances (35%, 65%, 80%) and background continuous auto-scrolling with smart auto-stop triggers",
-    "Messaging Chat Row Click: Filtered out avatar/profile picture nodes and biased coordinate clicks to text area with auto-recovery from profile dialogs",
-    "Native Phone Dialer: Direct dial_number intent pre-fills native dialpad across all OEM dialers without using search bars",
-    "Dedicated App Close & Recents Reopen Guard: Separated close_current_app from clear_all_recents with 150ms upward fling and auto-recovery if an app reopens",
-    "Native YouTube Priority: Direct native intent launches com.google.android.youtube by default, reserving In-Built Browser for explicit requests"
+    "Aura AI v2.4.12 — Multi-Account Switcher, AntiGem Hybrid Memory, Video UI/UX Fixes, Morphing Orb & Permission Popups",
+    "Ported AntiGem multi-account switcher & clean account-switch/logout workspace reset to New Chat",
+    "Added AgentMemory bridge store/sync/chips & fixed AuraMemoryV2 Hindi name extraction and voice greeting",
+    "Refined Chat UI (StepGroupPill, clean spinner, no row dots/exit badges, clickable workspace files, Web Search pill/chips, fixed blank browser screenshots, Morphing Circle-Triangle Orb)",
+    "Fixed speaker routing, added Material 3 in-app permission popups for DND/WriteSettings/Accessibility, improved Chrome form grounding & voice intelligence prompt"
   ],
   "is_critical": false
 }

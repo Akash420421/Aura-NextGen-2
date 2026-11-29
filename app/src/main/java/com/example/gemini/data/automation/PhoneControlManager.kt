@@ -150,11 +150,7 @@ class PhoneControlManager(private val context: Context) {
     )
 
     private fun openWriteSettingsPermissionScreen() {
-        val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
-            data = Uri.parse("package:${context.packageName}")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        ActivityLauncherHelper.startActivitySafely(context, intent)
+        com.example.gemini.data.permissions.AuraPermissionGate.requestWriteSettings(context)
     }
 
     @Volatile
@@ -421,16 +417,17 @@ class PhoneControlManager(private val context: Context) {
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
             nm?.isNotificationPolicyAccessGranted != true
         ) {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ActivityLauncherHelper.startActivitySafely(context, intent)
+            com.example.gemini.data.permissions.AuraPermissionGate.requestDndAccess(
+                context = context,
+                actionDescription = "Phone ko Silent mode par karne",
+                onRetry = { setRingerModeDetailed(mode) }
+            )
             return DeviceControlResult(
                 success = false,
                 verified = false,
                 permissionRequired = true,
                 setting = "ringer_mode",
-                message = "Opened Do Not Disturb Access settings. Please allow Aura so ringer can switch to Silent."
+                message = "Do Not Disturb Access permission popup shown on screen. Tap Allow Permission so Aura can switch ringer to Silent."
             )
         }
         return try {
@@ -493,16 +490,17 @@ class PhoneControlManager(private val context: Context) {
             )
         }
         if (!nm.isNotificationPolicyAccessGranted) {
-            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            ActivityLauncherHelper.startActivitySafely(context, intent)
+            com.example.gemini.data.permissions.AuraPermissionGate.requestDndAccess(
+                context = context,
+                actionDescription = "Do Not Disturb mode badalne",
+                onRetry = { setDndEnabledDetailed(enabled) }
+            )
             return DeviceControlResult(
                 success = false,
                 verified = false,
                 permissionRequired = true,
                 setting = "dnd",
-                message = "Opened Do Not Disturb Policy Access settings for Aura. Please grant permission so DND can be toggled."
+                message = "Do Not Disturb Access permission popup shown on screen. Please allow permission so Aura can toggle DND."
             )
         }
         return try {

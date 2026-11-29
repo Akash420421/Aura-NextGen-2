@@ -301,22 +301,36 @@ class AgyChatBackend(
         pickedModelId = ""
         chatModels.clear()
         _userEmail.value = ""
+        _conversations.value = emptyList()
+        _pendingLoginUrl.value = null
         com.example.gemini.data.remote.AgyHubClient.updateModelRegistry(emptyList())
         com.example.gemini.data.remote.core.AgyCsrfManager.instance.clearToken(hubUrl)
+        com.example.gemini.ui.chat.ChatFeedCache.clear()
+        com.example.gemini.ui.chat.ConversationScrollCache.clearAll()
+        com.example.gemini.data.website.WebsiteDiscoverySession.clear()
         runCatching { authPrefs.clearModelSelectionCaches() }
     }
 
     private suspend fun handleAuthenticatedAccount(
         authed: com.example.gemini.data.remote.AgyHubClient.AgyAuthInfo,
         hubUrl: String,
-        feedbackMsg: String?
+        feedbackMsg: String?,
+        accountChanged: Boolean = false,
+        emailBefore: String? = null
     ) {
         val newKey = accountKeyOf(authed)
+        val prevKey = lastKnownAccountKey.ifBlank { preLogoutAccountKey }
+        val prevFp = lastKnownQuotaFingerprint.ifBlank { preLogoutQuotaFingerprint }
+        if (prevKey.isNotBlank() && newKey.isNotBlank() && newKey != prevKey) {
+            restartedDaemonForCurrentLogin = false
+        }
         val accountSwitched = loggedOutAwaitingFreshLogin ||
-            (lastKnownAccountKey.isNotBlank() && newKey.isNotBlank() && newKey != lastKnownAccountKey)
+            accountChanged ||
+            (prevKey.isNotBlank() && newKey.isNotBlank() && newKey != prevKey)
 
         if (accountSwitched) {
             clearAccountCachesForSwitch(hubUrl)
+            withContext(Dispatchers.Main) { startNewChat() }
         }
 
         _agyAuthInfo.value = authed
@@ -331,6 +345,8 @@ class AgyChatBackend(
 
         if (!feedbackMsg.isNullOrBlank()) {
             _authFeedbackMessage.tryEmit(feedbackMsg)
+        } else if (accountChanged && authed.email.isNotBlank() && !authed.email.equals(emailBefore, ignoreCase = true)) {
+            _authFeedbackMessage.tryEmit("Antigravity now uses ${authed.email}")
         }
 
         val syncOk = refreshQuotasAndModelsSync(
@@ -340,24 +356,29 @@ class AgyChatBackend(
         )
 
         // If account changed (or returning from logout) and the daemon returned stale exhausted quotas/account,
-        // do one automatic AGY hub restart so the fresh account's 100% models and quotas load cleanly.
+        // do one automatic AGY hub restart so the fresh account's 100% models, quotas and history load cleanly.
         val curFp = quotaFingerprint(_quotaSummary.value)
         val sameCachedUserAfterLogout = loggedOutAwaitingFreshLogin &&
             preLogoutAccountKey.isNotBlank() &&
             newKey.isNotBlank() &&
             newKey == preLogoutAccountKey &&
             hasAnyExhaustedGroup(_quotaSummary.value)
+        val staleSameEmailAfterSwitch = accountChanged &&
+            !emailBefore.isNullOrBlank() &&
+            newKey.equals(emailBefore.trim().lowercase(java.util.Locale.ROOT), ignoreCase = true) &&
+            hasAnyExhaustedGroup(_quotaSummary.value)
         val sameExhaustedQuotas = accountSwitched &&
-            preLogoutQuotaFingerprint.isNotBlank() &&
-            curFp == preLogoutQuotaFingerprint &&
+            prevFp.isNotBlank() &&
+            curFp == prevFp &&
             hasAnyExhaustedGroup(_quotaSummary.value)
         val missingFreshQuotas = accountSwitched && (!syncOk || _availableModels.value.isEmpty())
 
-        if ((sameCachedUserAfterLogout || sameExhaustedQuotas || missingFreshQuotas) && !restartedDaemonForCurrentLogin) {
+        if ((sameCachedUserAfterLogout || staleSameEmailAfterSwitch || sameExhaustedQuotas || missingFreshQuotas || accountChanged) && !restartedDaemonForCurrentLogin) {
             restartedDaemonForCurrentLogin = true
-            Log.w("AgyChatBackend", "Detected stale account/quota cache on switch ($newKey). Restarting hub cleanly...")
+            Log.w("AgyChatBackend", "Refreshing hub cleanly on account switch ($newKey)...")
             _authFeedbackMessage.tryEmit("Syncing new account models & quotas...")
             clearAccountCachesForSwitch(hubUrl)
+            withContext(Dispatchers.Main) { startNewChat() }
             runCatching {
                 com.example.gemini.data.local.LocalServerManager.restartServerAndWait(application)
                 withTimeoutOrNull(14_000L) {
@@ -376,6 +397,10 @@ class AgyChatBackend(
             }.onFailure { err ->
                 Log.w("AgyChatBackend", "Hub restart during account switch failed: ${err.message}")
             }
+        }
+
+        if (accountSwitched) {
+            syncAgyConversations(force = true)
         }
 
         loggedOutAwaitingFreshLogin = false
@@ -402,8 +427,10 @@ class AgyChatBackend(
         checkAgyAuthStatus(userInitiated = false)
     }
 
-    fun checkAgyAuthStatus(userInitiated: Boolean = false) {
+    /** [accountChanged]: the agy login was swapped; quotas, models and active chat reset for the new account. */
+    fun checkAgyAuthStatus(userInitiated: Boolean = false, accountChanged: Boolean = false) {
         backendScope.launch {
+            val emailBefore = _agyAuthInfo.value.email.takeIf { _agyAuthInfo.value.isLoggedIn }
             // "Checking sign-in…" only while the sign-in state is unknown (or the user asked). A background re-check of
             // a confirmed sign-in stays silent: the status only changes if the answer differs (signed out).
             val alreadySignedIn = _agyAuthInfo.value.isLoggedIn && !_agyAuthInfo.value.isOffline
@@ -444,9 +471,17 @@ class AgyChatBackend(
                     handleAuthenticatedAccount(
                         authed = info,
                         hubUrl = hubUrl,
-                        feedbackMsg = if (userInitiated) "Signed in as ${info.displayName.ifBlank { info.email }}" else null
+                        feedbackMsg = if (userInitiated) "Signed in as ${info.displayName.ifBlank { info.email }}" else null,
+                        accountChanged = accountChanged,
+                        emailBefore = emailBefore
                     )
                 } else {
+                    if (accountChanged) {
+                        lastKnownAccountKey = ""
+                        restartedDaemonForCurrentLogin = false
+                        clearAccountCachesForSwitch(hubUrl)
+                        withContext(Dispatchers.Main) { startNewChat() }
+                    }
                     _agyAuthInfo.value = info
                     agyBridgeService.updateAuthState(isAuth = false, isChecking = false)
                     if (userInitiated) {
@@ -803,6 +838,16 @@ class AgyChatBackend(
                     if (!_isAuthBusy.value && !_agyAuthInfo.value.isLoggedIn) startLoginPoll(AuthPreferences.currentHubUrl)
                 }
             }
+        }
+
+        backendScope.launch {
+            agyBridgeService.agyAccountEvents.collectLatest {
+                delay(300)
+                checkAgyAuthStatus(userInitiated = false, accountChanged = true)
+            }
+        }
+        com.example.gemini.data.remote.AgyAccounts.replyRunning = {
+            _activeInstances.value.isNotEmpty() || _conversations.value.any { it.isRunning }
         }
 
         backendScope.launch {
@@ -3093,6 +3138,7 @@ class AgyChatBackend(
     }
 
     fun dispose() {
+        com.example.gemini.data.remote.AgyAccounts.replyRunning = { false }
         persistentStreamJob?.cancel()
         streamingJob?.cancel()
     }

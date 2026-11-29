@@ -262,7 +262,107 @@ object AuraMemoryV2 {
         }
 
         Log.i(TAG, "Saved memory: [$category | key=$normKey] $clean")
+        if (normKey == "user_name") {
+            syncNameToBridgeAsync(clean)
+        }
         return "Got it. Saved to memory: \"$clean\"."
+    }
+
+    /** Returns the explicitly remembered user name (e.g. "Akash"), or null if not learned yet. */
+    fun getRememberedUserName(): String? {
+        val item = _memories.value.firstOrNull {
+            it.topicKey == "user_name" ||
+                it.text.startsWith("User's name is ", ignoreCase = true) ||
+                it.text.startsWith("User name is ", ignoreCase = true)
+        } ?: return null
+        val raw = item.text
+            .replace(Regex("(?i)^(?:user(?:'s)?\\s+name\\s+is)\\s+"), "")
+            .trim()
+            .trimEnd('.', '!', '?')
+        return raw.takeIf { it.isNotBlank() && it.lowercase(Locale.ROOT) !in setOf("sir", "user", "unknown") }
+    }
+
+    /** Fast local identity extraction from text chat turns, synced immediately with Voice & Bridge memory. */
+    fun learnExplicitIdentityAsync(context: Context, userInput: String) {
+        init(context)
+        if (!_enabled.value) return
+        val clean = userInput.trim()
+        if (clean.length < 6 || HindiAsrNormalizer.isNoiseOrForeignHallucination(clean)) return
+        bgScope.launch {
+            extractAndSaveUserName(clean)
+        }
+    }
+
+    private fun extractAndSaveUserName(clean: String): Boolean {
+        val stopWords = setOf(
+            "user", "sir", "bro", "kya", "hai", "hh", "h", "hu", "hoon", "haan", "nahi",
+            "boss", "aura", "jarvis", "ok", "okay", "ji", "good", "fine", "theek", "acha",
+            "accha", "bimar", "busy", "free", "ready", "student", "developer", "engineer",
+            "yahan", "wahan", "ghar", "bahar", "kaun", "kahan", "ek", "kuch", "abhi"
+        )
+        val candidate = Regex(
+            "(?iu)(?:^|\\b)(?:my\\s+name\\s+is|call\\s+me|mera\\s+naam|मेरा\\s+नाम)\\s+" +
+                "([\\p{L}\\p{M}]+(?:\\s+[\\p{L}\\p{M}]+){0,2}?)" +
+                "(?=\\s+(?:hai|hh+|h|hu|hoon|हूँ|है|ok(?:ay)?|ji|please)\\b|[.,!?]|$)"
+        ).find(clean)?.groupValues?.getOrNull(1)
+            ?: Regex(
+                "(?iu)(?:^|\\b)(?:main|मैं)\\s+([\\p{L}\\p{M}]{2,18})\\s+(?:bol\\s+raha\\s+hoon|bol\\s+rahi\\s+hoon|hoon|हूँ)\\b"
+            ).find(clean)?.groupValues?.getOrNull(1)
+            ?: return false
+
+        val cleanedWords = candidate.trim()
+            .split(Regex("\\s+"))
+            .dropLastWhile { it.lowercase(Locale.ROOT) in stopWords }
+        if (cleanedWords.isEmpty()) return false
+        val name = cleanedWords.joinToString(" ") { w ->
+            w.replaceFirstChar { ch -> ch.uppercase(Locale.getDefault()) }
+        }
+        if (name.length < 2 || name.lowercase(Locale.ROOT) in stopWords) return false
+        rememberFact("User's name is $name", AuraMemoryItem.CATEGORY_PERSONAL, "user_name")
+        return true
+    }
+
+    private fun syncNameToBridgeAsync(factText: String) {
+        if (!AgentMemory.enabled.value) return
+        bgScope.launch {
+            runCatching {
+                MemoryBridgeClient.save(
+                    id = "global/user-profile.md",
+                    file = "user-profile",
+                    scope = "global",
+                    project = null,
+                    mode = "always",
+                    description = "User's name and core personal details",
+                    text = factText
+                ).onSuccess {
+                    AgentMemory.changed()
+                }
+            }
+        }
+    }
+
+    fun syncNameFromBridgeAsync() {
+        bgScope.launch {
+            runCatching {
+                val (_, list) = MemoryBridgeClient.list().getOrNull() ?: return@launch
+                val profile = list.firstOrNull {
+                    it.id.contains("user-profile", ignoreCase = true) ||
+                        it.id.contains("user-name", ignoreCase = true) ||
+                        it.file.contains("user", ignoreCase = true)
+                } ?: list.firstOrNull {
+                    it.isAlways && !it.isProject && it.text.contains("name is ", ignoreCase = true)
+                } ?: return@launch
+                val name = Regex("(?i)(?:user(?:'s)?\\s+name\\s+is|my\\s+name\\s+is|name\\s*:\\s*)\\s*([\\p{L}\\p{M}]+(?:\\s+[\\p{L}\\p{M}]+){0,2})")
+                    .find(profile.text)?.groupValues?.getOrNull(1)?.trim() ?: return@launch
+                val currentName = getRememberedUserName()
+                if (!name.equals(currentName, ignoreCase = true) && name.length >= 2) {
+                    val formatted = name.split(Regex("\\s+")).joinToString(" ") { w ->
+                        w.replaceFirstChar { ch -> ch.uppercase(Locale.getDefault()) }
+                    }
+                    rememberFact("User's name is $formatted", AuraMemoryItem.CATEGORY_PERSONAL, "user_name", source = "bridge")
+                }
+            }
+        }
     }
 
     fun forgetMatching(query: String): Pair<Int, String> {
@@ -361,19 +461,8 @@ object AuraMemoryV2 {
             if (fact.length >= 4 && !fact.startsWith("kya ", true)) rememberFact(fact)
         }
 
-        // 2. User name
-        Regex("(?i)\\b(?:my\\s+name\\s+is|call\\s+me|mera\\s+naam)\\s+([\\p{L}][\\p{L}\\s]{1,26}?)(?:\\s+hai\\b|[.,!?]|$)")
-            .find(clean)?.let { m ->
-                val name = m.groupValues[1].trim().split(Regex("\\s+")).joinToString(" ") { w ->
-                    w.replaceFirstChar { it.uppercase() }
-                }
-                if (name.lowercase() !in setOf(
-                        "user", "sir", "bro", "kya", "hai", "haan", "nahi", "boss", "aura", "jarvis"
-                    )
-                ) {
-                    rememberFact("User's name is $name", AuraMemoryItem.CATEGORY_PERSONAL, "user_name")
-                }
-            }
+        // 2. User name (English, Hinglish including "Mera naam akash hh okay", and Devanagari Hindi)
+        extractAndSaveUserName(clean)
 
         // 3. Birthday
         (Regex("(?i)\\b(?:my\\s+birthday\\s+is|born\\s+on|my\\s+bday\\s+is)\\s+(?:on\\s+)?([a-zA-Z0-9\\s,]{3,28})(?:[.,!]|$)")
@@ -484,7 +573,7 @@ object AuraMemoryV2 {
 
     internal fun shouldRunAiMemoryExtraction(userInput: String): Boolean {
         val trimmed = userInput.trim()
-        if (trimmed.length < 18 || trimmed.length > 1500) return false
+        if (trimmed.length < 8 || trimmed.length > 1500) return false
         if (HindiAsrNormalizer.isNoiseOrForeignHallucination(trimmed)) return false
         if (trimmed.contains("```") || trimmed.count { it == '\n' } > 16) return false
         val lower = trimmed.lowercase(Locale.ROOT)
@@ -493,6 +582,9 @@ object AuraMemoryV2 {
                 "nahi", "bye", "thanks", "thank you"
             )
         ) return false
+        if (lower.contains("my name") || lower.contains("mera naam") || lower.contains("call me") || trimmed.contains("नाम")) {
+            return true
+        }
         val signals = listOf(
             "remember", "yaad", "mera ", "meri ", "mere ", "my ", "i am ", "i'm ", "i live",
             "i work", "i like", "i love", "i hate", "i prefer", "pasand", "birthday", "janamdin",

@@ -110,6 +110,8 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     CODEX_PAGE("Codex", "Account, usage limits, permissions, MCP, server & install"),
     AGENTS("Agents", "Run Antigravity, Claude Code, OpenCode, Codex or several"),
     GLOBAL_CONTEXT("Global context", "What every chat is told about this app, and your own instructions"),
+    AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
+    AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
     JARVIS("Aura Voice", "Hands-free voice control of the whole app"),
     JARVIS_PERMISSIONS("System Authorizations", "Permissions & Privacy Control"),
     JARVIS_CONTACTS("Contacts & Quick Dial", "WhatsApp & Call contacts with custom nicknames"),
@@ -168,7 +170,8 @@ enum class SettingsSection(val title: String, val subtitle: String) {
         CODEX_PAGE -> CODEX
         TERMUX_API, X11_DESKTOP -> TERMUX_SUPPORT
         REA_GROUPS -> REA
-        GLOBAL_CONTEXT -> AGENTS
+        GLOBAL_CONTEXT, AGENT_MEMORY -> AGENTS
+        AGENT_HISTORY -> AGENT_MEMORY
         CHANGELOG -> ABOUT
         else -> if (jarvisPage != null) JARVIS else MAIN
     }
@@ -312,6 +315,8 @@ fun SettingsDialog(
     onApplyAgents: (Set<com.example.gemini.domain.model.AgentKind>) -> Unit = {},
     /** Opens a project cloned from Settings → GitHub (the dialog closes itself). */
     onOpenProject: (ProjectItem) -> Unit = {},
+    agyStatus: com.example.gemini.ui.agents.AgentStatusEntry? = null,
+    agyAuth: com.example.gemini.data.remote.AgyHubClient.AgyAuthInfo = com.example.gemini.data.remote.AgyHubClient.AgyAuthInfo(),
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
@@ -631,9 +636,12 @@ fun SettingsDialog(
                         enabled = enabledAgents,
                         isApplying = isApplyingAgents,
                         onApply = onApplyAgents,
-                        onOpenGlobalContext = { currentSection = SettingsSection.GLOBAL_CONTEXT }
+                        onOpenGlobalContext = { currentSection = SettingsSection.GLOBAL_CONTEXT },
+                        onOpenAgentMemory = { currentSection = SettingsSection.AGENT_MEMORY }
                     )
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
+                    SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { currentSection = SettingsSection.AGENT_HISTORY })
+                    SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
                     SettingsSection.JARVIS -> com.example.gemini.ui.jarvis.JarvisSettingsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -663,9 +671,11 @@ fun SettingsDialog(
                         onNavigate = { currentSection = it }
                     )
                     SettingsSection.AGY_CLI -> Column(
-                        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)
+                        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         com.example.gemini.ui.agents.AgyCliCard()
+                        com.example.gemini.ui.agents.AgyAccountsCard(agyStatus, agyAuth)
                     }
                     SettingsSection.AGY_CLOUD -> Column(
                         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)

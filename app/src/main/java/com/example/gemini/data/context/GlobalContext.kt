@@ -129,6 +129,8 @@ object GlobalContext {
         append("  3. Mobile-First Responsive Lock: Always include `<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">`, `overflow-x: hidden`, fluid widths, and responsive breakpoints down to 360px-430px.\n")
         append("  4. Meta-Instructions vs Domain Content Guard: Phrases like 'GitHub UI skills', 'modern SaaS UI', 'Apple-style design', or 'Vercel aesthetic' refer ONLY to visual design quality and engineering polish. NEVER invent fake GitHub Repositories, Stars, Pull Request counters, or Commit Heatmaps on an unrelated domain (such as a personal portfolio, cafe, agency, or store) unless the user explicitly asked for a GitHub profile page.\n")
         append("- Verified Local Preview Server: NEVER execute `python3 index.html` or `python *.html` (Python cannot execute HTML files). Serve static projects via `python3 -m http.server 3000 --bind 127.0.0.1` (or next free port) or start Node/Vite dev servers on port `3000`, verify HTTP 200 on `http://127.0.0.1:<port>`, then open `http://localhost:<port>`.\n\n")
+        append("$h Web Search & Live Facts\n")
+        append("- For recent events, dates, versions, scores, prices, weather, news, or uncertain facts, ALWAYS call `search_web`/`WebSearch` first (and `read_url` if details are incomplete). State strictly verified facts/dates from tool results and cite clean markdown source links.\n\n")
         append("$h Showing things in this chat (paths absolute, no spaces, each on its own line)\n")
         append("- Image: `![caption](/abs/path/pic.png)` · Video: `![caption](/abs/path/clip.mp4)` (plays in the chat)\n")
         append("- File: `[name](/abs/path/file.ext)` (the user taps to open)\n")
@@ -230,9 +232,7 @@ object GlobalContext {
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
         val sendFirst = first != null && (!hasEarlierMessages || known != fp)
         val every = everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
-        val chatMem = com.example.gemini.data.memory.AuraMemoryV2.getChatMemoryContext(text)
-            .takeIf { it.isNotBlank() }
-        if (!sendFirst && every == null && chatMem == null) return text to null
+        if (!sendFirst && every == null) return text to null
         val note = buildString {
             if (sendFirst) {
                 append(
@@ -242,10 +242,6 @@ object GlobalContext {
                         else -> "[Aura app context: from the app the user chats through. Follow it from now on in this chat.]"
                     }
                 ).append("\n\n").append(first)
-            }
-            if (chatMem != null) {
-                if (isNotEmpty()) append("\n\n")
-                append(chatMem)
             }
             if (every != null) {
                 if (isNotEmpty()) append("\n\n")

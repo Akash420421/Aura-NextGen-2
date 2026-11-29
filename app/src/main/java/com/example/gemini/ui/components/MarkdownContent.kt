@@ -145,6 +145,8 @@ sealed class MarkdownBlock {
     @androidx.compose.runtime.Immutable
     data class Code(val language: String, val code: String) : MarkdownBlock()
     @androidx.compose.runtime.Immutable
+    data class MemoryBlock(val body: String, val complete: Boolean = true) : MarkdownBlock()
+    @androidx.compose.runtime.Immutable
     data class Math(val latex: String, val isDisplay: Boolean = true) : MarkdownBlock()
     @androidx.compose.runtime.Immutable
     data class Mermaid(val code: String) : MarkdownBlock()
@@ -215,6 +217,9 @@ fun MarkdownBlockView(
         }
         is MarkdownBlock.Code -> {
             CodeBlock(code = block.code, language = block.language, modifier = modifier)
+        }
+        is MarkdownBlock.MemoryBlock -> {
+            MemoryChipView(body = block.body, complete = block.complete, modifier = modifier)
         }
         is MarkdownBlock.Table -> {
             MarkdownTableView(table = block, modifier = modifier)
@@ -2286,6 +2291,34 @@ data class FormattedInlineResult(
     val inlineContent: Map<String, InlineTextContent>
 )
 
+private val CLICKABLE_FILE_EXTENSIONS = setOf(
+    "md", "markdown", "txt", "html", "htm", "css", "scss", "js", "jsx", "ts", "tsx", "json",
+    "kt", "kts", "java", "py", "go", "rs", "c", "cpp", "h", "hpp", "xml", "yaml", "yml",
+    "toml", "sh", "sql", "svg", "png", "jpg", "jpeg", "webp", "pdf", "csv", "gradle", "properties"
+)
+
+internal fun looksLikeClickableFilePath(raw: String): Boolean {
+    val s = raw.trim()
+    if (s.length !in 3..180) return false
+    if (s.any { it.isWhitespace() } || s.contains("://")) return false
+    if (s.matches(Regex("(?i)^v?\\d+(?:\\.\\d+)+.*$"))) return false
+    if (s.matches(Regex("^\\d+$"))) return false
+    if (s.matches(Regex("^[A-Za-z0-9.-]+:\\d+$"))) return false
+    if (s.startsWith("/") || s.startsWith("~/") || s.startsWith("./") || s.startsWith("../")) {
+        return s.length >= 3 && !s.endsWith("//")
+    }
+    val ext = s.substringAfterLast('.', "").lowercase()
+    val stem = s.substringBeforeLast('.', "")
+    if (ext in CLICKABLE_FILE_EXTENSIONS && stem.isNotBlank() && !stem.all { it.isDigit() }) {
+        return true
+    }
+    if ('/' in s && !s.endsWith("/")) {
+        val lastSeg = s.substringAfterLast('/')
+        return '.' in lastSeg && lastSeg.substringAfterLast('.', "").lowercase() in CLICKABLE_FILE_EXTENSIONS
+    }
+    return false
+}
+
 fun parseHexOrRgbColor(str: String): Color? {
     val clean = str.trim()
     if (clean.matches(Regex("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"))) {
@@ -2715,6 +2748,30 @@ private fun buildRichAnnotatedString(
                     )
                 )
                 builder.append(" $codeContent ")
+                builder.pop()
+            } else if (looksLikeClickableFilePath(codeContent)) {
+                val targetPath = codeContent.trim()
+                builder.pushLink(
+                    LinkAnnotation.Clickable(
+                        tag = targetPath,
+                        linkInteractionListener = {
+                            val handler = fileLinkHandler ?: ActiveFileLinkHandlerHolder.current
+                            handler?.onOpenFile?.invoke(targetPath)
+                        }
+                    )
+                )
+                builder.pushStyle(
+                    SpanStyle(
+                        fontFamily = FontFamily.Monospace,
+                        background = ClaudeTerracotta.copy(alpha = 0.12f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = ClaudeTerracotta,
+                        fontSize = 12.5.sp,
+                        textDecoration = TextDecoration.Underline
+                    )
+                )
+                builder.append(" $codeContent ")
+                builder.pop()
                 builder.pop()
             } else {
                 builder.pushStyle(
@@ -3217,10 +3274,13 @@ fun parseMarkdownBlocks(
                 codeLines.add(lines[i])
                 i++
             }
+            val closed = i < lines.size && lines[i].trimStart().startsWith("```")
             if (lang.equals("math", ignoreCase = true) || lang.equals("latex", ignoreCase = true) || lang.equals("katex", ignoreCase = true)) {
                 result.add(MarkdownBlock.Math(latex = codeLines.joinToString("\n"), isDisplay = true))
             } else if (lang.equals("mermaid", ignoreCase = true)) {
                 result.add(MarkdownBlock.Mermaid(code = codeLines.joinToString("\n").trim()))
+            } else if (lang.equals(MemoryBlocks.LANG, ignoreCase = true)) {
+                result.add(MarkdownBlock.MemoryBlock(body = codeLines.joinToString("\n"), complete = closed))
             } else if (lang.equals("interactive_ui", ignoreCase = true) || lang.equals("interactive_app", ignoreCase = true) || lang.equals("html_app", ignoreCase = true) || lang.equals("canvas_app", ignoreCase = true) || lang.equals("widget", ignoreCase = true) || lang.equals("ui", ignoreCase = true) || lang.equals("mini_app", ignoreCase = true)) {
                 result.add(MarkdownBlock.InteractiveUi(htmlCode = codeLines.joinToString("\n").trim()))
             } else {

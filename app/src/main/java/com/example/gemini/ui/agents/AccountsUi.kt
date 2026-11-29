@@ -258,6 +258,8 @@ fun AccountsDialog(
                             }
                         }
                     }
+                    Spacer(Modifier.height(10.dp))
+                    AgyAccountsCard(entry = entry, auth = agyAuth)
                 }
 
                 if (agy != null && claude != null) Spacer(Modifier.height(12.dp))

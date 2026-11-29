@@ -656,11 +656,11 @@ object ChatContextBridge {
         return sb.toString()
     }
 
-    fun createNewChat(): String = startNewChat()
+    suspend fun createNewChat(): String = startNewChat()
 
-    fun startNewChat(): String {
-        val vm = viewModel ?: return "Could not access chat system."
-        return try {
+    suspend fun startNewChat(): String = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext "Could not access chat system."
+        try {
             isNewChatDraft = true
             explicitlySelectedChatId = null
             closeOverlaysForChatNavigation()

@@ -158,7 +158,10 @@ fun ChatScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> viewModel.onAppForegrounded()
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.onAppForegrounded()
+                    com.example.gemini.data.permissions.AuraPermissionGate.onActivityResumed(context)
+                }
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> viewModel.onAppBackgrounded()
                 else -> {}
             }
@@ -597,6 +600,15 @@ fun ChatScreen(
 
     val agyAuthInfo by viewModel.agyAuthInfo.collectAsState()
     val isAuthBusy by viewModel.isAuthBusy.collectAsState()
+    val auraMemories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
+    val voiceGreetingName = remember(auraMemories) {
+        com.example.gemini.data.memory.AuraMemoryV2.getRememberedUserName()
+    }
+    LaunchedEffect(isBridgeOnline) {
+        if (isBridgeOnline == true) {
+            com.example.gemini.data.memory.AuraMemoryV2.syncNameFromBridgeAsync()
+        }
+    }
 
     // Per-agent health for the status dot, accounts, new-chat picker and empty chat (only enabled agents)
     val enabledAgents by viewModel.enabledAgents.collectAsState()
@@ -1043,9 +1055,14 @@ fun ChatScreen(
         }
         bridge.acknowledgeNavCommand(cmd.id)
     }
-    val feedItems = remember(messages, selectedModelId, modelNameOf, voiceCallItems) {
+    val convKeyForSteps = currentConv?.id ?: "empty"
+    var expandedStepGroups by remember(convKeyForSteps) { mutableStateOf(emptySet<String>()) }
+    val rawFeedItems = remember(messages, selectedModelId, modelNameOf, voiceCallItems) {
         // the date and model dividers are always on
         ChatFeedCache.buildFeedItems(messages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
+    }
+    val feedItems = remember(rawFeedItems, expandedStepGroups, messages) {
+        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
     }
 
     // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
@@ -1424,12 +1441,19 @@ fun ChatScreen(
         }
     )
 
-    val fileLinkHandler = remember(scope, conversations, currentConv?.id, listState, feedItems.size, isAtBottom) {
+    val fileLinkHandler = remember(scope, conversations, currentConv?.id, currentConv?.workspaceUri, listState, feedItems.size, isAtBottom) {
         FileLinkHandler(
             onOpenFile = { rawUrl ->
                 try {
                     val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
-                    val cleanPath = decoded.removePrefix("file://").substringBefore("#")
+                    val rawPath = decoded.removePrefix("file://").substringBefore("#").trim()
+                    val cleanPath = if (!rawPath.startsWith("/") && !rawPath.startsWith("~")) {
+                        val projectRoot = currentConv?.workspaceUri?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
+                            ?: com.example.gemini.data.daemon.TermuxDaemonManager.activeProject.value?.path?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
+                        val rel = rawPath.removePrefix("./")
+                        val candidate = projectRoot?.let { "$it/$rel" }
+                        if (candidate != null && File(candidate).exists()) candidate else (candidate ?: rel)
+                    } else rawPath
                     val isMd = cleanPath.endsWith(".md", ignoreCase = true) || cleanPath.endsWith(".markdown", ignoreCase = true)
                     if (isMd) {
                         scope.launch {
@@ -2246,7 +2270,7 @@ fun ChatScreen(
                                 }
                         ) {
                             com.example.gemini.ui.home.AuraVoiceWelcome(
-                                userName = agyAuthInfo.displayName,
+                                userName = voiceGreetingName,
                                 isPaused = isVoicePaused,
                                 onActionTap = onActionTapAuraJarvis,
                                 onActionDoubleTap = onActionDoubleTapAuraJarvis,
@@ -2273,7 +2297,7 @@ fun ChatScreen(
                     ) {
                         if (!isAuraHome && auraHomeVoice) {
                             com.example.gemini.ui.home.AuraVoiceWelcome(
-                                userName = agyAuthInfo.displayName,
+                                userName = voiceGreetingName,
                                 isPaused = isVoicePaused,
                                 onActionTap = onActionTapAuraJarvis,
                                 onActionDoubleTap = onActionDoubleTapAuraJarvis
@@ -2594,9 +2618,23 @@ fun ChatScreen(
                                             raw = feedItem.message.content,
                                             onOpenChat = openJarvisLinkedChat
                                         )
+                                        is ChatFeedItem.StepGroup -> {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp)
+                                            ) {
+                                                StepGroupPill(
+                                                    group = feedItem,
+                                                    onToggle = {
+                                                        val k = "steps_${feedItem.id}"
+                                                        expandedStepGroups = if (k in expandedStepGroups) expandedStepGroups - k else expandedStepGroups + k
+                                                    }
+                                                )
+                                            }
+                                        }
                                         is ChatFeedItem.User -> {
-                                            val msgIndex = messages.indexOfFirst { it.id == feedItem.message.id }
-                                            val willDeleteOutput = msgIndex < messages.lastIndex
+                                            val willDeleteOutput = messages.lastOrNull()?.id != feedItem.message.id
                                             UserMessageBubble(
                                                 message = feedItem.message,
                                                 isLastUserMessage = true,
@@ -3757,6 +3795,8 @@ fun ChatScreen(
                 TermuxDaemonManager.setActiveProject(project)
                 viewModel.onProjectChanged(project.path)
             },
+            agyStatus = agyEntry,
+            agyAuth = agyAuthInfo,
             onDismiss = {
                 showSettingsDialog = false
                 claudeSettingsPage = null
@@ -3838,6 +3878,52 @@ fun ChatScreen(
     }
 
 
+
+    val pendingPermissionRequest by com.example.gemini.data.permissions.AuraPermissionGate.pendingRequest.collectAsState()
+    val runtimeGateLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        pendingPermissionRequest?.let { req ->
+            com.example.gemini.data.permissions.AuraPermissionGate.onRuntimeResult(context, req, granted)
+        }
+    }
+    pendingPermissionRequest?.let { req ->
+        AlertDialog(
+            onDismissRequest = { com.example.gemini.data.permissions.AuraPermissionGate.dismiss() },
+            shape = RoundedCornerShape(18.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Text(text = req.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            },
+            text = {
+                Text(
+                    text = req.message,
+                    fontSize = 14.5.sp,
+                    lineHeight = 21.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val perm = req.type.manifestPermission
+                        if (req.type.isRuntimePermission && perm != null) {
+                            runtimeGateLauncher.launch(perm)
+                        } else {
+                            com.example.gemini.data.permissions.AuraPermissionGate.launchSettingsFor(context, req)
+                        }
+                    }
+                ) {
+                    Text(req.allowLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { com.example.gemini.data.permissions.AuraPermissionGate.dismiss() }) {
+                    Text("Not Now")
+                }
+            }
+        )
+    }
 
     // Confirmation Dialog for Edit / Retry when deleting subsequent output
     pendingMessageAction?.let { action ->

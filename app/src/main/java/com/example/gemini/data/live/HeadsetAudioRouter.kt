@@ -140,19 +140,13 @@ class HeadsetAudioRouter(private val context: Context) {
                 stopBluetoothScoIfActive()
                 audioManager.isSpeakerphoneOn = false
             } else {
-                Log.i(TAG, "No headset connected. Forcing audio to LOUDSPEAKER (speakerphone)...")
+                Log.i(TAG, "No headset connected. Routing to LOUDSPEAKER without locking communication device...")
                 audioManager.mode = AudioManager.MODE_NORMAL
                 stopBluetoothScoIfActive()
-                audioManager.isSpeakerphoneOn = true
-
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    val speakerDevice = audioManager.availableCommunicationDevices.firstOrNull {
-                        it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
-                    }
-                    if (speakerDevice != null) {
-                        audioManager.setCommunicationDevice(speakerDevice)
-                    }
+                    runCatching { audioManager.clearCommunicationDevice() }
                 }
+                audioManager.isSpeakerphoneOn = true
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error configuring audio routing: ${e.message}", e)

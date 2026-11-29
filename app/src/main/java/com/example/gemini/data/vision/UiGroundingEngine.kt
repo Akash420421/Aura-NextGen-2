@@ -30,7 +30,8 @@ data class UiElementInfo(
     val stateDescription: String = "",
     val hasCheckableDescendant: Boolean = false,
     val isDescendantChecked: Boolean = false,
-    val descendantRadioBounds: Rect? = null
+    val descendantRadioBounds: Rect? = null,
+    val hintText: String = ""
 ) {
     val center: PointF
         get() = PointF(bounds.exactCenterX(), bounds.exactCenterY())
@@ -39,6 +40,7 @@ data class UiElementInfo(
         get() = when {
             text.isNotBlank() -> text
             contentDescription.isNotBlank() -> contentDescription
+            hintText.isNotBlank() -> hintText
             viewId.isNotBlank() -> viewId.substringAfterLast("/")
             else -> className.substringAfterLast(".")
         }
@@ -61,7 +63,7 @@ data class UiElementInfo(
     }
 
     val hasTextOrDesc: Boolean
-        get() = text.isNotBlank() || contentDescription.isNotBlank()
+        get() = text.isNotBlank() || contentDescription.isNotBlank() || hintText.isNotBlank()
 
     val isImageOrThumbnail: Boolean
         get() {
@@ -149,6 +151,13 @@ class UiGroundingEngine {
 
             var text = node.text?.toString()?.trim() ?: ""
             val desc = node.contentDescription?.toString()?.trim() ?: ""
+            val hintRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                node.hintText?.toString()?.trim().orEmpty()
+            } else ""
+            val tooltipRaw = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                node.tooltipText?.toString()?.trim().orEmpty()
+            } else ""
+            val hintText = hintRaw.ifBlank { tooltipRaw }
             val cls = node.className?.toString() ?: ""
             val vid = node.viewIdResourceName ?: ""
             var p = node.parent
@@ -188,7 +197,7 @@ class UiGroundingEngine {
             }
 
             // If a row/card has no direct text, extract combined text from its descendants
-            if (text.isBlank() && desc.isBlank() && node.childCount > 0) {
+            if (text.isBlank() && desc.isBlank() && hintText.isBlank() && node.childCount > 0) {
                 val childTexts = collectNodeText(node)
                 if (childTexts.isNotEmpty()) {
                     text = childTexts.joinToString(" • ")
@@ -198,7 +207,7 @@ class UiGroundingEngine {
             val isVisible = bounds.width() > 5 && bounds.height() > 5
             val isInteractiveOrMeaningful = isVisible && (
                 isClickable || isCheckable || hasCheckableDescendant || isEditable || isScrollable ||
-                    text.isNotBlank() || desc.isNotBlank()
+                    text.isNotBlank() || desc.isNotBlank() || hintText.isNotBlank()
                 )
 
             if (isInteractiveOrMeaningful) {
@@ -220,7 +229,8 @@ class UiGroundingEngine {
                         stateDescription = stateDesc,
                         hasCheckableDescendant = hasCheckableDescendant,
                         isDescendantChecked = isDescendantChecked,
-                        descendantRadioBounds = descendantRadioBounds
+                        descendantRadioBounds = descendantRadioBounds,
+                        hintText = hintText
                     )
                 )
             }
@@ -292,7 +302,7 @@ class UiGroundingEngine {
      * A blank label (icon-only button) cannot be disproven, so it is accepted.
      */
     private fun labelMatchesName(el: UiElementInfo, queryLower: String): Boolean {
-        val labels = listOf(el.text, el.contentDescription, el.viewId.substringAfterLast("/"))
+        val labels = listOf(el.text, el.hintText, el.contentDescription, el.viewId.substringAfterLast("/"))
             .map { it.lowercase(Locale.ROOT).trim() }
             .filter { it.isNotBlank() }
         if (labels.isEmpty()) return true
@@ -755,7 +765,12 @@ class UiGroundingEngine {
         val list = mutableListOf<String>()
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val ct = child.text?.toString()?.trim() ?: child.contentDescription?.toString()?.trim() ?: ""
+            val childHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                child.hintText?.toString()?.trim().orEmpty()
+            } else ""
+            val ct = child.text?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                ?: child.contentDescription?.toString()?.trim()?.takeIf { it.isNotBlank() }
+                ?: childHint
             if (ct.isNotBlank() && !list.contains(ct)) {
                 list.add(ct)
             }
@@ -826,8 +841,9 @@ class UiGroundingEngine {
 
         sb.append("Visible Elements:\n")
         val meaningfulAll = elements.filter {
-            (it.text.isNotBlank() || it.contentDescription.isNotBlank() || it.isEditable || it.isCheckable ||
-                it.hasCheckableDescendant || (it.isClickable && it.isImageOrThumbnail) || (it.isClickable && it.viewId.isNotBlank())) &&
+            (it.text.isNotBlank() || it.hintText.isNotBlank() || it.contentDescription.isNotBlank() ||
+                it.isEditable || it.isCheckable || it.hasCheckableDescendant ||
+                (it.isClickable && it.isImageOrThumbnail) || (it.isClickable && it.viewId.isNotBlank())) &&
                 !it.isGenericContainer
         }
 
@@ -859,6 +875,8 @@ class UiGroundingEngine {
 
         for (el in meaningful.take(160)) {
             val label = when {
+                el.text.isNotBlank() && el.hintText.isNotBlank() && !el.hintText.equals(el.text, true) ->
+                    "${el.text} [hint: ${el.hintText}]"
                 el.text.isNotBlank() && el.contentDescription.isNotBlank() && !el.contentDescription.equals(el.text, true) ->
                     "${el.text} [desc: ${el.contentDescription}]"
                 el.isImageOrThumbnail && (el.primaryLabel.isBlank() || el.primaryLabel.contains("ImageView", ignoreCase = true)) ->
