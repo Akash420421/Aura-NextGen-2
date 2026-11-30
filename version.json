@@ -1,12 +1,11 @@
 {
-  "version_code": 253,
-  "version_name": "2.4.13",
+  "version_code": 254,
+  "version_name": "2.4.14",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.13 — AntiGem-Style Account Switcher, CLI 1.2.16 Save Fix, Clean Thought-Folded Web Search & Single Image Fix",
-    "Redesigned Accounts dialog with inline Switch popup (no CLI/Settings clutter), auto-refresh on bridge startup, and email fallback for older CLI login tokens",
-    "Removed Worked Xs summary pill, folded Web Search cards cleanly inside Thought for Xs accordion, replaced dark search output box with clean Material surface card",
-    "Deduplicated identical generated images within assistant turns"
+    "Aura AI v2.4.14 — Built-in Gravitas Skill (/gravitas) & Claude-Grade Engineering Discipline",
+    "Bundled official udaysharmadev/Gravitas skill assets (~/.gemini/antigravity/skills/gravitas & ~/.agents/skills/gravitas) auto-installed on startup",
+    "Added built-in /gravitas slash command and core Gravitas invariants in GlobalContext (read-before-mutate, scoped edits, post-edit verification, honest reporting)"
   ],
   "is_critical": false
 }

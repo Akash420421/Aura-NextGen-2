@@ -28,6 +28,21 @@ object CustomSlashCommands {
     /** Built-in commands, added once and then edited or deleted like the user's own. */
     val DEFAULTS = listOf(
         CustomSlashCommand(
+            name = "gravitas",
+            description = "Claude-grade engineering discipline: read before editing, plan by risk, verify with proof",
+            expansion = """
+                Apply GRAVITAS engineering discipline to this task: ${'$'}ARGUMENTS
+                If the request is empty, ask what task or bug to work on with Gravitas, then continue.
+
+                Read `~/.gemini/antigravity/skills/gravitas/SKILL.md` first (or follow the 6 invariants below if unavailable):
+                1. Ground before mutating: inspect target files, callers, and existing tests BEFORE making edits — never assume unverified code.
+                2. Plan in proportion to risk and stay in scope: declare which files need changes and avoid unrelated edits.
+                3. No exact-retry loops: if a command or edit fails, diagnose the cause and change strategy before retrying.
+                4. Verify after the final edit: run real builds, tests, or linters *after* your last change — prior passes do not count.
+                5. Report only observed proof: cite exact file paths, symbol names, and command outputs you actually ran; explicitly state anything you could not verify.
+            """.trimIndent()
+        ),
+        CustomSlashCommand(
             name = "custom_plugin",
             description = "Create a custom AntiGem plugin with the plugin developer MCP",
             expansion = """
