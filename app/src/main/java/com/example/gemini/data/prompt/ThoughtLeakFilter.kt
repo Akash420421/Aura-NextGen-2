@@ -20,9 +20,9 @@ object ThoughtLeakFilter {
     )
 
     private val META_SENTENCE_REGEXES = listOf(
-        Regex("""(?i)^(?:let\s+me\s+keep\s+(?:it|this|my\s+(?:response|reply|answer))\s+brief(?:\s+and\s+natural|\s+in\s+\d+\s+sentences?)?[^.!?\n]*[.!?]?\s*)"""),
-        Regex("""(?i)^(?:i\s+(?:should|need\s+to|must|will)\s+(?:keep\s+(?:it|this|my\s+response)\s+(?:brief|concise|short)|wait\s+for\s+(?:the\s+user(?:'s)?\s+)?confirmation|follow\s+the\s+system\s+(?:prompt|instructions)|not\s+expose\s+(?:internal|system)|respond\s+in\s+(?:hindi|hinglish|nepali|bhojpuri|english))[^.!?\n]*[.!?]?\s*"""),
-        Regex("""(?i)^(?:(?:the\s+user\s+(?:is\s+asking|wants\s+me\s+to|just\s+said)|as\s+instructed\s+in\s+(?:the|my)\s+(?:prompt|guidelines|rules)|per\s+my\s+instructions|remember(?:ing)?\s+to\s+use\s+(?:male|masculine)\s+(?:gender|grammar|forms))[^.!?\n]*[.!?]?\s*)""")
+        Regex("""(?i)^let\s+me\s+keep\s+(?:it|this|my\s+(?:response|reply|answer))\s+brief(?:\s+and\s+natural|\s+in\s+\d+\s+sentences?)?[^.!?\n]*[.!?]?\s*"""),
+        Regex("""(?i)^i\s+(?:should|need\s+to|must|will)\s+(?:keep\s+(?:it|this|my\s+response)\s+(?:brief|concise|short)|wait\s+for\s+(?:the\s+user(?:'s)?\s+)?confirmation|follow\s+the\s+system\s+(?:prompt|instructions)|not\s+expose\s+(?:internal|system)|respond\s+in\s+(?:hindi|hinglish|nepali|bhojpuri|english))[^.!?\n]*[.!?]?\s*"""),
+        Regex("""(?i)^(?:the\s+user\s+(?:is\s+asking|wants\s+me\s+to|just\s+said)|as\s+instructed\s+in\s+(?:the|my)\s+(?:prompt|guidelines|rules)|per\s+my\s+instructions|remember(?:ing)?\s+to\s+use\s+(?:male|masculine)\s+(?:gender|grammar|forms))[^.!?\n]*[.!?]?\s*""")
     )
 
     private val INLINE_META_LEAK_REGEX = Regex(
