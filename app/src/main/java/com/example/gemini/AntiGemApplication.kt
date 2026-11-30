@@ -67,8 +67,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
             .onFailure { CrashLogger.recordNonFatal(this, "WebsiteDiscoverySession.init", it) }
         runCatching { com.example.gemini.data.remote.CustomSlashCommands.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "CustomSlashCommands.init", it) }
-        runCatching { com.example.gemini.data.prompt.GravitasSkill.installBundledAsync(this) }
-            .onFailure { CrashLogger.recordNonFatal(this, "GravitasSkill.install", it) }
+        runCatching { com.example.gemini.data.prompt.BundledSkills.installAllAsync(this) }
+            .onFailure { CrashLogger.recordNonFatal(this, "BundledSkills.install", it) }
         // the cloud project new Antigravity chats start in (Remote Agents), before the first chat is created
         runCatching { com.example.gemini.data.agent.agy.AgyCloud.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AgyCloud.init", it) }

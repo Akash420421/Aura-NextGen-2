@@ -1,11 +1,11 @@
 {
-  "version_code": 254,
-  "version_name": "2.4.14",
+  "version_code": 255,
+  "version_name": "2.4.15",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.14 — Built-in Gravitas Skill (/gravitas) & Claude-Grade Engineering Discipline",
-    "Bundled official udaysharmadev/Gravitas skill assets (~/.gemini/antigravity/skills/gravitas & ~/.agents/skills/gravitas) auto-installed on startup",
-    "Added built-in /gravitas slash command and core Gravitas invariants in GlobalContext (read-before-mutate, scoped edits, post-edit verification, honest reporting)"
+    "Aura AI v2.4.15 — Added mvanhorn/last30days-skill (/last30days) + Unified BundledSkills Auto-Installer",
+    "Bundled mvanhorn/last30days-skill engine (Reddit, Hacker News, GitHub, Polymarket, YouTube & keyless web grounding) into APK assets and auto-installed to ~/.gemini/antigravity/skills/last30days",
+    "Pre-configured keyless mobile defaults (SETUP_COMPLETE=true, FROM_BROWSER=off) + added built-in /last30days slash command and GlobalContext 30-day trend research guidance"
   ],
   "is_critical": false
 }

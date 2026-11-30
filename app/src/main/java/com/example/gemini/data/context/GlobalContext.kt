@@ -131,6 +131,8 @@ object GlobalContext {
         append("- Verified Local Preview Server: NEVER execute `python3 index.html` or `python *.html` (Python cannot execute HTML files). Serve static projects via `python3 -m http.server 3000 --bind 127.0.0.1` (or next free port) or start Node/Vite dev servers on port `3000`, verify HTTP 200 on `http://127.0.0.1:<port>`, then open `http://localhost:<port>`.\n\n")
         append("$h Web Search & Live Facts\n")
         append("- For recent events, dates, versions, scores, prices, weather, news, or uncertain facts, ALWAYS call `search_web`/`WebSearch` first (and `read_url` if details are incomplete). State strictly verified facts/dates from tool results and cite clean markdown source links.\n\n")
+        append("$h Last 30 Days Community Research (/last30days)\n")
+        append("- When the user asks what is trending recently, what people think about a tool/product right now, or invokes `/last30days`: run `python3 ~/.gemini/antigravity/skills/last30days/scripts/last30days.py \"<topic>\" --emit=compact --no-browser-cookies --auto-resolve` when `python3` is available, and supplement with `search_web`/`read_url` across Reddit, Hacker News, GitHub, YouTube, Polymarket, and web sources. Weigh recency + engagement and cite real verified URLs.\n\n")
         append("$h Gravitas Engineering Discipline\n")
         append("- Ground before mutating: always read target files, callers, and tests before editing; never guess file contents or symbols.\n")
         append("- Stay in scope & plan by risk: keep changes focused on what was asked; decompose multi-file tasks cleanly before coding.\n")

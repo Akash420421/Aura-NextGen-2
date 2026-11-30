@@ -28,6 +28,19 @@ object CustomSlashCommands {
     /** Built-in commands, added once and then edited or deleted like the user's own. */
     val DEFAULTS = listOf(
         CustomSlashCommand(
+            name = "last30days",
+            description = "Research the last 30 days across Reddit, Hacker News, GitHub, YouTube, Polymarket & web",
+            expansion = """
+                Run a Last-30-Days community & trend research brief on: ${'$'}ARGUMENTS
+                If empty, ask what topic, product, person, or trend to research over the last 30 days, then continue.
+
+                1. If bash and `python3` are available, inspect `~/.gemini/antigravity/skills/last30days/SKILL.md` and run the keyless engine:
+                   `LAST30DAYS_NATIVE_SEARCH=1 python3 ~/.gemini/antigravity/skills/last30days/scripts/last30days.py "${'$'}ARGUMENTS" --emit=compact --no-browser-cookies --auto-resolve`
+                2. Supplement or fall back (if `python3` isn't available) using `search_web` + `read_url` targeting recent 30-day discussions across Reddit, Hacker News, GitHub, YouTube, X, and news/blogs.
+                3. Synthesize real community sentiment, recency-weighted patterns, upvotes/engagement signals, and inline citations — report only verified observed sources and never invent URLs or engagement numbers.
+            """.trimIndent()
+        ),
+        CustomSlashCommand(
             name = "gravitas",
             description = "Claude-grade engineering discipline: read before editing, plan by risk, verify with proof",
             expansion = """
