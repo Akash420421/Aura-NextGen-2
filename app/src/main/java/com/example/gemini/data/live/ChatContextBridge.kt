@@ -179,14 +179,20 @@ object ChatContextBridge {
                 val currentList = store.messages.value.toMutableList()
                 val lastMsg = currentList.lastOrNull()
                 if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.viaVoice) {
-                    val updated = lastMsg.copy(content = lastMsg.content + textChunk)
+                    val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(
+                        lastMsg.content + textChunk
+                    )
+                    if (sanitized.isBlank() && lastMsg.toolCalls.isEmpty()) return
+                    val updated = lastMsg.copy(content = sanitized)
                     currentList[currentList.size - 1] = updated
                     store.messages.value = currentList
                 } else {
+                    val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
+                    if (sanitized.isBlank()) return
                     val newMsg = ChatMessage(
                         conversationId = convId,
                         role = MessageRole.ASSISTANT,
-                        content = textChunk,
+                        content = sanitized,
                         viaVoice = true
                     )
                     store.messages.value = currentList + newMsg
@@ -291,7 +297,7 @@ object ChatContextBridge {
         val dbList = withContext(Dispatchers.IO) {
             runCatching {
                 val db = com.example.gemini.data.database.ChatDatabase.getInstance(ctx)
-                (db.searchSessions(query, 20) + db.searchSessions(null, 60)).distinctBy { it.id }
+                (db.searchSessions(query, 20) + db.searchSessions(null, 120)).distinctBy { it.id }
             }.getOrDefault(emptyList())
         }
         val dbById = dbList.associateBy { it.id }

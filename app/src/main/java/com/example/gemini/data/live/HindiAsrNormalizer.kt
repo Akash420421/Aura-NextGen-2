@@ -18,6 +18,15 @@ object HindiAsrNormalizer {
 
     private val FOREIGN_FILLER_PHRASES = listOf(
         "gracias por ver",
+        "muchas gracias",
+        "por favor",
+        "buenos dias",
+        "buenos días",
+        "buenas noches",
+        "buenas tardes",
+        "hola a todos",
+        "nos vemos",
+        "bienvenidos",
         "subtítulos",
         "subtitulos",
         "amara.org",
@@ -34,10 +43,26 @@ object HindiAsrNormalizer {
         "obrigado por assistir",
         "продолжение следует",
         "спасибо за просмотр",
-        "подписывайтесь"
+        "подписывайтесь",
+        "thank you for watching",
+        "thanks for watching",
+        "please subscribe",
+        "like and subscribe",
+        "subtitles by",
+        "transcribed by",
+        "captioning"
     )
 
-    private val UNEXPECTED_SCRIPT_REGEX = Regex("[\\u0400-\\u04FF\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]+")
+    private val NON_SPEECH_BRACKETED_REGEX = Regex(
+        """^[\[\(\*<]?\s*(?:music|applause|laughter|silence|noise|inaudible|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
+        RegexOption.IGNORE_CASE
+    )
+    private val SPANISH_ACCENT_OR_FILLER_REGEX = Regex(
+        """(?iu)(?:[ñ¿¡áéíóú]|(?<!\p{L})(?:gracias|subt[ií]tulos|suscr[ií]bete|bienvenidos|entonces|tambi[eé]n|buenos|buenas|siguiente|m[uú]sica|aplausos|hablamos)(?!\p{L}))"""
+    )
+    private val CJK_KANA_HANGUL_REGEX = Regex("[\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]+")
+    private val CYRILLIC_REGEX = Regex("[\\u0400-\\u04FF]+")
+    private val ARABIC_REGEX = Regex("[\\u0600-\\u06FF]+")
     private val LATIN_OR_DEVANAGARI_REGEX = Regex("[a-zA-Z\\u0900-\\u097F]+")
 
     private val META_SUITE_REGEX = Regex(
@@ -126,19 +151,33 @@ object HindiAsrNormalizer {
 
     /**
      * Returns true when a transcript chunk is clearly ambient noise or a spurious foreign-language
-     * ASR hallucination (e.g., Spanish/Portuguese/Cyrillic subtitle filler generated from background audio).
+     * ASR hallucination (e.g., Spanish/Portuguese/Cyrillic/Whisper subtitle filler generated from background audio).
      */
-    fun isNoiseOrForeignHallucination(text: String): Boolean {
+    fun isNoiseOrForeignHallucination(
+        text: String,
+        activeLanguageTag: String = "auto"
+    ): Boolean {
         val trimmed = text.trim()
         if (trimmed.length < 2) return true
-        if (trimmed.contains("¿") || trimmed.contains("¡")) return true
+        if (!trimmed.any { it.isLetterOrDigit() }) return true
+        if (NON_SPEECH_BRACKETED_REGEX.matches(trimmed)) return true
 
         val lower = trimmed.lowercase(Locale.ROOT)
+        val langLower = activeLanguageTag.trim().lowercase(Locale.ROOT)
+        val allowSpanishOrPortuguese = langLower.startsWith("es") || langLower.startsWith("pt")
+
+        if (!allowSpanishOrPortuguese && (trimmed.contains("¿") || trimmed.contains("¡"))) return true
+        if (!allowSpanishOrPortuguese && SPANISH_ACCENT_OR_FILLER_REGEX.containsMatchIn(trimmed)) return true
         if (FOREIGN_FILLER_PHRASES.any { lower.contains(it) }) return true
 
-        val hasUnexpectedScript = UNEXPECTED_SCRIPT_REGEX.containsMatchIn(trimmed)
-        val hasExpectedScript = LATIN_OR_DEVANAGARI_REGEX.containsMatchIn(trimmed)
-        if (hasUnexpectedScript && !hasExpectedScript) return true
+        val allowCyrillic = langLower.startsWith("ru")
+        val allowCjk = langLower.startsWith("ja") || langLower.startsWith("ko") || langLower.startsWith("zh")
+        val allowArabic = langLower.startsWith("ar") || langLower.startsWith("ur")
+        val hasExpectedLatinOrDev = LATIN_OR_DEVANAGARI_REGEX.containsMatchIn(trimmed)
+
+        if (!allowCyrillic && CYRILLIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
+        if (!allowCjk && CJK_KANA_HANGUL_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
+        if (!allowArabic && ARABIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
 
         return false
     }

@@ -40,6 +40,7 @@ object AgyVoicePreferences {
     val languages = listOf(
         Triple("en-US", "English", "English"),
         Triple("hi-IN", "हिन्दी", "Hindi"),
+        Triple("bho-IN", "भोजपुरी", "Bhojpuri"),
         Triple("ne-NP", "नेपाली", "Nepali"),
         Triple("bn-IN", "বাংলা", "Bengali"),
         Triple("ur-PK", "اردو", "Urdu"),
@@ -66,6 +67,24 @@ object AgyVoicePreferences {
     /** Short name of a language setting for the call screen. */
     fun languageLabel(tag: String): String =
         if (tag == LANGUAGE_AUTO) "Phone language" else languages.firstOrNull { it.first == tag }?.second ?: tag
+
+    /** Explicit Gemini Live spoken-language instruction lock for [tag], preventing Nepali/Hindi→Spanish drift. */
+    fun describeVoiceLanguageDirective(tag: String): String {
+        val normalized = tag.trim()
+        return when (normalized) {
+            "ne-NP" -> "SPOKEN LANGUAGE LOCK: **Nepali (नेपाली / ne-NP)**. Treat all user speech as Nepali (mixed with common English tech terms) and ALWAYS reply ONLY in natural Nepali (e.g. 'नमस्ते, म Aura हुँ। म कसरी सहयोग गरूँ?'). NEVER respond in Spanish, Portuguese, or other European languages even if phonetics overlap."
+            "bho-IN" -> "SPOKEN LANGUAGE LOCK: **Bhojpuri (भोजपुरी / bho-IN)**. Treat user speech as Bhojpuri/Hinglish and ALWAYS reply warmly in natural Bhojpuri (e.g. 'का हाल बा, हम Aura बानी। बतावऽ का करे के बा?'). NEVER switch to Spanish or unrelated foreign languages."
+            "hi-IN" -> "SPOKEN LANGUAGE LOCK: **Hindi / Hinglish (hi-IN)**. Understand and reply strictly in natural Hindi or Hinglish (with everyday English tech words). NEVER switch to Spanish, Portuguese, French, Russian, or Chinese."
+            "en-US" -> "SPOKEN LANGUAGE LOCK: **English (Indian/Clear English, en-US)**. Understand and reply strictly in clear, natural English. NEVER switch to Spanish or unrelated foreign languages."
+            LANGUAGE_AUTO, "" -> "LANGUAGE LOCK (Auto): Match the user's spoken **Hindi, Hinglish, Bhojpuri, Nepali, or Indian English** naturally. STRICT BAN: NEVER switch to Spanish, Portuguese, French, Russian, or CJK due to noisy audio or phonetic ambiguity."
+            else -> {
+                val entry = languages.firstOrNull { it.first.equals(normalized, ignoreCase = true) }
+                val langName = entry?.third ?: normalized
+                val nativeName = entry?.second ?: langName
+                "SPOKEN LANGUAGE LOCK: **$langName ($nativeName / $normalized)**. Understand and reply ONLY in $langName unless the user explicitly translates. NEVER drift into Spanish or unrelated languages."
+            }
+        }
+    }
 
     /**
      * The Accept-Language header a call sends: the hub takes the caller's language from it (as from a browser's).

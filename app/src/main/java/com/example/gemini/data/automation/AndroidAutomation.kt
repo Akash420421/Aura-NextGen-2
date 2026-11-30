@@ -16,6 +16,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
+import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
@@ -54,11 +55,29 @@ object AndroidAutomation {
 
     fun isServiceRunning(): Boolean = AutomationAccessibilityService.instance != null
 
-    fun isServiceEnabledInSettings(context: Context): Boolean {
+    fun countEnabledEntries(context: Context): Int {
         val enabled = Settings.Secure.getString(context.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        if (enabled.isBlank()) return 0
         val c = component(context)
-        return enabled.split(':').any { it.equals(c.flattenToString(), true) || it.equals(c.flattenToShortString(), true) }
+        val full = c.flattenToString()
+        val short = c.flattenToShortString()
+        val suffix = "/${AutomationAccessibilityService::class.java.name}"
+        val matches = enabled.split(':').map { it.trim() }.filter { entry ->
+            entry.isNotEmpty() && (
+                entry.equals(full, ignoreCase = true) ||
+                    entry.equals(short, ignoreCase = true) ||
+                    entry.endsWith(suffix, ignoreCase = true)
+                )
+        }
+        if (matches.size > 1) {
+            Log.w("AndroidAutomation", "Duplicate accessibility entries detected (${matches.size}): $matches")
+        }
+        return matches.size
     }
+
+    fun hasDuplicateEntries(context: Context): Boolean = countEnabledEntries(context) > 1
+
+    fun isServiceEnabledInSettings(context: Context): Boolean = countEnabledEntries(context) > 0
 
     fun canTakeScreenshots(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
@@ -66,7 +85,7 @@ object AndroidAutomation {
     fun notReadyMessage(context: Context): String? = when {
         isServiceRunning() -> null
         isServiceEnabledInSettings(context) -> "Android Automation's accessibility service is turned on but not running. " +
-            "Ask the user to turn \"AntiGem Android Automation\" off and on again in Android Settings → Accessibility, then reconnect this MCP server."
+            "Ask the user to turn \"Aura AI Automation\" off and on again in Android Settings → Accessibility, then reconnect this MCP server."
         else -> "Android Automation is not set up. Ask the user to open AntiGem → Settings → Android Automation and grant the permissions there " +
             "(the Accessibility service; on Android 13+ they may first need App info → ⋮ → Allow restricted settings). Then reconnect this MCP server."
     }

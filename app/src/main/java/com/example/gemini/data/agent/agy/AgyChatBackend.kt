@@ -1553,7 +1553,10 @@ class AgyChatBackend(
                                             msgs.flatMap { it.toolCalls }.filter {
                                                 it.toolType == com.example.gemini.domain.model.ToolType.GENERATE_IMAGE && it.output.isNotBlank()
                                             }.forEach { tc ->
-                                                com.example.gemini.data.remote.HubMediaResolver.resolveMediaUri(application, tc.output, agyHubClient, hubUrl)
+                                                val resolved = com.example.gemini.data.remote.HubMediaResolver.resolveMediaUri(application, tc.output, agyHubClient, hubUrl)
+                                                if (resolved.isNotBlank()) {
+                                                    com.example.gemini.data.remote.HubMediaResolver.persistGeneratedImageCopy(application, resolved, tc.command)
+                                                }
                                             }
                                             msgs.flatMap { it.attachments }.filter { it.isImage && it.path.isNotBlank() }.forEach { att ->
                                                 val rawUri = if (att.path.startsWith("file://") || att.path.startsWith("http")) att.path else "file://${att.path}"

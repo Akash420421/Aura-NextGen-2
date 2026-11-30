@@ -11,36 +11,35 @@ object AuraBrandAliasNormalizer {
 
     // 1. Brand + Pro combinations (Roman + Devanagari)
     private val auraProRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा|और)\s+(?:pro|प्रो)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा|और)\s+(?:pro|प्रो)(?!\p{L})"""
     )
 
     // 2. Brand + App / AI combinations (Roman + Devanagari)
     private val auraAppRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:aurat|aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा|और)\s+(?:app|ऐप|एप)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|aurat|aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा|और)\s+(?:app|ऐप|एप)(?!\p{L})"""
     )
 
     private val auraAiRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा)\s+(?:ai|एआई)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा)\s+(?:ai|एआई)(?!\p{L})"""
     )
 
-    // 3. Explicit wake greetings directed at Aura ("hey aur", "hello ora", "ok aurya", "hi aora", "सुनो और")
+    // 3. Explicit wake greetings directed at Aura ("hey aur", "hello ora", "ok aurora", "hey laura", "सुनो और")
     private val wakePrefixRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(hey|hello|hi|ok|okay|yo|suno|सुनो|हेलो|हाय)\s+(?:aurat|aurya|auria|auraa|aora|oura|ora|aur|औरया|औरा|ओरा)(?=[\s,!?]|$)"""
+        pattern = """(?iu)(?<!\p{L})(hey|hello|hi|ok|okay|yo|suno|सुनो|हेलो|हाय)\s+(?:aurora|laura|owra|awra|aurat|aurya|auria|auraa|aora|oura|ora|aur|आरा|औरया|औरा|ओरा)(?=[\s,!?]|$)"""
     )
 
-    // 4. Unambiguous phonetic misspellings of Aura (NOT the common Hindi word "aur"/"और")
+    // 4. Unambiguous phonetic misspellings of Aura (NOT the common Hindi word "aur"/"और" or astronomical "aurora borealis")
     private val standalonePhoneticRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:aurya|auria|aora|oura|औरया|औरा)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurya|auria|aora|oura|owra|awra|औरया|औरा)(?!\p{L})"""
     )
 
-    // 5. Explicit app-action context around "aur" / "और" / "ora" (e.g. "open aur app", "aur ko kholo", "aur mein jaao")
-    // Note: "aur app" is already handled above; this catches "open ora", "switch to aur", "aur kholo", "ora kholo"
+    // 5. Explicit app-action context around "aur" / "और" / "ora" (e.g. "open aur app", "aur ko kholo", "ora mein jaao")
     private val appActionContextAfterRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:ora|aora|oura|aurya|aur|ओरा)\s+(?:ko\s+)?(kholo|open\s+karo|band\s+karo|close\s+karo|mein\s+jaao|mein\s+wapas|par\s+wapas|pe\s+wapas)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|ora|aora|oura|aurya|aur|ओरा|आरा)\s+(?:ko\s+)?(kholo|open\s+karo|band\s+karo|close\s+karo|mein\s+jaao|mein\s+wapas|par\s+wapas|pe\s+wapas)(?!\p{L})"""
     )
 
     private val appActionContextBeforeRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(open|launch|switch\s+to|back\s+to|go\s+to)\s+(?:ora|aora|oura|aurya|aurat)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(open|launch|switch\s+to|back\s+to|go\s+to)\s+(?:aurora|laura|owra|awra|ora|aora|oura|aurya|aurat)(?!\p{L})"""
     )
 
     /**
@@ -70,7 +69,8 @@ object AuraBrandAliasNormalizer {
             .replace(Regex("""\s+"""), " ")
         return clean in setOf(
             "aura", "aura ai", "aura app", "aura pro", "aura pro app",
-            "antigem", "antigem app", "ora", "aora", "oura", "aurya", "aurya pro", "aur app"
+            "antigem", "antigem app", "ora", "aora", "oura", "aurya", "aurya pro",
+            "aur app", "aurora", "laura", "owra", "awra"
         )
     }
 }

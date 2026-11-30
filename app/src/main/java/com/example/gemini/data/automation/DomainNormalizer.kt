@@ -47,6 +47,11 @@ object DomainNormalizer {
         if (raw.isBlank()) return ""
         val trimmed = raw.lowercase(Locale.ROOT)
 
+        if (trimmed.startsWith("http://0.0.0.0") || trimmed.startsWith("0.0.0.0")) {
+            val suffix = raw.replaceFirst(Regex("(?i)^(?:http://)?0\\.0\\.0\\.0"), "")
+            return "http://127.0.0.1$suffix"
+        }
+
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://") ||
             trimmed.startsWith("file://") || trimmed.startsWith("about:") || trimmed.startsWith("data:")
         ) {

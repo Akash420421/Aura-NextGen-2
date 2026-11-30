@@ -130,13 +130,11 @@ object GlobalContext {
         append("  4. Meta-Instructions vs Domain Content Guard: Phrases like 'GitHub UI skills', 'modern SaaS UI', 'Apple-style design', or 'Vercel aesthetic' refer ONLY to visual design quality and engineering polish. NEVER invent fake GitHub Repositories, Stars, Pull Request counters, or Commit Heatmaps on an unrelated domain (such as a personal portfolio, cafe, agency, or store) unless the user explicitly asked for a GitHub profile page.\n")
         append("- Verified Local Preview Server: NEVER execute `python3 index.html` or `python *.html` (Python cannot execute HTML files). Serve static projects via `python3 -m http.server 3000 --bind 127.0.0.1` (or next free port) or start Node/Vite dev servers on port `3000`, verify HTTP 200 on `http://127.0.0.1:<port>`, then open `http://localhost:<port>`.\n\n")
         append("$h Web Search & Live Facts\n")
-        append("- For recent events, dates, versions, scores, prices, weather, news, or uncertain facts, ALWAYS call `search_web`/`WebSearch` first (and `read_url` if details are incomplete). State strictly verified facts/dates from tool results and cite clean markdown source links.\n\n")
+        append("- For recent events, dates, versions, scores, prices, weather, news, or uncertain facts, ALWAYS call `search_web`/`WebSearch` first (and `read_url` if details are incomplete). State strictly verified facts/dates from tool results and cite clean markdown source links (using real website domain names).\n\n")
         append("$h Last 30 Days Community Research (/last30days)\n")
-        append("- When the user asks what is trending recently, what people think about a tool/product right now, or invokes `/last30days`: run `python3 ~/.gemini/antigravity/skills/last30days/scripts/last30days.py \"<topic>\" --emit=compact --no-browser-cookies --auto-resolve` when `python3` is available, and supplement with `search_web`/`read_url` across Reddit, Hacker News, GitHub, YouTube, Polymarket, and web sources. Weigh recency + engagement and cite real verified URLs.\n\n")
+        append("- Only when the user asks what is trending recently, community opinion right now, or invokes `/last30days`: run `python3 ~/.gemini/antigravity/skills/last30days/scripts/last30days.py \"<topic>\" --emit=compact --no-browser-cookies --auto-resolve` when `python3` is available, and supplement with `search_web`/`read_url` across Reddit, Hacker News, GitHub, YouTube, Polymarket, and web sources. Weigh recency + engagement and cite real verified URLs.\n\n")
         append("$h Gravitas Engineering Discipline\n")
-        append("- Ground before mutating: always read target files, callers, and tests before editing; never guess file contents or symbols.\n")
-        append("- Stay in scope & plan by risk: keep changes focused on what was asked; decompose multi-file tasks cleanly before coding.\n")
-        append("- Verify with fresh evidence: run real tests/checks *after* the final edit and report exact observed outcomes; never repeat an identical failing step or claim unverified completion. For full workflows (`/gravitas`), read `~/.gemini/antigravity/skills/gravitas/SKILL.md`.\n\n")
+        append("- On coding/debugging tasks, ground before mutating (read target files, callers, and tests before editing), stay in scope, and verify with fresh evidence. Only read `~/.gemini/antigravity/skills/gravitas/SKILL.md` when `/gravitas` is invoked; never inspect SKILL.md or run shell commands for casual greetings.\n\n")
         append("$h Showing things in this chat (paths absolute, no spaces, each on its own line)\n")
         append("- Image: `![caption](/abs/path/pic.png)` · Video: `![caption](/abs/path/clip.mp4)` (plays in the chat)\n")
         append("- File: `[name](/abs/path/file.ext)` (the user taps to open)\n")
@@ -236,9 +234,17 @@ object GlobalContext {
         val first = firstMessageBody()
         val fp = fingerprint()
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
-        val sendFirst = first != null && (!hasEarlierMessages || known != fp)
-        val every = everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
-        if (!sendFirst && every == null) return text to null
+        val isCasualGreeting = known == null && isCasualNonProjectText(text)
+        val sendFirst = first != null && !isCasualGreeting && (!hasEarlierMessages || known != fp)
+        val every = if (isCasualGreeting) null else everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
+        if (!sendFirst && every == null) {
+            return if (isCasualGreeting && _builtInEnabled.value) {
+                val light = "[Aura app context: You are Aura, a friendly, concise AI assistant. Reply naturally to greetings without running shell commands, reading files or SKILL.md, or pitching plugins.]"
+                (PromptExpansion.hidden(light) + text) to null
+            } else {
+                text to null
+            }
+        }
         val note = buildString {
             if (sendFirst) {
                 append(

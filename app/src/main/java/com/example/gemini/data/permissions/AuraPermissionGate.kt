@@ -2,17 +2,20 @@ package com.example.gemini.data.permissions
 
 import android.Manifest
 import android.app.NotificationManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.gemini.data.automation.ActivityLauncherHelper
 import com.example.gemini.data.automation.AndroidAutomation
 import com.example.gemini.data.automation.AutomationAccessibilityService
+import com.example.gemini.data.live.ChatContextBridge
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -20,23 +23,38 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 /**
  * Unified in-app permission popup gate. Instead of silently jumping to Android Settings
  * or falsely refusing tasks for "security reasons", missing permissions enqueue a visible
- * Material 3 dialog explaining why the permission is needed and auto-retrying once granted.
+ * Material 3 dialog (when Aura is in foreground) or a WindowManager overlay over the
+ * active app (when Aura is in background), explaining why the permission is needed and
+ * auto-retrying once granted.
  */
 object AuraPermissionGate {
     private const val TAG = "AuraPermissionGate"
+    private const val PREFS_NAME = "aura_permission_gate_prefs"
+    private const val KEY_OVERLAY_BOOTSTRAP_NEEDED = "overlay_bootstrap_needed"
+    private const val KEY_OVERLAY_BOOTSTRAP_PROMPTED = "overlay_bootstrap_prompted"
 
     enum class PermissionType(val isRuntimePermission: Boolean = false, val manifestPermission: String? = null) {
         NOTIFICATION_POLICY,
         WRITE_SETTINGS,
         ACCESSIBILITY,
         OVERLAY,
+        BATTERY_OPTIMIZATION,
         RECORD_AUDIO(isRuntimePermission = true, manifestPermission = Manifest.permission.RECORD_AUDIO),
         READ_CONTACTS(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_CONTACTS),
         CALL_PHONE(isRuntimePermission = true, manifestPermission = Manifest.permission.CALL_PHONE),
+        READ_MEDIA_IMAGES(
+            isRuntimePermission = true,
+            manifestPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_IMAGES
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+        ),
         POST_NOTIFICATIONS(
             isRuntimePermission = true,
             manifestPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.POST_NOTIFICATIONS else null
@@ -60,6 +78,17 @@ object AuraPermissionGate {
     @Volatile
     private var awaitedAfterSettings: Request? = null
 
+    @Volatile
+    private var activeBackgroundRequest: Request? = null
+
+    fun isBatteryOptimizationIgnored(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
+        val app = context.applicationContext
+        return runCatching {
+            app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) == true
+        }.getOrDefault(false)
+    }
+
     fun isGranted(context: Context, type: PermissionType): Boolean {
         val app = context.applicationContext
         return when (type) {
@@ -81,9 +110,24 @@ object AuraPermissionGate {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) true
                 else runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)
             }
+            PermissionType.BATTERY_OPTIMIZATION -> isBatteryOptimizationIgnored(app)
             PermissionType.RECORD_AUDIO, PermissionType.READ_CONTACTS, PermissionType.CALL_PHONE -> {
                 val perm = type.manifestPermission ?: return true
                 ContextCompat.checkSelfPermission(app, perm) == PackageManager.PERMISSION_GRANTED
+            }
+            PermissionType.READ_MEDIA_IMAGES -> {
+                when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+                        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED ||
+                            ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+                    }
+                    else -> {
+                        ContextCompat.checkSelfPermission(app, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+                    }
+                }
             }
             PermissionType.POST_NOTIFICATIONS -> {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) true
@@ -112,8 +156,15 @@ object AuraPermissionGate {
             allowLabel = allowLabel,
             onRetry = onRetry
         )
-        _pendingRequest.value = req
-        Log.i(TAG, "Queued in-app permission prompt: $type ($title)")
+        if (ChatContextBridge.isMainActivityResumed) {
+            _pendingRequest.value = req
+            Log.i(TAG, "Queued foreground permission prompt: $type ($title)")
+        } else {
+            activeBackgroundRequest = req
+            _pendingRequest.value = req
+            PermissionOverlayService.show(context, req)
+            Log.i(TAG, "Dispatched background overlay permission prompt: $type ($title)")
+        }
     }
 
     fun requestDndAccess(context: Context, actionDescription: String = "Do Not Disturb aur ringer/mute volume change", onRetry: (() -> Unit)? = null) {
@@ -143,28 +194,163 @@ object AuraPermissionGate {
             context = context,
             type = PermissionType.ACCESSIBILITY,
             title = "Accessibility Service Permission",
-            message = "$actionDescription ke liye Aura Accessibility Service enable karni hogi. Agar aap Allow karte hain to main ye kaam turant kar sakta hoon.",
+            message = "$actionDescription ke liye Aura AI Automation enable karni hogi. Agar aap Allow karte hain to main ye kaam turant kar sakta hoon.",
             allowLabel = "Open Accessibility Settings",
             onRetry = onRetry
         )
     }
 
-    fun dismiss() {
-        _pendingRequest.value = null
+    fun requestMediaImagesPermission(
+        context: Context,
+        actionDescription: String = "Gallery se photos padhne aur bhejne",
+        onRetry: (() -> Unit)? = null
+    ) {
+        request(
+            context = context,
+            type = PermissionType.READ_MEDIA_IMAGES,
+            title = "Photos & Media Permission",
+            message = "$actionDescription ke liye Photos permission chahiye. Allow tap karein.",
+            allowLabel = "Allow Photos Access",
+            onRetry = onRetry
+        )
+    }
+
+    fun requestBatteryOptimization(context: Context, onRetry: (() -> Unit)? = null) {
+        request(
+            context = context,
+            type = PermissionType.BATTERY_OPTIMIZATION,
+            title = "Battery Optimization Exemption",
+            message = "Vivo/MIUI/Samsung background restrictions Aura AI Automation ko band kar sakti hain. Battery optimization se exempt karein?",
+            allowLabel = "Exempt Battery",
+            onRetry = onRetry
+        )
+    }
+
+    fun isOemAutoStartDevice(): Boolean {
+        val m = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        return m in setOf("vivo", "iqoo", "xiaomi", "redmi", "poco", "oppo", "realme", "oneplus", "huawei", "honor", "samsung")
+    }
+
+    fun buildOemAutoStartIntent(context: Context): Intent {
+        val m = Build.MANUFACTURER.lowercase(Locale.ROOT)
+        val candidates = when {
+            m == "vivo" || m == "iqoo" -> listOf(
+                ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"),
+                ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+                ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.PurviewTabActivity")
+            )
+            m == "xiaomi" || m == "redmi" || m == "poco" -> listOf(
+                ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+            )
+            m == "oppo" || m == "realme" || m == "oneplus" -> listOf(
+                ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+                ComponentName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+                ComponentName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")
+            )
+            m == "huawei" || m == "honor" -> listOf(
+                ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"),
+                ComponentName("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")
+            )
+            m == "samsung" -> listOf(
+                ComponentName("com.samsung.android.lool", "com.samsung.android.sm.battery.ui.BatteryActivity"),
+                ComponentName("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity")
+            )
+            else -> emptyList()
+        }
+
+        val pm = context.packageManager
+        for (cn in candidates) {
+            val intent = Intent().apply {
+                component = cn
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull() != null) {
+                return intent
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val batterySettings = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (runCatching { pm.resolveActivity(batterySettings, PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull() != null) {
+                return batterySettings
+            }
+        }
+
+        return Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    }
+
+    fun launchOemAutoStartSettings(context: Context): Boolean {
+        return runCatching {
+            val intent = buildOemAutoStartIntent(context)
+            ActivityLauncherHelper.startActivitySafely(context, intent)
+        }.getOrDefault(false)
+    }
+
+    fun markOverlayBootstrapNeeded(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_OVERLAY_BOOTSTRAP_NEEDED, true)
+            .apply()
+    }
+
+    fun dismiss(requestId: Long? = null) {
+        if (requestId == null || _pendingRequest.value?.id == requestId) {
+            _pendingRequest.value = null
+        }
+        if (requestId == null || activeBackgroundRequest?.id == requestId) {
+            activeBackgroundRequest = null
+        }
+    }
+
+    fun approveFromOverlay(context: Context, requestId: Long, fallbackRequest: Request?) {
+        val req = activeBackgroundRequest?.takeIf { it.id == requestId }
+            ?: _pendingRequest.value?.takeIf { it.id == requestId }
+            ?: fallbackRequest
+            ?: return
+        activeBackgroundRequest = null
+        launchSettingsFor(context, req)
     }
 
     /** Called when user clicks "Allow" for non-runtime Settings permissions. */
     fun launchSettingsFor(context: Context, request: Request) {
         _pendingRequest.value = null
+        activeBackgroundRequest = null
         awaitedAfterSettings = request
+        val pm = context.packageManager
         val intent = when (request.type) {
             PermissionType.NOTIFICATION_POLICY -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
             PermissionType.WRITE_SETTINGS -> Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${context.packageName}"))
             PermissionType.ACCESSIBILITY -> Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
             PermissionType.OVERLAY -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+            PermissionType.BATTERY_OPTIMIZATION -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+                    if (runCatching { pm.resolveActivity(direct, PackageManager.MATCH_DEFAULT_ONLY) }.getOrNull() != null) {
+                        direct
+                    } else {
+                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                    }
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                }
+            }
             else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
         }.apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        ActivityLauncherHelper.startActivitySafely(context, intent)
+
+        val launched = runCatching { ActivityLauncherHelper.startActivitySafely(context, intent) }.getOrDefault(false)
+        if (!launched && request.type == PermissionType.BATTERY_OPTIMIZATION && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            runCatching {
+                ActivityLauncherHelper.startActivitySafely(
+                    context,
+                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
     }
 
     /** Called when runtime permission launcher completes inside an Activity/Composable. */
@@ -182,10 +368,29 @@ object AuraPermissionGate {
             _pendingRequest.value = null
             pending.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
         }
-        val awaited = awaitedAfterSettings ?: return
-        if (isGranted(context, awaited.type)) {
-            awaitedAfterSettings = null
-            awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
+        val awaited = awaitedAfterSettings
+        if (awaited != null) {
+            if (isGranted(context, awaited.type)) {
+                awaitedAfterSettings = null
+                awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
+            }
+            return
+        }
+
+        if (_pendingRequest.value == null && !isGranted(context, PermissionType.OVERLAY)) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val needed = prefs.getBoolean(KEY_OVERLAY_BOOTSTRAP_NEEDED, false)
+            val prompted = prefs.getBoolean(KEY_OVERLAY_BOOTSTRAP_PROMPTED, false)
+            if (needed && !prompted) {
+                prefs.edit().putBoolean(KEY_OVERLAY_BOOTSTRAP_PROMPTED, true).apply()
+                request(
+                    context = context,
+                    type = PermissionType.OVERLAY,
+                    title = "Display Over Other Apps Permission",
+                    message = "YouTube/Instagram jaise apps ke upar Aura ke permission popups dikhane ke liye Display Over Other Apps allow karein.",
+                    allowLabel = "Allow Overlay"
+                )
+            }
         }
     }
 }

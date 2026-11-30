@@ -513,6 +513,7 @@ fun AuraVoiceActions(
             currentLang = currentLang,
             onSelect = { tag ->
                 com.example.gemini.data.voice.AgyVoicePreferences.setLanguage(tag)
+                com.example.gemini.data.live.AuraLiveVoiceManager.onSpokenLanguageChanged(tag)
                 showLanguageDialog = false
             },
             onDismiss = { showLanguageDialog = false }

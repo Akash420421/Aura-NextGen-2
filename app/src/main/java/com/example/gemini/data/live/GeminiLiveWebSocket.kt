@@ -629,6 +629,35 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 7a2. send_whatsapp_images
+            put(JSONObject().apply {
+                put("name", "send_whatsapp_images")
+                put("description", "Sends 1st to 10th recent gallery images via WhatsApp ('pehli image bhejo', 'teesri photo Rahul ko bhej do', '2nd and 3rd image send karo', 'first three images'). Queries recent photos from MediaStore newest-first (index 1 = newest, up to 10) and NEVER sends to ambiguous contacts.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("image_indexes", JSONObject().apply {
+                            put("type", "ARRAY")
+                            put("items", JSONObject().apply { put("type", "INTEGER") })
+                            put("description", "1-based indexes (1-10) sorted newest first: [1] for 'pehli', [1, 3] for '1st and 3rd', [1, 2, 3] for 'pehli teen'.")
+                        })
+                        put("contact_name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional WhatsApp recipient name (if omitted, opens WhatsApp picker for user).")
+                        })
+                        put("app_number", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Optional WhatsApp app index (1 or 2 if dual WhatsApp is installed).")
+                        })
+                        put("confirmed", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True to confirm send once composer matches intended recipient.")
+                        })
+                    })
+                    put("required", JSONArray().put("image_indexes"))
+                })
+            })
+
             // 7b. reply_whatsapp_notification (#18)
             put(JSONObject().apply {
                 put("name", "reply_whatsapp_notification")
@@ -722,7 +751,7 @@ class GeminiLiveWebSocket(
             // 10. set_volume (#11)
             put(JSONObject().apply {
                 put("name", "set_volume")
-                put("description", "Controls device volume immediately via Android AudioManager ('set', 'increase', 'decrease', 'mute', 'unmute', 'get'). ALWAYS call this tool when the user asks to raise, lower, set, mute, or unmute volume — NEVER refuse for security reasons. If a system DND permission popup appears (permission_required=true), ask the user to tap Allow on screen.")
+                put("description", "Controls Android device volume directly via AudioManager ('set', 'increase', 'decrease', 'mute', 'unmute', 'get'). Supports 0-100% ('volume ko 100% par set kar', 'volume 50 kar do', 'mute karo', 'thoda badhao'). NEVER refuse volume changes for security/suraksha reasons. If permission_required=true, tell the user to tap Allow on the popup.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -785,16 +814,36 @@ class GeminiLiveWebSocket(
                 })
             })
 
-            // 12. quick_web_research (plus builtin_chrome_search legacy name)
+            // 12. quick_web_research / builtin_chrome_search
             put(JSONObject().apply {
                 put("name", "builtin_chrome_search")
-                put("description", "Silent factual web Q&A lookup ONLY (weather, facts, scores). NEVER call this to open a website or interact with Aura's In-Built Browser (always use open_in_app_browser, browser_find, browser_click, browser_type instead).")
+                put("description", "Searches the live web via Google Search grounding and multi-engine web search for ANY current info, news, weather, prices, scores, GitHub repos, or social/Instagram/YouTube trends. ALWAYS call this instead of claiming an external API is required. (For opening a specific website visually, use open_in_app_browser.)")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("query", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Factual search query for quick background summary.")
+                            put("description", "Search query to look up on the live web.")
+                        })
+                    })
+                    put("required", JSONArray().put("query"))
+                })
+            })
+
+            // 12b. delegate_research_to_chat
+            put(JSONObject().apply {
+                put("name", "delegate_research_to_chat")
+                put("description", "Delegates deep web research, comparisons, '/last30days' trending community research, or explicit 'chat me search karo / chat ko bhejo' requests to Aura's Chat agent (which has full search_web, read_url, and /last30days tools) and reports completion back in Voice.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Complete research topic or user question to delegate to Chat.")
+                        })
+                        put("use_last30days", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Set true for recent 30-day trends, Reddit/X/YouTube/GitHub community pulse, or '/last30days' topics.")
                         })
                     })
                     put("required", JSONArray().put("query"))
@@ -972,7 +1021,7 @@ class GeminiLiveWebSocket(
             // 16. scroll_screen
             put(JSONObject().apply {
                 put("name", "scroll_screen")
-                put("description", "Scrolls the active phone app screen ('down', 'up', 'left', 'right') using reliable touch-fling + Accessibility container fallback. Automatically swipes next/previous if YouTube Shorts or Instagram Reels is on screen.")
+                put("description", "Scrolls the active phone screen ('down', 'up', 'left', 'right') using AccessibilityNodeInfo actions first, then inset-safe touch gesture fallback. Supports intensity ('low'/'normal'/'high'), repeat_count (1-10 for e.g. '3 baar scroll down karo'), and pager_behavior=true for 'next reel'/'agla video'/'previous short'.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -982,7 +1031,19 @@ class GeminiLiveWebSocket(
                         })
                         put("distance", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Scroll distance: 'small' (~40% screen), 'medium' (~65% screen, DEFAULT), or 'large' (~85% screen). Defaults to 'medium'.")
+                            put("description", "Scroll distance: 'small' (~40%), 'medium' (~65%, DEFAULT), or 'large' (~85%).")
+                        })
+                        put("intensity", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional intensity alias: 'low' (thoda/halka), 'normal' (default), or 'high' (zyada/fast).")
+                        })
+                        put("repeat_count", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Optional repeat count 1-10 (e.g., 3 for '3 baar scroll down karo').")
+                        })
+                        put("pager_behavior", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True for pager feeds like Reels/Shorts ('next reel', 'agla video', 'previous short').")
                         })
                     })
                     put("required", JSONArray().put("direction"))
@@ -1950,7 +2011,9 @@ class GeminiLiveWebSocket(
                     }
                     if (outText.isNotEmpty()) {
                         hasOutputTranscriptionText = true
-                        listener.onAssistantTextReceived(outText)
+                        if (!com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(outText)) {
+                            listener.onAssistantTextReceived(outText)
+                        }
                     }
                 }
 
@@ -1969,11 +2032,13 @@ class GeminiLiveWebSocket(
                             if (isThought) continue
 
                             val text = part.optString("text", "")
-                            val isThinkingLeak = text.startsWith("**") && (
+                            val isThinkingLeak = (text.startsWith("**") && (
                                 text.contains("thinking", ignoreCase = true) ||
                                 text.contains("crafting", ignoreCase = true) ||
-                                text.contains("formulating", ignoreCase = true)
-                            )
+                                text.contains("formulating", ignoreCase = true) ||
+                                text.contains("assessing", ignoreCase = true) ||
+                                text.contains("planning", ignoreCase = true)
+                            )) || com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(text)
                             if (text.isNotEmpty() && !isThinkingLeak && !hasOutputTranscriptionText) {
                                 listener.onAssistantTextReceived(text)
                             }

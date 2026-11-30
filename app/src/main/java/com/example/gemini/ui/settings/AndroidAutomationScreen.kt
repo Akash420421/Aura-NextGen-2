@@ -92,9 +92,19 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
         }
 
         // 1. Accessibility service (required)
+        val hasDuplicates = remember(running) { AndroidAutomation.hasDuplicateEntries(context) }
         StepCard(1, "Accessibility service", if (running) "Allowed" else "Required", cardBg, cardBorder, badgeColor = if (running) QuotaGreen else Amber) {
-            Hint("Reads the screen, taps, swipes, pinches, drags, types, observes notifications and takes screenshots. In Accessibility settings, open \"AntiGem Android Automation\" (it may be under Installed apps or Downloaded apps) and turn it on.")
-            CheckRow("AntiGem Android Automation", running)
+            Hint("Reads the screen, taps, swipes, pinches, drags, types, observes notifications and takes screenshots. In Accessibility settings, open \"Aura AI Automation\" (it may be under Installed apps or Downloaded apps) and turn it on.")
+            CheckRow("Aura AI Automation", running)
+            if (hasDuplicates) {
+                Surface(shape = RoundedCornerShape(10.dp), color = Amber.copy(alpha = 0.14f)) {
+                    Text(
+                        "Duplicate Accessibility entries detected. Toggle all \"Aura AI Automation\" entries OFF and then back ON once to clean up stale entries.",
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
             if (!running) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { AndroidAutomation.openAccessibilitySettings(context) }) { Text("Open Accessibility") }

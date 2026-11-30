@@ -775,9 +775,11 @@ object TrajectoryParser {
                         val d = docs.optJSONObject(i) ?: continue
                         val url = d.optString("url", "").trim()
                         val title = d.optString("title", url).trim()
+                        val domainLabel = CitationDomainExtractor.extractRealDomain(url, title)
                         val snippet = d.optString("summary", d.optString("text", "")).trim()
                         if (url.isNotBlank() || title.isNotBlank()) {
-                            append("• $title ($url)\n")
+                            val displayTitle = if (title.contains("vertexaisearch", ignoreCase = true) || title.isBlank()) domainLabel else "$title ($domainLabel)"
+                            append("• $displayTitle ($url)\n")
                             if (snippet.isNotBlank()) append("  $snippet\n")
                         }
                     }
@@ -876,14 +878,22 @@ object TrajectoryParser {
             else -> "Agent Execution Error"
         }
 
+        val humanized = ErrorMessageHumanizer.humanize(
+            rawTitle = title,
+            userMessage = userError,
+            shortError = shortError,
+            fullError = fullError,
+            errorCode = errorCode,
+            rawJson = if (fullError.isBlank() && errObj != null) errObj.toString() else ""
+        )
+
         return JSONObject().apply {
-            put("title", title)
-            put("userMessage", userError)
-            put("shortError", shortError)
-            put("fullError", fullError)
+            put("title", if (isStoppedByUser) "Stopped" else humanized.title)
+            put("userMessage", if (isStoppedByUser) "Stopped" else humanized.summary)
+            put("shortError", if (isStoppedByUser) "" else humanized.summary)
+            put("fullError", humanized.technicalDetails)
             if (errorCode != null) put("errorCode", errorCode)
             if (errorId.isNotBlank()) put("errorId", errorId)
-            if (fullError.isBlank() && errObj != null) put("rawJson", errObj.toString())
         }.toString()
     }
 

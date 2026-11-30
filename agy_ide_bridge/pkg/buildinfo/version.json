@@ -1,13 +1,12 @@
 {
-  "version_code": 252,
-  "version_name": "2.4.12",
+  "version_code": 256,
+  "version_name": "2.4.16",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.12 — Multi-Account Switcher, AntiGem Hybrid Memory, Video UI/UX Fixes, Morphing Orb & Permission Popups",
-    "Ported AntiGem multi-account switcher & clean account-switch/logout workspace reset to New Chat",
-    "Added AgentMemory bridge store/sync/chips & fixed AuraMemoryV2 Hindi name extraction and voice greeting",
-    "Refined Chat UI (StepGroupPill, clean spinner, no row dots/exit badges, clickable workspace files, Web Search pill/chips, fixed blank browser screenshots, Morphing Circle-Triangle Orb)",
-    "Fixed speaker routing, added Material 3 in-app permission popups for DND/WriteSettings/Accessibility, improved Chrome form grounding & voice intelligence prompt"
+    "Aura AI v2.4.16 — Phases 1–5 Fixes: Accessibility, Hybrid Voice Fast-Path, Volume/Scroll, Voice Persona & Languages, Safe WhatsApp/DM/Screenshots/Browser, & Chat UI",
+    "Phase 1–2: Single 'Aura AI Automation' service + overlay permission popup + Hybrid FastPathParser, 0–100% volume lock, and vertical-node-first scroll/Reels/Shorts",
+    "Phase 3–4: Permanent male voice (Charon), Nepali fix & Bhojpuri language option, ASR hallucination & name lock, WhatsApp 1st–10th image sharing, DM/screenshot/settings state guards, smart chat matching & localhost browser preview",
+    "Phase 5: Humanized 429/MCP error cards, voice thought-leak guard, casual chat tool hiding, single Thinking... indicator, real citation domains, and auto-synced deduplicated Images gallery"
   ],
   "is_critical": false
 }

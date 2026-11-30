@@ -5,26 +5,35 @@ import android.Manifest
 import android.app.NotificationManager
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.location.LocationManager
 import android.media.AudioManager
 import android.net.Uri
 import android.net.wifi.WifiManager
+import android.nfc.NfcAdapter
 import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.provider.AlarmClock
+import android.provider.MediaStore
 import android.provider.Settings
+import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.gemini.data.live.DeviceControlHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
@@ -618,6 +627,184 @@ class PhoneControlManager(private val context: Context) {
     fun performSystemAction(action: String): String = performSystemActionDetailed(action).message
 
     /**
+     * Suspends when executing system actions that require post-action verification (such as
+     * `take_screenshot`, verifying MediaStore write / secure-window block on Android 11+).
+     */
+    suspend fun performSystemActionVerified(action: String): DeviceControlResult = withContext(Dispatchers.IO) {
+        val norm = DeviceControlHelper.normalizeSystemAction(action)
+        if (norm != "take_screenshot") {
+            return@withContext performSystemActionDetailed(action)
+        }
+        val svc = AutomationAccessibilityService.instance
+            ?: return@withContext DeviceControlResult(
+                success = false,
+                verified = false,
+                permissionRequired = true,
+                setting = "take_screenshot",
+                message = "Accessibility Service is not running; cannot capture screenshot."
+            )
+
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return@withContext DeviceControlResult(false, false, setting = "take_screenshot", message = "Screenshot global action requires Android 9+.")
+        }
+
+        val preMaxId = queryLatestImageId()
+        val globalAccepted = svc.performGlobalAction(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
+
+        if (globalAccepted) {
+            repeat(9) {
+                delay(200)
+                val newer = queryLatestImageAfter(preMaxId)
+                if (newer != null) {
+                    return@withContext DeviceControlResult(
+                        success = true,
+                        verified = true,
+                        setting = "take_screenshot",
+                        state = "SAVED",
+                        message = "Screenshot captured and verified ($newer)."
+                    )
+                }
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val probe = svc.screenshot()
+            val err = probe.exceptionOrNull()
+            if (err is AutomationAccessibilityService.ScreenshotError &&
+                err.code == AccessibilityService.ERROR_TAKE_SCREENSHOT_SECURE_WINDOW
+            ) {
+                return@withContext DeviceControlResult(
+                    success = false,
+                    verified = false,
+                    setting = "take_screenshot",
+                    state = "BLOCKED",
+                    message = "Screenshot blocked: current app protects its screen (secure window)."
+                )
+            }
+            val bmp = probe.getOrNull()
+            if (bmp != null) {
+                try {
+                    if (!isBitmapNonBlank(bmp)) {
+                        return@withContext DeviceControlResult(
+                            success = false,
+                            verified = false,
+                            setting = "take_screenshot",
+                            state = "BLANK",
+                            message = "Screenshot returned a solid black frame (protected content)."
+                        )
+                    }
+                    val savedName = saveScreenshotToMediaStore(bmp)
+                    if (savedName != null) {
+                        return@withContext DeviceControlResult(
+                            success = true,
+                            verified = true,
+                            setting = "take_screenshot",
+                            state = "SAVED",
+                            message = "Screenshot captured, saved to Screenshots, and verified ($savedName)."
+                        )
+                    }
+                } finally {
+                    bmp.recycle()
+                }
+            }
+        }
+
+        return@withContext DeviceControlResult(
+            success = globalAccepted,
+            verified = false,
+            setting = "take_screenshot",
+            message = if (globalAccepted) {
+                "Screenshot action sent to Android, but MediaStore save could not be verified."
+            } else {
+                "Android rejected the screenshot request."
+            }
+        )
+    }
+
+    private fun queryLatestImageId(): Long {
+        var maxId = 0L
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID),
+                null,
+                null,
+                "${MediaStore.Images.Media._ID} DESC"
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    maxId = c.getLong(0)
+                }
+            }
+        }
+        return maxId
+    }
+
+    private fun queryLatestImageAfter(previousId: Long): String? {
+        return runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.Images.Media._ID, MediaStore.Images.Media.DISPLAY_NAME, MediaStore.Images.Media.SIZE),
+                "${MediaStore.Images.Media._ID} > ? AND ${MediaStore.Images.Media.SIZE} > 0",
+                arrayOf(previousId.toString()),
+                "${MediaStore.Images.Media._ID} DESC"
+            )?.use { c ->
+                if (c.moveToFirst()) c.getString(1)?.ifBlank { "Screenshot_${c.getLong(0)}.png" } else null
+            }
+        }.getOrNull()
+    }
+
+    private fun isBitmapNonBlank(bmp: Bitmap): Boolean {
+        val w = bmp.width
+        val h = bmp.height
+        if (w <= 4 || h <= 4) return false
+        var firstPixel: Int? = null
+        var hasVariationOrColor = false
+        for (ix in 1..4) {
+            for (iy in 1..4) {
+                val px = bmp.getPixel((w * ix) / 5, (h * iy) / 5)
+                if (firstPixel == null) firstPixel = px
+                if (px != firstPixel || Color.red(px) > 6 || Color.green(px) > 6 || Color.blue(px) > 6) {
+                    hasVariationOrColor = true
+                }
+            }
+        }
+        return hasVariationOrColor
+    }
+
+    private fun saveScreenshotToMediaStore(bmp: Bitmap): String? {
+        val filename = "Screenshot_Aura_${System.currentTimeMillis()}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Screenshots")
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+        }
+        val resolver = context.contentResolver
+        val uri = runCatching { resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+            ?: return null
+        return try {
+            val wrote = resolver.openOutputStream(uri)?.use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+            } ?: false
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+            }
+            if (wrote) filename else {
+                resolver.delete(uri, null, null)
+                null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed saving screenshot to MediaStore: ${e.message}")
+            runCatching { resolver.delete(uri, null, null) }
+            null
+        }
+    }
+
+    /**
      * Creates an Android Alarm or Countdown Timer via standard Clock intents (`AlarmClock.ACTION_SET_ALARM`
      * / `ACTION_SET_TIMER`) with skip-UI preference and graceful interactive Clock fallback.
      */
@@ -792,7 +979,7 @@ class PhoneControlManager(private val context: Context) {
             }
             "mobile_data" -> {
                 val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_DATA_ROAMING_SETTINGS
-                Triple("Mobile Data", Intent(action), listOf("Mobile data", "Cellular data", "SIMs", "Data") to emptyList())
+                Triple("Mobile Data", Intent(action), listOf("Mobile data", "Mobile network", "Data connection", "Cellular data", "Dual SIM & mobile network", "SIMs", "Data") to emptyList())
             }
             "bluetooth" -> Triple("Bluetooth", Intent(Settings.ACTION_BLUETOOTH_SETTINGS), listOf("Use Bluetooth", "Bluetooth") to emptyList())
             "location" -> Triple("Location (GPS)", Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), listOf("Use location", "Location") to emptyList())
@@ -800,8 +987,8 @@ class PhoneControlManager(private val context: Context) {
             "hotspot" -> Triple(
                 "Hotspot",
                 Intent(Settings.ACTION_WIRELESS_SETTINGS),
-                listOf("Hotspot & tethering", "Wi-Fi hotspot", "Portable hotspot", "Mobile Hotspot") to
-                    listOf("Use Wi-Fi hotspot", "Wi-Fi hotspot", "Portable hotspot", "Mobile Hotspot", "Hotspot")
+                listOf("Hotspot & tethering", "Personal hotspot", "Wi-Fi hotspot", "Portable hotspot", "Mobile Hotspot") to
+                    listOf("Personal hotspot", "Use Wi-Fi hotspot", "Wi-Fi hotspot", "Portable hotspot", "Mobile Hotspot", "Hotspot")
             )
             "battery_saver" -> Triple(
                 "Battery Saver",
@@ -811,7 +998,7 @@ class PhoneControlManager(private val context: Context) {
             "dark_mode" -> Triple(
                 "Dark Mode",
                 Intent(Settings.ACTION_DISPLAY_SETTINGS),
-                listOf("Dark theme", "Dark mode", "Dark") to emptyList()
+                listOf("Dark theme", "Dark mode", "Dark Appearance", "Dark") to emptyList()
             )
             "nfc" -> {
                 val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_NFC else Settings.ACTION_NFC_SETTINGS
@@ -850,6 +1037,23 @@ class PhoneControlManager(private val context: Context) {
             }.getOrNull()
             "battery_saver" -> runCatching {
                 context.getSystemService(PowerManager::class.java)?.isPowerSaveMode
+            }.getOrNull()
+            "mobile_data" -> runCatching {
+                val tm = context.getSystemService(TelephonyManager::class.java)
+                val viaTm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && tm != null &&
+                    (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_NETWORK_STATE) == PackageManager.PERMISSION_GRANTED)
+                ) {
+                    runCatching { tm.isDataEnabled }.getOrNull()
+                } else null
+                viaTm ?: Settings.Global.getInt(context.contentResolver, "mobile_data", -1).takeIf { it == 0 || it == 1 }?.let { it == 1 }
+            }.getOrNull()
+            "nfc" -> runCatching {
+                NfcAdapter.getDefaultAdapter(context)?.isEnabled
+            }.getOrNull()
+            "hotspot" -> runCatching {
+                val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager ?: return@runCatching null
+                val method = wm.javaClass.getDeclaredMethod("isWifiApEnabled").apply { isAccessible = true }
+                method.invoke(wm) as? Boolean
             }.getOrNull()
             "dark_mode" -> runCatching {
                 (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
@@ -987,13 +1191,20 @@ class PhoneControlManager(private val context: Context) {
             dismissAfter = true
         )
 
-        val liveAfter = readLiveOsSettingState(canonical)
-        val finalVerified = if (targetDesired != null && liveAfter != null) {
-            liveAfter == targetDesired
-        } else {
-            outcome.handled
+        var liveAfter = readLiveOsSettingState(canonical)
+        if (targetDesired != null && liveAfter != null && liveAfter != targetDesired) {
+            repeat(4) {
+                delay(150)
+                liveAfter = readLiveOsSettingState(canonical)
+                if (liveAfter == targetDesired) return@repeat
+            }
         }
-        val stateWord = when (liveAfter ?: outcome.verifiedState ?: targetDesired) {
+        val finalVerified = when {
+            targetDesired != null && liveAfter != null -> liveAfter == targetDesired
+            liveBefore != null && liveAfter != null -> liveAfter != liveBefore
+            else -> outcome.handled
+        }
+        val stateWord = when (liveAfter ?: outcome.verifiedState) {
             true -> "ON"
             false -> "OFF"
             null -> ""
@@ -1051,8 +1262,18 @@ class PhoneControlManager(private val context: Context) {
     }
 
     fun parseTargetUrl(query: String): String? {
-        val trimmed = query.trim().lowercase(Locale.ROOT)
-        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+        val raw = query.trim()
+        val trimmed = raw.lowercase(Locale.ROOT)
+        if (trimmed.startsWith("http://0.0.0.0")) return "http://127.0.0.1" + raw.substring("http://0.0.0.0".length)
+        if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return raw
+        if (trimmed.startsWith("0.0.0.0:") || trimmed == "0.0.0.0") {
+            return "http://127.0.0.1" + raw.removePrefix("0.0.0.0")
+        }
+        if (trimmed.startsWith("localhost") || trimmed.startsWith("127.0.0.1") ||
+            trimmed.startsWith("192.168.") || trimmed.startsWith("10.0.")
+        ) {
+            return "http://$raw"
+        }
 
         // Exclude Android package names so they are never opened as broken web URLs in Chrome
         if (trimmed.startsWith("com.") || trimmed.startsWith("org.") || trimmed.startsWith("net.") ||

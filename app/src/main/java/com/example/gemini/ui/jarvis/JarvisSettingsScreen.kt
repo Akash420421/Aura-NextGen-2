@@ -557,11 +557,22 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         Spacer(Modifier.height(8.dp))
                         Text("Voice", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         JChips(
-                            listOf("Puck" to "Puck", "Aoede" to "Aoede", "Charon" to "Charon", "Fenrir" to "Fenrir", "Kore" to "Kore", "Leda" to "Leda"),
-                            voice.ifBlank { "Puck" }
-                        ) {
-                            P.ttsVoice.set(it)
-                            P.liveVoice.set(it)
+                            listOf(
+                                "Charon" to "Charon (Male)",
+                                "Orus" to "Orus (Male)",
+                                "Fenrir" to "Fenrir (Male)",
+                                "Puck" to "Puck",
+                                "Aoede" to "Aoede (Female)",
+                                "Kore" to "Kore (Female)",
+                                "Leda" to "Leda (Female)"
+                            ),
+                            voice.ifBlank { "Charon" }
+                        ) { chosen ->
+                            if (chosen !in com.example.gemini.data.live.GeminiConstants.DEEP_MALE_VOICES) {
+                                P.permanentMaleVoice.set(false)
+                            }
+                            P.ttsVoice.set(chosen)
+                            P.liveVoice.set(chosen)
                         }
                     } else {
                         val key by P.ttsApiKey.state.collectAsState()
@@ -585,7 +596,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JSlider("Pitch", pitch, 0.5f..2f, "%.1f".format(pitch)) { P.ttsPitch.set(it) }
                     val err by JarvisVoice.lastError.collectAsState()
                     err?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
-                    OutlinedButton(onClick = { scope.launch { JarvisVoice.speak("Hello, I'm Jarvis. This is how I sound.", wait = false) } }) { Text("Test voice") }
+                    OutlinedButton(onClick = { scope.launch { JarvisVoice.speak("Hello, I'm Aura. This is how I sound.", wait = false) } }) { Text("Test voice") }
                     val progress by P.speakProgress.state.collectAsState()
                     JSwitch("Speak progress updates", "Jarvis says a short line while a long step runs.", progress) { P.speakProgress.set(it) }
                     JHint("You can also say “speak slower”, “faster” or “repeat that”: Jarvis handles those at once, without asking the model.")
@@ -735,6 +746,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val apiKey by P.liveApiKey.state.collectAsState()
                     val model by P.liveModel.state.collectAsState()
                     val voice by P.liveVoice.state.collectAsState()
+                    val permanentMale by P.permanentMaleVoice.state.collectAsState()
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -772,15 +784,36 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     Text("Voice", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(
                         listOf(
+                            "Charon" to "Charon (Male)",
+                            "Orus" to "Orus (Male)",
+                            "Fenrir" to "Fenrir (Male)",
                             "Puck" to "Puck",
-                            "Aoede" to "Aoede",
-                            "Charon" to "Charon",
-                            "Fenrir" to "Fenrir",
-                            "Kore" to "Kore",
-                            "Leda" to "Leda"
+                            "Aoede" to "Aoede (Female)",
+                            "Kore" to "Kore (Female)",
+                            "Leda" to "Leda (Female)"
                         ),
-                        voice
-                    ) { P.liveVoice.set(it) }
+                        voice.ifBlank { "Charon" }
+                    ) { chosen ->
+                        if (chosen !in com.example.gemini.data.live.GeminiConstants.DEEP_MALE_VOICES) {
+                            P.permanentMaleVoice.set(false)
+                        }
+                        P.liveVoice.set(chosen)
+                        P.ttsVoice.set(chosen)
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    JSwitch(
+                        "Permanent Male Voice Lock",
+                        "Always keep a deep male voice (Charon/Orus/Fenrir) and masculine Hindi grammar.",
+                        permanentMale
+                    ) { enabled ->
+                        P.permanentMaleVoice.set(enabled)
+                        if (enabled) {
+                            val male = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(voice, enforcePermanentMale = true)
+                            P.liveVoice.set(male)
+                            P.ttsVoice.set(male)
+                            P.persona.set("male")
+                        }
+                    }
                 }
             }
             JarvisSettingsPage.MEMORY -> {

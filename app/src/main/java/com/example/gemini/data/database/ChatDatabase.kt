@@ -401,6 +401,52 @@ class ChatDatabase private constructor(context: Context) :
         list
     }
 
+    /**
+     * Returns recent assistant messages across ALL saved sessions that contain markdown images or data URIs,
+     * enabling Drawer -> Images gallery to auto-sync every AI-generated image across chats.
+     */
+    suspend fun getAllAssistantImageMessages(limit: Int = 400): List<ChatMessage> = withContext(Dispatchers.IO) {
+        val list = mutableListOf<ChatMessage>()
+        val db = readableDatabase
+        val sql = """
+            SELECT * FROM $TABLE_MESSAGES
+            WHERE LOWER($COL_MSG_ROLE) != 'user'
+              AND (
+                $COL_MSG_CONTENT LIKE '%![%'
+                OR $COL_MSG_CONTENT LIKE '%data:image/%'
+                OR LOWER($COL_MSG_CONTENT) LIKE '%.png%'
+                OR LOWER($COL_MSG_CONTENT) LIKE '%.jpg%'
+                OR LOWER($COL_MSG_CONTENT) LIKE '%.jpeg%'
+                OR LOWER($COL_MSG_CONTENT) LIKE '%.webp%'
+              )
+            ORDER BY $COL_MSG_CREATED_AT DESC
+            LIMIT ?
+        """.trimIndent()
+        val cursor = db.rawQuery(sql, arrayOf(limit.coerceIn(1, 1000).toString()))
+        cursor.use { c ->
+            val idIdx = c.getColumnIndex(COL_MSG_ID)
+            val convIdIdx = c.getColumnIndex(COL_MSG_CONV_ID)
+            val roleIdx = c.getColumnIndex(COL_MSG_ROLE)
+            val contentIdx = c.getColumnIndex(COL_MSG_CONTENT)
+            val viaVoiceIdx = c.getColumnIndex(COL_MSG_VIA_VOICE)
+            val createdIdx = c.getColumnIndex(COL_MSG_CREATED_AT)
+            while (c.moveToNext()) {
+                val roleStr = c.getString(roleIdx)
+                list.add(
+                    ChatMessage(
+                        id = c.getString(idIdx),
+                        conversationId = c.getString(convIdIdx),
+                        role = if (roleStr.equals("user", ignoreCase = true)) MessageRole.USER else MessageRole.ASSISTANT,
+                        content = c.getString(contentIdx),
+                        viaVoice = c.getInt(viaVoiceIdx) == 1,
+                        createdAt = c.getLong(createdIdx)
+                    )
+                )
+            }
+        }
+        list
+    }
+
     suspend fun upsertMessage(message: ChatMessage) = withContext(Dispatchers.IO) {
         if (message.content.isBlank()) return@withContext
         val now = System.currentTimeMillis()

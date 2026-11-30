@@ -144,6 +144,10 @@ fun AgentToolCallCard(
     val authPrefs = remember(context) { com.example.gemini.data.preferences.AuthPreferences(context) }
     val isDevMode by authPrefs.isDevModeEnabled.collectAsState(initial = false)
 
+    if (com.example.gemini.domain.chat.ToolVisibilityFilter.shouldHideInNormalChat(toolCall, isDevMode)) {
+        return
+    }
+
     // In normal user view, show creation skeleton while image generation is actively running;
     // finished images render via stable MarkdownImageView blocks.
     if (!isDevMode && isImageOutput) {
@@ -317,24 +321,28 @@ fun AgentToolCallCard(
             }
         } else {
             // Flat, borderless single-line Header Row (no colored indicator dots, no right exit-code badge clutter)
+            val hasExpandableDetails = toolCall.output.isNotBlank() || isRunning || isPendingApproval
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
+                    .clickable(enabled = hasExpandableDetails) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
                     .padding(horizontal = 4.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                    modifier = Modifier
-                        .size(16.dp)
-                        .rotate(rotation)
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
+                if (hasExpandableDetails) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = if (isExpanded) "Collapse" else "Expand",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier
+                            .size(16.dp)
+                            .rotate(rotation)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                } else {
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
 
                 // Only show status icon for Pending Approval / Failures (omit green/blue dots on normal rows)
                 if (isPendingApproval) {
@@ -543,17 +551,18 @@ fun AgentToolCallCard(
                 }
             }
 
-        // Expanded Terminal / Tool Output (Web Search & Read Page use a clean surface card instead of dark terminal)
+        // Expanded Terminal / Tool Output (Web Search, Read Page & non-bash tools use a clean surface card instead of dark terminal)
         AnimatedVisibility(
-            visible = isExpanded,
+            visible = isExpanded && (isSearch || isReader || toolCall.output.isNotBlank() || isRunning || isPendingApproval),
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
             val isWebCard = isSearch || isReader
+            val useDarkTerminal = isBash && toolCall.output.isNotBlank()
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (isWebCard) MaterialTheme.colorScheme.surfaceContainerLow else com.example.gemini.theme.AppColors.terminalBg,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isWebCard) 0.35f else 0.2f)),
+                color = if (useDarkTerminal) com.example.gemini.theme.AppColors.terminalBg else MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (useDarkTerminal) 0.2f else 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(start = if (isWebCard) 0.dp else 12.dp, top = 4.dp, bottom = 4.dp)
@@ -584,10 +593,10 @@ fun AgentToolCallCard(
                         }
                         Text(
                             text = commandPrefix,
-                            fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
+                            fontFamily = if (useDarkTerminal || isMcp) FontFamily.Monospace else FontFamily.Default,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isWebCard) 12.sp else 11.5.sp,
-                            color = if (isWebCard) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f) else ClaudeTerracotta,
+                            fontSize = if (isWebCard || !useDarkTerminal) 12.sp else 11.5.sp,
+                            color = if (useDarkTerminal) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
                             modifier = Modifier.weight(1f)
                         )
 
@@ -632,20 +641,16 @@ fun AgentToolCallCard(
                             isRunning && isBash -> "Running in Termux..."
                             isRunning -> "Processing..."
                             isPendingApproval -> "(Waiting for approval)"
-                            isViewFile -> "(File inspected by model)"
-                            isEditFile -> "(File modification completed)"
-                            isListDir -> "(Directory contents scanned)"
-                            isFind || isGrep -> "(Search completed - no output)"
-                            isGenImg -> "(Image generation completed)"
-                            isMcp -> "(MCP tool executed - no output)"
-                            else -> "(No output returned)"
+                            else -> ""
                         }
-                        Text(
-                            text = emptyMessage,
-                            fontFamily = if (isWebCard) FontFamily.Default else FontFamily.Monospace,
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        if (emptyMessage.isNotEmpty()) {
+                            Text(
+                                text = emptyMessage,
+                                fontFamily = FontFamily.Default,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     } else if (isWebCard) {
                         val readable = remember(toolCall.output) { formatWebOutputSnippet(toolCall.output) }
                         Text(
@@ -656,13 +661,24 @@ fun AgentToolCallCard(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else {
+                    } else if (useDarkTerminal) {
                         Text(
                             text = toolCall.output,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = com.example.gemini.theme.AppColors.editorText,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        )
+                    } else {
+                        Text(
+                            text = toolCall.output,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .horizontalScroll(rememberScrollState())
@@ -685,23 +701,15 @@ fun AgentToolCallCard(
 
 private data class WebSourceChip(val host: String, val url: String)
 
-private val WEB_URL_REGEX = Regex("https?://[^\\s)\\]>\"]+", RegexOption.IGNORE_CASE)
-
 private fun hostOfUrl(url: String): String =
-    runCatching { java.net.URI(url.trim()).host?.removePrefix("www.").orEmpty() }.getOrDefault("")
-
-private fun extractWebSourcesForTool(toolCall: ToolCall, isReader: Boolean): List<WebSourceChip> {
-    val urls = LinkedHashMap<String, String>()
-    fun addUrl(raw: String) {
-        val u = raw.trim().trimEnd('.', ',', ';', ')', ']')
-        if (!u.startsWith("http://") && !u.startsWith("https://")) return
-        val host = hostOfUrl(u).ifBlank { return }
-        urls.putIfAbsent(host.lowercase(), u)
+    com.example.gemini.domain.chat.CitationDomainExtractor.extractRealDomain(url).let {
+        if (it == "Web source") com.example.gemini.domain.chat.CitationDomainExtractor.rawHost(url) else it
     }
-    if (isReader) addUrl(toolCall.command)
-    WEB_URL_REGEX.findAll(toolCall.output).forEach { addUrl(it.value) }
-    return urls.entries.map { (host, url) -> WebSourceChip(host, url) }
-}
+
+private fun extractWebSourcesForTool(toolCall: ToolCall, isReader: Boolean): List<WebSourceChip> =
+    com.example.gemini.domain.chat.CitationDomainExtractor
+        .extractSourcesFromToolOutput(toolCall.output, toolCall.command, isReader)
+        .map { WebSourceChip(host = it.host, url = it.url) }
 
 private fun formatWebOutputSnippet(raw: String): String {
     return raw

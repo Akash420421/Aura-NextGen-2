@@ -1306,11 +1306,21 @@ fun ChatScreen(
         }
     }
 
-    // The Claude Code-style working row: under the reply for as long as the agent works, but not while it waits for
-    // the user (an approval or a question)
+    // One unified loading indicator: suppress the bottom Thinking... row when a live streaming Thought row
+    // or non-dev image-generation skeleton is already rendering in the feed.
     val waitingForUser = (isClaudeChat && claudePending.isNotEmpty()) || (isOpenCodeChat && openCodePending.isNotEmpty()) || (isCodexChat && codexPending.isNotEmpty()) ||
         lastToolCalls.any { it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE" }
-    val showWorkingRow = (isRunningOrStreaming || holdingTail) && !waitingForUser && !footerShown
+    val hasActiveStreamingThought = feedItems.any { item ->
+        item is ChatFeedItem.AssistantBlock &&
+            item.block is MarkdownBlock.AgentThought &&
+            item.block.isStreaming
+    }
+    val hasActiveImageSkeleton = !isDevModeEnabled && hasActiveImageGen
+    val showWorkingRow = (isRunningOrStreaming || holdingTail) &&
+        !waitingForUser &&
+        !footerShown &&
+        !hasActiveStreamingThought &&
+        !hasActiveImageSkeleton
 
     val currentModel = if (isClaudeChat) {
         claudeModelList.find { it.id == selectedModelId } ?: AiModel(

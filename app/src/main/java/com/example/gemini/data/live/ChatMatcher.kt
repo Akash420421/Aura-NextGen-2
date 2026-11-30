@@ -29,14 +29,19 @@ object ChatMatcher {
 
     private val FILLER_TOKENS = setOf(
         "chat", "chats", "session", "conversation", "thread",
-        "kholo", "khol", "kholdo", "open", "show", "dikhao", "dikha",
-        "jao", "me", "mein", "par", "pe", "ko", "ka", "ki", "ke",
-        "wala", "wali", "wale", "wo", "woh", "jo", "hai", "tha",
-        "please", "pls", "the", "a", "an", "that", "this", "named", "naam", "jiska"
+        "kholo", "khol", "kholdo", "kholne", "kholna", "open", "show", "dikhao", "dikha",
+        "jao", "chalo", "switch", "turn", "bhej", "me", "mein", "par", "pe", "ko", "ka", "ki", "ke",
+        "wala", "wali", "wale", "wo", "woh", "jo", "hai", "tha", "thi", "the", "jisme", "jahan",
+        "please", "pls", "the", "a", "an", "that", "this", "named", "naam", "jiska",
+        "mere", "meri", "mera", "app", "website", "project", "karo", "kardo"
     )
 
     private val PIN_TOKENS = setOf(
         "pin", "pinned", "upar", "top", "sabse"
+    )
+
+    private val LATEST_TOKENS = setOf(
+        "latest", "last", "recent", "newest", "naya", "nayi", "pichla", "pichli"
     )
 
     private val NON_ALNUM_UNICODE = Regex("[^\\p{L}\\p{M}\\p{N}]+")
@@ -62,10 +67,12 @@ object ChatMatcher {
         val hasPinIntent = rawTokens.any { it in PIN_TOKENS } ||
             normalizedQuery.contains("pin kiya") ||
             normalizedQuery.contains("sabse upar")
+        val hasLatestIntent = rawTokens.any { it in LATEST_TOKENS }
         val wantsArchived = normalizedQuery.contains("archiv")
 
-        val contentTokens = rawTokens.filterNot { it in PIN_TOKENS }
+        val contentTokens = rawTokens.filterNot { it in PIN_TOKENS || it in LATEST_TOKENS }
         val cleanQueryPhrase = contentTokens.joinToString(" ").trim()
+        val collapsedQueryPhrase = cleanQueryPhrase.replace(" ", "")
 
         // Pure pinned request ("pinned chat kholo", "jo chat pin hai usko kholo", "top chat kholo")
         if (hasPinIntent && contentTokens.isEmpty()) {
@@ -75,6 +82,17 @@ object ChatMatcher {
                 ?: candidates.filter { it.isPinned }.maxByOrNull { it.updatedAt }
             if (topPinned != null) {
                 return MatchResult(topPinned, 900, "top_pinned")
+            }
+        }
+
+        // Pure latest/recent request ("last chat kholo", "sabse naya chat kholo")
+        if (hasLatestIntent && contentTokens.isEmpty()) {
+            val latest = candidates
+                .filter { !it.isArchived || wantsArchived }
+                .maxByOrNull { it.updatedAt }
+                ?: candidates.maxByOrNull { it.updatedAt }
+            if (latest != null) {
+                return MatchResult(latest, 850, "latest_recent")
             }
         }
 
@@ -102,10 +120,15 @@ object ChatMatcher {
             var reason = ""
 
             if (cleanQueryPhrase.isNotBlank()) {
+                val collapsedTitle = normTitle.replace(" ", "")
                 when {
                     normTitle == cleanQueryPhrase || normTitle == normalizedQuery -> {
                         baseScore = 1000
                         reason = "exact_title"
+                    }
+                    collapsedQueryPhrase.length >= 4 && collapsedTitle == collapsedQueryPhrase -> {
+                        baseScore = 920
+                        reason = "collapsed_title"
                     }
                     normTitle.length >= 4 && (
                         normTitle.startsWith(cleanQueryPhrase) ||
@@ -126,10 +149,16 @@ object ChatMatcher {
 
             if (baseScore == 0 && contentTokens.isNotEmpty()) {
                 val matchedTitleTokens = contentTokens.count { qt ->
-                    titleTokens.any { tt -> tt == qt || (qt.length >= 3 && (tt.contains(qt) || qt.contains(tt))) }
+                    titleTokens.any { tt ->
+                        tt == qt ||
+                            (qt.length >= 3 && (tt.contains(qt) || qt.contains(tt) || similarity(qt, tt) >= 0.74f))
+                    }
                 }
                 val matchedProjTokens = contentTokens.count { qt ->
-                    projectTokens.any { pt -> pt == qt || (qt.length >= 3 && (pt.contains(qt) || qt.contains(pt))) }
+                    projectTokens.any { pt ->
+                        pt == qt ||
+                            (qt.length >= 3 && (pt.contains(qt) || qt.contains(pt) || similarity(qt, pt) >= 0.74f))
+                    }
                 }
                 val matchedSummaryTokens = contentTokens.count { qt ->
                     qt.length >= 3 && normSummary.contains(qt)
@@ -139,6 +168,12 @@ object ChatMatcher {
                     val ratio = ((matchedTitleTokens + matchedProjTokens).toFloat() / contentTokens.size.toFloat())
                     baseScore = matchedTitleTokens * 140 + matchedProjTokens * 90 + matchedSummaryTokens * 35 + (ratio * 120).toInt()
                     reason = "token_overlap"
+                } else if (cleanQueryPhrase.length >= 4 && normTitle.length >= 4) {
+                    val sim = similarity(cleanQueryPhrase, normTitle)
+                    if (sim >= 0.70f) {
+                        baseScore = (420 + (sim - 0.70f) * 600f).toInt()
+                        reason = "fuzzy_title"
+                    }
                 }
             }
 
@@ -157,6 +192,36 @@ object ChatMatcher {
         }
 
         return best
+    }
+
+    private fun similarity(a: String, b: String): Float {
+        if (a == b) return 1f
+        val maxLen = maxOf(a.length, b.length)
+        if (maxLen == 0) return 1f
+        val dist = levenshtein(a, b)
+        return (1f - dist.toFloat() / maxLen.toFloat()).coerceIn(0f, 1f)
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        val m = a.length
+        val n = b.length
+        if (m == 0) return n
+        if (n == 0) return m
+        val prev = IntArray(n + 1) { it }
+        val curr = IntArray(n + 1)
+        for (i in 1..m) {
+            curr[0] = i
+            for (j in 1..n) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                curr[j] = minOf(
+                    curr[j - 1] + 1,
+                    prev[j] + 1,
+                    prev[j - 1] + cost
+                )
+            }
+            System.arraycopy(curr, 0, prev, 0, n + 1)
+        }
+        return prev[n]
     }
 
     /**

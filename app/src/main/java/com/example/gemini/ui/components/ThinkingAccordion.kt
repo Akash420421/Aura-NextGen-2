@@ -78,8 +78,16 @@ fun ThinkingAccordion(
             Spacer(modifier = Modifier.width(6.dp))
 
             if (isStreaming) {
+                val streamingDots by produceState(initialValue = "...") {
+                    var count = 1
+                    while (true) {
+                        value = ".".repeat(count)
+                        kotlinx.coroutines.delay(420L)
+                        count = (count % 3) + 1
+                    }
+                }
                 Text(
-                    text = "Thinking...",
+                    text = "Thinking$streamingDots",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = ClaudeTerracotta

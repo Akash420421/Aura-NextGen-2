@@ -3037,16 +3037,19 @@ private fun McpSubScreen(
 
                     // Error banner
                     if (!server.error.isNullOrBlank()) {
+                        val (cleanMcpSummary, hasMcpTrace) = remember(server.error) {
+                            com.example.gemini.domain.chat.ErrorMessageHumanizer.humanizeMcpError(server.error)
+                        }
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
-                                .clickable {
+                                .clickable(enabled = hasMcpTrace) {
                                     expandedErrors = if (isErrorExpanded) expandedErrors - server.name else expandedErrors + server.name
                                 },
                             shape = RoundedCornerShape(8.dp),
-                            color = Color.Red.copy(alpha = 0.1f),
-                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.3f))
+                            color = Color.Red.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.25f))
                         ) {
                             Column(modifier = Modifier.padding(8.dp)) {
                                 Row(
@@ -3058,19 +3061,21 @@ private fun McpSubScreen(
                                         Icon(imageVector = Icons.Default.Warning, contentDescription = null, tint = Color.Red, modifier = Modifier.size(14.dp))
                                         Text("Connection Issue", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Red)
                                     }
-                                    Icon(
-                                        imageVector = if (isErrorExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = null,
-                                        tint = Color.Red,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    if (hasMcpTrace) {
+                                        Icon(
+                                            imageVector = if (isErrorExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = null,
+                                            tint = Color.Red,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                                 Text(
-                                    text = server.error,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = Color.Red,
-                                    maxLines = if (isErrorExpanded) 10 else 2,
+                                    text = if (isErrorExpanded) server.error else cleanMcpSummary,
+                                    fontSize = 11.5.sp,
+                                    fontFamily = if (isErrorExpanded) FontFamily.Monospace else FontFamily.Default,
+                                    color = Color(0xFFB91C1C),
+                                    maxLines = if (isErrorExpanded) 12 else 2,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(top = 4.dp)
                                 )

@@ -891,16 +891,25 @@ class TrajectoryEngine {
                 else -> "Agent Execution Error"
             }
 
+            val humanized = ErrorMessageHumanizer.humanize(
+                rawTitle = title,
+                userMessage = userMsg,
+                shortError = shortErr,
+                fullError = fullErr,
+                errorCode = code,
+                rawJson = if (fullErr.isBlank() && stepError != null) stepError.toString() else ""
+            )
+
             blocks.add(
                 TurnBlock.ErrorNotice(
                     stepIndex = stepIndex,
-                    title = title,
-                    userMessage = userMsg,
-                    shortError = shortErr,
-                    fullError = fullErr,
+                    title = if (isStoppedByUser) "Stopped" else humanized.title,
+                    userMessage = if (isStoppedByUser) "Stopped" else humanized.summary,
+                    shortError = if (isStoppedByUser) "" else humanized.summary,
+                    fullError = humanized.technicalDetails,
                     errorCode = code,
                     errorId = errId,
-                    rawJson = if (fullErr.isBlank() && stepError != null) stepError.toString() else ""
+                    rawJson = ""
                 )
             )
             return
@@ -947,7 +956,7 @@ class TrajectoryEngine {
                     step.generate_image != null -> "generate_image"
                     step.mcp_tool != null -> "call_mcp_tool"
                     step.ask_question != null || step.requested_interaction?.ask_question != null -> "ask_question"
-                    else -> meta?.tool_summary?.takeIf { it.isNotBlank() } ?: "unknown_tool"
+                    else -> meta?.tool_summary?.takeIf { it.isNotBlank() } ?: return null
                 }
             }
 
@@ -1103,7 +1112,13 @@ class TrajectoryEngine {
                     if (searchW != null && searchW.web_documents.isNotEmpty()) {
                         if (isNotEmpty()) append("\n\n")
                         searchW.web_documents.forEach { r ->
-                            append("• ${r.title} (${r.url})\n  ${r.summary.ifBlank { r.text }}\n")
+                            val domainLabel = CitationDomainExtractor.extractRealDomain(r.url, r.title)
+                            val titleLabel = if (r.title.isBlank() || r.title.contains("vertexaisearch", ignoreCase = true)) {
+                                domainLabel
+                            } else {
+                                "${r.title} ($domainLabel)"
+                            }
+                            append("• $titleLabel (${r.url})\n  ${r.summary.ifBlank { r.text }}\n")
                         }
                     }
                 }

@@ -74,113 +74,114 @@ fun ImagesGalleryScreen(
     val coroutineScope = rememberCoroutineScope()
     val snackbarHostState = LocalSnackbarHostState.current
 
-    // Scan for images across active messages and local storage
-    LaunchedEffect(messages) {
-        isLoading = true
+    // Key off lightweight structural signature so streaming text tokens never flicker the spinner.
+    val messagesRefreshKey = remember(messages) {
+        Triple(messages.size, messages.lastOrNull()?.id, messages.sumOf { it.toolCalls.size })
+    }
+
+    LaunchedEffect(messagesRefreshKey) {
+        if (galleryItems.isEmpty()) isLoading = true
         val items = withContext(Dispatchers.IO) {
             val list = mutableListOf<GalleryItem>()
-            val seenUris = mutableSetOf<String>()
+            val seenKeys = mutableSetOf<String>()
 
             fun addItem(uri: String, title: String, timestamp: Long) {
                 val clean = uri.trim()
-                if (clean.isBlank()) return
-                // Check physical existence for local files
-                if (clean.startsWith("file://") || clean.startsWith("/")) {
-                    val filePath = clean.removePrefix("file://")
+                if (!ImageGalleryDeduplicator.isSupportedImageUri(clean)) return
+
+                var fileSize = -1L
+                val canonicalUri = if (clean.startsWith("file://") || clean.startsWith("/")) {
+                    val filePath = clean.removePrefix("file://").substringBefore('?')
                     val file = File(filePath)
-                    if (!file.exists() || !file.isFile || file.length() <= 0) return
-                    if (!file.name.matches(IMAGE_REGEX)) return
-                } else if (!clean.startsWith("http://") && !clean.startsWith("https://") && !clean.startsWith("data:image/")) {
-                    return
-                }
-
-                val cleanTitle = if (title.startsWith("python", ignoreCase = true) ||
-                    title.startsWith("ls ", ignoreCase = true) ||
-                    title.startsWith("Message from", ignoreCase = true) ||
-                    title.equals("caption", ignoreCase = true) ||
-                    title.startsWith("/")
-                ) {
-                    val filename = if (clean.startsWith("file://") || clean.startsWith("/")) {
-                        File(clean.removePrefix("file://")).nameWithoutExtension
-                    } else "Generated Image"
-                    filename.replace('_', ' ').replace('-', ' ').replaceFirstChar { it.uppercase() }
+                    if (!file.exists() || !file.isFile || file.length() <= 0L) return
+                    fileSize = file.length()
+                    "file://${file.canonicalPath}"
                 } else {
-                    title.ifBlank { "Generated Image" }
+                    clean
                 }
 
-                if (seenUris.add(clean)) {
-                    list.add(
-                        GalleryItem(
-                            id = "img_${list.size}_${clean.hashCode()}",
-                            uri = clean,
-                            title = cleanTitle,
-                            timestamp = timestamp
-                        )
+                val key = ImageGalleryDeduplicator.dedupeKey(canonicalUri, fileSize)
+                if (!seenKeys.add(key)) return
+
+                val cleanTitle = ImageGalleryDeduplicator.cleanTitle(title, canonicalUri)
+                list.add(
+                    GalleryItem(
+                        id = "img_${key.hashCode()}_${list.size}",
+                        uri = canonicalUri,
+                        title = cleanTitle,
+                        timestamp = timestamp
                     )
+                )
+            }
+
+            // 0. Dedicated persistent AI-generated image folders first (fastest, highest metadata quality)
+            val auraCreationFolders = listOf(
+                File(context.filesDir, "generated_images"),
+                File("/sdcard/Pictures/AURA_Vision"),
+                File("/sdcard/DCIM/AURA_AI_Chats"),
+                File("/sdcard/Download/AntiGem"),
+                File(context.filesDir, "images"),
+                File(context.cacheDir, "images"),
+                File(context.filesDir, "home/.gemini/antigravity/brain"),
+                File(context.filesDir, "home/.gemini/antigravity-cli/brain")
+            )
+
+            auraCreationFolders.forEach { folder ->
+                if (folder.exists() && folder.isDirectory) {
+                    val files = if (folder.name == "brain") {
+                        folder.walkTopDown().maxDepth(5).filter {
+                            it.isFile && it.name.matches(IMAGE_REGEX) &&
+                                !ImageGalleryDeduplicator.isExcludedSource(it.absolutePath)
+                        }.toList()
+                    } else {
+                        folder.listFiles()?.filter {
+                            it.isFile && it.name.matches(IMAGE_REGEX) &&
+                                !ImageGalleryDeduplicator.isExcludedSource(it.absolutePath)
+                        } ?: emptyList()
+                    }
+                    files.forEach { f ->
+                        addItem("file://${f.absolutePath}", f.nameWithoutExtension, f.lastModified())
+                    }
                 }
             }
 
-            // 0. From In-RAM Image Cache (HubMediaResolver) - only generated data URIs
+            // 1. In-RAM Image Cache (HubMediaResolver) - both data URIs and resolved local file URIs
             com.example.gemini.data.remote.HubMediaResolver.getAllCachedImages().forEach { (k, v) ->
-                if (v.isNotBlank() && v.startsWith("data:image/")) {
-                    val title = if (k.startsWith("/") || k.startsWith("file://")) {
-                        File(k.removePrefix("file://")).nameWithoutExtension.replace('_', ' ').replace('-', ' ').replaceFirstChar { it.uppercase() }
-                    } else "Generated Image"
+                if (v.isNotBlank() && !ImageGalleryDeduplicator.isExcludedSource(k) && !ImageGalleryDeduplicator.isExcludedSource(v)) {
+                    val title = ImageGalleryDeduplicator.cleanTitle("", k)
                     addItem(v, title, System.currentTimeMillis())
                 }
             }
 
-            // 1. From Assistant Messages only (Tool outputs, generated images, assistant markdown)
-            messages.filter { it.role == com.example.gemini.domain.model.MessageRole.ASSISTANT }.forEach { msg ->
+            // 2. Scan active chat + ALL historical assistant messages from ChatDatabase
+            val dbMessages = runCatching {
+                com.example.gemini.data.database.ChatDatabase.getInstance(context).getAllAssistantImageMessages()
+            }.getOrDefault(emptyList())
+            val combinedAssistantMsgs = (messages + dbMessages)
+                .filter { it.role != com.example.gemini.domain.model.MessageRole.USER }
+                .distinctBy { it.id }
+
+            combinedAssistantMsgs.forEach { msg ->
                 val time = msg.createdAt
                 msg.toolCalls.forEach { tc ->
                     val out = tc.output.trim()
                     if (out.startsWith("data:image/")) {
-                        addItem(out, "Generated image", time)
+                        addItem(out, tc.command.ifBlank { "Generated image" }, time)
                     } else {
                         Regex("(/[^\\s\"'<>]+?\\.(png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE).findAll(out).forEach { m ->
                             val p = m.groupValues[1]
-                            addItem("file://$p", File(p).nameWithoutExtension.replace('_', ' '), time)
+                            addItem("file://$p", tc.command.ifBlank { File(p).nameWithoutExtension }, time)
                         }
                     }
                 }
                 MARKDOWN_IMAGE_REGEX.findAll(msg.content).forEach { match ->
                     val alt = match.groupValues.getOrNull(1) ?: "Generated image"
                     val rawUrl = match.groupValues.getOrNull(2)?.trim().orEmpty()
-                    if (rawUrl.isNotBlank() && !rawUrl.contains(".user_uploaded") && !rawUrl.contains("camera_")) {
-                        val cleanUrl = if (rawUrl.startsWith("/") && !rawUrl.startsWith("file://")) "file://$rawUrl" else rawUrl
+                    if (rawUrl.isNotBlank() && !ImageGalleryDeduplicator.isExcludedSource(rawUrl)) {
+                        val resolvedSync = com.example.gemini.data.remote.HubMediaResolver.getResolvedUriSync(context, rawUrl)
+                        val candidateUri = resolvedSync.ifBlank { rawUrl }
+                        val cleanUrl = if (candidateUri.startsWith("/") && !candidateUri.startsWith("file://")) "file://$candidateUri" else candidateUri
                         addItem(cleanUrl, alt, time)
-                    }
-                }
-            }
-
-            // 2. Scan dedicated Aura AI creation directories only (exclude user uploads and general photos)
-            val auraCreationFolders = listOf(
-                File("/sdcard/Pictures/AURA_Vision"),
-                File("/sdcard/DCIM/AURA_AI_Chats"),
-                File("/sdcard/Download/AntiGem"),
-                File(context.filesDir, "images"),
-                File(context.cacheDir, "images"),
-                File("/data/user/0/com.termux/files/home/.gemini/antigravity-cli/brain")
-            )
-
-            auraCreationFolders.forEach { folder ->
-                if (folder.exists() && folder.isDirectory) {
-                    val files = if (folder.name == "brain") {
-                        folder.walkTopDown().maxDepth(6).filter {
-                            it.isFile && it.name.matches(IMAGE_REGEX) &&
-                                !it.path.contains(".user_uploaded") &&
-                                !it.path.contains("/uploads/") &&
-                                !it.name.startsWith("camera_") &&
-                                (it.path.contains(".system_generated") || it.path.contains("/artifacts/"))
-                        }.toList()
-                    } else {
-                        folder.listFiles()?.filter {
-                            it.isFile && it.name.matches(IMAGE_REGEX) && !it.name.startsWith("camera_")
-                        } ?: emptyList()
-                    }
-                    files.forEach { f ->
-                        addItem(f.absolutePath, f.nameWithoutExtension.replace('_', ' '), f.lastModified())
                     }
                 }
             }
@@ -354,11 +355,12 @@ fun ImagesGalleryScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val path = target.uri.removePrefix("file://")
+                        val path = target.uri.removePrefix("file://").substringBefore('?')
                         val file = File(path)
                         if (file.exists() && file.isFile) {
                             file.delete()
                         }
+                        com.example.gemini.data.remote.HubMediaResolver.removeCachedImage(target.uri)
                         galleryItems = galleryItems.filter { it.id != target.id }
                         Toast.makeText(context, "Image deleted", Toast.LENGTH_SHORT).show()
                         itemToDelete = null

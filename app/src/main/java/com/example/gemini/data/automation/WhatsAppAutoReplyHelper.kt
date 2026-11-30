@@ -157,6 +157,14 @@ object WhatsAppAutoReplyHelper {
             }
         }
 
+        if (cleanTitle.contains(": ") && !Regex("\\d+:\\d+").containsMatchIn(cleanTitle)) {
+            val groupPart = cleanTitle.substringBefore(": ").trim()
+            val senderPart = cleanTitle.substringAfter(": ").trim()
+            if (groupPart.isNotBlank() && senderPart.isNotBlank()) {
+                return Triple(true, groupPart, senderPart)
+            }
+        }
+
         if (isGroupConversationExtra) {
             return Triple(true, cleanConv.ifBlank { cleanTitle }, cleanTitle)
         }

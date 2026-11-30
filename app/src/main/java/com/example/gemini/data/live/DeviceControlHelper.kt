@@ -132,12 +132,14 @@ object DeviceControlHelper {
         if (VOLUME_QUESTION_CODE.containsMatchIn(normalized)) return null
 
         val clean = normalized
+            .replace(Regex("\\b(?:bolume|valume|volum|wallume)\\b"), "volume")
+            .replace(Regex("\\b(?:persent|parcent|pratisat|pratishat)\\b"), "percent")
             .replace(Regex("\\baawaz\\b|\\bawaaz\\b|\\bavaz\\b|\\bavaj\\b|\\bawaj\\b|\\bawaz\\b"), "awaz")
             .replace(Regex("\\bzyaada\\b|\\bjyada\\b|\\bzyada\\b"), "zyada")
-            .replace(Regex("\\bbadha\\s*do\\b|\\bbadha\\s*de\\b|\\bbadha\\s*dena\\b|\\bbadhao\\b|\\bbadhaa\\s*do\\b"), "badhao")
+            .replace(Regex("\\bbadha\\s*do\\b|\\bbadha\\s*de\\b|\\bbadha\\s*dena\\b|\\bbadhao\\b|\\bbadhaa\\s*do\\b|\\bbadha\\b"), "badhao")
             .replace(Regex("\\bghata\\s*do\\b|\\bghata\\s*de\\b|\\bghatao\\b"), "ghatao")
             .replace(Regex("\\bkam\\s*kar\\s*do\\b|\\bkam\\s*kar\\s*de\\b|\\bkam\\s*karo\\b|\\bkam\\s*kardo\\b|\\bkam\\s*kar\\b"), "kam karo")
-            .replace(Regex("\\bkar\\s*do\\b|\\bkar\\s*de\\b|\\bkardo\\b"), "karo")
+            .replace(Regex("\\bkar\\s*do\\b|\\bkar\\s*de\\b|\\bkar\\s*dena\\b|\\bkardo\\b|\\bkarde\\b|\\bkijiye\\b"), "karo")
 
         val stream = detectStreamInText(clean, normalizeStream(defaultStream))
         val hasVolumeAnchor = Regex(
@@ -207,19 +209,22 @@ object DeviceControlHelper {
             return ParsedVolumeCommand(action = "set", stream = stream, percentage = 0, stepPercent = stepMod)
         }
 
-        // 5. Explicit percentage set (must distinguish "volume 50 percent karo" / "volume 70 karo" from "volume 10% badhao")
-        val setWithVerb = Regex(
-            "(?:set|make|put|turn|keep|karo|set\\s+karo)\\s*(?:the\\s+)?(?:media\\s+|ringtone\\s+|alarm\\s+|call\\s+|sound\\s+)?(?:volume|vol|awaz)?\\s*(?:to|at|ko|=)?\\s*(\\d{1,3})\\s*(?:%|percent)?\\s*(?:karo)?$"
-        ).find(clean)
-            ?: Regex(
-                "(?:volume|vol|awaz|sound|media\\s+volume|ringtone\\s+volume|alarm\\s+volume|call\\s+volume)\\s*(?:ko|to|at|is|=)?\\s*(\\d{1,3})\\s*(?:%|percent)?\\s*(?:karo|par|pe)?$"
+        // 5. Explicit percentage set (must distinguish "volume ko 100% par set kar" / "volume 50 percent karo" from "volume 10% badhao")
+        val hasRelativeModVerb = Regex("\\b(badhao|up|increase|raise|higher|kam|ghatao|down|decrease|lower|reduce)\\b").containsMatchIn(clean)
+        if (!hasRelativeModVerb) {
+            val pctTrailing = "(?:\\s*(?:%|percent))?(?:\\s+(?:par|pe|to|at|tak))?(?:\\s+(?:set|make|put|keep|rakh|karo|kar|de|do))*"
+            val setWithVerb = Regex(
+                "(?:set|make|put|turn|keep|rakh|karo)\\s*(?:the\\s+)?(?:media\\s+|ringtone\\s+|alarm\\s+|call\\s+|sound\\s+)?(?:volume|vol|awaz)?\\s*(?:ko|to|at|par|pe|=)?\\s*(\\d{1,3})$pctTrailing$"
             ).find(clean)
-            ?: Regex(
-                "^(\\d{1,3})\\s*(?:%|percent)\\s*(?:volume|vol|awaz)(?:\\s+karo)?$"
-            ).find(clean)
+                ?: Regex(
+                    "(?:volume|vol|awaz|sound|media\\s+volume|ringtone\\s+volume|alarm\\s+volume|call\\s+volume)\\s*(?:ko|to|at|is|par|pe|=)?\\s*(\\d{1,3})$pctTrailing$"
+                ).find(clean)
+                ?: Regex(
+                    "^(\\d{1,3})\\s*(?:%|percent)(?:\\s+(?:par|pe|tak))?\\s*(?:volume|vol|awaz)?(?:\\s+(?:set|karo|kar|rakh))+$"
+                ).find(clean)
+                ?: if (hasVolumeAnchor) Regex("(?:^|\\s)(\\d{1,3})\\s*(?:%|percent)(?:\\s|$)").find(clean) else null
 
-        if (setWithVerb != null && !Regex("\\b(badhao|up|increase|kam|ghatao|down|decrease)\\b").containsMatchIn(clean)) {
-            val valPct = setWithVerb.groupValues.getOrNull(1)?.toIntOrNull()
+            val valPct = setWithVerb?.groupValues?.getOrNull(1)?.toIntOrNull()
             if (valPct != null && valPct in 0..100) {
                 return ParsedVolumeCommand(action = "set", stream = stream, percentage = valPct, stepPercent = stepMod)
             }

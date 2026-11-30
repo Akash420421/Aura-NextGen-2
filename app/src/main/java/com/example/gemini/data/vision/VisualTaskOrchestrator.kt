@@ -1918,7 +1918,7 @@ class VisualTaskOrchestrator(
      * Executes a dedicated short-video swipe (Instagram Reels, YouTube Shorts, TikTok) with
      * awaited gesture completion and post-swipe metadata verification.
      */
-    suspend fun handleSwipeReel(direction: String = "up"): TaskActionResult = withContext(Dispatchers.IO) {
+    suspend fun handleSwipeReel(direction: String = "up", repeatCount: Int = 1): TaskActionResult = withContext(Dispatchers.IO) {
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
         if (service == null) {
@@ -1930,6 +1930,28 @@ class VisualTaskOrchestrator(
         // Standard swipe_reel contract: "up" / "next" moves to NEXT reel (finger swipes upward),
         // "down" / "prev" moves to PREVIOUS reel (finger swipes downward).
         val upward = dirLower !in setOf("down", "prev", "previous", "back")
+        val clampedRepeats = repeatCount.coerceIn(1, 10)
+        if (clampedRepeats > 1) {
+            var completed = 0
+            for (step in 1..clampedRepeats) {
+                val ok = service.performReelSwipeAndAwait(upward, attempt = 1) ||
+                    service.performReelAccessibilityScroll(upward)
+                if (!ok) break
+                completed++
+                if (step < clampedRepeats) delay(380L)
+            }
+            val (rootAfter, _, elementsAfter) = observeMultiWindow(service)
+            return@withContext TaskActionResult(
+                success = completed > 0,
+                message = if (completed > 0) {
+                    "Swiped $completed ${if (upward) "next" else "previous"} short videos."
+                } else {
+                    "FAILED: Short-video swipe gesture was cancelled."
+                },
+                currentStateSummary = groundingEngine.formatElementsSummary(elementsAfter, rootAfter),
+                verified = completed > 0
+            )
+        }
 
         val (rootBefore, allRootsBefore, preElements) = observeMultiWindow(service)
         val preSignature = ScreenSignatureCalculator.computeCombinedSignature(allRootsBefore)
@@ -2010,7 +2032,11 @@ class VisualTaskOrchestrator(
      * Performs a directional scroll with loop guard.
      */
     // #17: Default scroll distance is "medium" (~65% screen height) instead of "small"
-    suspend fun handleScroll(direction: String, distance: String = "medium"): TaskActionResult = withContext(Dispatchers.IO) {
+    suspend fun handleScroll(
+        direction: String,
+        distance: String = "medium",
+        repeatCount: Int = 1
+    ): TaskActionResult = withContext(Dispatchers.IO) {
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
         if (service == null) {
@@ -2018,6 +2044,7 @@ class VisualTaskOrchestrator(
             return@withContext TaskActionResult(false, "Accessibility Service not running. Permission popup shown to the user.")
         }
 
+        val clampedRepeats = repeatCount.coerceIn(1, 10)
         consecutiveScrollCount++
         if (consecutiveScrollCount > 15) {
             resetScrollCount()
@@ -2047,19 +2074,30 @@ class VisualTaskOrchestrator(
         if (isShortVideoFeed) {
             // In scroll_screen semantics, "down" advances forward (finger swipes UP), "up" goes back (finger swipes DOWN)
             val swipeDir = if (direction.lowercase(Locale.ROOT) == "up") "down" else "up"
-            return@withContext handleSwipeReel(swipeDir)
+            return@withContext handleSwipeReel(swipeDir, repeatCount = clampedRepeats)
         }
 
         AgentTaskEngine.setState(AgentTaskEngine.State.ACTING)
-        var success = service.performSmartScrollAndAwait(direction, distance)
+        var success = false
+        for (step in 1..clampedRepeats) {
+            val stepOk = service.performSmartScrollAndAwait(direction, distance)
+            if (stepOk) {
+                success = true
+            } else {
+                break
+            }
+            if (step < clampedRepeats) {
+                delay(220L)
+            }
+        }
 
-        AgentTaskEngine.current()?.scrollCount = (AgentTaskEngine.current()?.scrollCount ?: 0) + 1
+        AgentTaskEngine.current()?.scrollCount = (AgentTaskEngine.current()?.scrollCount ?: 0) + clampedRepeats
         dispatchImmediateScreenFrame()
         var uiWait = waitForUiState(preSignature, expectedPackage = service.getActiveRootNode()?.packageName?.toString(), timeoutMs = 4_000L)
         var rootAfter = uiWait.root ?: service.getActiveRootNode()
         var postSignature = uiWait.signature ?: ScreenSignatureCalculator.computeSignature(rootAfter)
-        // If raw swipe gesture completed but tree didn't shift, try real visible Accessibility container scroll
-        if (postSignature.isEquivalentTo(preSignature) && service.performBestVisibleAccessibilityScroll(direction)) {
+        // If Accessibility node action reported true or didn't shift UI tree, fall back to touch gesture swipe
+        if (postSignature.isEquivalentTo(preSignature) && service.performSmartScrollGestureOnlyAndAwait(direction, distance)) {
             success = true
             uiWait = waitForUiState(preSignature, expectedPackage = rootAfter?.packageName?.toString(), timeoutMs = 2_500L)
             rootAfter = uiWait.root ?: service.getActiveRootNode()

@@ -2,9 +2,13 @@ package com.example.gemini.data.automation
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
@@ -12,6 +16,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
@@ -20,8 +25,11 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
+import androidx.core.app.NotificationCompat
+import com.example.gemini.R
 import com.example.gemini.data.automation.agent.ScreenSignatureCalculator
 import com.example.gemini.data.live.DeviceControlHelper
+import com.example.gemini.data.permissions.AuraPermissionGate
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -30,13 +38,21 @@ import java.util.Locale
 import kotlin.coroutines.resume
 
 /**
- * The system binds this once the user turns on "AntiGem Android Automation" in Accessibility settings.
+ * The system binds this once the user turns on "Aura AI Automation" in Accessibility settings.
  */
 class AutomationAccessibilityService : AccessibilityService() {
 
     companion object {
         private const val TAG = "AutomationAccessibility"
         private const val MAX_RECENT_NOTIFICATIONS = 20
+        private const val PREFS_NAME = "aura_a11y_prefs"
+        private const val KEY_BATTERY_OPT_SHOWN = "a11y_battery_opt_shown"
+        private const val KEY_OEM_AUTOSTART_SHOWN = "a11y_oem_autostart_shown"
+        private const val KEY_LAST_DEATH_AT_MS = "last_death_at_ms"
+        private const val KEY_LAST_DEATH_REASON = "last_death_reason"
+        private const val WATCHDOG_CHANNEL_ID = "aura_a11y_watchdog"
+        const val WATCHDOG_NOTIF_ID = 8911
+        private const val OEM_AUTOSTART_NOTIF_ID = 8912
 
         @Volatile var instance: AutomationAccessibilityService? = null
             private set
@@ -108,6 +124,54 @@ class AutomationAccessibilityService : AccessibilityService() {
                 _uiChanges.value = UiChangeSnapshot(_uiChanges.value.revision + 1, now)
             }
         }
+
+        fun postWatchdogNotification(
+            context: Context,
+            title: String,
+            message: String,
+            targetIntent: Intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+            notifId: Int = WATCHDOG_NOTIF_ID
+        ) {
+            runCatching {
+                val app = context.applicationContext
+                val nm = app.getSystemService(NotificationManager::class.java) ?: return
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(WATCHDOG_CHANNEL_ID) == null) {
+                    nm.createNotificationChannel(
+                        NotificationChannel(
+                            WATCHDOG_CHANNEL_ID,
+                            "Aura Automation Status",
+                            NotificationManager.IMPORTANCE_HIGH
+                        ).apply {
+                            description = "Alerts when Aura AI Automation stops in the background or needs battery exemption"
+                        }
+                    )
+                }
+                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                val launchIntent = Intent(targetIntent).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                val pi = PendingIntent.getActivity(app, notifId, launchIntent, flags)
+                val notif = NotificationCompat.Builder(app, WATCHDOG_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_jarvis_mic)
+                    .setContentTitle(title)
+                    .setContentText(message)
+                    .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build()
+                nm.notify(notifId, notif)
+            }.onFailure { err ->
+                Log.w(TAG, "Failed to post watchdog notification ($title)", err)
+            }
+        }
+
+        fun cancelWatchdogNotification(context: Context) {
+            runCatching {
+                context.applicationContext
+                    .getSystemService(NotificationManager::class.java)
+                    ?.cancel(WATCHDOG_NOTIF_ID)
+            }
+        }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -125,15 +189,46 @@ class AutomationAccessibilityService : AccessibilityService() {
     @Volatile var foregroundClass: String? = null
         private set
     @Volatile var lastTypeVerified: Boolean = false
+    @Volatile private var deathHandled: Boolean = false
 
     fun markUiMutation() {
         lastMutationAt = System.currentTimeMillis()
     }
 
     override fun onServiceConnected() {
+        deathHandled = false
+        val prev = instance
+        if (prev != null && prev !== this) {
+            Log.w(TAG, "Stale AutomationAccessibilityService instance detected; cleaning old reference")
+            runCatching { prev.releaseServiceResources() }
+        }
         instance = this
         _isConnected.value = true
+        cancelWatchdogNotification(applicationContext)
         Log.i(TAG, "AutomationAccessibilityService connected")
+
+        runCatching {
+            AndroidAutomation.hasDuplicateEntries(this)
+            val prefs = applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+            if (!prefs.getBoolean(KEY_BATTERY_OPT_SHOWN, false)) {
+                prefs.edit().putBoolean(KEY_BATTERY_OPT_SHOWN, true).apply()
+                if (!AuraPermissionGate.isBatteryOptimizationIgnored(applicationContext)) {
+                    AuraPermissionGate.requestBatteryOptimization(applicationContext)
+                }
+            }
+            if (!prefs.getBoolean(KEY_OEM_AUTOSTART_SHOWN, false) && AuraPermissionGate.isOemAutoStartDevice()) {
+                prefs.edit().putBoolean(KEY_OEM_AUTOSTART_SHOWN, true).apply()
+                postWatchdogNotification(
+                    context = applicationContext,
+                    title = "Keep Aura AI Automation Active",
+                    message = "Background auto-start enable karein taaki ${Build.MANUFACTURER} battery saver service band na kare.",
+                    targetIntent = AuraPermissionGate.buildOemAutoStartIntent(applicationContext),
+                    notifId = OEM_AUTOSTART_NOTIF_ID
+                )
+            }
+        }.onFailure { err ->
+            Log.w(TAG, "Post-connect resilience setup failed", err)
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -192,13 +287,34 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
     }
 
-    override fun onDestroy() {
+    private fun handleServiceDisconnected(reason: String) {
         releaseServiceResources()
+        if (deathHandled) return
+        deathHandled = true
+        runCatching {
+            applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_LAST_DEATH_AT_MS, System.currentTimeMillis())
+                .putString(KEY_LAST_DEATH_REASON, reason)
+                .apply()
+            if (AndroidAutomation.isServiceEnabledInSettings(this)) {
+                Log.w(TAG, "Accessibility service disconnected ($reason) while still enabled in Settings")
+                postWatchdogNotification(
+                    context = this,
+                    title = "Aura AI Automation Stopped",
+                    message = "Accessibility Service band ho gayi. Tap karke ON karo."
+                )
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        handleServiceDisconnected("onDestroy")
         super.onDestroy()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        releaseServiceResources()
+        handleServiceDisconnected("onUnbind")
         return super.onUnbind(intent)
     }
 
@@ -743,12 +859,10 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     private fun buildSmartScrollGesture(direction: String, distance: String): Pair<GestureDescription, Long> {
-        val (width, height) = getRealScreenDimensions()
-        val (plan, totalMs) = AccessibilityGestureMath.computeSafeScrollPoints(
+        val (plan, totalMs) = com.example.gemini.data.actions.scroll.ScrollGestureBuilder.buildScrollMotion(
+            context = this,
             direction = direction,
-            distance = distance,
-            screenWidth = width.toInt(),
-            screenHeight = height.toInt()
+            intensityOrDistance = distance
         )
         return buildGestureFromPlan(plan, totalMs) to totalMs
     }
@@ -833,72 +947,33 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     fun performBestVisibleAccessibilityScroll(direction: String): Boolean {
-        val root = getActiveRootNode(forceRefresh = true) ?: return false
-        val (width, height) = getRealScreenDimensions()
-        val rect = Rect()
-        val candidates = mutableListOf<Pair<Int, AccessibilityNodeInfo>>()
-        val q = ArrayDeque<AccessibilityNodeInfo>()
-        q.add(root)
-        var scanned = 0
-        val wantHorizontal = direction.equals("left", true) || direction.equals("right", true)
-        while (q.isNotEmpty() && scanned < 180) {
-            val node = q.removeFirst()
-            scanned++
-            if (node.isVisibleToUser && node.isScrollable) {
-                node.getBoundsInScreen(rect)
-                val area = rect.width().coerceAtLeast(0) * rect.height().coerceAtLeast(0)
-                val bigEnough = if (wantHorizontal) {
-                    rect.width() >= width * 0.35f && rect.height() >= 80
-                } else {
-                    rect.height() >= height * 0.25f && rect.width() >= width * 0.40f
-                }
-                if (bigEnough) {
-                    candidates.add(area to node)
-                }
-            }
-            for (i in 0 until node.childCount) {
-                node.getChild(i)?.let { q.add(it) }
-            }
-        }
-        val dirLower = direction.lowercase(Locale.ROOT)
-        for ((_, node) in candidates.sortedByDescending { it.first }) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                val directionalId = when (dirLower) {
-                    "up" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id
-                    "left" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_LEFT.id
-                    "right" -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_RIGHT.id
-                    else -> AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
-                }
-                if (node.performAction(directionalId)) {
-                    Log.i(TAG, "performBestVisibleAccessibilityScroll($direction) succeeded via directional action")
-                    return true
-                }
-            }
-            val stdAction = when (dirLower) {
-                "up", "right" -> AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                else -> AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            }
-            if (node.performAction(stdAction)) {
-                Log.i(TAG, "performBestVisibleAccessibilityScroll($direction) succeeded via std action")
-                return true
-            }
-        }
-        return false
+        return com.example.gemini.data.actions.scroll.ScrollNodeFinder.performAccessibilityScroll(this, direction)
     }
 
     fun performSmartScroll(direction: String, distance: String = "medium"): Boolean {
+        if (performBestVisibleAccessibilityScroll(direction)) {
+            Log.i(TAG, "performSmartScroll($direction) succeeded via AccessibilityNodeInfo")
+            return true
+        }
         val (gesture, durationMs) = buildSmartScrollGesture(direction, distance)
         val dispatched = dispatchGestureSync(gesture)
-        Log.i(TAG, "Dispatched 2-stage smart scroll $direction (distance=$distance, duration=${durationMs}ms): $dispatched")
-        return dispatched || performBestVisibleAccessibilityScroll(direction)
+        Log.i(TAG, "Dispatched fallback gesture scroll $direction (distance=$distance, duration=${durationMs}ms): $dispatched")
+        return dispatched
+    }
+
+    suspend fun performSmartScrollGestureOnlyAndAwait(direction: String, distance: String = "medium"): Boolean {
+        val (gesture, durationMs) = buildSmartScrollGesture(direction, distance)
+        val completed = dispatchGestureAndAwait(gesture, durationMs)
+        Log.i(TAG, "Awaited gesture scroll $direction (distance=$distance, duration=${durationMs}ms): completed=$completed")
+        return completed
     }
 
     suspend fun performSmartScrollAndAwait(direction: String, distance: String = "medium"): Boolean {
-        val (gesture, durationMs) = buildSmartScrollGesture(direction, distance)
-        val completed = dispatchGestureAndAwait(gesture, durationMs)
-        Log.i(TAG, "Awaited 2-stage smart scroll $direction (distance=$distance, duration=${durationMs}ms): completed=$completed")
-        if (completed) return true
-        return performBestVisibleAccessibilityScroll(direction)
+        if (performBestVisibleAccessibilityScroll(direction)) {
+            Log.i(TAG, "performSmartScrollAndAwait($direction) succeeded via AccessibilityNodeInfo")
+            return true
+        }
+        return performSmartScrollGestureOnlyAndAwait(direction, distance)
     }
 
     /**
@@ -2241,7 +2316,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         return null
     }
 
-    private fun findVerifiedWhatsAppSendButton(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+    fun findVerifiedWhatsAppSendButton(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         val desc = node.contentDescription?.toString()?.lowercase(Locale.ROOT) ?: ""
         val text = node.text?.toString()?.lowercase(Locale.ROOT) ?: ""
         val viewId = node.viewIdResourceName?.lowercase(Locale.ROOT) ?: ""
@@ -3534,18 +3609,24 @@ class AutomationAccessibilityService : AccessibilityService() {
             )
         }
 
-        delay(420)
+        delay(450)
         if (clickConfirmDialogIfPresent()) {
-            delay(400)
+            delay(450)
         }
 
-        val afterRoots = getAllApplicationWindowsRootNodes(forceRefresh = true)
-        val afterTarget = findMatchedSettingTarget(afterRoots, subPageLabels + rowLabels, actionButtonLabels)
-        val afterState = afterTarget?.switchNode?.isChecked ?: afterTarget?.actionButtonImpliedState
+        var afterRoots = getAllApplicationWindowsRootNodes(forceRefresh = true)
+        var afterTarget = findMatchedSettingTarget(afterRoots, subPageLabels + rowLabels, actionButtonLabels)
+        var afterState = afterTarget?.switchNode?.isChecked ?: afterTarget?.actionButtonImpliedState
+        if (desiredState != null && afterState != desiredState) {
+            delay(350)
+            afterRoots = getAllApplicationWindowsRootNodes(forceRefresh = true)
+            afterTarget = findMatchedSettingTarget(afterRoots, subPageLabels + rowLabels, actionButtonLabels)
+            afterState = afterTarget?.switchNode?.isChecked ?: afterTarget?.actionButtonImpliedState
+        }
         val verified = when {
             desiredState != null && afterState != null -> afterState == desiredState
             currentState != null && afterState != null -> afterState != currentState
-            else -> true
+            else -> false
         }
 
         if (dismissAfter) {
@@ -3560,9 +3641,12 @@ class AutomationAccessibilityService : AccessibilityService() {
         return SettingToggleOutcome(
             handled = verified,
             verifiedState = afterState ?: desiredState,
-            toggled = true,
-            message = if (verified) "$settingDisplayName turned $stateWord (verified)."
-            else "$settingDisplayName toggle was tapped, current verified state is ${if (afterState == true) "ON" else "OFF"}."
+            toggled = afterState != null,
+            message = when {
+                verified -> "$settingDisplayName turned $stateWord (verified)."
+                afterState != null -> "$settingDisplayName toggle was tapped, current verified state is ${if (afterState) "ON" else "OFF"}."
+                else -> "Opened $settingDisplayName settings, but could not verify final toggle state."
+            }
         )
     }
 

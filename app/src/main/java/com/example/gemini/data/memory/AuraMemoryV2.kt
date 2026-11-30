@@ -296,19 +296,26 @@ object AuraMemoryV2 {
     private fun extractAndSaveUserName(clean: String): Boolean {
         val stopWords = setOf(
             "user", "sir", "bro", "kya", "hai", "hh", "h", "hu", "hoon", "haan", "nahi",
-            "boss", "aura", "jarvis", "ok", "okay", "ji", "good", "fine", "theek", "acha",
-            "accha", "bimar", "busy", "free", "ready", "student", "developer", "engineer",
-            "yahan", "wahan", "ghar", "bahar", "kaun", "kahan", "ek", "kuch", "abhi"
+            "boss", "aura", "jarvis", "aurora", "laura", "ok", "okay", "ji", "good", "fine", "theek", "acha",
+            "accha", "bimar", "busy", "free", "ready", "student", "developer", "engineer", "tired", "bore",
+            "yahan", "wahan", "ghar", "office", "bahar", "kaun", "kahan", "ek", "kuch", "abhi", "kaam",
+            "hindi", "english", "hinglish", "bhojpuri", "nepali", "urdu", "punjabi", "marathi", "tamil",
+            "telugu", "bengali", "gujarati", "kannada", "malayalam", "spanish", "bihari", "indian",
+            "scroll", "volume", "aur", "koi", "sab", "matlab", "kha", "so", "ja", "aa"
         )
-        val candidate = Regex(
+        val explicitCandidate = Regex(
             "(?iu)(?:^|\\b)(?:my\\s+name\\s+is|call\\s+me|mera\\s+naam|मेरा\\s+नाम)\\s+" +
                 "([\\p{L}\\p{M}]+(?:\\s+[\\p{L}\\p{M}]+){0,2}?)" +
-                "(?=\\s+(?:hai|hh+|h|hu|hoon|हूँ|है|ok(?:ay)?|ji|please)\\b|[.,!?]|$)"
+                "(?=\\s+(?:hai|hh+|h|hu|hoon|rakh\\s*do|kar\\s*do|हूँ|है|ok(?:ay)?|ji|please)\\b|[.,!?]|$)"
         ).find(clean)?.groupValues?.getOrNull(1)
-            ?: Regex(
+
+        val passiveCandidate = if (explicitCandidate == null && getRememberedUserName() == null) {
+            Regex(
                 "(?iu)(?:^|\\b)(?:main|मैं)\\s+([\\p{L}\\p{M}]{2,18})\\s+(?:bol\\s+raha\\s+hoon|bol\\s+rahi\\s+hoon|hoon|हूँ)\\b"
             ).find(clean)?.groupValues?.getOrNull(1)
-            ?: return false
+        } else null
+
+        val candidate = explicitCandidate ?: passiveCandidate ?: return false
 
         val cleanedWords = candidate.trim()
             .split(Regex("\\s+"))

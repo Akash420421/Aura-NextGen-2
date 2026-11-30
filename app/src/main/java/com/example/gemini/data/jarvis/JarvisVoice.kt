@@ -383,17 +383,12 @@ object JarvisVoice {
 
     private suspend fun geminiSpeech(text: String, key: String): ByteArray? = withContext(Dispatchers.IO) {
         val voiceName = JarvisPreferences.liveVoice.value.ifBlank {
-            JarvisPreferences.ttsVoice.value.ifBlank { "Puck" }
+            JarvisPreferences.ttsVoice.value.ifBlank { com.example.gemini.data.live.GeminiConstants.DEFAULT_VOICE }
         }
-        val cleanVoice = when (voiceName.lowercase()) {
-            "puck" -> "Puck"
-            "aoede" -> "Aoede"
-            "charon" -> "Charon"
-            "fenrir" -> "Fenrir"
-            "kore" -> "Kore"
-            "leda" -> "Leda"
-            else -> "Puck"
-        }
+        val cleanVoice = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(
+            configured = voiceName,
+            enforcePermanentMale = JarvisPreferences.permanentMaleVoice.value
+        )
         val rawModel = JarvisPreferences.liveModel.value.ifBlank {
             JarvisPreferences.ttsModel.value.ifBlank { "models/gemini-3.8-live" }
         }

@@ -76,12 +76,13 @@ object JarvisPreferences {
     // ---- Gemini Live Voice Engine (Next-Gen duplex real-time mode)
     val liveApiKey = pref("live_api_key", "")
     val liveModel = pref("live_model", "models/gemini-3.8-live")
-    val liveVoice = pref("live_voice", "Puck")
+    val liveVoice = pref("live_voice", "Charon")
+    val permanentMaleVoice = pref("permanent_male_voice", true)
 
     // ---- voice output
     /** "deepgram" (Deepgram Aura TTS), "gemini" (Google Gemini Audio API), "android" (device TTS), "google_cloud" or "openai". */
     val ttsEngine = pref("tts_engine", "deepgram")
-    val ttsVoice = pref("tts_voice", "aura-asteria-en")
+    val ttsVoice = pref("tts_voice", "Charon")
     val ttsLanguage = pref("tts_language", "")
     val ttsRate = pref("tts_rate", 1.0f)
     val ttsPitch = pref("tts_pitch", 1.0f)
@@ -99,10 +100,10 @@ object JarvisPreferences {
 
     // ---- personality and the user's own notes (sent with the first message of every Jarvis chat)
     /**
-     * Whom Jarvis speaks as: "female", "male", "neutral" or "" (not set). It decides the grammatical gender Jarvis uses
-     * for itself, which matters in languages like Hindi ("kar rahi hoon" / "kar raha hoon").
+     * Whom Aura/Jarvis speaks as: "male" (default), "female", or "neutral".
+     * Decides masculine Hindi/Bhojpuri/Nepali grammar ("kar raha hoon" vs "kar rahi hoon").
      */
-    val persona = pref("persona", "")
+    val persona = pref("persona", "male")
     /** What the user wants Jarvis to know: what to call them, language, context, standing instructions. */
     val aboutUser = pref("about_user", "")
     /** "<chat id>|<hash>": the chat that already knows the current persona and notes. */
@@ -276,6 +277,20 @@ object JarvisPreferences {
         }
         if (liveModel.value.contains("1.5") || liveModel.value.isBlank()) {
             liveModel.set("models/gemini-3.8-live")
+        }
+        if (permanentMaleVoice.value) {
+            val resolvedMale = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(liveVoice.value, enforcePermanentMale = true)
+            if (liveVoice.value != resolvedMale) {
+                liveVoice.set(resolvedMale)
+            }
+            if (ttsVoice.value == "aura-asteria-en" || ttsVoice.value == "Puck" ||
+                ttsVoice.value in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES
+            ) {
+                ttsVoice.set(resolvedMale)
+            }
+            if (persona.value != "male") {
+                persona.set("male")
+            }
         }
     }
 

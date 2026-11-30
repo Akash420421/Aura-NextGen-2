@@ -332,8 +332,69 @@ object HubMediaResolver {
         documentRamCache.clear()
     }
 
-    /** Returns a snapshot copy of all in-RAM cached image data URIs. */
+    /** Returns a snapshot copy of all in-RAM cached image data URIs and resolved local file URIs. */
     fun getAllCachedImages(): Map<String, String> = HashMap(imageRamCache)
+
+    /** Removes a deleted image from in-RAM caches so it does not reappear in the Images gallery. */
+    fun removeCachedImage(uriOrPath: String) {
+        if (uriOrPath.isBlank()) return
+        val key = normalizeKey(uriOrPath)
+        imageRamCache.remove(key)
+        imageBytesCache.remove(key)
+        imageAspectRatioCache.remove(key)
+        val keysToDrop = imageRamCache.entries
+            .filter { normalizeKey(it.value) == key || it.value == uriOrPath }
+            .map { it.key }
+        keysToDrop.forEach { k ->
+            imageRamCache.remove(k)
+            imageBytesCache.remove(k)
+        }
+    }
+
+    /**
+     * Persists a deduplicated local copy of an AI-generated image under `filesDir/generated_images`
+     * so Drawer -> Images auto-lists images across chats and restarts without manual downloading.
+     */
+    fun persistGeneratedImageCopy(context: Context, resolvedUriOrData: String, prompt: String = ""): File? {
+        val raw = resolvedUriOrData.trim()
+        if (raw.isBlank()) return null
+        return runCatching {
+            val outDir = File(context.applicationContext.filesDir, "generated_images").apply { mkdirs() }
+            val (ext, bytes) = when {
+                raw.startsWith("data:image/", ignoreCase = true) -> {
+                    val mime = raw.substringAfter("data:", "").substringBefore(';', "image/png").lowercase(java.util.Locale.ROOT)
+                    val extension = when {
+                        mime.contains("jpeg") || mime.contains("jpg") -> "jpg"
+                        mime.contains("webp") -> "webp"
+                        mime.contains("gif") -> "gif"
+                        else -> "png"
+                    }
+                    val b64 = raw.substringAfter("base64,", "")
+                    if (b64.isBlank()) return@runCatching null
+                    extension to Base64.decode(b64, Base64.DEFAULT)
+                }
+                else -> {
+                    val f = File(normalizeKey(raw))
+                    if (!f.exists() || !f.isFile || f.length() <= 0L) return@runCatching null
+                    if (f.parentFile?.absolutePath == outDir.absolutePath) return@runCatching f
+                    val extension = f.extension.lowercase(java.util.Locale.ROOT).ifBlank { "png" }
+                    extension to f.readBytes()
+                }
+            }
+            if (bytes.isEmpty()) return@runCatching null
+            val digest = java.security.MessageDigest.getInstance("SHA-1").digest(bytes)
+                .joinToString("") { "%02x".format(it) }.take(16)
+            val slug = prompt.lowercase(java.util.Locale.ROOT)
+                .replace(Regex("[^a-z0-9]+"), "_")
+                .trim('_')
+                .take(24)
+                .ifBlank { "img" }
+            outDir.listFiles()?.firstOrNull { it.name.contains(digest) && it.length() > 0L }?.let { return@runCatching it }
+            val target = File(outDir, "${slug}_$digest.$ext")
+            target.writeBytes(bytes)
+            target.takeIf { it.exists() && it.length() > 0L }
+        }.getOrNull()
+    }
 
     /**
      * Checks if the URI is already local or already cached in RAM memory.

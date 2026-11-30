@@ -78,21 +78,23 @@ object LocalPreviewServerRunner {
     }
 
     fun isHttpResponding(port: Int): Boolean {
-        var conn: HttpURLConnection? = null
-        return try {
-            conn = (URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 800
-                readTimeout = 800
-                instanceFollowRedirects = true
+        for (host in listOf("127.0.0.1", "localhost")) {
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL("http://$host:$port/").openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 800
+                    readTimeout = 800
+                    instanceFollowRedirects = true
+                }
+                val code = conn.responseCode
+                if (code in 200..399) return true
+            } catch (_: Exception) {
+            } finally {
+                try { conn?.disconnect() } catch (_: Exception) {}
             }
-            val code = conn.responseCode
-            code in 200..399
-        } catch (_: Exception) {
-            false
-        } finally {
-            try { conn?.disconnect() } catch (_: Exception) {}
         }
+        return false
     }
 
     /**
@@ -197,10 +199,41 @@ object LocalPreviewServerRunner {
             )
         }
 
+        var browserVerifiedNote = ""
         if (openInBrowser) {
-            withContext(Dispatchers.Main) {
-                BrowserSessionManager.instance.openUrl(url, newTab = true)
+            val tab = withContext(Dispatchers.Main) {
+                val bm = BrowserSessionManager.instance
+                val existing = bm.tabs.firstOrNull { t ->
+                    val u = (t.webView?.url ?: t.url).lowercase()
+                    u.startsWith("http://localhost:$chosenPort") || u.startsWith("http://127.0.0.1:$chosenPort")
+                }
+                val targetTab = if (existing != null) {
+                    bm.switchTab(existing.id)
+                    bm.openUrl(url, tabId = existing.id, newTab = false)
+                    existing
+                } else {
+                    bm.openUrl(url, newTab = true)
+                }
                 ChatContextBridge.requestViewMode("BROWSER")
+                targetTab
+            }
+            BrowserSessionManager.instance.waitForPageLoad(tab.id, timeoutMs = 4_000L)
+            val errDesc = withContext(Dispatchers.Main) { tab.lastError?.description }
+            if (!errDesc.isNullOrBlank()) {
+                return@withContext PreviewResult(
+                    success = false,
+                    url = url,
+                    port = chosenPort,
+                    projectDir = resolvedDir,
+                    serverKind = finalKind,
+                    message = "Server responded on $url, but In-Built Browser hit load error: $errDesc"
+                )
+            }
+            val pageTitle = withContext(Dispatchers.Main) { tab.title.trim() }
+            browserVerifiedNote = if (pageTitle.isNotBlank() && !pageTitle.equals("New Tab", ignoreCase = true)) {
+                " and verified loaded in Aura's In-Built Browser ('$pageTitle')."
+            } else {
+                " and opened in Aura's In-Built Browser."
             }
         }
 
@@ -220,8 +253,7 @@ object LocalPreviewServerRunner {
             port = chosenPort,
             projectDir = resolvedDir,
             serverKind = finalKind,
-            message = "Verified $finalKind running at $url (HTTP 200 OK)" +
-                if (openInBrowser) " and opened in Aura's In-Built Browser." else "."
+            message = "Verified $finalKind running at $url (HTTP 200 OK)$browserVerifiedNote"
         )
     }
 

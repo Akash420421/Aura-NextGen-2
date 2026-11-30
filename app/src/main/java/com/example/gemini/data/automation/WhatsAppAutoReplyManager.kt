@@ -367,10 +367,46 @@ object WhatsAppAutoReplyManager {
         val appCtx = context.applicationContext
         JarvisPreferences.init(appCtx)
 
+        val cleanQuery = senderOrId?.trim().orEmpty()
+        val distinctSenders = _pendingReplies.value
+            .map { it.message.cleanSenderName }
+            .distinctBy { WhatsAppAutoReplyHelper.normalizeSenderKey(it) }
+        if (cleanQuery.isBlank() && distinctSenders.size > 1) {
+            return ReplyExecutionResult(
+                success = false,
+                method = "safety_guard",
+                recipientName = "",
+                sentMessage = "",
+                errorMessage = "Multiple unread messages pending (${distinctSenders.take(4).joinToString(", ")}). Confirm which sender to reply to."
+            )
+        }
+
         val pending = findPending(senderOrId)
-        val recipientName = pending?.message?.cleanSenderName
-            ?: senderOrId?.trim().orEmpty()
-        val messageToSend = customMessage?.trim()?.takeIf { it.isNotBlank() }
+        val recipientName = pending?.message?.cleanSenderName ?: cleanQuery
+        val explicitMsg = customMessage?.trim()?.takeIf { it.isNotBlank() }
+
+        if (pending != null && pending.isSensitive && explicitMsg == null) {
+            return ReplyExecutionResult(
+                success = false,
+                method = "safety_guard",
+                recipientName = pending.message.cleanSenderName,
+                sentMessage = "",
+                errorMessage = "Message from ${pending.message.cleanSenderName} looks sensitive (OTP/payment/emergency). Speak your exact reply text to confirm before sending."
+            )
+        }
+
+        if (pending != null && pending.message.isGroupChat && cleanQuery.isBlank()) {
+            val grpLabel = pending.message.groupName ?: pending.message.cleanSenderName
+            return ReplyExecutionResult(
+                success = false,
+                method = "safety_guard",
+                recipientName = grpLabel,
+                sentMessage = "",
+                errorMessage = "Latest message is in group '$grpLabel'. Confirm group/sender name before replying."
+            )
+        }
+
+        val messageToSend = explicitMsg
             ?: pending?.suggestedDraft
             ?: return ReplyExecutionResult(
                 success = false,
@@ -381,8 +417,17 @@ object WhatsAppAutoReplyManager {
             )
 
         val result = if (pending != null) {
-            sendViaHandleOrFallback(appCtx, pending.message, messageToSend)
+            sendViaHandleOrFallback(appCtx, pending.message, messageToSend, allowMessengerFallback = explicitMsg != null)
         } else {
+            if (recipientName.isBlank() || explicitMsg == null) {
+                return ReplyExecutionResult(
+                    success = false,
+                    method = "safety_guard",
+                    recipientName = recipientName,
+                    sentMessage = "",
+                    errorMessage = "No active WhatsApp notification matched '$cleanQuery'. Confirm exact recipient & message to send a new DM."
+                )
+            }
             sendViaMessengerFallback(appCtx, recipientName, messageToSend)
         }
 
@@ -459,12 +504,11 @@ object WhatsAppAutoReplyManager {
     private fun sendViaHandleOrFallback(
         appCtx: Context,
         incoming: WhatsAppAutoReplyHelper.IncomingWhatsAppMessage,
-        replyText: String
+        replyText: String,
+        allowMessengerFallback: Boolean = false
     ): ReplyExecutionResult {
-        val senderKey = WhatsAppAutoReplyHelper.normalizeSenderKey(incoming.cleanSenderName)
         val handle = actionHandles[incoming.id]
             ?: actionHandles["key::${incoming.notificationKey}"]
-            ?: actionHandles["sender::$senderKey"]
 
         if (handle != null) {
             val remoteOk = executeRemoteInput(appCtx, handle, replyText)
@@ -476,6 +520,16 @@ object WhatsAppAutoReplyManager {
                     sentMessage = replyText
                 )
             }
+        }
+
+        if (!allowMessengerFallback || incoming.isGroupChat || WhatsAppAutoReplyHelper.looksLikeUnsavedPhoneNumber(incoming.cleanSenderName)) {
+            return ReplyExecutionResult(
+                success = false,
+                method = "RemoteInput",
+                recipientName = incoming.cleanSenderName,
+                sentMessage = "",
+                errorMessage = "Notification quick-reply expired for ${incoming.cleanSenderName}; confirm exact message to open WhatsApp directly."
+            )
         }
 
         return sendViaMessengerFallback(appCtx, incoming.cleanSenderName, replyText)

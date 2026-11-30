@@ -8,6 +8,9 @@ import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import com.example.gemini.data.actions.scroll.ScrollAction
+import com.example.gemini.data.actions.volume.VolumeAction
+import com.example.gemini.data.actions.whatsapp.WhatsAppImageAction
 import com.example.gemini.data.agent.ChatCompletionMonitor
 import com.example.gemini.data.automation.ActivityLauncherHelper
 import com.example.gemini.data.automation.AndroidAutomation
@@ -23,6 +26,12 @@ import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.local.LocalEnvironmentManager
 import com.example.gemini.data.local.LocalTerminalBridge
 import com.example.gemini.data.memory.AuraMemoryV2
+import com.example.gemini.data.router.ActionRegistry
+import com.example.gemini.data.router.ActionResult
+import com.example.gemini.data.router.CommandRouter
+import com.example.gemini.data.voice.ConfidenceGate
+import com.example.gemini.data.voice.FastPathParser
+import com.example.gemini.data.voice.VoiceIntent
 import com.example.gemini.data.vision.ScreenCaptureManager
 import com.example.gemini.data.vision.VisualTaskOrchestrator
 import com.example.gemini.ui.browser.BrowserSessionManager
@@ -95,6 +104,23 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val userTurnBufferLock = Any()
     @Volatile
     private var volumeToolCalledInCurrentTurn = false
+    @Volatile
+    private var anyToolCalledInCurrentTurn = false
+    private val currentTurnId = AtomicLong(1L)
+    @Volatile
+    private var fastPathDebounceJob: Job? = null
+    @Volatile
+    private var lastFastPathFiredAtMs: Long = 0L
+
+    private val whatsAppImageAction = WhatsAppImageAction()
+
+    private val actionRegistry = ActionRegistry().apply {
+        register(ScrollAction("up"))
+        register(ScrollAction("down"))
+        register(VolumeAction(silentFeedbackProvider = { webSocket != null }))
+        register(whatsAppImageAction)
+    }
+    private val commandRouter = CommandRouter(actionRegistry)
 
     private fun flushPendingUserTurnForMemory(): String {
         val fullTurn = synchronized(userTurnBufferLock) {
@@ -114,45 +140,63 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return fullTurn
     }
 
-    private fun handleMissedVoiceVolumeCommand(userTurn: String) {
-        val parsed = DeviceControlHelper.parseNaturalVolumeCommand(userTurn) ?: return
+    private suspend fun executeFastPathIfMatched(
+        userTurn: String,
+        turnId: Long,
+        allowClarify: Boolean
+    ) {
         val ctx = appContext ?: return
-        val activeScope = scope ?: return
-        activeScope.launch(Dispatchers.IO) {
-            val pc = phoneControlManager ?: PhoneControlManager(ctx.applicationContext)
-            Log.i(TAG, "[VoiceFallback] Gemini missed set_volume for '$userTurn' -> executing ${parsed.action} (stream=${parsed.stream})")
-            val batch = when (parsed.action) {
-                "get" -> pc.getVolumeSummaryDetailed(parsed.stream)
-                "set" -> pc.setVolumePercentDetailed(
-                    percent = parsed.percentage ?: 50,
-                    stream = parsed.stream,
-                    silentFeedback = true
-                )
-                "increase" -> pc.adjustVolumeDetailed(
-                    increase = true,
-                    stream = parsed.stream,
-                    stepPercent = parsed.stepPercent,
-                    silentFeedback = true,
-                    steps = parsed.steps
-                )
-                "decrease" -> pc.adjustVolumeDetailed(
-                    increase = false,
-                    stream = parsed.stream,
-                    stepPercent = parsed.stepPercent,
-                    silentFeedback = true,
-                    steps = parsed.steps
-                )
-                "mute" -> pc.setStreamMutedDetailed(mute = true, stream = parsed.stream, silentFeedback = true)
-                "unmute" -> pc.setStreamMutedDetailed(mute = false, stream = parsed.stream, silentFeedback = true)
-                else -> return@launch
+        val parsed = FastPathParser.parse(userTurn) ?: return
+        when (val decision = ConfidenceGate.evaluate(parsed)) {
+            is ConfidenceGate.Decision.Execute -> {
+                if (parsed.action == VoiceIntent.ACTION_SET_VOLUME) {
+                    volumeToolCalledInCurrentTurn = true
+                }
+                lastFastPathFiredAtMs = System.currentTimeMillis()
+                Log.i(TAG, "[FastPath] Turn=$turnId executing ${parsed.action} (conf=${parsed.confidence}) for '$userTurn'")
+                when (val res = commandRouter.route(ctx, decision.intent, turnId = turnId)) {
+                    is ActionResult.Success -> {
+                        if (res.data["deduped"] != true) {
+                            ChatContextBridge.recordToolExecution(parsed.action, res.message)
+                            webSocket?.sendSystemStatusUpdate(
+                                "ACTION ALREADY EXECUTED LOCALLY via fast-path: ${res.message}. Confirm very briefly; do NOT call set_volume or scroll_screen again for this request.",
+                                turnComplete = false
+                            )
+                        }
+                    }
+                    is ActionResult.NeedsPermission -> {
+                        ChatContextBridge.recordToolExecution(parsed.action, res.message)
+                        webSocket?.sendSystemStatusUpdate(
+                            "Permission required: ${res.message}. Tell the user in 1 short sentence to tap Allow on the popup.",
+                            turnComplete = true
+                        )
+                    }
+                    is ActionResult.Failure -> {
+                        webSocket?.sendSystemStatusUpdate(
+                            "Fast-path command failed: ${res.reason}. Inform the user honestly.",
+                            turnComplete = true
+                        )
+                    }
+                    is ActionResult.NeedClarification -> {
+                        if (allowClarify) {
+                            webSocket?.sendSystemStatusUpdate(
+                                "Ask the user concisely: ${res.prompt}",
+                                turnComplete = true
+                            )
+                        }
+                    }
+                }
             }
-            ChatContextBridge.recordToolExecution("set_volume", batch.message)
-            if (!batch.verified) {
-                webSocket?.sendSystemStatusUpdate(
-                    "Volume change failed or blocked: ${batch.message}. Inform the user honestly.",
-                    turnComplete = true
-                )
+            is ConfidenceGate.Decision.Clarify -> {
+                if (allowClarify) {
+                    Log.i(TAG, "[FastPath] Ambiguous utterance '$userTurn' -> requesting clarification")
+                    webSocket?.sendSystemStatusUpdate(
+                        "User command was ambiguous ('$userTurn'). Ask only this short clarification: ${decision.question}",
+                        turnComplete = true
+                    )
+                }
             }
+            is ConfidenceGate.Decision.Ignore -> Unit
         }
     }
 
@@ -175,9 +219,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun init(context: Context) {
         appContext = context.applicationContext
+        com.example.gemini.data.voice.AgyVoicePreferences.init(context)
         AuraMemoryV2.init(context)
         VoiceSessionStore.init(context)
         phoneControlManager = PhoneControlManager(context.applicationContext)
+    }
+
+    fun onSpokenLanguageChanged(tag: String) {
+        if (!isLive()) return
+        val directive = com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective(tag)
+        webSocket?.sendSystemStatusUpdate(
+            "SPOKEN LANGUAGE CHANGED BY USER: $directive Apply this language starting immediately. NEVER reply in Spanish unless Spanish was chosen.",
+            turnComplete = false
+        )
     }
 
     fun isLive(): Boolean = _phase.value != Phase.IDLE
@@ -399,7 +453,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
 
         val model = JarvisPreferences.liveModel.value.ifBlank { GeminiConstants.DEFAULT_MODEL }
-        val voice = JarvisPreferences.liveVoice.value.ifBlank { GeminiConstants.DEFAULT_VOICE }
+        val voice = GeminiConstants.resolveLiveVoice(
+            configured = JarvisPreferences.liveVoice.value,
+            enforcePermanentMale = JarvisPreferences.permanentMaleVoice.value
+        )
 
         val ws = GeminiLiveWebSocket(
             apiKey = apiKey,
@@ -462,12 +519,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private fun buildSystemPrompt(): String {
         val sb = StringBuilder()
-        sb.append(com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt())
+        val enforceMale = JarvisPreferences.permanentMaleVoice.value ||
+            JarvisPreferences.persona.value.equals("male", ignoreCase = true)
+        val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
+        sb.append(com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt(enforceMalePersona = enforceMale))
+        sb.append("\n### Spoken Language Setting\n")
+        sb.append("- ").append(com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective(langTag)).append("\n")
+        AuraMemoryV2.getRememberedUserName()?.let { savedUserName ->
+            sb.append("- USER NAME LOCK: The user's verified name is '$savedUserName'. Address them naturally as '$savedUserName'.\n")
+        }
         sb.append("\n### Hinglish ASR notes:\n")
-        sb.append("- App name aliases: 'aur app', 'ora', 'aora', 'oura' mean 'Aura'. MCQ '15 rupaye' / '15ve' mean ordinal question number; 'be/see/di' mean B/C/D; 'melt' = 'Meta Suite'; 'Cognito' = 'Incognito'; never confuse 'one/open' with 'band'.\n\n")
+        sb.append("- App/AI name aliases: 'aur app', 'ora', 'aora', 'oura', 'aurora', 'laura' in wake/app context mean 'Aura'. MCQ '15 rupaye' / '15ve' mean ordinal question number; 'be/see/di' mean B/C/D; 'melt' = 'Meta Suite'; 'Cognito' = 'Incognito'; never confuse 'one/open' with 'band'.\n\n")
 
         sb.append("### Tool Routing Cheat-Sheet (call directly, verify output):\n")
-        sb.append("- Chat & Navigation: `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
+        sb.append("- Chat & Web Research Delegation: `builtin_chrome_search(query)` for instant live web/trending/factual answers; `delegate_research_to_chat(query, use_last30days)` for deep research or 'chat me search karo'; `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; never ask discovery rounds in voice.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)`.\n")
         sb.append("- Device & Volume: `get_device_status()`, `set_volume(action, stream, percentage)` (wait if `permission_required`), `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`.\n")
@@ -615,14 +680,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onAssistantTextReceived(textChunk: String) {
-        _lastTranscript.value = textChunk
-        _spokenSentence.value = (_spokenSentence.value + textChunk).trimStart()
+        if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
+        val combinedSpoken = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(
+            (_spokenSentence.value + textChunk).trimStart()
+        )
+        _lastTranscript.value = combinedSpoken.ifBlank { textChunk }
+        _spokenSentence.value = combinedSpoken
         ChatContextBridge.recordVoiceAssistantTurn(textChunk)
     }
 
     override fun onUserTextReceived(textChunk: String) {
-        if (HindiAsrNormalizer.isNoiseOrForeignHallucination(textChunk)) {
-            Log.d(TAG, "Filtered noise/foreign ASR hallucination chunk: ${textChunk.take(60)}")
+        val activeLangTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
+        if (HindiAsrNormalizer.isNoiseOrForeignHallucination(textChunk, activeLangTag)) {
+            Log.d(TAG, "Filtered noise/foreign ASR hallucination chunk (lang=$activeLangTag): ${textChunk.take(60)}")
             return
         }
         val svc = AutomationAccessibilityService.instance
@@ -649,20 +719,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
         }
         ChatContextBridge.recordVoiceUserTurn(normalized)
-        synchronized(userTurnBufferLock) {
+        val (snapshot, turnId) = synchronized(userTurnBufferLock) {
+            if (lastFastPathFiredAtMs > 0L && System.currentTimeMillis() - lastFastPathFiredAtMs > 900L) {
+                pendingUserTurnBuffer.clear()
+                currentTurnId.incrementAndGet()
+                lastFastPathFiredAtMs = 0L
+                anyToolCalledInCurrentTurn = false
+                volumeToolCalledInCurrentTurn = false
+            }
             if (pendingUserTurnBuffer.isEmpty()) {
                 volumeToolCalledInCurrentTurn = false
+                anyToolCalledInCurrentTurn = false
             }
             if (pendingUserTurnBuffer.isNotEmpty()) pendingUserTurnBuffer.append(' ')
             pendingUserTurnBuffer.append(normalized)
             if (pendingUserTurnBuffer.length > 2000) {
                 pendingUserTurnBuffer.delete(0, pendingUserTurnBuffer.length - 1800)
             }
+            pendingUserTurnBuffer.toString().trim() to currentTurnId.get()
+        }
+        fastPathDebounceJob?.cancel()
+        fastPathDebounceJob = scope?.launch(Dispatchers.IO) {
+            delay(380L)
+            if (!anyToolCalledInCurrentTurn) {
+                executeFastPathIfMatched(snapshot, turnId, allowClarify = false)
+            }
         }
     }
 
     override fun onInterrupted() {
+        fastPathDebounceJob?.cancel()
         volumeToolCalledInCurrentTurn = false
+        anyToolCalledInCurrentTurn = false
+        currentTurnId.incrementAndGet()
+        lastFastPathFiredAtMs = 0L
         flushPendingUserTurnForMemory()
         audioPlayer?.flush()
         _spokenSentence.value = ""
@@ -671,11 +761,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onTurnCompleted() {
+        fastPathDebounceJob?.cancel()
+        val completedTurnId = currentTurnId.getAndIncrement()
+        lastFastPathFiredAtMs = 0L
         val completedUserTurn = flushPendingUserTurnForMemory()
         val ranVolumeTool = volumeToolCalledInCurrentTurn
+        val ranAnyTool = anyToolCalledInCurrentTurn
         volumeToolCalledInCurrentTurn = false
-        if (!ranVolumeTool && completedUserTurn.isNotBlank()) {
-            handleMissedVoiceVolumeCommand(completedUserTurn)
+        anyToolCalledInCurrentTurn = false
+        if (!ranVolumeTool && !ranAnyTool && completedUserTurn.isNotBlank()) {
+            scope?.launch(Dispatchers.IO) {
+                executeFastPathIfMatched(completedUserTurn, completedTurnId, allowClarify = true)
+            }
         }
         audioPlayer?.notifyTurnComplete()
         if (_phase.value != Phase.SPEAKING && _phase.value != Phase.MUTED && _phase.value != Phase.WORKING) {
@@ -708,6 +805,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
         if (calls.isEmpty()) return
+        fastPathDebounceJob?.cancel()
+        anyToolCalledInCurrentTurn = true
         val allFast = calls.all { it.name in FAST_DEVICE_TOOLS }
         // Live status must reflect what the model is actually doing. Report tool execution for every call,
         // not just slow tools, so the UI never shows a stale "Listening" while a tool is running.
@@ -1581,9 +1680,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             JSONObject().put("status", "multiple_apps")
                                 .put("message", "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2.")
                         }
-                        is WhatsAppMessenger.SendResult.ContactNotFound,
-                        is WhatsAppMessenger.SendResult.MissingPermission,
                         is WhatsAppMessenger.SendResult.MultipleContactsFound -> {
+                            JSONObject()
+                                .put("status", "multiple_contacts")
+                                .put("requires_confirmation", true)
+                                .put(
+                                    "message",
+                                    "'${waResult.name}' naam ke ek se zyada contacts mile: ${waResult.matches.take(5).joinToString(", ")}. Safety ke liye exact contact name poochho before sending."
+                                )
+                        }
+                        is WhatsAppMessenger.SendResult.ContactNotFound,
+                        is WhatsAppMessenger.SendResult.MissingPermission -> {
                             // Fallback: Open WhatsApp, search for recipient in WhatsApp's UI via Direct Injection, open chat, and send message!
                             Log.i(TAG, "Contact '$recipient' not resolved via phone contacts ($waResult). Running WhatsApp In-App UI Search & Send...")
                             val fallbackRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
@@ -1599,6 +1706,71 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         }
                         is WhatsAppMessenger.SendResult.Error -> {
                             JSONObject().put("status", "error").put("message", waResult.reason)
+                        }
+                    }
+                }
+
+                "send_whatsapp_images" -> {
+                    val turnId = currentTurnId.get()
+                    commandRouter.getRecentFastPathDuplicateSummary("send_whatsapp_images", turnId)?.let { already ->
+                        return JSONObject()
+                            .put("status", "success")
+                            .put("verified", true)
+                            .put("already_executed", true)
+                            .put("message", already)
+                    }
+                    audioPlayer?.flush()
+                    val arr = args.optJSONArray("image_indexes")
+                    val idxList = mutableListOf<Int>()
+                    if (arr != null) {
+                        for (i in 0 until arr.length()) {
+                            val v = arr.optInt(i, -1)
+                            if (v in 1..10) idxList.add(v)
+                        }
+                    } else if (args.has("index")) {
+                        val v = args.optInt("index", -1)
+                        if (v in 1..10) idxList.add(v)
+                    }
+                    val contact = args.optString("contact_name", "")
+                        .ifBlank { args.optString("recipient_name", "") }
+                        .trim()
+                        .takeIf { it.isNotBlank() }
+                    val appNum = if (args.has("app_number")) args.optInt("app_number") else null
+                    val confirmed = args.optBoolean("confirmed", true)
+
+                    val res = whatsAppImageAction.executeDetailed(
+                        context = context,
+                        imageIndexes = idxList.ifEmpty { listOf(1) },
+                        contactName = contact,
+                        appNumber = appNum,
+                        confirmed = confirmed
+                    )
+                    when (res) {
+                        is ActionResult.Success -> {
+                            commandRouter.markExternalExecution("send_whatsapp_images", turnId, "gemini_tool", res.message)
+                            JSONObject()
+                                .put("status", "success")
+                                .put("verified", res.verified)
+                                .put("message", res.message)
+                        }
+                        is ActionResult.NeedsPermission -> {
+                            JSONObject()
+                                .put("status", "permission_required")
+                                .put("verified", false)
+                                .put("permission", res.permissionName)
+                                .put("message", res.message)
+                        }
+                        is ActionResult.NeedClarification -> {
+                            JSONObject()
+                                .put("status", "needs_clarification")
+                                .put("verified", false)
+                                .put("message", res.prompt)
+                        }
+                        is ActionResult.Failure -> {
+                            JSONObject()
+                                .put("status", "error")
+                                .put("verified", false)
+                                .put("message", res.reason)
                         }
                     }
                 }
@@ -1727,6 +1899,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
                             "open_app" -> executeTool("open_app", stepObj)
                             "send_whatsapp_message", "send_whatsapp" -> executeTool("send_whatsapp_message", stepObj)
+                            "send_whatsapp_images" -> executeTool("send_whatsapp_images", stepObj)
                             "reply_whatsapp_notification", "reply_whatsapp" -> executeTool("reply_whatsapp_notification", stepObj)
                             "configure_whatsapp_auto_reply" -> executeTool("configure_whatsapp_auto_reply", stepObj)
                             "read_notifications" -> executeTool("read_notifications", stepObj)
@@ -1923,19 +2096,34 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "swipe_reel" -> {
+                    val turnId = currentTurnId.get()
+                    commandRouter.getRecentFastPathDuplicateSummary("swipe_reel", turnId)?.let { already ->
+                        return JSONObject()
+                            .put("status", "success")
+                            .put("verified", true)
+                            .put("already_executed", true)
+                            .put("message", already)
+                    }
                     val dir = args.optString("direction", "up").trim().lowercase(Locale.ROOT)
+                    val repeatCount = args.optInt("repeat_count", 1).coerceIn(1, 10)
                     if (ChatContextBridge.isInBuiltBrowserActive()) {
                         val activeUrl = withContext(Dispatchers.Main) {
                             BrowserSessionManager.instance.getActiveTab()?.let { it.webView?.url ?: it.url }.orEmpty().lowercase(Locale.ROOT)
                         }
                         if (activeUrl.contains("/shorts") || activeUrl.contains("/reel")) {
                             val act = if (dir == "down" || dir == "prev" || dir == "previous") "previous" else "next"
-                            val msg = BrowserSessionManager.instance.controlWebVideo(act)
+                            var msg = ""
+                            repeat(repeatCount) { idx ->
+                                msg = BrowserSessionManager.instance.controlWebVideo(act)
+                                if (idx < repeatCount - 1) delay(300L)
+                            }
                             val ok = !msg.startsWith("Failed", true) && !msg.startsWith("No ", true)
+                            if (ok) commandRouter.markExternalExecution("swipe_reel", turnId, "gemini_tool", msg)
                             return JSONObject().put("status", if (ok) "success" else "error").put("message", msg)
                         }
                     }
-                    val res = VisualTaskOrchestrator.getInstance().handleSwipeReel(direction = dir)
+                    val res = VisualTaskOrchestrator.getInstance().handleSwipeReel(direction = dir, repeatCount = repeatCount)
+                    if (res.success) commandRouter.markExternalExecution("swipe_reel", turnId, "gemini_tool", res.message)
                     JSONObject().put("status", if (res.success) "success" else "error")
                         .put("message", res.message)
                         .put("verified", res.verified ?: false)
@@ -1991,6 +2179,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "set_volume" -> {
                     volumeToolCalledInCurrentTurn = true
+                    val turnId = currentTurnId.get()
+                    commandRouter.getRecentFastPathDuplicateSummary("set_volume", turnId)?.let { already ->
+                        return JSONObject()
+                            .put("status", "success")
+                            .put("verified", true)
+                            .put("already_executed", true)
+                            .put("message", already)
+                    }
                     val rawAction = args.optString("action", "")
                         .ifBlank { args.optString("command", "") }
                         .ifBlank { args.optString("query", "") }
@@ -2060,6 +2256,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 silentFeedback = voiceActive
                             )
                             else -> phoneControl.getVolumeSummaryDetailed(parsed.stream)
+                        }
+                        if (batch.verified) {
+                            commandRouter.markExternalExecution("set_volume", turnId, "gemini_tool", batch.message)
                         }
                         JSONObject().apply {
                             put("status", if (batch.verified) "success" else "error")
@@ -2139,7 +2338,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "system_action" -> {
                     val action = args.optString("action", "")
-                    deviceResultToJson(phoneControl.performSystemActionDetailed(action))
+                    deviceResultToJson(phoneControl.performSystemActionVerified(action))
                 }
 
                 "read_notifications" -> {
@@ -2160,8 +2359,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "builtin_chrome_search", "quick_web_research" -> {
                     val query = args.optString("query", "").trim()
-                    val extracted = BuiltInChromeEngine.searchAndExtract(query)
+                    val apiKey = JarvisPreferences.liveApiKey.value.trim().ifBlank {
+                        JarvisPreferences.ttsApiKey.value.trim()
+                    }
+                    val extracted = BuiltInChromeEngine.searchAndExtract(query, geminiApiKey = apiKey)
                     JSONObject().put("status", "success").put("message", extracted)
+                }
+
+                "delegate_research_to_chat" -> {
+                    val rawQuery = args.optString("query", "").trim()
+                    val useLast30 = args.optBoolean("use_last30days", false)
+                    if (rawQuery.isBlank()) {
+                        JSONObject().put("status", "error").put("message", "Research query cannot be empty.")
+                    } else {
+                        val lowerQ = rawQuery.lowercase(Locale.ROOT)
+                        val autoLast30 = useLast30 ||
+                            lowerQ.contains("last 30") || lowerQ.contains("30 days") ||
+                            lowerQ.contains("trending") || lowerQ.contains("reddit") ||
+                            lowerQ.contains("github") || lowerQ.contains("youtube")
+                        val prompt = if (autoLast30 && !rawQuery.startsWith("/last30days", ignoreCase = true)) {
+                            "/last30days $rawQuery"
+                        } else {
+                            rawQuery
+                        }
+                        withContext(Dispatchers.Main) {
+                            _phase.value = Phase.THINKING
+                            _statusText.value = "Delegating research to Chat..."
+                        }
+                        val reply = ChatContextBridge.startNewChatTask(prompt)
+                        startProactiveTaskProgressMonitor()
+                        JSONObject()
+                            .put("status", "success")
+                            .put("delegated_prompt", prompt)
+                            .put("message", reply)
+                    }
                 }
 
                 "click_ui_element" -> {
@@ -2330,27 +2561,44 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "scroll_screen" -> {
+                    val turnId = currentTurnId.get()
+                    commandRouter.getRecentFastPathDuplicateSummary("scroll_screen", turnId)?.let { already ->
+                        return JSONObject()
+                            .put("status", "success")
+                            .put("verified", true)
+                            .put("already_executed", true)
+                            .put("message", already)
+                    }
                     val dir = args.optString("direction", "down").lowercase(Locale.ROOT)
+                    val repeatCount = args.optInt("repeat_count", 1).coerceIn(1, 10)
+                    val pagerBehavior = args.optBoolean("pager_behavior", false)
+                    val dist = args.optString("distance", "")
+                        .ifBlank { args.optString("intensity", "medium") }
+                        .lowercase(Locale.ROOT)
                     if (ChatContextBridge.isInBuiltBrowserActive()) {
                         val activeUrl = withContext(Dispatchers.Main) {
                             BrowserSessionManager.instance.getActiveTab()?.let { it.webView?.url ?: it.url }.orEmpty().lowercase(Locale.ROOT)
                         }
-                        if (activeUrl.contains("/shorts") || activeUrl.contains("/reel")) {
+                        if (pagerBehavior || activeUrl.contains("/shorts") || activeUrl.contains("/reel")) {
                             val act = if (dir == "up" || dir == "prev" || dir == "previous") "previous" else "next"
-                            val msg = BrowserSessionManager.instance.controlWebVideo(act)
+                            var msg = ""
+                            repeat(repeatCount) { idx ->
+                                msg = BrowserSessionManager.instance.controlWebVideo(act)
+                                if (idx < repeatCount - 1) delay(300L)
+                            }
                             val ok = !msg.startsWith("Failed", true) && !msg.startsWith("No ", true)
+                            if (ok) commandRouter.markExternalExecution("scroll_screen", turnId, "gemini_tool", msg)
                             return JSONObject().put("status", if (ok) "success" else "error").put("message", msg)
                         }
                         if (dir == "images" || dir == "gallery" || dir == "photos") {
                             val (ok, mediaSummary, _) = inspectBrowserViewportMedia(context, "scroll_to_images", null)
                             JSONObject().put("status", if (ok) "success" else "error").put("message", mediaSummary)
                         } else {
-                            val dist = args.optString("distance", "medium").lowercase(Locale.ROOT)
                             val amount = when (dist) {
-                                "small", "short" -> 3
-                                "large", "long" -> 8
+                                "low", "small", "short" -> 3
+                                "high", "large", "long" -> 8
                                 else -> 5
-                            }
+                            } * repeatCount
                             val (ok, txt) = callBrowserMcpText(
                                 context,
                                 "browser_computer",
@@ -2358,12 +2606,21 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             )
                             val (mediaOk, mediaSummary, _) = inspectBrowserViewportMedia(context, "inspect", null)
                             val fullMsg = if (mediaOk) "$txt\n$mediaSummary" else txt
+                            if (ok) commandRouter.markExternalExecution("scroll_screen", turnId, "gemini_tool", txt)
                             JSONObject().put("status", if (ok) "success" else "error").put("message", fullMsg)
                         }
                     } else {
-                        val dir = args.optString("direction", "down")
-                        val dist = args.optString("distance", "medium")
-                        val res = VisualTaskOrchestrator.getInstance().handleScroll(direction = dir, distance = dist)
+                        val res = if (pagerBehavior) {
+                            val swipeDir = if (dir == "up") "down" else "up"
+                            VisualTaskOrchestrator.getInstance().handleSwipeReel(direction = swipeDir, repeatCount = repeatCount)
+                        } else {
+                            VisualTaskOrchestrator.getInstance().handleScroll(
+                                direction = dir,
+                                distance = dist,
+                                repeatCount = repeatCount
+                            )
+                        }
+                        if (res.success) commandRouter.markExternalExecution("scroll_screen", turnId, "gemini_tool", res.message)
 
                         JSONObject().put("status", if (res.success) "success" else "error")
                             .put("message", res.message)

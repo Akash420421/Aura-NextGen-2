@@ -2392,7 +2392,8 @@ private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     "(_(?!\\s)([^_\\n]+?)(?<!\\s)_)|" +                                               // 41: Italic _text_
     "(<i>(.*?)</i>)|" +                                                               // 43: HTML italic <i>text</i>
     "(<em>(.*?)</em>)|" +                                                             // 45: HTML em <em>text</em>
-    "(<kbd>(.*?)</kbd>)",                                                             // 47: HTML kbd <kbd>text</kbd>
+    "(<kbd>(.*?)</kbd>)|" +                                                           // 47: HTML kbd <kbd>text</kbd>
+    "(https?://[^\\s)\\]<>\"']+)",                                                    // 49: Bare URL
     Pattern.DOTALL or Pattern.CASE_INSENSITIVE
 )
 
@@ -2410,10 +2411,10 @@ object MarkdownTextCache {
         density: Density? = null,
         fileLinkHandler: FileLinkHandler? = null
     ): FormattedInlineResult {
-        // Fast path for plain text without markdown tokens
+        // Fast path for plain text without markdown tokens or URLs
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
             !text.contains('[') && !text.contains('<') && !text.contains('$') &&
-            !text.contains('\\') && !text.contains('~')
+            !text.contains('\\') && !text.contains('~') && !text.contains("://")
         ) {
             val clean = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
             val str = if (isStrikethrough) {
@@ -2479,7 +2480,7 @@ private fun appendFormattedContent(
 ) {
     if (depth >= 3 || (!content.contains('[') && !content.contains('<') && !content.contains('`') &&
         !content.contains('$') && !content.contains('*') && !content.contains('_') &&
-        !content.contains("conversation://", ignoreCase = true) && !content.contains("file://", ignoreCase = true))) {
+        !content.contains("://", ignoreCase = true))) {
         builder.append(content)
         return
     }
@@ -2592,6 +2593,13 @@ private fun buildRichAnnotatedString(
                 builder.pop()
                 builder.pop()
             } else {
+                val safeLinkLabel = if (com.example.gemini.domain.chat.CitationDomainExtractor.isRedirectProxyUrl(linkUrl) &&
+                    (linkTitle.isBlank() || linkTitle.contains("vertexaisearch", ignoreCase = true) || linkTitle.startsWith("http", ignoreCase = true))
+                ) {
+                    com.example.gemini.domain.chat.CitationDomainExtractor.extractRealDomain(linkUrl, linkTitle)
+                } else {
+                    linkTitle
+                }
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
@@ -2600,7 +2608,7 @@ private fun buildRichAnnotatedString(
                         textDecoration = TextDecoration.Underline
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(safeLinkLabel)
                 builder.pop()
                 builder.pop()
             }
@@ -2663,6 +2671,13 @@ private fun buildRichAnnotatedString(
                 builder.pop()
                 builder.pop()
             } else {
+                val safeLinkLabel = if (com.example.gemini.domain.chat.CitationDomainExtractor.isRedirectProxyUrl(linkUrl) &&
+                    (linkTitle.isBlank() || linkTitle.contains("vertexaisearch", ignoreCase = true) || linkTitle.startsWith("http", ignoreCase = true))
+                ) {
+                    com.example.gemini.domain.chat.CitationDomainExtractor.extractRealDomain(linkUrl, linkTitle)
+                } else {
+                    linkTitle
+                }
                 builder.pushLink(LinkAnnotation.Url(url = linkUrl))
                 builder.pushStyle(
                     SpanStyle(
@@ -2671,7 +2686,7 @@ private fun buildRichAnnotatedString(
                         textDecoration = TextDecoration.Underline
                     )
                 )
-                builder.append(linkTitle)
+                builder.append(safeLinkLabel)
                 builder.pop()
                 builder.pop()
             }
@@ -2932,6 +2947,26 @@ private fun buildRichAnnotatedString(
             )
             builder.append(" $content ")
             builder.pop()
+        } else if (fullMatch.startsWith("http://", ignoreCase = true) || fullMatch.startsWith("https://", ignoreCase = true)) {
+            val trimmedUrl = fullMatch.trimEnd('.', ',', ';', '!', '?')
+            val trailingPunct = fullMatch.substring(trimmedUrl.length)
+            val displayText = if (com.example.gemini.domain.chat.CitationDomainExtractor.isRedirectProxyUrl(trimmedUrl)) {
+                com.example.gemini.domain.chat.CitationDomainExtractor.extractRealDomain(trimmedUrl)
+            } else {
+                trimmedUrl
+            }
+            builder.pushLink(LinkAnnotation.Url(url = trimmedUrl))
+            builder.pushStyle(
+                SpanStyle(
+                    color = GeminiBlue,
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = TextDecoration.Underline
+                )
+            )
+            builder.append(displayText)
+            builder.pop()
+            builder.pop()
+            if (trailingPunct.isNotEmpty()) builder.append(trailingPunct)
         } else {
             builder.append(fullMatch)
         }
@@ -2977,37 +3012,47 @@ private fun parseErrorPayloadToBlock(raw: String): MarkdownBlock.AgentError {
         val trimmed = raw.trim()
         if (trimmed.startsWith("{") && trimmed.endsWith("}")) {
             val json = Json.parseToJsonElement(trimmed).jsonObject
-            val title = json["title"]?.jsonPrimitive?.content ?: "Agent Execution Error"
+            val title = json["title"]?.jsonPrimitive?.content ?: ""
             val userMessage = json["userMessage"]?.jsonPrimitive?.content ?: ""
             val shortError = json["shortError"]?.jsonPrimitive?.content ?: ""
             val fullError = json["fullError"]?.jsonPrimitive?.content ?: ""
             val errorCode = json["errorCode"]?.jsonPrimitive?.intOrNull
             val errorId = json["errorId"]?.jsonPrimitive?.content ?: ""
-            val rawJson = json["rawJson"]?.jsonPrimitive?.content ?: ""
+            val rawJson = json["rawJson"]?.jsonPrimitive?.content ?: trimmed
             val action = json["action"]?.jsonPrimitive?.content
-            return MarkdownBlock.AgentError(
-                action = action,
-                title = title,
+            val humanized = com.example.gemini.domain.chat.ErrorMessageHumanizer.humanize(
+                rawTitle = title,
                 userMessage = userMessage,
                 shortError = shortError,
                 fullError = fullError,
                 errorCode = errorCode,
-                errorId = errorId,
                 rawJson = rawJson
+            )
+            return MarkdownBlock.AgentError(
+                action = action,
+                title = humanized.title,
+                userMessage = humanized.summary,
+                shortError = "",
+                fullError = humanized.technicalDetails,
+                errorCode = errorCode,
+                errorId = errorId,
+                rawJson = ""
             )
         }
     } catch (_: Exception) {}
 
     val clean = raw.removePrefix("⚠️").trim()
-    val lines = clean.lines()
-    val firstLine = lines.firstOrNull() ?: "Agent Execution Error"
-    val rest = if (lines.size > 1) lines.drop(1).joinToString("\n").trim() else ""
-    val isStackOrTrace = rest.contains("stack trace", ignoreCase = true) || rest.contains("Wraps:", ignoreCase = true)
+    val humanized = com.example.gemini.domain.chat.ErrorMessageHumanizer.humanize(
+        rawTitle = clean.lines().firstOrNull().orEmpty(),
+        userMessage = clean,
+        shortError = clean,
+        fullError = clean
+    )
     return MarkdownBlock.AgentError(
-        title = if (firstLine.length < 50 && !firstLine.contains('\n')) firstLine else "Execution Notice",
-        userMessage = if (firstLine.length >= 50) firstLine else (if (rest.isNotBlank() && !isStackOrTrace) rest else firstLine),
-        shortError = if (rest.isNotBlank() && !isStackOrTrace) rest else (if (firstLine.length >= 50) firstLine else ""),
-        fullError = if (isStackOrTrace) rest else (if (clean.contains("stack trace", ignoreCase = true)) clean else "")
+        title = humanized.title,
+        userMessage = humanized.summary,
+        shortError = "",
+        fullError = humanized.technicalDetails
     )
 }
 

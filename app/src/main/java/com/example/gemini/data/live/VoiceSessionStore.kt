@@ -189,9 +189,11 @@ object VoiceSessionStore {
         synchronized(activeSessions) {
             val existing = activeSessions[conversationId]
             if (existing == null) {
+                val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
+                if (clean.isBlank()) return
                 val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
                 val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr")
-                val msg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = textChunk, viaVoice = true)
+                val msg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
                 val session = PersistedVoiceSession(conv, listOf(msg))
                 activeSessions[conversationId] = session
                 updatedSession = session
@@ -200,11 +202,15 @@ object VoiceSessionStore {
                 val msgs = existing.messages.toMutableList()
                 val last = msgs.lastOrNull()
                 if (last != null && last.role == MessageRole.ASSISTANT && last.viaVoice) {
-                    val updated = last.copy(content = last.content + textChunk)
+                    val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(last.content + textChunk)
+                    if (clean.isBlank()) return
+                    val updated = last.copy(content = clean)
                     msgs[msgs.size - 1] = updated
                     targetMessage = updated
                 } else {
-                    val newMsg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = textChunk, viaVoice = true)
+                    val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
+                    if (clean.isBlank()) return
+                    val newMsg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
                     msgs.add(newMsg)
                     targetMessage = newMsg
                 }

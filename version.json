@@ -1,11 +1,12 @@
 {
-  "version_code": 255,
-  "version_name": "2.4.15",
+  "version_code": 256,
+  "version_name": "2.4.16",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.15 — Added mvanhorn/last30days-skill (/last30days) + Unified BundledSkills Auto-Installer",
-    "Bundled mvanhorn/last30days-skill engine (Reddit, Hacker News, GitHub, Polymarket, YouTube & keyless web grounding) into APK assets and auto-installed to ~/.gemini/antigravity/skills/last30days",
-    "Pre-configured keyless mobile defaults (SETUP_COMPLETE=true, FROM_BROWSER=off) + added built-in /last30days slash command and GlobalContext 30-day trend research guidance"
+    "Aura AI v2.4.16 — Phases 1–5 Fixes: Accessibility, Hybrid Voice Fast-Path, Volume/Scroll, Voice Persona & Languages, Safe WhatsApp/DM/Screenshots/Browser, & Chat UI",
+    "Phase 1–2: Single 'Aura AI Automation' service + overlay permission popup + Hybrid FastPathParser, 0–100% volume lock, and vertical-node-first scroll/Reels/Shorts",
+    "Phase 3–4: Permanent male voice (Charon), Nepali fix & Bhojpuri language option, ASR hallucination & name lock, WhatsApp 1st–10th image sharing, DM/screenshot/settings state guards, smart chat matching & localhost browser preview",
+    "Phase 5: Humanized 429/MCP error cards, voice thought-leak guard, casual chat tool hiding, single Thinking... indicator, real citation domains, and auto-synced deduplicated Images gallery"
   ],
   "is_critical": false
 }

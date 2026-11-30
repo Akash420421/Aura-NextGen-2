@@ -69,6 +69,28 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
             .onFailure { CrashLogger.recordNonFatal(this, "CustomSlashCommands.init", it) }
         runCatching { com.example.gemini.data.prompt.BundledSkills.installAllAsync(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "BundledSkills.install", it) }
+        runCatching {
+            val a11yRunning = com.example.gemini.data.automation.AutomationAccessibilityService.instance != null
+            val a11yEnabled = com.example.gemini.data.automation.AndroidAutomation.isServiceEnabledInSettings(this)
+            if (!a11yRunning && a11yEnabled) {
+                com.example.gemini.data.automation.AutomationAccessibilityService.postWatchdogNotification(
+                    context = this,
+                    title = "Aura AI Automation Restart Needed",
+                    message = "Accessibility Service restart chahiye. Tap karo aur OFF karke dubara ON karein."
+                )
+            }
+            if (com.example.gemini.data.automation.AndroidAutomation.hasDuplicateEntries(this)) {
+                val prefs = getSharedPreferences("aura_a11y_prefs", Context.MODE_PRIVATE)
+                if (!prefs.getBoolean("duplicate_a11y_toast_shown", false)) {
+                    prefs.edit().putBoolean("duplicate_a11y_toast_shown", true).apply()
+                    Toast.makeText(
+                        this,
+                        "Accessibility me duplicate entries hain — pehle OFF karo, phir ON karo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }.onFailure { CrashLogger.recordNonFatal(this, "AccessibilityWatchdog.check", it) }
         // the cloud project new Antigravity chats start in (Remote Agents), before the first chat is created
         runCatching { com.example.gemini.data.agent.agy.AgyCloud.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AgyCloud.init", it) }
