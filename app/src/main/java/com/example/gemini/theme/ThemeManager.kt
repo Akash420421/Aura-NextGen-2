@@ -50,10 +50,16 @@ object ThemeManager {
         val p = context.applicationContext.getSharedPreferences("app_themes", Context.MODE_PRIVATE)
         prefs = p
         customThemes = runCatching { parseList(p.getString("custom", null)) }.getOrDefault(emptyList())
-        lightId = p.getString("light_id", null) ?: BuiltInThemes.LIGHT_DEFAULT
-        darkId = p.getString("dark_id", null) ?: BuiltInThemes.DARK_DEFAULT
-        // the mode decides which side shows before the first frame (the UI corrects it if the system says otherwise)
-        isDark = p.getString("last_dark", null) == "1"
+        // #22 Permanent Light Porcelain Theme Lock
+        lightId = BuiltInThemes.LIGHT_DEFAULT
+        darkId = BuiltInThemes.DARK_DEFAULT
+        isDark = false
+        cachedColors = null
+        p.edit()
+            .putString("light_id", BuiltInThemes.LIGHT_DEFAULT)
+            .putString("last_dark", "0")
+            .apply()
+        syncSystemNightMode("LIGHT")
     }
 
     // ---------------------------------------------------------------- reading
@@ -152,47 +158,43 @@ object ThemeManager {
 
     // ---------------------------------------------------------------- changing
 
-    /** Called by GeminiTheme with the side the app shows. */
-    fun setEffectiveDark(dark: Boolean) {
-        if (isDark != dark) {
-            isDark = dark
-            prefs?.edit()?.putString("last_dark", if (dark) "1" else "0")?.apply()
+    /** Called by GeminiTheme with the side the app shows (locked to Light Porcelain). */
+    fun setEffectiveDark(@Suppress("UNUSED_PARAMETER") dark: Boolean) {
+        if (isDark) {
+            isDark = false
+            cachedColors = null
+            prefs?.edit()?.putString("last_dark", "0")?.apply()
         }
     }
 
     /**
-     * Uses [theme] for its side (light or dark). When the app's mode would not show that side, the mode is switched
-     * to it so the theme is visible right away. Returns the new mode ("LIGHT"/"DARK") when it changed, else null.
+     * Permanent Light Porcelain Theme Lock: switches always resolve to built-in Light Porcelain.
      */
-    fun select(theme: AppTheme, switchMode: Boolean = true): String? {
-        if (theme.dark) darkId = theme.id else lightId = theme.id
-        prefs?.edit()?.putString(if (theme.dark) "dark_id" else "light_id", theme.id)?.apply()
-        if (switchMode && isDark != theme.dark) {
-            val mode = if (theme.dark) "DARK" else "LIGHT"
-            setMode(mode)
-            return mode
-        }
+    fun select(@Suppress("UNUSED_PARAMETER") theme: AppTheme, @Suppress("UNUSED_PARAMETER") switchMode: Boolean = true): String? {
+        lightId = BuiltInThemes.LIGHT_DEFAULT
+        isDark = false
+        cachedColors = null
+        prefs?.edit()
+            ?.putString("light_id", BuiltInThemes.LIGHT_DEFAULT)
+            ?.putString("last_dark", "0")
+            ?.apply()
+        setMode("LIGHT")
         return null
     }
 
-    /** The app's theme mode: "SYSTEM", "LIGHT" or "DARK" (the same setting as Settings → Themes). */
-    fun setMode(mode: String) {
+    /** The app's theme mode is permanently locked to "LIGHT" (Light Porcelain). */
+    fun setMode(@Suppress("UNUSED_PARAMETER") mode: String) {
         val ctx = appContext ?: return
-        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode(mode) } }
+        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode("LIGHT") } }
     }
 
     /**
-     * Tells Android the app's own light / dark mode (Android 12+), so the startup splash and system dialogs match it
-     * even when it differs from the phone's setting. Only calls the system when the mode really changed.
+     * Tells Android the app's own light / dark mode (Android 12+), locked to MODE_NIGHT_NO for Light Porcelain.
      */
-    fun syncSystemNightMode(mode: String) {
+    fun syncSystemNightMode(@Suppress("UNUSED_PARAMETER") mode: String) {
         val ctx = appContext ?: return
         if (android.os.Build.VERSION.SDK_INT < 31) return
-        val want = when (mode) {
-            "DARK" -> android.app.UiModeManager.MODE_NIGHT_YES
-            "LIGHT" -> android.app.UiModeManager.MODE_NIGHT_NO
-            else -> android.app.UiModeManager.MODE_NIGHT_AUTO
-        }
+        val want = android.app.UiModeManager.MODE_NIGHT_NO
         if (prefs?.getInt("app_night_mode", -1) == want) return
         runCatching {
             ctx.getSystemService(android.app.UiModeManager::class.java)?.setApplicationNightMode(want)
@@ -200,7 +202,7 @@ object ThemeManager {
         }
     }
 
-    fun mode(): String = appContext?.let { runCatching { com.example.gemini.data.preferences.AuthPreferences(it).getThemeModeSync() }.getOrNull() } ?: "LIGHT"
+    fun mode(): String = "LIGHT"
 
     /** Adds or replaces a custom theme. */
     fun saveCustom(theme: AppTheme): AppTheme {

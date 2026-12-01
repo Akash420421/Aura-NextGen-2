@@ -35,7 +35,7 @@ object AuraBrandAliasNormalizer {
 
     // 5. Explicit app-action context around "aur" / "और" / "ora" (e.g. "open aur app", "aur ko kholo", "ora mein jaao")
     private val appActionContextAfterRegex = Regex(
-        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|ora|aora|oura|aurya|aur|ओरा|आरा)\s+(?:ko\s+)?(kholo|open\s+karo|band\s+karo|close\s+karo|mein\s+jaao|mein\s+wapas|par\s+wapas|pe\s+wapas)(?!\p{L})"""
+        pattern = """(?iu)(?<!\p{L})(?:aurora|laura|owra|awra|ora|aora|oura|aurya|aur|ओरा|आरा)\s+(?:ko\s+)?(kholo|wapas\s+kholo|open\s+karo|band\s+karo|close\s+karo|mein\s+jaao|mein\s+wapas|par\s+wapas|pe\s+wapas)(?!\p{L})"""
     )
 
     private val appActionContextBeforeRegex = Regex(
@@ -53,7 +53,10 @@ object AuraBrandAliasNormalizer {
         text = auraProRegex.replace(text, "Aura Pro")
         text = auraAppRegex.replace(text, "Aura app")
         text = auraAiRegex.replace(text, "Aura AI")
-        text = wakePrefixRegex.replace(text) { m -> "${m.groupValues[1]} Aura" }
+        text = wakePrefixRegex.replace(text) { m ->
+            val greet = m.groupValues[1].replaceFirstChar { ch -> ch.titlecaseChar() }
+            "$greet Aura"
+        }
         text = appActionContextAfterRegex.replace(text) { m -> "Aura ${m.groupValues[1]}" }
         text = appActionContextBeforeRegex.replace(text) { m -> "${m.groupValues[1]} Aura" }
         text = standalonePhoneticRegex.replace(text, "Aura")

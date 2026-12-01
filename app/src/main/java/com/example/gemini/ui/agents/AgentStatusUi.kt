@@ -83,13 +83,15 @@ fun agyStatusEntry(
     onSignIn: () -> Unit,
     onCheckAuth: () -> Unit,
     onRetry: () -> Unit,
-    onRestartServer: () -> Unit
+    onRestartServer: () -> Unit,
+    isSwitchingAccount: Boolean = false
 ): AgentStatusEntry {
     val status = state.status
     fun entry(label: String, color: Color = status.dotColor, detail: String? = null, action: AgentStatusAction? = null, pending: Boolean = false) =
-        AgentStatusEntry(AgentKind.AGY, label, color, detail, action, pending, isReady = status == SystemStatus.READY && !isAuthBusy)
+        AgentStatusEntry(AgentKind.AGY, label, color, detail, action, pending, isReady = status == SystemStatus.READY && !isAuthBusy && !isSwitchingAccount)
     return when {
         serverRestarting -> entry("Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
+        isSwitchingAccount -> entry("Switching…", SystemStatus.ACQUIRING_CSRF.dotColor, "Syncing switched Google account.", pending = true)
         isAuthBusy -> entry("Signing in…", SystemStatus.ACQUIRING_CSRF.dotColor, "Finish signing in with Google in your browser.", AgentStatusAction("Check", onCheckAuth), pending = true)
         status == SystemStatus.OFFLINE && inStartupGrace -> entry("Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
         status == SystemStatus.OFFLINE && state is SystemConnectionState.Connected -> entry(

@@ -85,7 +85,7 @@ fun AppPermissionsDialog(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isDark = isAppInDarkTheme() || isSystemInDarkTheme()
+    val isDark = isAppInDarkTheme()
 
     var hasNotification by remember { mutableStateOf(PermissionUtils.hasNotificationPermission(context)) }
     var hasStorage by remember { mutableStateOf(PermissionUtils.hasStoragePermission(context)) }

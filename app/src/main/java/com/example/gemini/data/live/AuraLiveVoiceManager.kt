@@ -532,7 +532,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- App/AI name aliases: 'aur app', 'ora', 'aora', 'oura', 'aurora', 'laura' in wake/app context mean 'Aura'. MCQ '15 rupaye' / '15ve' mean ordinal question number; 'be/see/di' mean B/C/D; 'melt' = 'Meta Suite'; 'Cognito' = 'Incognito'; never confuse 'one/open' with 'band'.\n\n")
 
         sb.append("### Tool Routing Cheat-Sheet (call directly, verify output):\n")
-        sb.append("- Chat & Web Research Delegation: `builtin_chrome_search(query)` for instant live web/trending/factual answers; `delegate_research_to_chat(query, use_last30days)` for deep research or 'chat me search karo'; `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
+        sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/trending answers; `delegate_research_to_chat(query, use_last30days)` for deep research or 'chat me search karo'; `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; never ask discovery rounds in voice.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)`.\n")
         sb.append("- Device & Volume: `get_device_status()`, `set_volume(action, stream, percentage)` (wait if `permission_required`), `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`.\n")
@@ -2893,6 +2893,36 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         })
                     }
                     JSONObject().put("status", "success").put("count", items.size).put("memories", arr)
+                }
+
+                "live_data_lookup" -> {
+                    val cat = args.optString("category", "weather")
+                    val q = args.optString("query", "")
+                    val amt = if (args.has("amount")) args.optDouble("amount", 1.0) else 1.0
+                    val fromC = args.optString("from", "")
+                    val toC = args.optString("to", "")
+                    val eco = args.optString("ecosystem", "")
+                    val ver = args.optString("version", "")
+                    val cc = args.optString("country_code", "US")
+                    val res = com.example.gemini.data.web.LiveDataApiClient.dispatch(
+                        category = cat,
+                        query = q,
+                        amount = amt,
+                        from = fromC,
+                        to = toC,
+                        ecosystem = eco,
+                        version = ver,
+                        countryCode = cc
+                    )
+                    JSONObject().apply {
+                        put("status", if (res.ok) "success" else "error")
+                        put("category", res.category)
+                        put("title", res.title)
+                        put("source", res.sourceName)
+                        if (res.sourceUrl.isNotBlank()) put("source_url", res.sourceUrl)
+                        put("cached", res.cached)
+                        put("message", if (res.sourceUrl.isNotBlank()) "${res.summary}\nSource: ${res.sourceName} (${res.sourceUrl})" else res.summary)
+                    }
                 }
 
                 "task_completed" -> {

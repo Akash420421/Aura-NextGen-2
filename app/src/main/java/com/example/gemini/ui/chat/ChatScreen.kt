@@ -344,7 +344,7 @@ fun ChatScreen(
     var showImagesGalleryScreen by rememberSaveable { mutableStateOf(false) }
     val isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
 
-    DisposableEffect(isAuraHome, isAppDark, isDrawerOpen, showCustomizeScreen, showImagesGalleryScreen) {
+    DisposableEffect(isAuraHome, isAppDark, showCustomizeScreen, showImagesGalleryScreen) {
         val window = (context as? Activity)?.window
         if (window != null && !view.isInEditMode) {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -353,9 +353,8 @@ fun ChatScreen(
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-            val forceDarkIcons = isAuraHome || isDrawerOpen || showCustomizeScreen || showImagesGalleryScreen
-            insetsController.isAppearanceLightStatusBars = if (forceDarkIcons) true else !isAppDark
-            insetsController.isAppearanceLightNavigationBars = if (forceDarkIcons) true else !isAppDark
+            insetsController.isAppearanceLightStatusBars = true
+            insetsController.isAppearanceLightNavigationBars = true
         }
         onDispose {}
     }
@@ -641,6 +640,7 @@ fun ChatScreen(
         com.example.gemini.ui.components.AppToastHelper.showToast("Checking Claude Code…", com.example.gemini.ui.components.ChatToastType.INFO)
         viewModel.claudeAccount.refreshStatus()
     }
+    val isSwitchingAgyAccount by com.example.gemini.data.remote.AgyBridgeService.instance.isSwitchingAccount.collectAsState()
     val agyEntry = if (com.example.gemini.domain.model.AgentKind.AGY in enabledAgents) {
         com.example.gemini.ui.agents.agyStatusEntry(
             state = systemConnectionState,
@@ -654,7 +654,8 @@ fun ChatScreen(
                 com.example.gemini.ui.components.AppToastHelper.showToast("Reconnecting to Antigravity…", com.example.gemini.ui.components.ChatToastType.INFO)
                 viewModel.retryConnections()
             },
-            onRestartServer = restartLocalServer
+            onRestartServer = restartLocalServer,
+            isSwitchingAccount = isSwitchingAgyAccount
         )
     } else null
     val claudeEntry = if (com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents) {
@@ -1031,8 +1032,9 @@ fun ChatScreen(
                         showProjectPickerDialog = true
                     }
                     "THEMES_PANEL" -> {
+                        // Permanent Light Porcelain theme is locked; theme switcher panel disabled
                         auraHomeVoice = false
-                        showThemePanel = true
+                        showThemePanel = false
                     }
                     "ACCOUNTS" -> {
                         auraHomeVoice = false
@@ -1542,6 +1544,7 @@ fun ChatScreen(
         Box(modifier = Modifier.fillMaxSize()) {
             ModalNavigationDrawer(
                 drawerState = drawerState,
+                scrimColor = Color(0x181C1917),
         drawerContent = {
             ChatHistoryDrawer(
                 conversations = conversations,
@@ -1653,7 +1656,7 @@ fun ChatScreen(
                 },
                 onOpenPlugins = {
                     scope.launch { drawerState.close() }
-                    requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.WEBVIEW_EXTENSIONS
+                    requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.MCP
                     showSettingsDialog = true
                 },
                 onOpenVoiceSettings = {
@@ -1661,8 +1664,7 @@ fun ChatScreen(
                     requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.JARVIS
                     showSettingsDialog = true
                 },
-                // the sidebar stays open: the picker floats over it so the new look shows on the sidebar and the chat
-                onOpenThemes = { showThemePanel = !showThemePanel },
+                onOpenThemes = null,
                 agyEnabled =com.example.gemini.domain.model.AgentKind.AGY in enabledAgents,
                 onOpenAccounts = { showAccountsDialog = true },
                 accountsButton = {
@@ -4553,15 +4555,7 @@ fun ChatScreen(
         )
     }
 
-    // Floating theme picker: above the sidebar and the chat, touches outside it still reach them
-    if (showThemePanel) {
-        com.example.gemini.ui.settings.ThemeQuickPanel(
-            themeMode = themeMode,
-            onSetThemeMode = { viewModel.setThemeMode(it) },
-            onClose = { showThemePanel = false },
-            modifier = Modifier.align(Alignment.BottomCenter).zIndex(9999f)
-        )
-    }
+    // Floating theme picker is hidden (permanent Light Porcelain theme locked)
 
     if (showCustomizeScreen) {
         com.example.gemini.ui.customize.CustomizeScreen(
@@ -4576,7 +4570,8 @@ fun ChatScreen(
                 showSettingsDialog = true
             },
             onOpenPlugins = {
-                requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.WEBVIEW_EXTENSIONS
+                showCustomizeScreen = false
+                requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.MCP
                 showSettingsDialog = true
             }
         )

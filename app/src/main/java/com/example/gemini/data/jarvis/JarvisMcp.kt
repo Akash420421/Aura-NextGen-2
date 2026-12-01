@@ -1094,10 +1094,9 @@ object JarvisMcp {
             ?: all.firstOrNull { it.title.lowercase().contains(want.replace('_', ' ')) }
             ?: all.firstOrNull { it.name.lowercase().contains(want) || want.contains(it.name.lowercase()) }
             ?: when (want) {
-                "theme", "dark_mode" -> com.example.gemini.ui.settings.SettingsSection.THEMES
-                "font" -> com.example.gemini.ui.settings.SettingsSection.APPEARANCE
+                "theme", "dark_mode", "font" -> com.example.gemini.ui.settings.SettingsSection.APPEARANCE
                 "voice", "hands_free" -> com.example.gemini.ui.settings.SettingsSection.JARVIS
-                "plugins" -> com.example.gemini.ui.settings.SettingsSection.WEBVIEW_EXTENSIONS
+                "plugins" -> com.example.gemini.ui.settings.SettingsSection.MCP
                 "permissions", "approvals" -> com.example.gemini.ui.settings.SettingsSection.COMMANDS
                 "server", "remote" -> com.example.gemini.ui.settings.SettingsSection.SERVERS
                 else -> null
@@ -1407,14 +1406,12 @@ object JarvisMcp {
     private val settings: List<Setting> by lazy {
         listOf(
             // ---- app (only when the user allowed it)
-            choice("theme_mode", "Light, dark or follow the system", false, listOf("LIGHT", "DARK", "SYSTEM"), { vm.themeMode.value }, { vm.setThemeMode(it) }),
-            Setting("theme", "Color theme by id or name (switches the app to its light or dark side). Creating themes: the theme_mcp tools.",
-                com.example.gemini.theme.BuiltInThemes.all.joinToString("|") { it.id } + "|or a custom theme's name", false,
-                get = { com.example.gemini.theme.ThemeManager.current.let { "${it.id} (${it.name}, ${if (it.dark) "dark" else "light"})" } },
-                set = { v ->
-                    com.example.gemini.theme.ThemeManager.find(v)?.let { com.example.gemini.theme.ThemeManager.select(it); null }
-                        ?: "No theme \"$v\". Themes: ${com.example.gemini.theme.ThemeManager.all().joinToString { "${it.name} (${it.id})" }}"
-                }),
+            Setting("theme_mode", "Permanent Light Porcelain theme is locked.", "LIGHT", false,
+                get = { "LIGHT" },
+                set = { "Permanent Light Porcelain theme is locked." }),
+            Setting("theme", "Permanent Light Porcelain theme is locked.", "antigem_light", false,
+                get = { "${com.example.gemini.theme.ThemeManager.current.id} (${com.example.gemini.theme.ThemeManager.current.name}, light)" },
+                set = { "Permanent Light Porcelain theme is locked." }),
             Setting("chat_font_scale", "Chat text size", "0.8-1.6", false, get = { vm.chatFontScale.first() }, set = { v ->
                 v.trim().removeSuffix("x").toFloatOrNull()?.let { vm.setChatFontScale(it.coerceIn(0.8f, 1.6f)); null } ?: "Not a number."
             }),

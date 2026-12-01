@@ -123,14 +123,26 @@ private fun AgyAccountsPanel(
     var ask by remember { mutableStateOf<AccountsAsk?>(null) }
     var signInWhenSignedOut by remember { mutableStateOf(false) }
 
-    LaunchedEffect(auth.isLoggedIn, auth.email) {
-        if (auth.email.isNotBlank()) AgyAccounts.fallbackEmail = auth.email
+    LaunchedEffect(auth.isLoggedIn, auth.email, state?.current?.signedIn, state?.current?.email, state?.current?.saved) {
+        val diskEmail = state?.accounts?.firstOrNull { it.active }?.email?.takeIf { it.isNotBlank() }
+            ?: state?.current?.takeIf { it.signedIn }?.email?.takeIf { it.isNotBlank() }
+        val effectiveEmail = diskEmail ?: auth.email
+        if (effectiveEmail.isNotBlank()) AgyAccounts.fallbackEmail = effectiveEmail
         AgyAccounts.refresh()
-        if (auth.isLoggedIn && AgyAccounts.saveNextSignIn) {
+    }
+    LaunchedEffect(state?.current?.signedIn, state?.current?.saved, state?.current?.email, auth.isLoggedIn, auth.email) {
+        val st = state ?: return@LaunchedEffect
+        val liveEmail = st.current.email.ifBlank { auth.email }
+        val isNewDifferentLogin = st.current.signedIn &&
+            !st.current.saved &&
+            AgyAccounts.saveNextSignIn &&
+            (liveEmail.isBlank() || !liveEmail.equals(AgyAccounts.saveNextSignInPreviousEmail, ignoreCase = true))
+        if (isNewDifferentLogin) {
             AgyAccounts.saveNextSignIn = false
+            AgyAccounts.saveNextSignInPreviousEmail = ""
             AgyAccounts.saveCurrent { err ->
-                if (err == null) {
-                    AppToastHelper.showToast("Saved ${auth.email.ifBlank { "account" }}", ChatToastType.SUCCESS)
+                if (err == null && liveEmail.isNotBlank()) {
+                    AppToastHelper.showToast("Saved $liveEmail", ChatToastType.SUCCESS)
                 }
             }
         }

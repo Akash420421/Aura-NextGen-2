@@ -676,30 +676,6 @@ internal fun ServersSubScreen(
                     fontSize = 11.sp, color = subtle
                 )
 
-                if (remote && !tunnel) {
-                    Spacer(Modifier.height(14.dp))
-                    Text("Ports on the server", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                    Text(
-                        "The addresses above are what the phone connects to (the reverse proxy). These are the ports the bridge and the hub " +
-                            "really listen on, on the server. Behind nginx or Apache use ${BuildConfig.BRIDGE_PORT} and ${BuildConfig.HUB_PORT} " +
-                            "(blank = automatic).",
-                        fontSize = 11.sp, color = subtle
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(listenBridge, { listenBridge = it.filter(Char::isDigit); saveFeedback = null }, label = { Text("Bridge listens on") },
-                            placeholder = { Text(BuildConfig.BRIDGE_PORT.toString()) }, modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(10.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                        OutlinedTextField(listenHub, { listenHub = it.filter(Char::isDigit); saveFeedback = null }, label = { Text("Hub listens on") },
-                            placeholder = { Text(BuildConfig.HUB_PORT.toString()) }, modifier = Modifier.weight(1f), singleLine = true, shape = RoundedCornerShape(10.dp),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(listenBind, { listenBind = it; saveFeedback = null }, label = { Text("Bridge bind address") },
-                        placeholder = { Text("127.0.0.1 behind a proxy, 0.0.0.0 for a direct address") }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                }
-
-                Spacer(Modifier.height(12.dp))
                 StatusLine(isServerOnline || hubTestStatus?.startsWith("✓") == true, "Hub", AuthPreferences.normalizeServerUrl(hubText, BuildConfig.HUB_PORT) ?: "invalid address")
                 hubTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
                 Spacer(Modifier.height(6.dp))
@@ -748,64 +724,7 @@ internal fun ServersSubScreen(
         }
 
         if (remote) {
-            // ----- Proxy access header: a second lock in front of the bridge and the hub (no proxy in tunnel mode) -----
-            if (!tunnel) Card(Modifier.fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Security, null, tint = QuotaGreen, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Proxy access header (second layer)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text(
-                                "Optional. The app adds this header to every request to the bridge and the hub. Make nginx / Apache / Caddy refuse " +
-                                    "requests without exactly this value, so strangers never reach the bridge or agy. Leave the value empty if your proxy does not check it.",
-                                fontSize = 11.5.sp, color = subtle
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = edgeName, onValueChange = { edgeName = it.trim(); saveFeedback = null },
-                        label = { Text("Header name") }, singleLine = true, shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = edgeValue, onValueChange = { edgeValue = it.trim(); saveFeedback = null },
-                        label = { Text("Header value (secret)") }, singleLine = true, shape = RoundedCornerShape(10.dp),
-                        placeholder = { Text("empty = off") },
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp),
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { edgeValue = AuthPreferences.generateEdgeHeaderValue(); saveFeedback = null },
-                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
-                        ) { Icon(Icons.Outlined.Shuffle, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)); Text("Generate", fontSize = 12.sp) }
-                        OutlinedButton(
-                            enabled = edgeValue.isNotBlank(),
-                            onClick = {
-                                val nginxVar = "http_" + edgeName.trim().lowercase().replace('-', '_')
-                                val snippet = "map \$$nginxVar \$antigem_key_ok { default 0; \"${edgeValue.trim()}\" 1; }\n\n" +
-                                    "# put this in every server { } block of the bridge and of the hub:\nif (\$antigem_key_ok = 0) { return 444; }"
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                cm?.setPrimaryClip(android.content.ClipData.newPlainText("nginx rule", snippet))
-                                Toast.makeText(context, "nginx rule copied", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
-                        ) { Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)); Text("Copy nginx rule", fontSize = 12.sp) }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "If you set a value, the proxy MUST check the same one, or every request is refused. Test Hub and Test Bridge use it too. " +
-                            "It only protects traffic that goes through the proxy, and only over https://.",
-                        fontSize = 11.sp, color = subtle
-                    )
-                }
-            }
-
-            // ----- SSH -----
+            // ----- SSH ----- (Proxy header, private keys, and advanced binary paths hidden in UI; backend prefs preserved)
             Card(Modifier.fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -814,7 +733,7 @@ internal fun ServersSubScreen(
                         Column(Modifier.weight(1f)) {
                             Text("SSH access", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
                             Text(
-                                "Used to install, start and stop the bridge, for the terminal and to let the server's agents use this phone's MCP tools.",
+                                "Used to connect to the remote server cleanly.",
                                 fontSize = 11.5.sp, color = subtle
                             )
                         }
@@ -836,47 +755,16 @@ internal fun ServersSubScreen(
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = sshUser, onValueChange = { sshUser = it; sshTestStatus = null; saveFeedback = null },
-                        label = { Text("User") }, placeholder = { Text("not root if you can avoid it") },
+                        label = { Text("User") }, placeholder = { Text("username") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp)
                     )
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(
                         value = sshPass, onValueChange = { sshPass = it; sshTestStatus = null; saveFeedback = null },
-                        label = { Text("Password (optional when a key is set)") },
+                        label = { Text("Password (optional)") },
                         modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp),
                         visualTransformation = PasswordVisualTransformation()
                     )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = sshKey, onValueChange = { sshKey = it; sshTestStatus = null; saveFeedback = null },
-                        label = { Text("Private key (recommended)") },
-                        placeholder = { Text("-----BEGIN OPENSSH PRIVATE KEY-----") },
-                        modifier = Modifier.fillMaxWidth().height(110.dp), minLines = 3, maxLines = 4, shape = RoundedCornerShape(10.dp),
-                        textStyle = androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                    )
-                    Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { keyPicker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)) {
-                            Text("Choose key file", fontSize = 12.sp)
-                        }
-                        OutlinedButton(
-                            onClick = {
-                                val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                                val text = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                                if (SshSessionFactory.looksLikePrivateKey(text)) { sshKey = text.trim(); saveFeedback = null }
-                                else Toast.makeText(context, "The clipboard does not hold a private key", Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
-                        ) { Text("Paste key", fontSize = 12.sp) }
-                    }
-                    if (sshKey.isNotBlank()) {
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(
-                            value = sshPassphrase, onValueChange = { sshPassphrase = it; saveFeedback = null },
-                            label = { Text("Key passphrase (if it has one)") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp),
-                            visualTransformation = PasswordVisualTransformation()
-                        )
-                    }
                     sshTestStatus?.let {
                         Spacer(Modifier.height(6.dp))
                         Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red)
@@ -917,51 +805,6 @@ internal fun ServersSubScreen(
                             modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
                         ) { Text("Forget host key", fontSize = 12.sp) }
                     }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "The server's SSH key is pinned the first time you connect; a different key later is refused.",
-                        fontSize = 11.sp, color = subtle
-                    )
-
-                    Spacer(Modifier.height(12.dp))
-                    HorizontalDivider(thickness = 0.6.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).let { it },
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Advanced (server paths and ports)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        TextButton(onClick = { showAdvanced = !showAdvanced }) { Text(if (showAdvanced) "Hide" else "Show", fontSize = 12.sp) }
-                    }
-                    if (showAdvanced) {
-                        Text(
-                            "These are the paths on the server (~ is the SSH user's home). The app never uploads the bridge: copy agy_ide_bridge " +
-                                "(linux amd64 / arm64 build) to the bridge path yourself and run chmod +x on it.",
-                            fontSize = 11.sp, color = subtle
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteBridgeBin, { remoteBridgeBin = it; saveFeedback = null }, label = { Text("Bridge binary on the server") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteAgyBin, { remoteAgyBin = it; saveFeedback = null }, label = { Text("agy binary on the server") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteClaudeBin, { remoteClaudeBin = it; saveFeedback = null }, label = { Text("claude binary on the server") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteOpenCodeBin, { remoteOpenCodeBin = it; saveFeedback = null }, label = { Text("opencode binary on the server") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteCodexBin, { remoteCodexBin = it; saveFeedback = null }, label = { Text("codex binary on the server") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                        Spacer(Modifier.height(8.dp))
-                        OutlinedTextField(remoteInstallDir, {
-                            // while the bridge path is still the default of the old folder, it follows the folder
-                            if (remoteBridgeBin == RemoteServerManager.defaultBridgeBin(remoteInstallDir)) remoteBridgeBin = RemoteServerManager.defaultBridgeBin(it)
-                            remoteInstallDir = it; saveFeedback = null
-                        }, label = { Text("Bridge folder (in the server home)") },
-                            modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    }
                 }
             }
 
@@ -981,132 +824,9 @@ internal fun ServersSubScreen(
                 RemoteServerManager.refreshLog(context)
                 showServerLog = true
             })
-        } else {
-            // ----- local binaries -----
-            Card(Modifier.fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
-                Column(Modifier.padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Outlined.Terminal, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
-                        Spacer(Modifier.width(10.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Binary Executable Paths", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                            Text("Custom paths used when auto-starting IDE Bridge, AGY Hub, Claude Code and OpenCode", fontSize = 11.5.sp, color = subtle)
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    OutlinedTextField(bridgeBinPath, { bridgeBinPath = it; saveFeedback = null }, label = { Text("IDE Bridge Binary Path") },
-                        placeholder = { Text(authPrefs.getDefaultBridgeBinaryPath()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(agyBinPath, { agyBinPath = it; saveFeedback = null }, label = { Text("AGY Hub Binary Path") },
-                        placeholder = { Text(authPrefs.getDefaultAgyBinaryPath()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(claudeBinPath, { claudeBinPath = it; saveFeedback = null }, label = { Text("Claude Code Binary Path") },
-                        placeholder = { Text(authPrefs.getDefaultClaudeBinaryPath()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(openCodeBinPath, { openCodeBinPath = it; saveFeedback = null }, label = { Text("OpenCode Binary Path") },
-                        placeholder = { Text(authPrefs.getDefaultOpenCodeBinaryPath()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(codexBinPath, { codexBinPath = it; saveFeedback = null }, label = { Text("Codex Binary Path") },
-                        placeholder = { Text(authPrefs.getDefaultCodexBinaryPath()) }, modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp))
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        "• Passed to the bridge on launch (--bin for AGY, --claude-bin for Claude Code, --opencode-bin for OpenCode, --codex-bin for Codex) so auto-start executes the designated binary directly without interactive prompts.",
-                        fontSize = 11.sp, color = subtle
-                    )
-                    if (com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)) {
-                        Text(
-                            "• Claude Code: the default is AntiGem's launcher, which runs the newest official Claude version through the bundled glibc. Claude updates never replace it.",
-                            fontSize = 11.sp, color = subtle
-                        )
-                        Text(
-                            "• OpenCode: the default is where its installer (and Settings → OpenCode → Install) puts it. The bridge starts it through the bundled glibc, and finds it in the usual folders when this path is wrong.",
-                            fontSize = 11.sp, color = subtle
-                        )
-                        Text(
-                            "• Codex: the default is the Termux package (pkg install codex, also Settings → Codex → Install). The bridge finds it in the usual folders when this path is wrong.",
-                            fontSize = 11.sp, color = subtle
-                        )
-                    }
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedButton(
-                        onClick = {
-                            hubText = AuthPreferences.DEFAULT_HUB_URL
-                            bridgeText = AuthPreferences.DEFAULT_BRIDGE_HTTP_URL
-                            bridgeBinPath = authPrefs.getDefaultBridgeBinaryPath()
-                            agyBinPath = authPrefs.getDefaultAgyBinaryPath()
-                            claudeBinPath = authPrefs.getDefaultClaudeBinaryPath()
-                            openCodeBinPath = authPrefs.getDefaultOpenCodeBinaryPath()
-                            codexBinPath = authPrefs.getDefaultCodexBinaryPath()
-                            saveFeedback = "Settings reset to defaults (click Save to apply)."
-                            saveIsError = false
-                        },
-                        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.RestartAlt, null, modifier = Modifier.size(15.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Reset All to Defaults", fontSize = 12.sp)
-                    }
-                }
-            }
         }
 
-        // ----- Security token -----
-        Card(Modifier.fillMaxWidth(), RoundedCornerShape(14.dp), CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
-            Column(Modifier.padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Security, null, tint = ClaudeTerracotta, modifier = Modifier.size(22.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Security Token (Header Obfuscation)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                        Text(
-                            if (remote && tunnel) "The secret that protects the bridge. The app starts the server with it. Through the SSH tunnel it is encrypted; it still keeps other users of the server out of the bridge."
-                            else if (remote) "The secret that protects the bridge. The app starts the server with it. Use https:// on the internet: over plain http it is visible on the network."
-                            else "12-char token framing localhost requests to prevent unauthorized app access",
-                            fontSize = 11.5.sp, color = subtle
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                OutlinedTextField(
-                    value = securityToken,
-                    onValueChange = {
-                        securityToken = it.take(AuthPreferences.TOKEN_LENGTH).filter { c -> c.isLetterOrDigit() }
-                        saveFeedback = null
-                    },
-                    label = { Text("12-Character Secret Token") },
-                    modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(10.dp),
-                    trailingIcon = {
-                        Text(
-                            "${securityToken.length}/12", fontSize = 11.sp,
-                            color = if (securityToken.length == AuthPreferences.TOKEN_LENGTH) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                            modifier = Modifier.padding(end = 12.dp)
-                        )
-                    }
-                )
-                Spacer(Modifier.height(8.dp))
-                val framedHeader = AuthPreferences.buildFramedHeader(securityToken)
-                Text("HTTP Framed Header: $framedHeader", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
-                Spacer(Modifier.height(10.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { securityToken = AuthPreferences.generateRandomToken(); saveFeedback = null },
-                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.Shuffle, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)); Text("Randomize", fontSize = 12.sp)
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Framed Security Header", framedHeader))
-                            Toast.makeText(context, "Copied $framedHeader to clipboard", Toast.LENGTH_SHORT).show()
-                        },
-                        modifier = Modifier.weight(1f), shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Icon(Icons.Outlined.ContentCopy, null, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)); Text("Copy Header", fontSize = 12.sp)
-                    }
-                }
-            }
-        }
+        // (Internal Binary Executable Paths & Security Token UI hidden for clean interface; saved backend prefs stay active)
 
         saveFeedback?.let {
             Surface(Modifier.fillMaxWidth(), RoundedCornerShape(8.dp), color = (if (saveIsError) Color.Red else QuotaGreen).copy(alpha = 0.12f)) {

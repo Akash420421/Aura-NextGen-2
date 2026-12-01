@@ -349,29 +349,9 @@ class AuthPreferences(private val context: Context) {
     val userEmail: Flow<String?> = context.dataStore.data.map { it[USER_EMAIL] }
 
     fun getThemeModeSync(): String {
-        val cached = syncPrefs.getString("app_theme_mode", null)
-        if (cached != null) return cached
-
-        // Fast fallback: parse datastore pb file directly if syncPrefs not yet populated
-        try {
-            val pbFile = java.io.File(context.filesDir, "datastore/auth_prefs.preferences_pb")
-            if (pbFile.exists()) {
-                val content = pbFile.readBytes().toString(Charsets.ISO_8859_1)
-                val key = "app_theme_mode"
-                val idx = content.indexOf(key)
-                if (idx != -1) {
-                    val sub = content.substring(idx + key.length, minOf(content.length, idx + key.length + 30))
-                    val mode = when {
-                        sub.contains("LIGHT") -> "LIGHT"
-                        sub.contains("DARK") -> "DARK"
-                        else -> "SYSTEM"
-                    }
-                    syncPrefs.edit().putString("app_theme_mode", mode).apply()
-                    return mode
-                }
-            }
-        } catch (_: Exception) {}
-
+        if (syncPrefs.getString("app_theme_mode", null) != "LIGHT") {
+            syncPrefs.edit().putString("app_theme_mode", "LIGHT").apply()
+        }
         return "LIGHT"
     }
 
@@ -384,12 +364,11 @@ class AuthPreferences(private val context: Context) {
 
     /** Wavy-line dividers in chats: a new day ("Sat, Oct 10") and model switches ("Switched to …"). */
     val chatDividersEnabled: Flow<Boolean> = context.dataStore.data.map { it[CHAT_DIVIDERS_ENABLED] ?: true }
-    val themeMode: Flow<String> = context.dataStore.data.map { prefs ->
-        val mode = prefs[APP_THEME_MODE] ?: "LIGHT"
-        if (syncPrefs.getString("app_theme_mode", null) != mode) {
-            syncPrefs.edit().putString("app_theme_mode", mode).apply()
+    val themeMode: Flow<String> = context.dataStore.data.map { _ ->
+        if (syncPrefs.getString("app_theme_mode", null) != "LIGHT") {
+            syncPrefs.edit().putString("app_theme_mode", "LIGHT").apply()
         }
-        mode
+        "LIGHT"
     }
     fun getTerminalFontSizeSync(): Int = syncPrefs.getInt("terminal_font_size", 14)
     fun getTerminalCursorStyleSync(): String = syncPrefs.getString("terminal_cursor_style", "BAR") ?: "BAR"
@@ -605,6 +584,19 @@ class AuthPreferences(private val context: Context) {
         }
     }
 
+    /**
+     * #22 One-time reset of chat text scaling back to Normal (100% = 1.0f) when hiding the Settings slider,
+     * while still letting Voice control adjust chat_font_scale dynamically afterward.
+     */
+    suspend fun ensureDefaultFontScaleOnce() {
+        if (syncPrefs.getBoolean("phase6_font_scale_reset_v1", false)) return
+        syncPrefs.edit().putBoolean("phase6_font_scale_reset_v1", true).apply()
+        context.dataStore.edit { prefs ->
+            prefs[CHAT_FONT_SCALE] = 1.0f
+            prefs[APP_THEME_MODE] = "LIGHT"
+        }
+    }
+
     suspend fun saveWorkingAnimationEnabled(enabled: Boolean) {
         context.dataStore.edit { prefs ->
             prefs[WORKING_ANIMATION_ENABLED] = enabled
@@ -763,10 +755,10 @@ class AuthPreferences(private val context: Context) {
         }
     }
 
-    suspend fun saveThemeMode(mode: String) {
-        syncPrefs.edit().putString("app_theme_mode", mode).commit()
+    suspend fun saveThemeMode(@Suppress("UNUSED_PARAMETER") mode: String) {
+        syncPrefs.edit().putString("app_theme_mode", "LIGHT").commit()
         context.dataStore.edit { prefs ->
-            prefs[APP_THEME_MODE] = mode
+            prefs[APP_THEME_MODE] = "LIGHT"
         }
     }
 

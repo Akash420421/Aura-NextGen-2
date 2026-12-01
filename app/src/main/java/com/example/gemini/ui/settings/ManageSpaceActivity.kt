@@ -120,16 +120,7 @@ class ManageSpaceActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val initialThemeMode = remember { authPreferences.getThemeModeSync() }
-            val themeMode by authPreferences.themeMode.collectAsState(initial = initialThemeMode)
-            val isSystemDark = isSystemInDarkThemeRobust()
-            val useDarkTheme = when (themeMode) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> isSystemDark
-            }
-
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(darkTheme = false) {
                 ManageSpaceScreen(
                     onBack = { finish() },
                     onFactoryReset = {

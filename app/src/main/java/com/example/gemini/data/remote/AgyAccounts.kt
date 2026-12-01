@@ -66,9 +66,20 @@ object AgyAccounts {
     @Volatile
     var saveNextSignIn = false
 
+    /** Email active before "Add account" cleared the login, so stale auth state never re-triggers save on the cleared token. */
+    @Volatile
+    var saveNextSignInPreviousEmail: String = ""
+
     /** Signed-in email from AgyHub auth info, used when older CLI login files (e.g. 1.2.16) omit id_token_email. */
     @Volatile
     var fallbackEmail: String = ""
+
+    /** Email of whichever saved account currently owns the live token on disk, or current.email if unsaved. */
+    fun activeEmail(): String? {
+        val st = _state.value ?: return null
+        return st.accounts.firstOrNull { it.active }?.email?.takeIf { it.isNotBlank() }
+            ?: st.current.takeIf { it.signedIn }?.email?.takeIf { it.isNotBlank() }
+    }
 
     @Volatile
     private var watcherStarted = false
@@ -151,16 +162,57 @@ object AgyAccounts {
         }
     }
 
+    internal fun formatFriendlyError(err: Throwable): String? {
+        val raw = err.message ?: err.javaClass.simpleName
+        val lower = raw.lowercase()
+        return when {
+            err is java.net.ConnectException || lower.contains("failed to connect") || lower.contains("econnrefused") || lower.contains("connection refused") ->
+                "Connecting to local bridge… Please try again in a second."
+            lower.contains("agy is not signed in") ->
+                "No signed-in Google account on device yet. Sign in first."
+            else -> raw
+        }
+    }
+
+    private fun isTransientBridgeError(err: Throwable): Boolean {
+        val lower = (err.message ?: err.javaClass.simpleName).lowercase()
+        return err is java.net.ConnectException ||
+            lower.contains("failed to connect") ||
+            lower.contains("econnrefused") ||
+            lower.contains("connection refused")
+    }
+
     fun refresh() {
         ensureAutoRefresh()
         scope.launch {
             if (!AgyBridgeService.instance.systemConnectionState.value.isBridgeOnline) {
                 AgyBridgeService.instance.awaitBridgeReady(timeoutMs = 5_000L)
             }
-            runCatching { call(null) }
-                .onSuccess { _state.value = it; _error.value = null }
-                .onFailure { _error.value = it.message ?: it.javaClass.simpleName }
+            var res = runCatching { call(null) }
+            if (res.isFailure && isTransientBridgeError(res.exceptionOrNull()!!)) {
+                kotlinx.coroutines.delay(500L)
+                res = runCatching { call(null) }
+            }
+            res.onSuccess { _state.value = it; _error.value = null }
+                .onFailure { err ->
+                    // Do not flash transient 127.0.0.1:1244 errors if bridge is simply warming up / reconnecting
+                    if (isTransientBridgeError(err) && _state.value != null) {
+                        _error.value = null
+                    } else {
+                        _error.value = formatFriendlyError(err)
+                    }
+                }
         }
+    }
+
+    suspend fun fetchFreshState(): State? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+        if (!AgyBridgeService.instance.systemConnectionState.value.isBridgeOnline) {
+            AgyBridgeService.instance.awaitBridgeReady(timeoutMs = 4_000L)
+        }
+        runCatching { call(null) }.onSuccess {
+            _state.value = it
+            _error.value = null
+        }.getOrNull()
     }
 
     private fun perform(action: String, body: JSONObject, accountChanged: Boolean, onDone: (Throwable?) -> Unit) {
@@ -173,15 +225,20 @@ object AgyAccounts {
             }
             val res = runCatching { call(action, body) }
             res.onSuccess { _state.value = it; _error.value = null }
-            if (res.isSuccess && accountChanged) AgyBridgeService.instance.notifyAgyAccountChanged()
+            if (res.isSuccess && accountChanged) {
+                AgyBridgeService.instance.notifyAgyAccountChanged(fromInAppSwitch = true)
+            }
             _busy.value = false
             val err = res.exceptionOrNull()
             if (err is NotSavedException) {
                 _error.value = null
             } else if (err != null) {
-                _error.value = err.message ?: err.javaClass.simpleName
+                _error.value = formatFriendlyError(err)
             }
-            kotlinx.coroutines.withContext(Dispatchers.Main) { onDone(err) }
+            val reportedErr = if (err != null && err !is NotSavedException) {
+                Exception(formatFriendlyError(err) ?: err.message, err)
+            } else err
+            kotlinx.coroutines.withContext(Dispatchers.Main) { onDone(reportedErr) }
         }
     }
 
@@ -200,36 +257,46 @@ object AgyAccounts {
         saveCurrent: Boolean = false,
         force: Boolean = false,
         onDone: (Throwable?) -> Unit = {}
-    ) = perform(
-        "switch",
-        JSONObject().apply {
-            put("email", email)
-            put("saveCurrent", saveCurrent)
-            put("force", force)
-            val fb = fallbackEmail.trim()
-            if (fb.isNotBlank()) put("currentEmail", fb)
-        },
-        accountChanged = true,
-        onDone
-    )
+    ) {
+        saveNextSignIn = false
+        saveNextSignInPreviousEmail = ""
+        perform(
+            "switch",
+            JSONObject().apply {
+                put("email", email)
+                put("saveCurrent", saveCurrent)
+                put("force", force)
+                val fb = fallbackEmail.trim()
+                if (fb.isNotBlank()) put("currentEmail", fb)
+            },
+            accountChanged = true,
+            onDone
+        )
+    }
 
     /** Add account: signs out locally without revoking saved tokens so user can sign in with another account. */
     fun clearForNewSignIn(
         saveCurrent: Boolean = false,
         force: Boolean = false,
         onDone: (Throwable?) -> Unit = {}
-    ) = perform(
-        "clear",
-        JSONObject().apply {
-            put("saveCurrent", saveCurrent)
-            put("force", force)
-            val fb = fallbackEmail.trim()
-            if (fb.isNotBlank()) put("email", fb)
-        },
-        accountChanged = true
-    ) { err ->
-        if (err == null) saveNextSignIn = true
-        onDone(err)
+    ) {
+        val prevEmail = activeEmail().orEmpty().ifBlank { fallbackEmail.trim() }
+        perform(
+            "clear",
+            JSONObject().apply {
+                put("saveCurrent", saveCurrent)
+                put("force", force)
+                val fb = fallbackEmail.trim()
+                if (fb.isNotBlank()) put("email", fb)
+            },
+            accountChanged = true
+        ) { err ->
+            if (err == null) {
+                saveNextSignInPreviousEmail = prevEmail
+                saveNextSignIn = true
+            }
+            onDone(err)
+        }
     }
 
     fun delete(email: String, onDone: (Throwable?) -> Unit = {}) =

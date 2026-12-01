@@ -11,6 +11,9 @@ import com.example.gemini.data.updater.PluginUpdateCheckWorker
 import com.example.gemini.data.updater.UpdateCheckWorker
 import com.telemetrydeck.sdk.TelemetryDeck
 import java.security.MessageDigest
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class AntiGemApplication : Application(), coil.ImageLoaderFactory {
@@ -42,8 +45,11 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
         if (CrashLogger.isCrashProcess(this)) return
         CrashLogger.install(this)
         // loads the saved server addresses, Remote mode and the SSH key into memory before anything connects
-        com.example.gemini.data.preferences.AuthPreferences(this)
-        // the chosen light / dark themes and the custom ones, before the first screen draws
+        val appAuthPrefs = com.example.gemini.data.preferences.AuthPreferences(this)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            runCatching { appAuthPrefs.ensureDefaultFontScaleOnce() }
+        }
+        // permanent Light Porcelain theme before the first screen draws
         runCatching { com.example.gemini.theme.ThemeManager.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "ThemeManager.init", it) }
         runCatching { UpdateCheckWorker.schedule(this) }

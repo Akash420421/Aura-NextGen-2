@@ -70,6 +70,7 @@ type HubManager struct {
 	crashLines   []string
 	crashCapture int
 	mu           sync.Mutex
+	restartMu    sync.Mutex
 	// agyBinShadow mirrors AgyBinPath so the status endpoints never wait for mu
 	agyBinShadow atomic.Value
 }
@@ -578,17 +579,19 @@ func (m *HubManager) Start() error {
 		err := cmd.Wait()
 		streamWg.Wait() // Ensure all remaining output is drained and processed
 		m.mu.Lock()
-		m.isRunning = false
-		m.lastExitAt = time.Now()
-		if err != nil {
-			m.lastExitErr = err.Error()
-		} else {
-			m.lastExitErr = "exited normally"
-		}
-		if err != nil {
-			m.setStatusLocked(HubStatusError, err.Error())
-		} else {
-			m.setStatusLocked(HubStatusStopped, "")
+		if m.cmd == cmd {
+			m.isRunning = false
+			m.lastExitAt = time.Now()
+			if err != nil {
+				m.lastExitErr = err.Error()
+			} else {
+				m.lastExitErr = "exited normally"
+			}
+			if err != nil {
+				m.setStatusLocked(HubStatusError, err.Error())
+			} else {
+				m.setStatusLocked(HubStatusStopped, "")
+			}
 		}
 		m.mu.Unlock()
 		processExited <- err
@@ -717,6 +720,45 @@ func (m *HubManager) Stop() {
 	}
 
 	m.setStatus(HubStatusStopped, "")
+}
+
+// Restart restarts only the agy --hub process on HubPort while keeping the bridge server and other agents online.
+func (m *HubManager) Restart() error {
+	m.restartMu.Lock()
+	defer m.restartMu.Unlock()
+
+	m.mu.Lock()
+	wasExternal := m.isExternal
+	port := m.HubPort
+	m.mu.Unlock()
+
+	m.Stop()
+	if wasExternal {
+		_ = exec.Command("pkill", "-9", "-f", "agy.*--hub-port="+port).Run()
+		_ = exec.Command("pkill", "-9", "-f", "agy --hub").Run()
+	}
+
+	// Wait briefly until the old listener releases HubPort so Start() launches a fresh process.
+	for i := 0; i < 20; i++ {
+		if !m.isHubReady() {
+			break
+		}
+		if i == 10 {
+			_ = exec.Command("pkill", "-9", "-f", "agy --hub").Run()
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	m.mu.Lock()
+	m.csrfToken = ""
+	m.isExternal = false
+	m.cmd = nil
+	m.monitorStop = make(chan struct{})
+	m.mu.Unlock()
+
+	err := m.Start()
+	m.StartContinuousMonitor()
+	return err
 }
 
 func (m *HubManager) handleHubLine(line string) {

@@ -98,7 +98,7 @@ fun AuraChatWelcome(
     onPromptSelected: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
@@ -296,7 +296,7 @@ fun AuraVoiceWelcome(
     onActionDoubleTap: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val isDark = isSystemInDarkTheme()
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
 
     val greetingName = resolveVoiceDisplayName(userName)

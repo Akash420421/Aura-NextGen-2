@@ -101,7 +101,7 @@ fun JarvisMissionFloatingBadge(
     val status = statuses[key]
 
     var showDialog by remember { mutableStateOf(false) }
-    val isDark = isSystemInDarkTheme()
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     var offsetX by remember { mutableFloatStateOf(0f) }
     var offsetY by remember { mutableFloatStateOf(0f) }
 

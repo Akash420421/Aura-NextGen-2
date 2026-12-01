@@ -1,10 +1,11 @@
 {
-  "version_code": 257,
-  "version_name": "2.4.17",
+  "version_code": 258,
+  "version_name": "2.4.18",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.17 — Hotfix: Fixed Regex PatternSyntaxException crash in ThoughtLeakFilter on Android ICU (Gemini Live Voice)",
-    "Verified all 70 triple-quoted Regex patterns across Phases 1-5 changes compile cleanly"
+    "Aura AI v2.4.18 — Phase 6 & Phase 7: Permanent Light Porcelain theme lock, Normal (100%) text scaling reset, UI declutter & scroll lag fixes, clean /api/agy/hub/restart multi-account sync",
+    "Added Zero-Key Live Public APIs (Open-Meteo weather/AQI, Frankfurter/Currency-api FX, CoinGecko/CoinPaprika crypto, Razorpay IFSC, MFAPI India NAV, India PIN code, Free Dictionary, Wikipedia, arXiv, Google OSV CVEs, npm, Iconify SVG icons, USGS Earthquakes, TheMealDB, OpenFoodFacts, Nager.Date, Spaceflight News, JokeAPI, Radio Browser) in Voice & live_data_mcp",
+    "Fixed AuraBrandAliasNormalizer wake capitalization/wapas phrases and HindiAsrNormalizer Spanish active-language guard, with Phase 2-7 unit test suites"
   ],
   "is_critical": false
 }

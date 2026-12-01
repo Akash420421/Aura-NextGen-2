@@ -107,3 +107,23 @@ func TestAgyTokenEmailFallbacksAndSaveClearSwitch(t *testing.T) {
 		t.Fatalf("expected 2 saved accounts, got %d", len(accounts))
 	}
 }
+
+func TestAgyHubRestartHandlerGuards(t *testing.T) {
+	h := &Handler{Cfg: &config.Config{HomeDir: t.TempDir()}}
+
+	// GET must be rejected cleanly with 405
+	reqGet := httptest.NewRequest(http.MethodGet, "/api/agy/hub/restart", nil)
+	rrGet := httptest.NewRecorder()
+	h.AgyHubRestartHandler(rrGet, reqGet)
+	if rrGet.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET /api/agy/hub/restart expected 405, got %d", rrGet.Code)
+	}
+
+	// POST without HubManager returns 503 JSON cleanly without panic
+	reqPost := httptest.NewRequest(http.MethodPost, "/api/agy/hub/restart", nil)
+	rrPost := httptest.NewRecorder()
+	h.AgyHubRestartHandler(rrPost, reqPost)
+	if rrPost.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST /api/agy/hub/restart without HubManager expected 503, got %d", rrPost.Code)
+	}
+}

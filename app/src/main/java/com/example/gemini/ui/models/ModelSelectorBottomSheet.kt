@@ -164,17 +164,16 @@ fun ModelSelectorBottomSheet(
                 ) {
                     sections.forEach { section ->
                         val accent = section.group?.let(::agyGroupColor) ?: AgyAccent
-                        item(key = "h_${section.group?.id ?: "_none"}") {
+                        item(key = "h_${section.group?.id ?: "_none"}", contentType = "group_header") {
                             QuotaGroupHeader(
                                 title = section.group?.title ?: "Models",
                                 accent = accent,
                                 count = section.families.size,
-                                windows = section.group?.headerWindows.orEmpty(),
-                                modifier = Modifier.animateItem()
+                                windows = section.group?.headerWindows.orEmpty()
                             )
                         }
-                        items(section.families, key = { "m_${it.baseId}" }) { family ->
-                            val key = AgyQuotaGroups.modelKey(family.variants.first().model)
+                        items(section.families, key = { "m_${it.baseId}" }, contentType = { "model_card" }) { family ->
+                            val key = remember(family.baseId) { AgyQuotaGroups.modelKey(family.variants.first().model) }
                             AgyModelCard(
                                 family = family,
                                 selectedModelId = selectedModelId,
@@ -196,7 +195,7 @@ fun ModelSelectorBottomSheet(
                                     onSelectModel(id)
                                     onDismiss()
                                 },
-                                modifier = Modifier.padding(vertical = 3.dp).animateItem()
+                                modifier = Modifier.padding(vertical = 3.dp)
                             )
                         }
                     }
@@ -250,10 +249,7 @@ private fun AgyModelCard(
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
-    val borderColor by animateColorAsState(
-        if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
-        label = "model_card_border"
-    )
+    val borderColor = if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
     Surface(
         onClick = { onSelect((active ?: defaultVariant(variants)).model.id) },
         enabled = !editing,
@@ -301,7 +297,7 @@ private fun AgyModelCard(
     }
 }
 
-/** Low / Medium / High as one track with a highlight that slides to the chosen tier. */
+/** Low / Medium / High as a fast lightweight pill track without per-card subcomposition lag. */
 @Composable
 private fun TierSelector(
     variants: List<ModelVariant>,
@@ -312,48 +308,36 @@ private fun TierSelector(
 ) {
     val selIdx = variants.indexOfFirst { it.model.id == selectedModelId }
     val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    BoxWithConstraints(
-        Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(track).padding(3.dp)
+    Row(
+        Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(track).padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
-        val segment = maxWidth / variants.size
-        val offset by animateDpAsState(
-            segment * selIdx.coerceAtLeast(0),
-            spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow),
-            label = "tier_offset"
-        )
-        val highlight by animateFloatAsState(if (selIdx >= 0) 1f else 0f, label = "tier_highlight")
-        Box(
-            Modifier.offset(x = offset).width(segment).fillMaxHeight()
-                .graphicsLayer { alpha = highlight }
-                .clip(RoundedCornerShape(8.dp)).background(accent)
-        )
-        Row(Modifier.fillMaxSize()) {
-            variants.forEachIndexed { i, v ->
-                val on = i == selIdx
-                val content by animateColorAsState(
-                    if (on) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                    label = "tier_text"
-                )
-                Box(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(8.dp))
-                        .clickable(enabled = enabled) { onSelect(v.model.id) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val level = tierRank(v.tierLabel).takeIf { it in 1..3 }
-                        if (level != null) {
-                            TierBars(level, content)
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Text(
-                            v.tierLabel.ifBlank { v.model.displayName },
-                            fontSize = 12.sp,
-                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                            color = content,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+        variants.forEachIndexed { i, v ->
+            val on = i == selIdx
+            val content = if (on) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+            Box(
+                Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (on) accent else Color.Transparent)
+                    .clickable(enabled = enabled) { onSelect(v.model.id) },
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    val level = tierRank(v.tierLabel).takeIf { it in 1..3 }
+                    if (level != null) {
+                        TierBars(level, content)
+                        Spacer(Modifier.width(6.dp))
                     }
+                    Text(
+                        v.tierLabel.ifBlank { v.model.displayName },
+                        fontSize = 12.sp,
+                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
+                        color = content,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }

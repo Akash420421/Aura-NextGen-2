@@ -102,7 +102,7 @@ object AppNavigationRouter {
             return NavTarget.Settings("SKILLS_PLUGINS", "Skills & Plugins")
         }
         if (normalized.contains("plugin")) {
-            return NavTarget.Settings("WEBVIEW_EXTENSIONS", "Custom AntiGem Plugins")
+            return NavTarget.Settings("MCP", "MCP Servers")
         }
         if (normalized.contains("mcp")) {
             return NavTarget.Settings("MCP", "MCP Servers")
@@ -167,7 +167,7 @@ object AppNavigationRouter {
             return NavTarget.Modal("PROJECT_PICKER", "Projects")
         }
         if (normalized.contains("theme")) {
-            return NavTarget.Modal("THEMES_PANEL", "Themes")
+            return NavTarget.Settings("APPEARANCE", "Appearance")
         }
         if (normalized.contains("account") || normalized.contains("sign in") || normalized.contains("login")) {
             return NavTarget.Modal("ACCOUNTS", "Accounts")

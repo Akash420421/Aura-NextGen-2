@@ -51,16 +51,7 @@ class FloatingChatActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
 
         setContent {
-            val initialThemeMode = remember { chatViewModel.authPreferences.getThemeModeSync() }
-            val themeMode by chatViewModel.themeMode.collectAsState(initial = initialThemeMode)
-            val isSystemDark = isSystemInDarkThemeRobust()
-            val useDarkTheme = when (themeMode) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> isSystemDark
-            }
-
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(darkTheme = false) {
                 FloatingChatWindow(
                     viewModel = chatViewModel,
                     onOpenFullApp = {

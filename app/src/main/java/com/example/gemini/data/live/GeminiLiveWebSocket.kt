@@ -1886,6 +1886,56 @@ class GeminiLiveWebSocket(
                     })
                 })
             })
+
+            // 46. live_data_lookup (Zero-Key Public APIs: Open-Meteo, Frankfurter/Currency-api, CoinGecko, Free Dictionary, Wikipedia, arXiv, Razorpay IFSC, MFAPI, India PIN, OSV, npm, Iconify, USGS Earthquakes, TheMealDB, OpenFoodFacts, Nager.Date, Spaceflight News, Radio Browser, JokeAPI)
+            put(JSONObject().apply {
+                put("name", "live_data_lookup")
+                put("description", "Instant zero-key live & verified public API lookup (<200ms). ALWAYS prefer this BEFORE generic web search for: live weather & AQI ('weather'), currency conversion ('currency'), live crypto price ('crypto'), English dictionary meanings/synonyms ('dictionary'), Wikipedia facts ('wikipedia'), research papers ('arxiv'), Indian IFSC/mutual fund NAV/PIN code ('ifsc', 'mutual_fund', 'pincode', or 'india'), package CVEs ('osv'), npm info ('npm'), SVG icons ('icons'), live earthquakes ('earthquakes'), recipes ('recipe'), barcode food nutrition ('food'), public holidays ('holidays'), space news ('space'), internet radio ('radio'), or clean coding jokes ('joke').")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("category", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply {
+                                put("weather"); put("currency"); put("crypto"); put("dictionary"); put("wikipedia")
+                                put("arxiv"); put("ifsc"); put("mutual_fund"); put("pincode"); put("india")
+                                put("osv"); put("npm"); put("icons"); put("earthquakes"); put("recipe")
+                                put("food"); put("holidays"); put("space"); put("radio"); put("joke")
+                            })
+                            put("description", "Live API category.")
+                        })
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "City/lat,lon for weather, conversion text or currency, coin name/symbol, English word, topic, IFSC/PIN/mutual fund name, package name, recipe dish, barcode, or country/station query.")
+                        })
+                        put("amount", JSONObject().apply {
+                            put("type", "NUMBER")
+                            put("description", "Optional amount for currency conversion (default 1.0).")
+                        })
+                        put("from", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional source 3-letter currency code (e.g. 'USD', 'AED').")
+                        })
+                        put("to", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional target 3-letter currency code (e.g. 'INR').")
+                        })
+                        put("ecosystem", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional package ecosystem for 'osv': npm, PyPI, Maven, Go, crates.io.")
+                        })
+                        put("version", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional package version for 'osv' CVE check.")
+                        })
+                        put("country_code", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional 2-letter ISO country code for 'holidays' or 'radio' (e.g. 'US', 'IN').")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("category"); put("query") })
+                })
+            })
         }
     }
 

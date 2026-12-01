@@ -125,8 +125,8 @@ fun AttachmentSelectorBottomSheet(
                 ) {
                     AttachmentCard(
                         icon = Icons.Outlined.PhotoCamera,
-                        label = "Camera /\nPhoto",
-                        modifier = Modifier.width(96.dp),
+                        label = "Camera / Photo",
+                        modifier = Modifier.width(126.dp),
                         onClick = {
                             onDismiss()
                             onPickCamera()
@@ -135,8 +135,8 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.Image,
-                        label = "Photo /\nImage",
-                        modifier = Modifier.width(96.dp),
+                        label = "Photo / Image",
+                        modifier = Modifier.width(120.dp),
                         onClick = {
                             onDismiss()
                             onPickImage()
@@ -145,8 +145,8 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.Description,
-                        label = "Document /\nFile",
-                        modifier = Modifier.width(96.dp),
+                        label = "Document / File",
+                        modifier = Modifier.width(126.dp),
                         onClick = {
                             onDismiss()
                             onPickFile()
@@ -155,22 +155,14 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.FolderOpen,
-                        label = "From\nFiles",
-                        modifier = Modifier.width(96.dp),
+                        label = "From Files",
+                        modifier = Modifier.width(106.dp),
                         onClick = {
                             onDismiss()
                             onPickFromFiles()
                         }
                     )
                 }
-
-                // Subtle caption
-                Text(
-                    text = "For large files, use From Files",
-                    fontSize = 11.5.sp,
-                    color = Color(0xFF8A8A8E),
-                    modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp)
-                )
 
                 // Model Section - Filtered to Gemini models only (Low, Medium, High)
                 val geminiModels = remember(availableModels) {
@@ -375,7 +367,7 @@ private fun AttachmentCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(vertical = 8.dp, horizontal = 4.dp),
+                .padding(vertical = 8.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -388,7 +380,7 @@ private fun AttachmentCard(
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = label.replace("\n", " "),
+                    contentDescription = label,
                     tint = Color(0xFF2B2B2B),
                     modifier = Modifier.size(20.dp)
                 )
@@ -398,12 +390,12 @@ private fun AttachmentCard(
 
             Text(
                 text = label,
-                fontSize = 12.sp,
+                fontSize = 11.5.sp,
                 fontWeight = FontWeight.Normal,
                 color = Color(0xFF1A1A1A),
                 textAlign = TextAlign.Center,
-                maxLines = 2,
-                lineHeight = 15.sp,
+                maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
         }

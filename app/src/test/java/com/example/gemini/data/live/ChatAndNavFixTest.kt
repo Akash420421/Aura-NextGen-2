@@ -108,7 +108,7 @@ class ChatAndNavFixTest {
 
         val genericPlugins = AppNavigationRouter.resolve("Plugins dikhao")
         assertTrue(genericPlugins is AppNavigationRouter.NavTarget.Settings)
-        assertEquals("WEBVIEW_EXTENSIONS", (genericPlugins as AppNavigationRouter.NavTarget.Settings).sectionName)
+        assertEquals("MCP", (genericPlugins as AppNavigationRouter.NavTarget.Settings).sectionName)
 
         val drawer = AppNavigationRouter.resolve("Drawer kholo")
         assertEquals(AppNavigationRouter.NavTarget.Drawer(open = true, tabFilter = null, label = "Side Drawer"), drawer)

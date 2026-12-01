@@ -198,9 +198,9 @@ object JarvisPreferences {
     /** Task news (done, failed, stuck, questions): "model" (Jarvis reads it and decides what to say or do) or "speak" (just announce). */
     val eventRouting = pref("event_routing", "model")
     /** Approvals inside tasks: "policy" (the approval rules below, asking you by voice) or "jarvis" (Jarvis decides from the task's goal; risky ones still ask you). */
-    val taskApprovals = pref("task_approvals", "policy")
+    val taskApprovals = pref("task_approvals", "jarvis")
     /** Tell Jarvis when a running task shows no progress for this many minutes (0 = never). */
-    val stallMinutes = pref("stall_minutes", 10)
+    val stallMinutes = pref("stall_minutes", 5)
 
     // ---- command center (Jarvis text chats, missions, teams)
     /** New Jarvis text chats read their replies out loud. */
@@ -211,7 +211,7 @@ object JarvisPreferences {
      */
     val waitGuard = pref("wait_guard", "interrupt")
     /** Autopilot: how often an unfinished mission is nudged without progress before autopilot pauses itself. */
-    val autopilotMaxNudges = pref("autopilot_max_nudges", 4)
+    val autopilotMaxNudges = pref("autopilot_max_nudges", 8)
     /** News that comes in within this time is sent to Jarvis together, in one message (milliseconds). */
     val eventBatchMs = pref("event_batch_ms", 2000)
     /** The agent of the last Jarvis text chat the user opened (the next one starts with it); blank: Jarvis' agent. */
@@ -292,6 +292,14 @@ object JarvisPreferences {
                 persona.set("male")
             }
         }
+        // #24 Lock optimal Jarvis Manager defaults cleanly since Tasks UI is hidden
+        if (eventRouting.value != "model") eventRouting.set("model")
+        if (taskApprovals.value != "jarvis") taskApprovals.set("jarvis")
+        if (stallMinutes.value == 0 || stallMinutes.value > 5) stallMinutes.set(5)
+        if (waitGuard.value != "interrupt") waitGuard.set("interrupt")
+        if (autopilotMaxNudges.value < 8) autopilotMaxNudges.set(8)
+        if (!carryOver.value) carryOver.set(true)
+        if (!contextInPrompt.value) contextInPrompt.set(true)
     }
 
     @Synchronized

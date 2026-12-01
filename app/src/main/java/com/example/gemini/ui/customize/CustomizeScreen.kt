@@ -282,10 +282,16 @@ fun CustomizeScreen(
                         badgeBg = Color(0xFFE0E7FF),
                         badgeFg = Color(0xFF4F46E5),
                         title = "Plugins",
-                        value = "MCP & Skills",
+                        value = "MCP Servers",
                         textColor = textColor,
                         subtitleColor = subtitleColor,
-                        onClick = { activeSubPage = CustomizeSubPage.PLUGINS }
+                        onClick = {
+                            if (onOpenPlugins != null) {
+                                onOpenPlugins()
+                            } else {
+                                activeSubPage = CustomizeSubPage.PLUGINS
+                            }
+                        }
                     )
                 }
             }

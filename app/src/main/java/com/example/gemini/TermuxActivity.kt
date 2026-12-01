@@ -22,16 +22,7 @@ class TermuxActivity : ComponentActivity() {
         com.example.gemini.data.service.TermuxService.start(this)
 
         setContent {
-            val initialThemeMode = remember { authPreferences.getThemeModeSync() }
-            val themeMode by authPreferences.themeMode.collectAsState(initial = initialThemeMode)
-            val isSystemDark = isSystemInDarkThemeRobust()
-            val useDarkTheme = when (themeMode) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> isSystemDark
-            }
-
-            GeminiTheme(darkTheme = useDarkTheme) {
+            GeminiTheme(darkTheme = false) {
                 LocalTerminalDialog(
                     onDismiss = { finish() }
                 )

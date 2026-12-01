@@ -121,6 +121,31 @@ private fun InitialCircle(initial: Char?, accent: Color, size: Dp) {
  * Drawer footer button for the agent accounts: one avatar per enabled agent (sign-in glyph when signed out) with
  * its status badge. Opens [AccountsDialog].
  */
+internal data class EffectiveAgyIdentity(
+    val displayName: String,
+    val email: String,
+    val profilePictureUrl: String?
+)
+
+internal fun resolveEffectiveAgyIdentity(
+    agyAuth: AgyHubClient.AgyAuthInfo,
+    accountsState: com.example.gemini.data.remote.AgyAccounts.State?
+): EffectiveAgyIdentity {
+    val active = accountsState?.accounts?.firstOrNull { it.active }
+    val diskEmail = active?.email?.takeIf { it.isNotBlank() }
+        ?: accountsState?.current?.takeIf { it.signedIn }?.email?.takeIf { it.isNotBlank() }
+    if (diskEmail != null && !agyAuth.email.equals(diskEmail, ignoreCase = true)) {
+        val label = active?.name?.takeIf { it.isNotBlank() }
+            ?: diskEmail.substringBefore('@').ifBlank { diskEmail }
+        return EffectiveAgyIdentity(displayName = label, email = diskEmail, profilePictureUrl = null)
+    }
+    return EffectiveAgyIdentity(
+        displayName = agyAuth.displayName.ifBlank { diskEmail?.substringBefore('@').orEmpty() },
+        email = agyAuth.email.ifBlank { diskEmail.orEmpty() },
+        profilePictureUrl = agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }
+    )
+}
+
 @Composable
 fun AccountsButton(
     agy: AgentStatusEntry?,
@@ -133,6 +158,8 @@ fun AccountsButton(
     codex: AgentStatusEntry? = null,
     codexEmail: String? = null
 ) {
+    val agyAccountsState by com.example.gemini.data.remote.AgyAccounts.state.collectAsState()
+    val effectiveAgy = remember(agyAuth, agyAccountsState) { resolveEffectiveAgyIdentity(agyAuth, agyAccountsState) }
     val entries = listOfNotNull(agy, claude, openCode, codex)
     val needsSignIn = entries.any { it.isSignedOut }
     val single = entries.singleOrNull()
@@ -146,7 +173,7 @@ fun AccountsButton(
     ) {
         Row(Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
-                agy?.let { AccountAvatar(AgentKind.AGY, it, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { u -> u.isNotBlank() }) }
+                agy?.let { AccountAvatar(AgentKind.AGY, it, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl) }
                 claude?.let { AccountAvatar(AgentKind.CLAUDE, it, claudeStatus?.auth?.email?.firstOrNull()) }
                 openCode?.let { AccountAvatar(AgentKind.OPENCODE, it, null) }
                 codex?.let { AccountAvatar(AgentKind.CODEX, it, codexEmail?.firstOrNull()) }
@@ -154,7 +181,8 @@ fun AccountsButton(
             Spacer(Modifier.width(7.dp))
             val text = when {
                 needsSignIn -> "Sign in"
-                single?.agent == AgentKind.AGY && single.isReady -> agyAuth.displayName.ifBlank { "Account" }
+                single?.agent == AgentKind.AGY && (single.isReady || (agyAccountsState?.current?.signedIn == true && effectiveAgy.displayName.isNotBlank())) ->
+                    effectiveAgy.displayName.ifBlank { "Account" }
                 single?.agent == AgentKind.CLAUDE && single.isReady -> claudeStatus?.auth?.email?.substringBefore('@') ?: "Account"
                 single?.agent == AgentKind.OPENCODE && single.isReady -> "OpenCode"
                 single?.agent == AgentKind.CODEX && single.isReady -> codexEmail?.substringBefore('@') ?: "Codex"
@@ -200,9 +228,12 @@ fun AccountsDialog(
 ) {
     val context = LocalContext.current
     var showSavedAccounts by remember { mutableStateOf(false) }
-    LaunchedEffect(agyAuth.isLoggedIn, agyAuth.email) {
-        if (agyAuth.email.isNotBlank()) {
-            com.example.gemini.data.remote.AgyAccounts.fallbackEmail = agyAuth.email
+    val agyAccountsState by com.example.gemini.data.remote.AgyAccounts.state.collectAsState()
+    val effectiveAgy = remember(agyAuth, agyAccountsState) { resolveEffectiveAgyIdentity(agyAuth, agyAccountsState) }
+    LaunchedEffect(agyAuth.isLoggedIn, agyAuth.email, effectiveAgy.email) {
+        val fb = effectiveAgy.email.ifBlank { agyAuth.email }
+        if (fb.isNotBlank()) {
+            com.example.gemini.data.remote.AgyAccounts.fallbackEmail = fb
         }
         com.example.gemini.data.remote.AgyAccounts.refresh()
     }
@@ -228,11 +259,12 @@ fun AccountsDialog(
                 Spacer(Modifier.height(14.dp))
 
                 agy?.let { entry ->
+                    val showAccountIdentity = entry.isReady || (agyAccountsState?.current?.signedIn == true && effectiveAgy.email.isNotBlank())
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.AGY, entry, agyAuth.displayName.firstOrNull(), agyAuth.profilePictureUrl?.takeIf { it.isNotBlank() }, size = 44.dp) },
-                        title = if (entry.isReady) agyAuth.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
-                        subtitle = if (entry.isReady) agyAuth.email.ifBlank { null } else entry.detail,
+                        avatar = { AccountAvatar(AgentKind.AGY, entry, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 44.dp) },
+                        title = if (showAccountIdentity) effectiveAgy.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
+                        subtitle = if (showAccountIdentity) effectiveAgy.email.ifBlank { entry.detail } else entry.detail,
                         facts = if (entry.isReady) listOfNotNull(
                             agyAuth.userTier.ifBlank { agyAuth.planName }.ifBlank { null }
                         ) else emptyList()

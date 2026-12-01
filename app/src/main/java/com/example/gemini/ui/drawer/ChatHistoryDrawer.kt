@@ -710,7 +710,7 @@ fun ChatHistoryDrawer(
         )
     }
 
-    val drawerBg = MaterialTheme.colorScheme.background
+    val drawerBg = Color(0xFFF9F9FB)
     val textPrimary = Color(0xFF1A1A1A)
     val textSecondary = Color(0xFF8A8A8E)
 
@@ -718,11 +718,10 @@ fun ChatHistoryDrawer(
         modifier = modifier
             .fillMaxWidth(0.80f)
             .widthIn(max = 320.dp)
-            .shadow(
-                elevation = 16.dp,
-                shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
-                ambientColor = Color.Black.copy(alpha = 0.08f),
-                spotColor = Color.Black.copy(alpha = 0.12f)
+            .border(
+                width = 0.8.dp,
+                color = Color(0x12000000),
+                shape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
             ),
         drawerContainerColor = drawerBg,
         drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp),
@@ -773,7 +772,7 @@ fun ChatHistoryDrawer(
                 }
             }
 
-            // Compact Top Navigation Menu (Images, Customize, Projects, Tasks, More -> Plugins)
+            // Compact Top Navigation Menu (Images, Customize, More -> Projects, Plugins, Voice Setting; Tasks hidden)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -793,18 +792,6 @@ fun ChatHistoryDrawer(
                     onClick = { onOpenCustomize?.invoke() }
                 )
                 SidebarNavigationRow(
-                    icon = Icons.Outlined.FolderOpen,
-                    label = "Projects",
-                    textColor = textPrimary,
-                    onClick = { onOpenProjects?.invoke() }
-                )
-                SidebarNavigationRow(
-                    icon = Icons.Outlined.Schedule,
-                    label = "Tasks",
-                    textColor = textPrimary,
-                    onClick = { onOpenTasks?.invoke() }
-                )
-                SidebarNavigationRow(
                     icon = Icons.Rounded.MoreHoriz,
                     label = "More",
                     textColor = textPrimary,
@@ -822,13 +809,19 @@ fun ChatHistoryDrawer(
                 )
                 AnimatedVisibility(
                     visible = isMoreExpanded,
-                    enter = expandVertically(tween(200)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(200)) + fadeOut(tween(200))
+                    enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(180))
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        SidebarNavigationRow(
+                            icon = Icons.Outlined.FolderOpen,
+                            label = "Projects",
+                            textColor = textPrimary,
+                            onClick = { onOpenProjects?.invoke() }
+                        )
                         SidebarNavigationRow(
                             icon = Icons.Outlined.Extension,
                             label = "Plugins",
@@ -1078,18 +1071,14 @@ fun ChatHistoryDrawer(
                     .weight(1f)
                     .fillMaxWidth()
             ) {
-                Crossfade(
-                    targetState = when {
-                        isEngineConnecting -> "engine_warming"
-                        showSkeleton -> "loading"
-                        !errorMessage.isNullOrBlank() && conversations.isEmpty() -> "error"
-                        filtered.isEmpty() -> "empty"
-                        else -> "content"
-                    },
-                    label = "drawerChatListFade",
-                    modifier = Modifier.fillMaxSize()
-                ) { state ->
-                when (state) {
+                val drawerListState = when {
+                    isEngineConnecting -> "engine_warming"
+                    showSkeleton -> "loading"
+                    !errorMessage.isNullOrBlank() && conversations.isEmpty() -> "error"
+                    filtered.isEmpty() -> "empty"
+                    else -> "content"
+                }
+                when (drawerListState) {
                     "engine_warming" -> {
                         DrawerEngineWarmingUpView()
                     }
@@ -1233,7 +1222,7 @@ fun ChatHistoryDrawer(
                                     val isExpanded = expandedGroups.contains(groupName)
                                     val displayChats = if (isExpanded) chats else chats.take(5)
 
-                                    item(key = "hdr_$groupName") {
+                                    item(key = "hdr_$groupName", contentType = "group_header") {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1294,7 +1283,7 @@ fun ChatHistoryDrawer(
 
                                     val groupTree =
                                         buildVisibleChatTree(displayChats, subagentsByParent, expandedParentIds)
-                                    items(groupTree, key = { it.conv.id }) { item ->
+                                    items(groupTree, key = { it.conv.id }, contentType = { "chat_row" }) { item ->
                                         val conv = item.conv
                                         val isSelected = conv.id == currentConversationId
                                         val activeInst = activeInstances.find { it.conversationId == conv.id }
@@ -1346,7 +1335,7 @@ fun ChatHistoryDrawer(
                                     }
 
                                     if (chats.size > 5) {
-                                        item(key = "more_$groupName") {
+                                        item(key = "more_$groupName", contentType = "show_more") {
                                             Row(
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 modifier = Modifier
@@ -1379,7 +1368,6 @@ fun ChatHistoryDrawer(
                         }
                     }
                 }
-            }
 
             // 32dp soft alpha fade gradient overlay above footer
                 Box(

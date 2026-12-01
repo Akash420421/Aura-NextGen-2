@@ -177,15 +177,62 @@ class AgyBridgeService(
     val loginUrlEvents: SharedFlow<String> = _loginUrlEvents.asSharedFlow()
 
     private val _agyAccountEvents = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
+        extraBufferCapacity = 2,
         onBufferOverflow = kotlinx.coroutines.channels.BufferOverflow.DROP_OLDEST
     )
     /** The agy account changed (bridge watcher saw it, or app switched it): re-check sign-in, quotas, models. */
     val agyAccountEvents: SharedFlow<Unit> = _agyAccountEvents.asSharedFlow()
 
-    fun notifyAgyAccountChanged() {
+    private val _isSwitchingAccount = MutableStateFlow(false)
+    val isSwitchingAccount: StateFlow<Boolean> = _isSwitchingAccount.asStateFlow()
+
+    @Volatile
+    private var lastLocalAccountSwitchAtMs: Long = 0L
+
+    fun setSwitchingAccount(switching: Boolean) {
+        _isSwitchingAccount.value = switching
+    }
+
+    fun notifyAgyAccountChanged(fromInAppSwitch: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (fromInAppSwitch) {
+            lastLocalAccountSwitchAtMs = now
+        } else if (now - lastLocalAccountSwitchAtMs < 2_000L) {
+            // Suppress duplicate 700ms inotify echo triggered by the app's own switch/clear request.
+            return
+        }
         _agyAccountEvents.tryEmit(Unit)
     }
+
+    sealed class HubRestartResult {
+        data object Started : HubRestartResult()
+        data object Unsupported : HubRestartResult()
+        data class Failed(val reason: String) : HubRestartResult()
+    }
+
+    /** Restarts ONLY the managed agy --hub process on the bridge without stopping the :1244 bridge itself. */
+    suspend fun restartAgyHub(bridgeUrl: String = AuthPreferences.currentBridgeHttpUrl): HubRestartResult =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val url = "${bridgeUrl.trimEnd('/')}/api/agy/hub/restart"
+                val req = Request.Builder()
+                    .url(url)
+                    .post("{}".toRequestBody(null))
+                    .build()
+                val hubRestartClient = client.newBuilder()
+                    .readTimeout(45, TimeUnit.SECONDS)
+                    .build()
+                hubRestartClient.newCall(req).execute().use { r ->
+                    when {
+                        r.code == 404 || r.code == 405 -> HubRestartResult.Unsupported
+                        r.isSuccessful -> HubRestartResult.Started
+                        else -> HubRestartResult.Failed("HTTP ${r.code}")
+                    }
+                }
+            }.getOrElse { e ->
+                HubRestartResult.Failed(e.message ?: e.javaClass.simpleName)
+            }
+        }
 
     /**
      * Suspends until the IDE Bridge (:1234) is connected and online, or returns false on timeout.
