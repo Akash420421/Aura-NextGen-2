@@ -3121,7 +3121,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val action = args.optString("action", "dismiss").lowercase(Locale.ROOT)
                     val q = args.optString("query", "").takeIf { it.isNotBlank() }
                     val durMin = args.optInt("duration_minutes", 30).coerceIn(1, 720)
-                    val listener = AuraNotificationListenerService.instance
+                    val listener = com.example.gemini.data.automation.AuraNotificationListenerService.instance
                     if (listener == null) {
                         JSONObject().put("status", "error")
                             .put("message", "Notification Listener service is not active. Ask user or open Notification Access settings.")
