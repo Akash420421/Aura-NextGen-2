@@ -882,7 +882,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         Log.i(TAG, "Executing tool '$name' with args: $args")
 
         return try {
-            when (name) {
+            executeChatAndNavTool(name, args, context)
+                ?: executeAppAndBrowserTool(name, args, context, phoneControl)
+                ?: executeMediaCommsAndSettingsTool(name, args, context, phoneControl)
+                ?: executeUiSearchAndSystemTool(name, args, context, phoneControl)
+                ?: JSONObject().put("status", "error").put("message", "Unknown tool: $name")
+        } catch (e: Exception) {
+            Log.e(TAG, "Tool execution error ($name): ${e.message}", e)
+            JSONObject().put("status", "error").put("message", e.message ?: "Execution failed")
+        }
+    }
+
+    private suspend fun executeChatAndNavTool(name: String, args: JSONObject, context: Context): JSONObject? {
+        return when (name) {
                 "start_new_chat_task" -> {
                     val prompt = args.optString("prompt", "").trim()
                     if (prompt.isBlank()) {
@@ -1152,7 +1164,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         }
                     }
                 }
+                else -> null
+        }
+    }
 
+    private suspend fun executeAppAndBrowserTool(
+        name: String,
+        args: JSONObject,
+        context: Context,
+        phoneControl: PhoneControlManager
+    ): JSONObject? {
+        return when (name) {
                 "open_app" -> {
                     val appName = args.optString("app_name", "").ifBlank { args.optString("name", "") }.trim()
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
@@ -1622,7 +1644,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val ok = !msg.startsWith("Failed", true) && !msg.startsWith("No ", true)
                     JSONObject().put("status", if (ok) "success" else "error").put("message", msg)
                 }
+                else -> null
+        }
+    }
 
+    private suspend fun executeMediaCommsAndSettingsTool(
+        name: String,
+        args: JSONObject,
+        context: Context,
+        phoneControl: PhoneControlManager
+    ): JSONObject? {
+        return when (name) {
                 "open_website" -> {
                     val externalRequested = args.optBoolean("external", false)
                     val query = args.optString("query", "").trim()
@@ -2454,7 +2486,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         put("message", json.toString())
                     }
                 }
+                else -> null
+        }
+    }
 
+    private suspend fun executeUiSearchAndSystemTool(
+        name: String,
+        args: JSONObject,
+        context: Context,
+        phoneControl: PhoneControlManager
+    ): JSONObject? {
+        return when (name) {
                 "builtin_chrome_search", "quick_web_research" -> {
                     val query = args.optString("query", "").trim()
                     val apiKey = JarvisPreferences.liveApiKey.value.trim().ifBlank {
@@ -3163,13 +3205,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     JSONObject().put("status", "success").put("message", summary)
                 }
 
-                else -> {
-                    JSONObject().put("status", "error").put("message", "Unknown tool: $name")
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Tool execution error ($name): ${e.message}", e)
-            JSONObject().put("status", "error").put("message", e.message ?: "Execution failed")
+                else -> null
         }
     }
 
