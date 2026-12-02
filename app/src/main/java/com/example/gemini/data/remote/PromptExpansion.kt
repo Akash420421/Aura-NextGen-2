@@ -15,36 +15,37 @@ object PromptExpansion {
     private val BLOCK = Regex("<$TAG command=\"([^\"]*)\">[\\s\\S]*?</$TAG>")
 
     fun expand(text: String): String {
-        if (!text.contains('/')) return text
-        val out = StringBuilder()
-        var last = 0
-        for (match in TOKEN.findAll(text)) {
-            if (match.range.first < last) continue
-            val token = match.groupValues[1]
-            if (token.startsWith("plu:")) {
-                val parts = token.removePrefix("plu:").split(':')
-                val skill = parts.getOrNull(1)?.ifBlank { null }
-                val guide = pluginGuide(parts[0], skill) ?: continue
-                // The chat shows the command without the dangling colon
-                out.append(text, last, match.range.first).append(block(if (skill == null) "/plu:${parts[0]}" else match.value, guide))
+        val slashExpanded = if (!text.contains('/')) text else run {
+            val out = StringBuilder()
+            var last = 0
+            for (match in TOKEN.findAll(text)) {
+                if (match.range.first < last) continue
+                val token = match.groupValues[1]
+                if (token.startsWith("plu:")) {
+                    val parts = token.removePrefix("plu:").split(':')
+                    val skill = parts.getOrNull(1)?.ifBlank { null }
+                    val guide = pluginGuide(parts[0], skill) ?: continue
+                    // The chat shows the command without the dangling colon
+                    out.append(text, last, match.range.first).append(block(if (skill == null) "/plu:${parts[0]}" else match.value, guide))
+                    last = match.range.last + 1
+                    continue
+                }
+                val command = CustomSlashCommands.find(token) ?: continue
+                out.append(text, last, match.range.first)
+                val plugin = command.pluginId.takeIf { it.isNotBlank() }?.let { pluginGuide(it, command.skill.ifBlank { null }) }
+                if (command.expansion.contains("\$ARGUMENTS")) {
+                    // The command takes the rest of the message as its arguments
+                    val args = text.substring(match.range.last + 1).trim()
+                    val body = listOfNotNull(plugin, command.expansion.replace("\$ARGUMENTS", args)).joinToString("\n\n")
+                    out.append(block(if (args.isEmpty()) match.value else "${match.value} $args", body))
+                    return@run out.toString()
+                }
+                out.append(block(match.value, listOfNotNull(plugin, command.expansion.takeIf { it.isNotBlank() }).joinToString("\n\n")))
                 last = match.range.last + 1
-                continue
             }
-            val command = CustomSlashCommands.find(token) ?: continue
-            out.append(text, last, match.range.first)
-            val plugin = command.pluginId.takeIf { it.isNotBlank() }?.let { pluginGuide(it, command.skill.ifBlank { null }) }
-            if (command.expansion.contains("\$ARGUMENTS")) {
-                // The command takes the rest of the message as its arguments
-                val args = text.substring(match.range.last + 1).trim()
-                val body = listOfNotNull(plugin, command.expansion.replace("\$ARGUMENTS", args)).joinToString("\n\n")
-                out.append(block(if (args.isEmpty()) match.value else "${match.value} $args", body))
-                return out.toString()
-            }
-            out.append(block(match.value, listOfNotNull(plugin, command.expansion.takeIf { it.isNotBlank() }).joinToString("\n\n")))
-            last = match.range.last + 1
+            if (last == 0) text else out.append(text, last, text.length).toString()
         }
-        if (last == 0) return text
-        return out.append(text, last, text.length).toString()
+        return MultiAgentSwarmRoles.expandRoleMentions(slashExpanded)
     }
 
     /** Where [text] (as the user typed it) has a command that expands: an enabled plugin's `/plu:` or a custom command. For highlighting. */

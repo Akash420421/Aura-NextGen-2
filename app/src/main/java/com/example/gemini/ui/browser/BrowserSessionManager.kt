@@ -1516,7 +1516,7 @@ class BrowserSessionManager private constructor() {
         val delta = seekSeconds ?: 10.0
         val js = when (norm) {
             "play" -> "(function(){var v=document.querySelector('video,audio');if(!v)return 'No media element found on page';v.muted=false;var p=v.play();if(p&&p.catch)p.catch(function(){});return 'Playing media at '+Math.round(v.currentTime)+'s';})()"
-            "pause" -> "(function(){var v=document.querySelectorAll('video,audio');if(!v.length)return 'No media element found on page';v.forEach(function(m){m.pause();});return 'Paused media';})()"
+            "pause", "stop" -> "(function(){var v=document.querySelectorAll('video,audio');if(!v.length)return 'No media element found on page';v.forEach(function(m){m.pause();});return 'Paused media';})()"
             "play_pause", "toggle" -> "(function(){var v=document.querySelector('video,audio');if(!v)return 'No media element found on page';if(v.paused){v.play();return 'Resumed media';}else{v.pause();return 'Paused media';}})()"
             "mute" -> "(function(){var v=document.querySelectorAll('video,audio');if(!v.length)return 'No media element found on page';v.forEach(function(m){m.muted=true;});return 'Muted web media';})()"
             "unmute" -> "(function(){var v=document.querySelectorAll('video,audio');if(!v.length)return 'No media element found on page';v.forEach(function(m){m.muted=false;});return 'Unmuted web media';})()"

@@ -54,6 +54,17 @@ object WhatsAppAutoReplyHelper {
     private val BIDI_REGEX = Regex("[\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]")
     private val TRAILING_COUNT_REGEX = Regex("\\s*\\(\\d+\\s+(?:new\\s+)?messages?\\)\\s*$", RegexOption.IGNORE_CASE)
     private val AGGREGATE_SUMMARY_REGEX = Regex("^\\d+\\s+(?:new\\s+)?messages?(?:\\s+from\\s+\\d+\\s+chats?)?$", RegexOption.IGNORE_CASE)
+    private val MENTION_REGEX = Regex("""@~?\s*([+\p{L}\p{N}][\p{L}\p{N}._-]{1,28})""")
+
+    /** Extracts group `@mention` targets (e.g. `@~Roshan call me` -> ["Roshan"]). */
+    fun extractMentionTargets(messageText: String?): List<String> {
+        val raw = messageText?.trim().orEmpty()
+        if (!raw.contains('@')) return emptyList()
+        return MENTION_REGEX.findAll(raw)
+            .mapNotNull { it.groupValues.getOrNull(1)?.trim()?.takeIf { n -> n.length >= 2 } }
+            .distinct()
+            .toList()
+    }
 
     private val SYSTEM_TEXT_PREFIXES = listOf(
         "you:",

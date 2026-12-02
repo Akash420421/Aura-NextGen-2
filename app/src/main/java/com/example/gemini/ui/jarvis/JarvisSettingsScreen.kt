@@ -182,6 +182,26 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     )
                     JHint("Sent with the first message of every new Jarvis chat. When you change it (or the persona), the open chat is told with your next message. " +
                         "Jarvis' own memory note (Settings → Jarvis → Jarvis chat) is separate: Jarvis edits that one itself.")
+                    Spacer(Modifier.height(10.dp))
+                    val customVoicePrompt by P.customVoicePrompt.state.collectAsState()
+                    OutlinedTextField(
+                        value = customVoicePrompt,
+                        onValueChange = { P.customVoicePrompt.set(it.take(6000)) },
+                        label = { Text("Voice Agent Custom System Prompt (optional)") },
+                        placeholder = { Text("Paste custom Android operator & conversation rules here — condensed cleanly for live audio.", fontSize = 12.sp) },
+                        modifier = Modifier.fillMaxWidth(),
+                        minLines = 4,
+                        maxLines = 10
+                    )
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = {
+                            P.customVoicePrompt.set(com.example.gemini.data.prompt.AuraVoicePromptProfile.USER_FULL_VOICE_SPEC_TEMPLATE)
+                        }) { Text("Load Full Operator Spec", fontSize = 12.sp) }
+                        if (customVoicePrompt.isNotBlank()) {
+                            TextButton(onClick = { P.customVoicePrompt.set("") }) { Text("Reset Built-in", fontSize = 12.sp) }
+                        }
+                    }
+                    JHint("Automatically merged into real-time Voice sessions along with IntentRegistry, learned app hints, and Risk-Policy safety gates.")
                 }
             }
             JarvisSettingsPage.SETUP -> {

@@ -72,6 +72,16 @@ object DomainNormalizer {
             return "https://$domain"
         }
 
+        if (trimmed == "localhost" || trimmed == "local server" || trimmed == "local host" || trimmed == "preview server") {
+            return "http://localhost:3000"
+        }
+        val localSpaceMatch = Regex("""^(?:localhost|local\s*host|127\.0\.0\.1|port)\s+(\d{2,5})(.*)$""", RegexOption.IGNORE_CASE).find(raw)
+        if (localSpaceMatch != null) {
+            val port = localSpaceMatch.groupValues[1]
+            val tail = localSpaceMatch.groupValues[2].trim()
+            return "http://localhost:$port${if (tail.startsWith("/")) tail else if (tail.isNotBlank()) "/$tail" else ""}"
+        }
+
         if (trimmed.startsWith("localhost") || trimmed.startsWith("127.0.0.1") ||
             trimmed.startsWith("192.168.") || trimmed.startsWith("10.0.")
         ) {

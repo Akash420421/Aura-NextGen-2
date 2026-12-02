@@ -99,6 +99,9 @@ fun AuraChatWelcome(
     modifier: Modifier = Modifier
 ) {
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val memories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
+    val savedName = remember(memories) { com.example.gemini.data.memory.AuraMemoryV2.getRememberedUserName() }
+    val heading = remember(savedName) { resolveChatWelcomeHeading(savedName) }
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
@@ -111,7 +114,7 @@ fun AuraChatWelcome(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                "Hi Sir, what's on your mind?",
+                heading,
                 color = if (isDark) Color(0xFFEDEDED) else Color(0xFF171717),
                 fontSize = 28.sp,
                 lineHeight = 36.sp,
@@ -132,7 +135,8 @@ fun AuraChatWelcome(
                 val suggestions = listOf(
                     "Create a mobile web app",
                     "Analyze code and fix bugs",
-                    "Design a landing page"
+                    "Design a landing page",
+                    "@swarm Plan and review my next feature"
                 )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -194,21 +198,6 @@ fun AuraSuggestionPillChip(
             )
         }
     }
-}
-
-internal fun resolveVoiceTimeGreeting(hourOfDay: Int): String = when (hourOfDay) {
-    in 4..11 -> "Good morning"
-    in 12..16 -> "Good afternoon"
-    in 17..21 -> "Good evening"
-    else -> "How are you"
-}
-
-internal fun resolveVoiceDisplayName(userName: String?): String {
-    val normalized = userName
-        ?.trim()
-        ?.replace(Regex("\\s+"), " ")
-        .orEmpty()
-    return normalized.ifBlank { "Sir" }
 }
 
 @Composable

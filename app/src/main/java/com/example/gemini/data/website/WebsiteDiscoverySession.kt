@@ -71,6 +71,30 @@ object WebsiteDiscoverySession {
         chatId != null && chatId == this.chatId && phase == Phase.BUILD
     }
 
+    fun activeDiscoveryChatId(): String? = synchronized(lock) {
+        if (phase == Phase.DISCOVERY) chatId else null
+    }
+
+    fun activeWebsiteChatId(): String? = synchronized(lock) {
+        if (phase == Phase.DISCOVERY || phase == Phase.BUILD) chatId else null
+    }
+
+    fun activePhase(): Phase = synchronized(lock) { phase }
+
+    fun matchesBuildConfirmation(text: String, summaryShown: Boolean = true): Boolean =
+        isBuildConfirmation(text, summaryShown)
+
+    /** Extracts a readable chat/project name even when prefixed with `[WEBSITE DISCOVERY MODE]`. */
+    fun extractCleanTitle(rawPrompt: String, maxLen: Int = 48): String {
+        val cleaned = rawPrompt
+            .replace(Regex("""(?is)\[WEBSITE DISCOVERY[^\]]*\]"""), " ")
+            .replace(Regex("""(?i)The user wants to build a website\.\s*(?:Initial request:)?"""), " ")
+            .replace("\"", "")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        return cleaned.take(maxLen).trim().ifBlank { "Website Project" }
+    }
+
     /**
      * Returns the hidden directive to prepend to [message], or null when this chat is not in a
      * website discovery/build flow.

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import com.example.gemini.data.automation.ActivityLauncherHelper
 import com.example.gemini.data.automation.AppLauncher
+import com.example.gemini.data.automation.AutomationAccessibilityService
 import com.example.gemini.data.automation.ContactCaller
 
 /**
@@ -39,29 +40,35 @@ object WhatsAppSendStrategy {
             return StrategyResult.Error("Koi image select nahi hui.")
         }
 
-        val cleanContact = contactName?.trim()?.takeIf { it.isNotBlank() }
+        val rawContact = contactName?.trim()?.takeIf { it.isNotBlank() }
+        val isPronounForActiveChat = rawContact == null || rawContact.lowercase(java.util.Locale.ROOT) in setOf(
+            "current", "this", "this chat", "current chat", "isko", "is chat", "ise", "yahan", "inhe", "unhe"
+        )
+        val detectedActiveChat = if (isPronounForActiveChat) detectActiveWhatsAppChatTitle() else null
+        val cleanContact = detectedActiveChat ?: if (isPronounForActiveChat) null else rawContact
         var resolvedName: String? = cleanContact
         var phoneDigits: String? = null
 
-        if (cleanContact != null) {
-            if (!ContactCaller.hasContactsPermission(context)) {
-                return StrategyResult.MissingContactsPermission
-            }
+        if (cleanContact != null && ContactCaller.hasContactsPermission(context)) {
             val matches = ContactCaller.findMatches(context, cleanContact)
             if (matches.size > 1) {
                 val exact = matches.firstOrNull { it.name.equals(cleanContact, ignoreCase = true) }
-                if (exact == null) {
+                if (exact == null && !isPronounForActiveChat) {
                     return StrategyResult.AmbiguousContact(
                         query = cleanContact,
                         matches = matches.take(5).map { "${it.name} (${it.number})" }
                     )
                 }
-                resolvedName = exact.name
-                phoneDigits = normalizePhoneDigits(exact.number)
+                if (exact != null) {
+                    resolvedName = exact.name
+                    phoneDigits = normalizePhoneDigits(exact.number)
+                }
             } else if (matches.size == 1) {
                 resolvedName = matches.first().name
                 phoneDigits = normalizePhoneDigits(matches.first().number)
             }
+        } else if (cleanContact != null && !isPronounForActiveChat && !ContactCaller.hasContactsPermission(context)) {
+            return StrategyResult.MissingContactsPermission
         }
 
         val appMatches = AppLauncher.findMatchingApps(context, "WhatsApp")
@@ -125,6 +132,44 @@ object WhatsAppSendStrategy {
             recipientName = resolvedName,
             imageCount = uris.size
         )
+    }
+
+    /** Reads the currently open WhatsApp chat header title from Accessibility so 'isko photo bhej de' auto-targets the active chat. */
+    private fun detectActiveWhatsAppChatTitle(): String? {
+        val svc = AutomationAccessibilityService.instance ?: return null
+        val root = svc.getActiveRootNode(forceRefresh = true) ?: return null
+        val pkg = root.packageName?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        if (!pkg.contains("whatsapp")) return null
+        val q = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+        q.add(root)
+        var scanned = 0
+        var headerCandidate: String? = null
+        var hasComposer = false
+        val rect = android.graphics.Rect()
+        while (q.isNotEmpty() && scanned < 120) {
+            val n = q.removeFirst()
+            scanned++
+            val vid = n.viewIdResourceName?.lowercase(java.util.Locale.ROOT).orEmpty()
+            val txt = n.text?.toString()?.trim().orEmpty()
+            n.getBoundsInScreen(rect)
+            if (vid.contains("entry") || vid.contains("composer")) hasComposer = true
+            if ((vid.contains("conversation_contact_name") || (rect.top in 40..280 && n.isVisibleToUser && !n.isEditable && txt.length >= 2)) &&
+                !txt.equals("WhatsApp", ignoreCase = true) &&
+                !txt.equals("Chats", ignoreCase = true) &&
+                !txt.equals("Navigate up", ignoreCase = true) &&
+                !txt.contains("last seen", ignoreCase = true) &&
+                !txt.equals("online", ignoreCase = true) &&
+                !txt.equals("typing...", ignoreCase = true)
+            ) {
+                if (vid.contains("conversation_contact_name") || headerCandidate == null) {
+                    headerCandidate = txt
+                }
+            }
+            for (i in 0 until n.childCount.coerceAtMost(24)) {
+                n.getChild(i)?.let { q.add(it) }
+            }
+        }
+        return if (hasComposer) headerCandidate else null
     }
 
     private fun normalizePhoneDigits(rawNumber: String): String? {

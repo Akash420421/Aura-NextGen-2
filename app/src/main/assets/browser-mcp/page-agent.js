@@ -456,7 +456,10 @@
       if (el.getAttribute('aria-selected') === 'true' || (t === 'option' && el.selected)) s += ' (selected)';
       var pr = el.getAttribute('aria-pressed');
       if (pr === 'true') s += ' (pressed)';
+      if (pr === 'false') s += ' (unpressed)';
       if (el.getAttribute('aria-current') && el.getAttribute('aria-current') !== 'false') s += ' (current)';
+      var clsLower = (el.className && typeof el.className === 'string') ? el.className.toLowerCase() : '';
+      if (/\b(liked|favorited|is-liked|active)\b/.test(clsLower)) s += ' (active/liked)';
       if (el.disabled === true || el.getAttribute('aria-disabled') === 'true') s += ' (disabled)';
       if (el.required === true || el.getAttribute('aria-required') === 'true') s += ' (required)';
       if (el.readOnly === true && (t === 'input' || t === 'textarea')) s += ' (readonly)';

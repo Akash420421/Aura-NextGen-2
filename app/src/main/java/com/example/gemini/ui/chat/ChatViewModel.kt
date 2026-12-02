@@ -191,6 +191,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isFreshChat && cur?.agent != agent) startNewChat()
     }
 
+    /**
+     * 1-tap onboarding to OpenCode's free models (e.g., OpenCode Zen) without requiring
+     * an Antigravity or paid API subscription.
+     */
+    fun activateOpenCodeFreeQuickStart() {
+        val next = enabledAgents.value + AgentKind.OPENCODE
+        if (AgentKind.OPENCODE !in enabledAgents.value) {
+            applyAgents(next)
+        }
+        setNewChatAgent(AgentKind.OPENCODE)
+        startNewChat(AgentKind.OPENCODE)
+    }
+
     // ==================== ANTIGRAVITY (AGY) — delegated to data/agent/agy ====================
 
     val systemConnectionState = agyBackend.systemConnectionState

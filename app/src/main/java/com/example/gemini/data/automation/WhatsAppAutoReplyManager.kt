@@ -322,7 +322,8 @@ object WhatsAppAutoReplyManager {
                 isGroupChat = incoming.isGroupChat,
                 groupName = incoming.groupName,
                 isSensitive = isSensitive,
-                reason = reason
+                reason = reason,
+                mentionedTargets = WhatsAppAutoReplyHelper.extractMentionTargets(incoming.messageText)
             )
         )
 

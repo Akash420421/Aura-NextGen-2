@@ -623,8 +623,22 @@ object ChatContextBridge {
             }
         }
 
-        sb.append("\n## Chat Memory Tools:\n")
-        sb.append("- Do NOT invent or assume unrelated past projects/chats. If the user explicitly asks about an older chat or past project, call `list_recent_chats()` or `open_chat_by_name()`.\n")
+        sb.append("\n## Chat Memory & Cross-Chat Index:\n")
+        sb.append("- Check `[RECENT CHATS INDEX]` below before creating a new chat! If the user asks to resume or send a follow-up ('us chat mein jao', 'haan build karo', 'woh website wala chat'), call `open_chat_by_id` or `send_message_to_chat` on the matching existing chat instead of creating a duplicate chat.\n")
+        val discoveryChatId = com.example.gemini.data.website.WebsiteDiscoverySession.activeWebsiteChatId()
+        val discoveryPhase = com.example.gemini.data.website.WebsiteDiscoverySession.activePhase()
+        val recentConvs = vm.allConversations.value
+            .filter { !it.archived && !it.title.startsWith("Voice Session", ignoreCase = true) }
+            .sortedByDescending { it.updatedAt }
+            .take(6)
+        if (recentConvs.isNotEmpty()) {
+            sb.append("[RECENT CHATS INDEX]:\n")
+            recentConvs.forEachIndexed { idx, c ->
+                val tag = if (c.id == discoveryChatId) " [${discoveryPhase.name}]" else ""
+                val sum = c.summary?.takeIf { it.isNotBlank() }?.let { " — ${it.take(65)}" }.orEmpty()
+                sb.append("${idx + 1}. id=\"${c.id}\" title=\"${c.title}\"$tag$sum\n")
+            }
+        }
 
         // 1. Active Chat Context on Screen (filtered so stale/tool/hallucinated lines never loop back)
         if (conv != null || msgs.isNotEmpty()) {
@@ -803,6 +817,21 @@ object ChatContextBridge {
         val cleanPrompt = sanitizeTaskPrompt(prompt)
         if (cleanPrompt.isBlank()) return@withContext "Error: Task prompt cannot be empty."
 
+        // Prevent duplicate chats when an existing Website Discovery session awaits confirmation ('haan build karo' / 'build karo')
+        val activeDiscoveryId = com.example.gemini.data.website.WebsiteDiscoverySession.activeDiscoveryChatId()
+        if (activeDiscoveryId != null &&
+            com.example.gemini.data.website.WebsiteDiscoverySession.matchesBuildConfirmation(cleanPrompt, summaryShown = true)
+        ) {
+            Log.i(TAG, "Routing website build confirmation directly to existing Discovery chat $activeDiscoveryId")
+            val switched = openChatById(activeDiscoveryId)
+            val confirmReply = if (switched.success) {
+                sendMessageToChat(cleanPrompt, target = "CURRENT", autoSend = true)
+            } else {
+                sendMessageToChat(cleanPrompt, target = activeDiscoveryId, autoSend = true)
+            }
+            return@withContext "Existing website chat khol kar build confirmation bhej diya hai: $confirmReply"
+        }
+
         val lowerPrompt = cleanPrompt.lowercase()
         val capabilityPhrases = listOf(
             "tum kya kya kar sakte ho", "kya kar sakte ho", "capabilities", "what can you do", "help me understand"
@@ -896,12 +925,12 @@ object ChatContextBridge {
 
             // Update active project context immediately for cross-screen continuity
             if (conv != null) {
-                val inferredProj = cleanPrompt.take(48).trim()
+                val inferredProj = com.example.gemini.data.website.WebsiteDiscoverySession.extractCleanTitle(cleanPrompt, 48)
                 AuraAgentEventBus.updateActiveProject { prev ->
                     prev.copy(
                         sessionId = conv.id,
                         projectName = inferredProj,
-                        requirementsSummary = cleanPrompt.take(280),
+                        requirementsSummary = com.example.gemini.data.website.WebsiteDiscoverySession.extractCleanTitle(cleanPrompt, 280),
                         workspaceDir = conv.workspaceUri.removePrefix("file://")
                     )
                 }
@@ -910,7 +939,7 @@ object ChatContextBridge {
                     title = inferredProj,
                     projectName = inferredProj,
                     projectPath = conv.workspaceUri.removePrefix("file://"),
-                    summary = cleanPrompt.take(200)
+                    summary = com.example.gemini.data.website.WebsiteDiscoverySession.extractCleanTitle(cleanPrompt, 200)
                 )
             }
 
@@ -1025,6 +1054,101 @@ object ChatContextBridge {
                     switchRes.message
                 }
             }
+        }
+    }
+
+    /**
+     * Delegates complex In-Built Browser DOM manipulation/automation to the main Chat AI runner
+     * (which holds full `browser_mcp` capabilities: `browser_eval_js`, `browser_batch`,
+     * `browser_read_page`, `browser_find`, `browser_computer`) while keeping the active
+     * browser session intact and avoiding Website Discovery mode.
+     */
+    suspend fun delegateBrowserTaskToChat(
+        instruction: String,
+        keepBrowserOpen: Boolean = true
+    ): String = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext "Error: App chat is not connected."
+        val cleanInstruction = sanitizeTaskPrompt(instruction)
+        if (cleanInstruction.isBlank()) return@withContext "Error: Browser task instruction cannot be empty."
+        if (vm.isStreaming.value) {
+            return@withContext "Ek browser/chat task abhi actively chal raha hai. Kripya thoda wait karein."
+        }
+
+        val wasInBrowser = isInBuiltBrowserActive()
+        val activeTab = com.example.gemini.ui.browser.BrowserSessionManager.instance.getActiveTab()
+        val tabId = activeTab?.id ?: "active"
+        val tabUrl = activeTab?.url?.takeIf { it.isNotBlank() } ?: "about:blank"
+        val tabTitle = activeTab?.title?.takeIf { it.isNotBlank() } ?: "Current Tab"
+        val allTabsSummary = com.example.gemini.ui.browser.BrowserSessionManager.instance.tabs.take(5).joinToString("; ") { t ->
+            "${t.id.take(8)}: '${t.title.take(30)}' (${t.url.take(60)})"
+        }
+
+        val taskPrompt = buildString {
+            append("[BROWSER TASK — USE BUILT-IN BROWSER MCP ONLY]\n")
+            append("Active Tab ID: $tabId | Title: \"$tabTitle\" | URL: $tabUrl\n")
+            if (allTabsSummary.isNotBlank()) {
+                append("Open Tabs: $allTabsSummary\n")
+            }
+            append("Rules:\n")
+            append("1. Execute ONLY inside Aura's In-Built Browser using `browser_mcp` tools (`browser_eval_js`, `browser_read_page`, `browser_find`, `browser_computer`, `browser_batch`). DO NOT open external Chrome/system browser apps and DO NOT start `[WEBSITE DISCOVERY MODE]`.\n")
+            append("2. Prefer `browser_eval_js` for resilient DOM interactions (like/wishlist heart icons, playback state, CSS selector queries, or reading clean prices/results).\n")
+            append("3. Verify the DOM/page state changed after acting and report concisely.\n\n")
+            append("User Task: $cleanInstruction")
+        }
+
+        try {
+            val cleanTitle = com.example.gemini.data.website.WebsiteDiscoverySession
+                .extractCleanTitle("Browser: $cleanInstruction", 48)
+                .ifBlank { "Browser Task" }
+
+            isNewChatDraft = false
+            AuraAgentEventBus.resetQuestionDedupe()
+            vm.startNewChat()
+            if (!keepBrowserOpen || !wasInBrowser) {
+                requestViewMode("CHAT")
+                requestSwitchToChatTab.value = true
+            }
+            delay(250L)
+
+            val conv = vm.currentConversation.value
+            if (conv != null) {
+                explicitlySelectedChatId = conv.id
+                persistConversationMetadata(
+                    sessionId = conv.id,
+                    title = cleanTitle,
+                    projectName = null,
+                    projectPath = null,
+                    summary = cleanInstruction.take(180)
+                )
+            }
+
+            val initialMsgCount = vm.messages.value.size
+            vm.sendMessage(taskPrompt)
+            clearPromptCache()
+
+            val waitStart = System.currentTimeMillis()
+            while (System.currentTimeMillis() - waitStart < 8000L) {
+                val currentMsgs = vm.messages.value
+                val lastMsg = currentMsgs.lastOrNull()
+                if (lastMsg != null &&
+                    lastMsg.role == MessageRole.ASSISTANT &&
+                    lastMsg.content.isNotBlank() &&
+                    currentMsgs.size > initialMsgCount &&
+                    !vm.isStreaming.value
+                ) {
+                    return@withContext lastMsg.content
+                }
+                delay(200L)
+            }
+
+            val latestAssistant = vm.messages.value
+                .lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }
+                ?.content
+            return@withContext latestAssistant
+                ?: "In-Built Browser MCP task Chat runner ko bhej diya hai ('$cleanTitle'). Jaise hi complete hoga main bata dunga."
+        } catch (e: Exception) {
+            Log.e(TAG, "delegateBrowserTaskToChat failed: ${e.message}", e)
+            return@withContext "Error delegating browser task: ${e.message}"
         }
     }
 

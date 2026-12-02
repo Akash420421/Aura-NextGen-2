@@ -903,6 +903,10 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     fun performReelAccessibilityScroll(upward: Boolean = true): Boolean {
         val root = getActiveRootNode(forceRefresh = true) ?: return false
+        val pkg = root.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        // Instagram wraps Reels/Feed inside a horizontal ViewPager (Camera <-> Feed <-> DM).
+        // Calling generic ACTION_SCROLL_FORWARD on a ViewPager slides sideways into DM/Explore!
+        val isHorizontalShellApp = pkg.contains("instagram")
         val (width, height) = getRealScreenDimensions()
         val rect = Rect()
         val q = ArrayDeque<AccessibilityNodeInfo>()
@@ -917,15 +921,6 @@ class AutomationAccessibilityService : AccessibilityService() {
                 node.getBoundsInScreen(rect)
                 // Must cover most of active screen width and height so hidden background tabs/carousels are skipped
                 if (rect.width() >= width * 0.55f && rect.height() >= height * 0.45f) {
-                    val primaryAction = if (upward) {
-                        AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-                    } else {
-                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    }
-                    if (node.performAction(primaryAction)) {
-                        Log.i(TAG, "performReelAccessibilityScroll(upward=$upward) succeeded on $cls")
-                        return true
-                    }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         val dirAction = if (upward) {
                             AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_DOWN.id
@@ -934,6 +929,17 @@ class AutomationAccessibilityService : AccessibilityService() {
                         }
                         if (node.performAction(dirAction)) {
                             Log.i(TAG, "performReelAccessibilityScroll directional (upward=$upward) succeeded on $cls")
+                            return true
+                        }
+                    }
+                    if (!isHorizontalShellApp) {
+                        val primaryAction = if (upward) {
+                            AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                        } else {
+                            AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                        }
+                        if (node.performAction(primaryAction)) {
+                            Log.i(TAG, "performReelAccessibilityScroll(upward=$upward) succeeded on $cls")
                             return true
                         }
                     }
@@ -1126,6 +1132,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         // ==========================================
         var roots = getAppRoots()
 
+        val wantsSearchBox = !targetInputName.isNullOrBlank() &&
+            listOf("search", "find", "query", "filter").any { targetInputName.contains(it, ignoreCase = true) }
+
         fun findCandidate(): AccessibilityNodeInfo? {
             // 1. Explicit target rect
             if (targetRect != null && targetRect.width() > 0) {
@@ -1156,14 +1165,23 @@ class AutomationAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            // 3. Current input focus
+            // 3. Current input focus (blocked from hijacking chat composers when caller requested a Search box!)
             for (r in roots) {
-                r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.let { if (it.isEditable || it.className?.toString()?.contains("EditText", true) == true) return it }
-                findNodeWithInputFocus(r)?.let { if (it.isEditable || it.className?.toString()?.contains("EditText", true) == true) return it }
+                val focused = r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: findNodeWithInputFocus(r)
+                if (focused != null && (focused.isEditable || focused.className?.toString()?.contains("EditText", true) == true)) {
+                    val fId = focused.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+                    val fHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) focused.hintText?.toString()?.lowercase(Locale.ROOT).orEmpty() else ""
+                    if (wantsSearchBox && (fId.contains("entry") || fId.contains("composer") || fHint == "message" || fHint.startsWith("message"))) {
+                        continue
+                    }
+                    return focused
+                }
             }
-            // 4. Any visible editable node
-            for (r in roots) {
-                findFirstEditableNode(r)?.let { return it }
+            // 4. Any visible editable node (never hijack a chat Message composer when searching for a contact/query!)
+            if (!wantsSearchBox) {
+                for (r in roots) {
+                    findFirstEditableNode(r)?.let { return it }
+                }
             }
             return null
         }

@@ -33,23 +33,70 @@ object BuiltInChromeEngine {
             .build()
     }
 
+    private val TODAY_INTENT_REGEX = Regex(
+        """(?iu)\b(?:aaj|today|today'?s|abhi|right\s+now|latest|breaking|headlines?|current|live|24\s*hours?|is\s+waqt|taza|taaza)\b"""
+    )
+    private val LAST30_EXPLICIT_REGEX = Regex(
+        """(?iu)(?:/last30days\b|\blast\s+30\s*days?\b|\bpast\s+30\s*days?\b|\b30\s*days?\b|\bpichhle\s+(?:30|tees)\s*din|\bek\s+mahine\b|\bpast\s+month\b|\bthis\s+month\b|\bmonthly\s+trend|\bcommunity\s+pulse\b)"""
+    )
+
+    internal fun currentIsoDate(): String =
+        java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date())
+
+    /**
+     * Resolves whether a voice/chat research query should use `/last30days` vs today's live web search.
+     * Requests asking for "aaj" / "today" / "latest" NEVER get forced onto 30-day historical reports.
+     */
+    fun shouldUseLast30Days(query: String, requestedFlag: Boolean): Boolean {
+        val q = query.trim()
+        if (q.isBlank()) return false
+        if (LAST30_EXPLICIT_REGEX.containsMatchIn(q)) return true
+        if (TODAY_INTENT_REGEX.containsMatchIn(q)) return false
+        return requestedFlag && !q.contains("news", ignoreCase = true)
+    }
+
+    fun formatDelegatedResearchPrompt(query: String, requestedFlag: Boolean): Pair<String, Boolean> {
+        val clean = query.trim()
+        val useLast30 = shouldUseLast30Days(clean, requestedFlag)
+        return if (useLast30) {
+            val prompt = if (clean.startsWith("/last30days", ignoreCase = true)) clean else "/last30days $clean"
+            prompt to true
+        } else {
+            val withoutSlash = clean.replace(Regex("(?i)^/last30days\\s*"), "").trim()
+            val today = currentIsoDate()
+            val prompt = if (TODAY_INTENT_REGEX.containsMatchIn(withoutSlash)) {
+                "Search live web for TODAY ($today) ONLY — give today's latest current updates and do NOT use 30-day history or /last30days: $withoutSlash"
+            } else {
+                withoutSlash
+            }
+            prompt to false
+        }
+    }
+
     suspend fun searchAndExtract(query: String, geminiApiKey: String = ""): String = withContext(Dispatchers.IO) {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return@withContext "Empty search query provided."
+        val todayDate = currentIsoDate()
+        val isTodayQuery = TODAY_INTENT_REGEX.containsMatchIn(cleanQuery)
+        val webSearchQuery = if (isTodayQuery && !cleanQuery.contains(todayDate)) {
+            "$cleanQuery $todayDate"
+        } else {
+            cleanQuery
+        }
 
         if (geminiApiKey.isNotBlank()) {
-            searchViaGeminiGrounding(cleanQuery, geminiApiKey.trim())?.let { grounded ->
+            searchViaGeminiGrounding(cleanQuery, geminiApiKey.trim(), todayDate, isTodayQuery)?.let { grounded ->
                 return@withContext grounded
             }
         }
 
-        val encodedQuery = runCatching { URLEncoder.encode(cleanQuery, "UTF-8") }.getOrDefault(cleanQuery)
+        val encodedQuery = runCatching { URLEncoder.encode(webSearchQuery, "UTF-8") }.getOrDefault(webSearchQuery)
 
         // 1. DuckDuckGo HTML
         fetchUrl("https://html.duckduckgo.com/html/?q=$encodedQuery")?.let { html ->
             val ddg = parseDuckDuckGoHtml(html)
             if (ddg.isNotEmpty()) {
-                return@withContext "Search Results for '$cleanQuery':\n\n${ddg.joinToString("\n\n")}"
+                return@withContext "Search Results ($todayDate) for '$cleanQuery':\n\n${ddg.joinToString("\n\n")}"
             }
         }
 
@@ -57,7 +104,7 @@ object BuiltInChromeEngine {
         fetchUrl("https://lite.duckduckgo.com/lite/?q=$encodedQuery")?.let { liteHtml ->
             val lite = parseDuckDuckGoLite(liteHtml)
             if (lite.isNotEmpty()) {
-                return@withContext "Search Results for '$cleanQuery':\n\n${lite.joinToString("\n\n")}"
+                return@withContext "Search Results ($todayDate) for '$cleanQuery':\n\n${lite.joinToString("\n\n")}"
             }
         }
 
@@ -65,7 +112,7 @@ object BuiltInChromeEngine {
         fetchUrl("https://www.google.com/search?q=$encodedQuery&hl=en")?.let { googleHtml ->
             val googleSnippets = parseGoogleHtml(googleHtml)
             if (googleSnippets.isNotEmpty()) {
-                return@withContext "Search Results for '$cleanQuery':\n\n${googleSnippets.joinToString("\n\n")}"
+                return@withContext "Search Results ($todayDate) for '$cleanQuery':\n\n${googleSnippets.joinToString("\n\n")}"
             }
         }
 
@@ -77,14 +124,24 @@ object BuiltInChromeEngine {
         return@withContext "Could not retrieve web snippets for '$cleanQuery'. You can delegate this query to chat with delegate_research_to_chat."
     }
 
-    private fun searchViaGeminiGrounding(query: String, apiKey: String): String? {
+    private fun searchViaGeminiGrounding(
+        query: String,
+        apiKey: String,
+        todayDate: String,
+        isTodayQuery: Boolean
+    ): String? {
         return runCatching {
+            val recencyNote = if (isTodayQuery) {
+                "Today's date is $todayDate. Prioritize strictly TODAY'S ($todayDate) latest breaking updates/trends and explicitly mention today's date instead of old 30-day roundups."
+            } else {
+                "Today's date is $todayDate."
+            }
             val bodyJson = JSONObject().apply {
                 put("contents", JSONArray().put(JSONObject().apply {
                     put("parts", JSONArray().put(JSONObject().apply {
                         put(
                             "text",
-                            "Search the web and give a concise, accurate, up-to-date factual answer (3-5 crisp bullet points with key facts, dates, metrics, or trending items) for: $query"
+                            "$recencyNote Search the web and give a concise, accurate, up-to-date factual answer (3-5 crisp bullet points with key facts, dates, metrics, or current items) for: $query"
                         )
                     }))
                 }))

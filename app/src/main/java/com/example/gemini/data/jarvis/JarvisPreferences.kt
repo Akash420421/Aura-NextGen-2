@@ -78,6 +78,10 @@ object JarvisPreferences {
     val liveModel = pref("live_model", "models/gemini-3.8-live")
     val liveVoice = pref("live_voice", "Charon")
     val permanentMaleVoice = pref("permanent_male_voice", true)
+    /** Custom user-editable Voice Agent system prompt merged cleanly into AuraVoicePromptProfile. */
+    val customVoicePrompt = pref("custom_voice_prompt", "")
+    /** Runtime Chrome Exam / Quiz Read-Only Lock ('click mat kar'): blocks all option/Next clicks while true. */
+    val quizReadOnlyMode = pref("quiz_read_only_mode", false)
 
     // ---- voice output
     /** "deepgram" (Deepgram Aura TTS), "gemini" (Google Gemini Audio API), "android" (device TTS), "google_cloud" or "openai". */

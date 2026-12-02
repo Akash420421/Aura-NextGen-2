@@ -1008,6 +1008,18 @@ class PhoneControlManager(private val context: Context) {
                 val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS
                 Triple("Sound & Volume Panel", Intent(action), emptyList<String>() to emptyList())
             }
+            "wifi_panel" -> {
+                val action = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_WIFI else Settings.ACTION_WIFI_SETTINGS
+                Triple("Wi-Fi Panel", Intent(action), emptyList<String>() to emptyList())
+            }
+            "bluetooth_panel" -> Triple("Bluetooth Panel", Intent(Settings.ACTION_BLUETOOTH_SETTINGS), emptyList<String>() to emptyList())
+            "location_settings" -> Triple("Location Settings", Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS), emptyList<String>() to emptyList())
+            "eye_comfort", "night_light", "night_display" -> Triple(
+                "Eye Comfort / Night Light",
+                Intent(Settings.ACTION_DISPLAY_SETTINGS),
+                listOf("Night Light", "Eye comfort", "Reading mode", "Blue light filter") to emptyList()
+            )
+            "date_time" -> Triple("Date & Time Settings", Intent(Settings.ACTION_DATE_SETTINGS), emptyList<String>() to emptyList())
             "display" -> Triple("Display Settings", Intent(Settings.ACTION_DISPLAY_SETTINGS), emptyList<String>() to emptyList())
             "storage" -> Triple("Storage Settings", Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), emptyList<String>() to emptyList())
             "accessibility" -> Triple("Accessibility Settings", Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), emptyList<String>() to emptyList())
@@ -1229,6 +1241,10 @@ class PhoneControlManager(private val context: Context) {
         return if (ok) {
             "Opened $title."
         } else {
+            val (regOk, regMsg) = PhoneControlKernel.IntentRegistry.apply {
+                activityStarter = { ctx, i -> ActivityLauncherHelper.startActivitySafely(ctx, i) }
+            }.launchSettingsIntent(context, setting)
+            if (regOk) return regMsg
             val fallback = Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
             if (ActivityLauncherHelper.startActivitySafely(context, fallback)) {
                 "Opened general Settings (direct '$title' screen unavailable on this ROM)."

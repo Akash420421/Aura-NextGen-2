@@ -47,6 +47,9 @@ object AuraPermissionGate {
         RECORD_AUDIO(isRuntimePermission = true, manifestPermission = Manifest.permission.RECORD_AUDIO),
         READ_CONTACTS(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_CONTACTS),
         CALL_PHONE(isRuntimePermission = true, manifestPermission = Manifest.permission.CALL_PHONE),
+        READ_SMS(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_SMS),
+        READ_CALL_LOG(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_CALL_LOG),
+        READ_CALENDAR(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_CALENDAR),
         READ_MEDIA_IMAGES(
             isRuntimePermission = true,
             manifestPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -81,6 +84,9 @@ object AuraPermissionGate {
     @Volatile
     private var activeBackgroundRequest: Request? = null
 
+    private val recentlyTriggeredAtMs = java.util.concurrent.ConcurrentHashMap<PermissionType, Long>()
+    private const val OVERLAY_COOLDOWN_MS = 12_000L
+
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
         val app = context.applicationContext
@@ -111,7 +117,8 @@ object AuraPermissionGate {
                 else runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)
             }
             PermissionType.BATTERY_OPTIMIZATION -> isBatteryOptimizationIgnored(app)
-            PermissionType.RECORD_AUDIO, PermissionType.READ_CONTACTS, PermissionType.CALL_PHONE -> {
+            PermissionType.RECORD_AUDIO, PermissionType.READ_CONTACTS, PermissionType.CALL_PHONE,
+            PermissionType.READ_SMS, PermissionType.READ_CALL_LOG, PermissionType.READ_CALENDAR -> {
                 val perm = type.manifestPermission ?: return true
                 ContextCompat.checkSelfPermission(app, perm) == PackageManager.PERMISSION_GRANTED
             }
@@ -148,6 +155,22 @@ object AuraPermissionGate {
             onRetry?.let { scope.launch { runCatching { it() } } }
             return
         }
+        val now = System.currentTimeMillis()
+        val lastAt = recentlyTriggeredAtMs[type] ?: 0L
+        val activeOverlaySameType = activeBackgroundRequest?.type == type || _pendingRequest.value?.type == type
+        if (!ChatContextBridge.isMainActivityResumed && (activeOverlaySameType || (now - lastAt) < OVERLAY_COOLDOWN_MS)) {
+            Log.i(TAG, "Suppressed duplicate permission overlay for $type (cooldown/active)")
+            return
+        }
+        val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
+        if (!ChatContextBridge.isMainActivityResumed &&
+            (fgPkg.contains("settings") || fgPkg.contains("permissioncontroller"))
+        ) {
+            // Do not overlay on top of Android Settings/PermissionController while user is actively granting permissions!
+            Log.i(TAG, "User already in Settings/PermissionController ($fgPkg); skipping overlay pop for $type")
+            return
+        }
+        recentlyTriggeredAtMs[type] = now
         val req = Request(
             id = System.nanoTime(),
             type = type,
@@ -307,12 +330,36 @@ object AuraPermissionGate {
         }
     }
 
+    fun takeAwaitingRuntimeRequest(requestId: Long, type: PermissionType): Request? {
+        val awaiting = awaitedAfterSettings
+        if (awaiting != null && (awaiting.id == requestId || awaiting.type == type)) {
+            awaitedAfterSettings = null
+            return awaiting
+        }
+        return _pendingRequest.value?.takeIf { it.type == type }
+    }
+
     fun approveFromOverlay(context: Context, requestId: Long, fallbackRequest: Request?) {
         val req = activeBackgroundRequest?.takeIf { it.id == requestId }
             ?: _pendingRequest.value?.takeIf { it.id == requestId }
             ?: fallbackRequest
             ?: return
         activeBackgroundRequest = null
+        _pendingRequest.value = null
+        recentlyTriggeredAtMs[req.type] = System.currentTimeMillis()
+        val manifestPerm = req.type.manifestPermission
+        if (req.type.isRuntimePermission && !manifestPerm.isNullOrBlank()) {
+            awaitedAfterSettings = req
+            val permIntent = Intent(context, PermissionRequestActivity::class.java).apply {
+                putExtra(PermissionRequestActivity.EXTRA_REQUEST_ID, req.id)
+                putExtra(PermissionRequestActivity.EXTRA_TYPE, req.type.name)
+                putExtra(PermissionRequestActivity.EXTRA_PERMISSION, manifestPerm)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            }
+            if (runCatching { ActivityLauncherHelper.startActivitySafely(context, permIntent) }.getOrDefault(false)) {
+                return
+            }
+        }
         launchSettingsFor(context, req)
     }
 

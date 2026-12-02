@@ -10,6 +10,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.gemini.AntiGemApplication
 import com.example.gemini.data.automation.AutomationAccessibilityService
+import com.example.gemini.data.automation.PhoneControlKernel
 import com.example.gemini.data.automation.agent.*
 import com.example.gemini.data.automation.agent.SerializedActionExecutor
 import com.example.gemini.data.live.AuraLiveVoiceManager
@@ -893,6 +894,30 @@ class VisualTaskOrchestrator(
         val allRootsBefore = initialObs.second
         var elementsBefore = initialObs.third
         val rootPkgBefore = rootBefore?.packageName?.toString() ?: ""
+
+        // Quiz Read-Only Lock & Consecutive Toggle Breaker (FoneClaw + Sanna + Phone-MCP)
+        val quizStatePre = McqGrounder.detectQuizState(elementsBefore)
+        PhoneControlKernel.RiskPolicyGate.checkExecutionBlocked(
+            toolName = "click_ui_element",
+            targetName = targetName,
+            foregroundPkg = rootPkgBefore,
+            hasMcqContext = quizStatePre.isMcqScreen
+        )?.let { blockedReason ->
+            return@withContext TaskActionResult(
+                success = false,
+                message = blockedReason,
+                currentStateSummary = groundingEngine.formatElementsSummary(elementsBefore, rootBefore),
+                verified = false
+            )
+        }
+        if (PhoneControlKernel.ActionHistoryTracker.detectRepeatedSameTargetToggle("click", targetName, maxRepeats = 3)) {
+            return@withContext TaskActionResult(
+                success = false,
+                message = "ActionHistoryTracker blocked repeated identical click on '$targetName'. Re-inspect screen state before choosing another action.",
+                currentStateSummary = groundingEngine.formatElementsSummary(elementsBefore, rootBefore),
+                verified = false
+            )
+        }
         if (rootPkgBefore.contains("com.example.gemini")) {
             val lower = targetName.lowercase(Locale.ROOT).trim()
             if (lower.contains("new chat") || lower.contains("nayi chat") || lower.contains("start a new chat") || lower.contains("fresh chat")) {
@@ -1476,6 +1501,21 @@ class VisualTaskOrchestrator(
             return@withContext TaskActionResult(false, "Accessibility Service is not enabled. Permission popup shown to the user.", verified = false)
         }
 
+        val currentPkg = service.getActiveRootNode()?.packageName?.toString().orEmpty()
+        PhoneControlKernel.RiskPolicyGate.checkExecutionBlocked(
+            toolName = "answer_quiz_question",
+            targetName = optionTarget,
+            foregroundPkg = currentPkg,
+            hasMcqContext = true
+        )?.let { blockedMsg ->
+            return@withContext TaskActionResult(
+                success = false,
+                message = blockedMsg,
+                currentStateSummary = captureCurrentStateSummary(service),
+                verified = false
+            )
+        }
+
         val selectResult = executeVerifiedMcqOptionSelection(service, optionTarget, taskGoal)
         if (!selectResult.success || selectResult.verified != true) {
             return@withContext selectResult
@@ -1758,7 +1798,13 @@ class VisualTaskOrchestrator(
                             .lowercase(Locale.ROOT).split(Regex("[^\\p{L}\\p{N}]+"))
                         requestedTokens.isNotEmpty() && requestedTokens.all { it in labelTokens }
                     }
-                    targetRect = (named.singleOrNull() ?: editable.singleOrNull())?.bounds
+                    val wantsSearchField = requestedTokens.any { it in setOf("search", "find", "query", "filter") }
+                    val singleFallback = editable.singleOrNull()?.takeUnless { el ->
+                        val vid = el.viewId.lowercase(Locale.ROOT)
+                        val lbl = el.primaryLabel.lowercase(Locale.ROOT)
+                        wantsSearchField && (vid.contains("entry") || vid.contains("composer") || lbl == "message" || lbl.startsWith("message"))
+                    }
+                    targetRect = (named.singleOrNull() ?: singleFallback)?.bounds
                     if (targetRect == null) {
                         return@withContext TaskActionResult(
                             success = false,
@@ -2016,12 +2062,19 @@ class VisualTaskOrchestrator(
             }
         }
 
+        PhoneControlKernel.ActionHistoryTracker.record(
+            action = "swipe_reel_${if (upward) "up" else "down"}",
+            target = pkg.ifBlank { "short_video" },
+            packageName = pkg,
+            success = reelChanged,
+            error = if (reelChanged) null else "Screen content stayed identical after swipe"
+        )
         return@withContext TaskActionResult(
-            success = true,
+            success = reelChanged,
             message = if (reelChanged) {
                 "Swiped ${if (upward) "to next" else "to previous"} short video (verified)."
             } else {
-                "Dispatched ${if (upward) "next" else "previous"} short-video swipe gesture."
+                "Short-video swipe did NOT advance the visible reel/short on screen."
             },
             currentStateSummary = groundingEngine.formatElementsSummary(elementsAfterReel, rootAfterReel),
             verified = reelChanged
@@ -2315,138 +2368,187 @@ class VisualTaskOrchestrator(
         }
 
         waitForAppInForeground("whatsapp", timeoutMs = 4200L)
+        delay(350L)
 
-        // If we are inside an existing chat thread, press Back to reach the main WhatsApp chats/search screen
-        for (backAttempt in 0..1) {
-            val root = service.getActiveRootNode()
-            val elems = if (root != null) groundingEngine.scanScreen(root) else emptyList()
-            val hasSearchControl = elems.any {
-                it.primaryLabel.contains("search", ignoreCase = true) ||
-                it.contentDescription.contains("search", ignoreCase = true) ||
-                it.viewId.contains("search", ignoreCase = true)
-            }
-            val hasNavigateUp = elems.any {
-                it.contentDescription.equals("Navigate up", ignoreCase = true) ||
-                it.contentDescription.equals("Back", ignoreCase = true)
-            }
-            if (!hasSearchControl && hasNavigateUp) {
-                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-                delay(450)
-            } else {
-                break
-            }
-        }
-
-        // Step 1: Open Search bar if not already editable
-        var rootNow = service.getActiveRootNode()
-        var elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
-        val hasEditableSearch = elemsNow.any {
-            it.isEditable && (it.primaryLabel.contains("search", ignoreCase = true) || it.viewId.contains("search", ignoreCase = true))
-        }
-        if (!hasEditableSearch) {
-            val searchBtn = elemsNow.firstOrNull {
-                it.contentDescription.contains("search", ignoreCase = true) ||
-                it.primaryLabel.contains("search", ignoreCase = true) ||
-                it.viewId.contains("menuitem_search", ignoreCase = true) ||
-                it.viewId.contains("search", ignoreCase = true)
-            }
-            if (searchBtn != null) {
-                service.performClickAtRect(searchBtn.bounds)
-                delay(550)
-            }
-        }
-
-        // Step 2: Directly inject recipientName into the Search field
-        val searchTypeRes = handleType(
-            text = recipientName,
-            targetInputName = "Search",
-            submit = false,
-            clearExisting = true
-        )
-        if (!searchTypeRes.success) {
-            return@withContext TaskActionResult(
-                success = false,
-                message = "Opened WhatsApp, but could not type '$recipientName' into the search bar.",
-                currentStateSummary = captureCurrentStateSummary(service),
-                verified = false
-            )
-        }
-
-        delay(850) // Allow WhatsApp search results list to populate
-
-        // Step 3: Find matching contact row below the search bar
-        rootNow = service.getActiveRootNode()
-        elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
         val queryLower = recipientName.lowercase(Locale.ROOT).trim()
-        val queryTokens = queryLower.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val queryTokens = queryLower.split(Regex("\\s+")).filter { it.length >= 2 }
 
-        val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
-        val nonAvatarCandidates = elemsNow.filter { el ->
-            val vId = el.viewId.lowercase(Locale.ROOT)
-            val desc = el.contentDescription.lowercase(Locale.ROOT)
-            !el.isEditable &&
-            el.bounds.top > 220 &&
-            !vId.contains("search_src_text") &&
-            !vId.contains("search_input") &&
-            !vId.contains("contact_photo") &&
-            !vId.contains("avatar") &&
-            !vId.contains("profile_pic") &&
-            !vId.contains("conversations_row_contact_photo") &&
-            !desc.contains("profile photo") &&
-            !desc.contains("profile picture") &&
-            !(el.bounds.right < screenW * 0.24f && el.bounds.width() < screenW * 0.25f)
+        // Check if the requested contact chat is ALREADY open on screen (toolbar title matches + composer visible)
+        val initialRoot = service.getActiveRootNode(forceRefresh = true)
+        val initialElems = if (initialRoot != null) groundingEngine.scanScreen(initialRoot) else emptyList()
+        val initiallyInComposer = initialElems.any { el ->
+            val v = el.viewId.lowercase(Locale.ROOT)
+            val l = el.primaryLabel.lowercase(Locale.ROOT)
+            v.contains("entry") || v.contains("composer") || (el.isEditable && (l == "message" || l.startsWith("message")))
         }
-        val candidateRow = nonAvatarCandidates.firstOrNull { el ->
-            (el.viewId.contains("conversations_row_contact_name", ignoreCase = true) ||
-                el.viewId.contains("contactpicker_row_name", ignoreCase = true)) &&
+        val currentChatMatches = initiallyInComposer && initialElems.any { el ->
+            el.bounds.top in 40..280 &&
+                !el.isEditable &&
+                el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
+                    lbl.equals(queryLower, ignoreCase = true) ||
+                        (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                }
+        }
+
+        if (!currentChatMatches) {
+            // Back out of any unrelated chat thread until WhatsApp Chats/Search home screen is active
+            for (backAttempt in 0..3) {
+                val root = service.getActiveRootNode(forceRefresh = true)
+                val elems = if (root != null) groundingEngine.scanScreen(root) else emptyList()
+                val inChatThread = elems.any { el ->
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    v.contains("entry") || v.contains("composer")
+                }
+                val hasSearchControl = !inChatThread && elems.any {
+                    it.primaryLabel.contains("search", ignoreCase = true) ||
+                    it.contentDescription.contains("search", ignoreCase = true) ||
+                    it.viewId.contains("menuitem_search", ignoreCase = true) ||
+                    it.viewId.contains("search", ignoreCase = true)
+                }
+                if (hasSearchControl) break
+                val hasNavigateUp = inChatThread || elems.any {
+                    it.contentDescription.equals("Navigate up", ignoreCase = true) ||
+                    it.contentDescription.equals("Back", ignoreCase = true)
+                }
+                if (hasNavigateUp) {
+                    service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                    delay(480L)
+                } else {
+                    break
+                }
+            }
+
+            // Step 1: Open Search bar and wait until editable Search field actually appears
+            var rootNow = service.getActiveRootNode(forceRefresh = true)
+            var elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
+            fun hasEditableSearchBar(els: List<UiElementInfo>): Boolean = els.any { el ->
+                el.isEditable && (
+                    el.primaryLabel.contains("search", ignoreCase = true) ||
+                    el.viewId.contains("search_src_text", ignoreCase = true) ||
+                    el.viewId.contains("search", ignoreCase = true)
+                ) && !el.viewId.contains("entry", ignoreCase = true)
+            }
+            if (!hasEditableSearchBar(elemsNow)) {
+                val searchBtn = elemsNow.firstOrNull {
+                    it.viewId.contains("menuitem_search", ignoreCase = true) ||
+                    it.viewId.contains("search", ignoreCase = true) ||
+                    it.contentDescription.contains("search", ignoreCase = true) ||
+                    it.primaryLabel.contains("search", ignoreCase = true)
+                }
+                if (searchBtn != null) {
+                    service.performClickAtRect(searchBtn.bounds)
+                    for (poll in 0 until 8) {
+                        delay(160L)
+                        elemsNow = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+                        if (hasEditableSearchBar(elemsNow)) break
+                    }
+                }
+            }
+
+            if (!hasEditableSearchBar(elemsNow)) {
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "WhatsApp Search bar khul nahi paaya; safety ke liye galat chat mein '$recipientName' type nahi kiya gaya.",
+                    currentStateSummary = captureCurrentStateSummary(service),
+                    verified = false
+                )
+            }
+
+            // Step 2: Inject ONLY recipientName into verified Search field
+            val searchTypeRes = handleType(
+                text = recipientName,
+                targetInputName = "Search",
+                submit = false,
+                clearExisting = true
+            )
+            if (!searchTypeRes.success) {
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "Opened WhatsApp, but could not type '$recipientName' into the search bar.",
+                    currentStateSummary = captureCurrentStateSummary(service),
+                    verified = false
+                )
+            }
+
+            delay(850L)
+
+            // Step 3: Find matching contact row below the search bar (strict contact/title match first)
+            rootNow = service.getActiveRootNode(forceRefresh = true)
+            elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
+
+            val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
+            val nonAvatarCandidates = elemsNow.filter { el ->
+                val vId = el.viewId.lowercase(Locale.ROOT)
+                val desc = el.contentDescription.lowercase(Locale.ROOT)
+                !el.isEditable &&
+                el.bounds.top > 220 &&
+                !vId.contains("search_src_text") &&
+                !vId.contains("search_input") &&
+                !vId.contains("contact_photo") &&
+                !vId.contains("avatar") &&
+                !vId.contains("profile_pic") &&
+                !vId.contains("conversations_row_contact_photo") &&
+                !desc.contains("profile photo") &&
+                !desc.contains("profile picture") &&
+                !(el.bounds.right < screenW * 0.24f && el.bounds.width() < screenW * 0.25f)
+            }
+            val strictNamedRows = nonAvatarCandidates.filter { el ->
+                el.viewId.contains("conversations_row_contact_name", ignoreCase = true) ||
+                el.viewId.contains("contactpicker_row_name", ignoreCase = true)
+            }
+            val candidateRow = strictNamedRows.firstOrNull {
+                it.primaryLabel.equals(recipientName, ignoreCase = true)
+            } ?: strictNamedRows.firstOrNull { el ->
                 el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
                     lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
                 }
-        } ?: nonAvatarCandidates.firstOrNull { el ->
-            val label = "${el.primaryLabel} ${el.text} ${el.contentDescription}".lowercase(Locale.ROOT)
-            label.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { label.contains(it) })
+            } ?: nonAvatarCandidates.firstOrNull { el ->
+                !el.viewId.contains("last_message", ignoreCase = true) &&
+                !el.viewId.contains("single_msg", ignoreCase = true) &&
+                el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
+                    lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                }
+            }
+
+            if (candidateRow == null) {
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "WhatsApp search mein '$recipientName' naam ka koi verified contact/chat nahi mila (random chat par nahi bheja).",
+                    currentStateSummary = groundingEngine.formatElementsSummary(elemsNow, rootNow),
+                    verified = false
+                )
+            }
+
+            val tapX = (candidateRow.bounds.left + candidateRow.bounds.width() * 0.62f)
+                .coerceAtLeast(screenW * 0.30f)
+                .coerceAtMost(screenW * 0.85f)
+            val tapY = candidateRow.bounds.exactCenterY()
+            service.clickAt(tapX, tapY, 80L)
+            delay(450L)
+
+            val postTapElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+            val composerVisible = postTapElems.any { el ->
+                val v = el.viewId.lowercase(Locale.ROOT)
+                val l = el.primaryLabel.lowercase(Locale.ROOT)
+                v.contains("entry") || v.contains("composer") || (el.isEditable && l.contains("message"))
+            }
+            if (!composerVisible) {
+                Log.w(TAG, "WhatsApp chat composer not visible after row tap; pressing BACK and retrying right-center tap once...")
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
+                delay(350L)
+                service.clickAt((screenW * 0.60f), tapY, 80L)
+                delay(500L)
+            } else {
+                delay(350L)
+            }
         }
 
-        if (candidateRow == null) {
-            return@withContext TaskActionResult(
-                success = false,
-                message = "Searched for '$recipientName' in WhatsApp, but no matching contact or chat was found on screen.",
-                currentStateSummary = groundingEngine.formatElementsSummary(elemsNow, rootNow),
-                verified = false
-            )
-        }
-
-        // #18: Tap strictly on the right-center of the row (>= 30% screen width) to avoid circular profile avatar popup
-        val tapX = (candidateRow.bounds.left + candidateRow.bounds.width() * 0.62f)
-            .coerceAtLeast(screenW * 0.30f)
-            .coerceAtMost(screenW * 0.85f)
-        val tapY = candidateRow.bounds.exactCenterY()
-        service.clickAt(tapX, tapY, 80L)
-        delay(450)
-
-        // #18: Verify message composer is visible; if Profile/Info popup opened instead, press BACK, wait 350ms, and retry once
-        val postTapElems = groundingEngine.scanScreen(service.getActiveRootNode())
-        val composerVisible = postTapElems.any { el ->
-            val v = el.viewId.lowercase(Locale.ROOT)
-            val l = el.primaryLabel.lowercase(Locale.ROOT)
-            v.contains("entry") || v.contains("composer") || (el.isEditable && l.contains("message"))
-        }
-        if (!composerVisible) {
-            Log.w(TAG, "WhatsApp chat composer not visible after row tap (profile popup may have opened); pressing BACK and retrying right-center tap once...")
-            service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-            delay(350)
-            service.clickAt((screenW * 0.60f), tapY, 80L)
-            delay(500)
-        } else {
-            delay(350)
-        }
-
-        // Step 4: Verify chat composer is open and directly inject the message
+        // Step 4: Verify chat composer is open and REPLACE text cleanly so recipient name NEVER glues onto message!
         val msgTypeRes = handleType(
             text = message,
             targetInputName = "Message",
             submit = true,
-            clearExisting = false
+            clearExisting = true
         )
 
         val sentVerified = service.awaitWhatsAppAutoSend(timeoutMs = 3500L) || msgTypeRes.success

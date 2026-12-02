@@ -16,6 +16,21 @@ object HindiAsrNormalizer {
         val isAuraForeground: Boolean = false
     )
 
+    private val ITALIAN_OR_EUROPEAN_FILLER_PHRASES = listOf(
+        "mi scusi",
+        "mi scuzi",
+        "non ho capito",
+        "puoi ripetere",
+        "non lo so",
+        "grazie mille",
+        "buongiorno a tutti",
+        "buonasera",
+        "arrivederci",
+        "sottotitoli",
+        "per favore",
+        "che cosa"
+    )
+
     private val SPANISH_OR_PORTUGUESE_FILLER_PHRASES = listOf(
         "gracias por ver",
         "muchas gracias",
@@ -168,10 +183,12 @@ object HindiAsrNormalizer {
         val lower = trimmed.lowercase(Locale.ROOT)
         val langLower = activeLanguageTag.trim().lowercase(Locale.ROOT)
         val allowSpanishOrPortuguese = langLower.startsWith("es") || langLower.startsWith("pt")
+        val allowItalian = langLower.startsWith("it")
 
         if (!allowSpanishOrPortuguese && (trimmed.contains("¿") || trimmed.contains("¡"))) return true
         if (!allowSpanishOrPortuguese && SPANISH_ACCENT_OR_FILLER_REGEX.containsMatchIn(trimmed)) return true
         if (!allowSpanishOrPortuguese && SPANISH_OR_PORTUGUESE_FILLER_PHRASES.any { lower.contains(it) }) return true
+        if (!allowItalian && ITALIAN_OR_EUROPEAN_FILLER_PHRASES.any { lower.contains(it) }) return true
         if (FOREIGN_FILLER_PHRASES.any { lower.contains(it) }) return true
 
         val allowCyrillic = langLower.startsWith("ru")

@@ -1,11 +1,12 @@
 {
-  "version_code": 258,
-  "version_name": "2.4.18",
+  "version_code": 259,
+  "version_name": "2.4.19",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.18 — Phase 6 & Phase 7: Permanent Light Porcelain theme lock, Normal (100%) text scaling reset, UI declutter & scroll lag fixes, clean /api/agy/hub/restart multi-account sync",
-    "Added Zero-Key Live Public APIs (Open-Meteo weather/AQI, Frankfurter/Currency-api FX, CoinGecko/CoinPaprika crypto, Razorpay IFSC, MFAPI India NAV, India PIN code, Free Dictionary, Wikipedia, arXiv, Google OSV CVEs, npm, Iconify SVG icons, USGS Earthquakes, TheMealDB, OpenFoodFacts, Nager.Date, Spaceflight News, JokeAPI, Radio Browser) in Voice & live_data_mcp",
-    "Fixed AuraBrandAliasNormalizer wake capitalization/wapas phrases and HindiAsrNormalizer Spanish active-language guard, with Phase 2-7 unit test suites"
+    "Aura AI v2.4.19 — Unified Phone Control Architecture (Sanna/AdbPhoneAgent/FoneClaw/DeVA/phone-for-ai-agent/Phone-MCP) & Personal AI Voice Operator/Companion System Prompt",
+    "Added FoneClaw & Phone-MCP voice tools (read_sms_messages, read_call_logs, manage_calendar, get_device_health, device_permission_audit, manage_notifications, search_device_files, open_latest_screenshot), SnapshotGuard + ActionHistoryTracker + RiskPolicyGate (Quiz Read-Only Lock) + 1-tap Runtime Permission dialog",
+    "Fixed Part 1+2 voice/browser issues: today trends never forced into /last30days, personalized Chat welcome, Italian ASR hallucination filter, cross-chat Discovery routing & clean titles, localhost:3000 preview reuse, browser_eval_js + delegate_browser_task_to_chat, WebView audio stop, WhatsApp search-vs-composer & @mention attribution, Reels scroll & Quiz click lock",
+    "Added Chat @swarm/@planner/@researcher/@coder/@reviewer/@tester Multi-Agent Collaboration Room & OpenCode Free-Tier 1-Tap Quick Start"
   ],
   "is_critical": false
 }

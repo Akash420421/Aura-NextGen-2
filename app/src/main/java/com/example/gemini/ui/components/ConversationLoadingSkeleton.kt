@@ -412,7 +412,8 @@ fun SidebarChatListSkeleton(
 @Composable
 fun NewChatSignInPromptCard(
     onSignInClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onTryOpenCodeFree: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -478,6 +479,21 @@ fun NewChatSignInPromptCard(
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium
             )
+        }
+
+        if (onTryOpenCodeFree != null) {
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onTryOpenCodeFree,
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 18.dp, vertical = 9.dp)
+            ) {
+                Text(
+                    text = "Try Free AI Models (OpenCode — No Subscription)",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
         }
     }
 }

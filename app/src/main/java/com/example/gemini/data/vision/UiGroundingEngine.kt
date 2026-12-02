@@ -5,6 +5,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
+import com.example.gemini.data.automation.PhoneControlKernel
 import com.example.gemini.data.automation.YouTubeSearchHelper
 import java.util.Locale
 import kotlin.math.abs
@@ -114,7 +115,15 @@ class UiGroundingEngine {
         if (root == null) return emptyList()
         val elements = mutableListOf<UiElementInfo>()
         traverseSubtree(root, elements) { elements.size + 1 }
-        return elements
+        val bounded = if (elements.size > PhoneControlKernel.MAX_BOUNDED_UI_NODES) {
+            elements.take(PhoneControlKernel.MAX_BOUNDED_UI_NODES)
+        } else elements
+        PhoneControlKernel.SnapshotGuard.recordTree(
+            packageName = root.packageName?.toString().orEmpty(),
+            elementCount = bounded.size,
+            signatureHash = bounded.hashCode()
+        )
+        return bounded
     }
 
     /**
@@ -133,9 +142,17 @@ class UiGroundingEngine {
                 val key = "${el.viewId}|${el.text}|${el.contentDescription}|${el.bounds.left},${el.bounds.top},${el.bounds.right},${el.bounds.bottom}"
                 if (seenKeys.add(key)) {
                     elements.add(el)
+                    if (elements.size >= PhoneControlKernel.MAX_BOUNDED_UI_NODES) break
                 }
             }
+            if (elements.size >= PhoneControlKernel.MAX_BOUNDED_UI_NODES) break
         }
+        val primaryPkg = roots.firstOrNull()?.packageName?.toString().orEmpty()
+        PhoneControlKernel.SnapshotGuard.recordTree(
+            packageName = primaryPkg,
+            elementCount = elements.size,
+            signatureHash = elements.hashCode()
+        )
         return elements
     }
 

@@ -78,6 +78,46 @@ class AuraNotificationListenerService : NotificationListenerService() {
         return results
     }
 
+    /** Dismisses active notifications matching [query] (package, app, or text), or all dismissible if blank. */
+    fun dismissMatching(query: String? = null): Int {
+        val sbns: Array<StatusBarNotification> = runCatching { activeNotifications }.getOrNull() ?: return 0
+        val cleanQ = query?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() }
+        var count = 0
+        for (sbn in sbns) {
+            val pkg = sbn.packageName ?: continue
+            if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") continue
+            val n = sbn.notification ?: continue
+            if ((n.flags and Notification.FLAG_ONGOING_EVENT) != 0) continue
+            if (cleanQ != null) {
+                val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+                val text = extractBestNotificationBody(n, n.extras ?: Bundle.EMPTY)
+                val hay = "$pkg $title $text".lowercase(Locale.ROOT)
+                if (!hay.contains(cleanQ)) continue
+            }
+            if (runCatching { cancelNotification(sbn.key); true }.getOrDefault(false)) count++
+        }
+        return count
+    }
+
+    /** Snoozes matching active notifications for [durationMs] on Android O+. */
+    fun snoozeMatching(query: String?, durationMs: Long = 1_800_000L): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return 0
+        val sbns: Array<StatusBarNotification> = runCatching { activeNotifications }.getOrNull() ?: return 0
+        val cleanQ = query?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.isNotBlank() } ?: return 0
+        val clampedMs = durationMs.coerceIn(60_000L, 43_200_000L)
+        var count = 0
+        for (sbn in sbns) {
+            val pkg = sbn.packageName ?: continue
+            if (pkg == packageName || pkg == "android" || pkg == "com.android.systemui") continue
+            val n = sbn.notification ?: continue
+            val title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+            val text = extractBestNotificationBody(n, n.extras ?: Bundle.EMPTY)
+            if (!"$pkg $title $text".lowercase(Locale.ROOT).contains(cleanQ)) continue
+            if (runCatching { snoozeNotification(sbn.key, clampedMs); true }.getOrDefault(false)) count++
+        }
+        return count
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return

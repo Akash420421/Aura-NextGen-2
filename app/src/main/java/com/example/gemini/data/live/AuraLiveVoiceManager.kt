@@ -522,23 +522,36 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val enforceMale = JarvisPreferences.permanentMaleVoice.value ||
             JarvisPreferences.persona.value.equals("male", ignoreCase = true)
         val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
-        sb.append(com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt(enforceMalePersona = enforceMale))
+        appContext?.let { com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.init(it) }
+        val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+        val savedUserName = AuraMemoryV2.getRememberedUserName()
+        sb.append(
+            com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt(
+                enforceMalePersona = enforceMale,
+                customUserPrompt = JarvisPreferences.customVoicePrompt.value,
+                savedUserName = savedUserName,
+                quizReadOnlyLocked = com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.isQuizReadOnly(),
+                appHintsBlock = com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.formatPromptBlock(fgPkg),
+                intentsSummary = buildString {
+                    append(com.example.gemini.data.automation.PhoneControlKernel.IntentRegistry.compactPromptCatalog())
+                    val hist = com.example.gemini.data.automation.PhoneControlKernel.ActionHistoryTracker.formatRecentHistory(5)
+                    if (hist.isNotBlank()) append("\n").append(hist)
+                }
+            )
+        )
         sb.append("\n### Spoken Language Setting\n")
         sb.append("- ").append(com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective(langTag)).append("\n")
-        AuraMemoryV2.getRememberedUserName()?.let { savedUserName ->
-            sb.append("- USER NAME LOCK: The user's verified name is '$savedUserName'. Address them naturally as '$savedUserName'.\n")
-        }
         sb.append("\n### Hinglish ASR notes:\n")
         sb.append("- App/AI name aliases: 'aur app', 'ora', 'aora', 'oura', 'aurora', 'laura' in wake/app context mean 'Aura'. MCQ '15 rupaye' / '15ve' mean ordinal question number; 'be/see/di' mean B/C/D; 'melt' = 'Meta Suite'; 'Cognito' = 'Incognito'; never confuse 'one/open' with 'band'.\n\n")
 
         sb.append("### Tool Routing Cheat-Sheet (call directly, verify output):\n")
-        sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/trending answers; `delegate_research_to_chat(query, use_last30days)` for deep research or 'chat me search karo'; `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
-        sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; never ask discovery rounds in voice.\n")
-        sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)`.\n")
-        sb.append("- Device & Volume: `get_device_status()`, `set_volume(action, stream, percentage)` (wait if `permission_required`), `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`.\n")
-        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `reply_whatsapp_notification(sender_name, message, action)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
-        sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)`, `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
-        sb.append("- In-Built Browser: `open_in_app_browser(url)`, `browser_read_page(mode=\"interactive\"|\"text\"|\"images\")`, `browser_find(query)`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `close_in_app_browser()`.\n")
+        sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/today-trend answers; `delegate_research_to_chat(query, use_last30days=false)` for deep research or 'chat me search karo' (use_last30days=true ONLY for 30-day queries); `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
+        sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
+        sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
+        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`.\n")
+        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
+        sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
+        sb.append("- In-Built Browser: `open_in_app_browser(url)`, `browser_read_page(mode=\"interactive\"|\"text\"|\"images\")`, `browser_find(query)`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js(script)`, `delegate_browser_task_to_chat(instruction)`, `close_in_app_browser()`.\n")
         sb.append("- Screen Share: ONLY when asked explicitly ('screen share karo') or visual-only media (`request_screen_share`), binding visual inspiration to `[ACTIVE PROJECT CONTEXT]` when present.\n")
         sb.append("- Memory: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`.\n\n")
 
@@ -583,7 +596,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     }
                     is AuraAgentEvent.BuildCompleted -> {
                         proactiveStatusJob?.cancel()
-                        "Your project '${ev.title}' finished cleanly: ${ev.summary.take(180)}. Announce this in 1 concise first-person Hindi/Hinglish sentence."
+                        "Your project '${ev.title}' finished cleanly: ${ev.summary.take(180)}. Announce this in 1 concise first-person Hindi/Hinglish sentence. Stay on the user's current screen — NEVER navigate to the Home screen or close their active browser."
                     }
                     is AuraAgentEvent.StepMilestone -> {
                         "Milestone reached: ${ev.summary.take(160)}. Give a crisp 1-sentence first-person Hindi/Hinglish update."
@@ -594,7 +607,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     is AuraAgentEvent.WhatsAppIncoming -> {
                         val grp = if (ev.isGroupChat && !ev.groupName.isNullOrBlank()) " in group '${ev.groupName}'" else ""
                         val sensitiveNote = if (ev.isSensitive) " IMPORTANT: Message looks sensitive (OTP/payment/emergency) so NEVER auto-send." else ""
-                        "WhatsApp Smart Confirm notification: '${ev.cleanSenderName}'$grp sent: \"${ev.messageText.take(200)}\".$sensitiveNote Suggested reply: \"${ev.suggestedDraft}\". Tell the user in 1-2 short Hindi/Hinglish sentences who messaged and what they said, mention the suggested reply briefly, and ask if they want to send it or say a custom reply using `reply_whatsapp_notification`."
+                        val mentionNote = if (ev.mentionedTargets.isNotEmpty()) {
+                            " NOTE: Message explicitly mentions ${ev.mentionedTargets.joinToString(", ")} — clarify who is being addressed instead of assuming the user is asked to act."
+                        } else ""
+                        "WhatsApp Smart Confirm notification: '${ev.cleanSenderName}'$grp sent: \"${ev.messageText.take(200)}\".$sensitiveNote$mentionNote Suggested reply: \"${ev.suggestedDraft}\". Tell the user in 1-2 short Hindi/Hinglish sentences who messaged and what they said, mention the suggested reply briefly, and ask if they want to send it or say a custom reply using `reply_whatsapp_notification`."
                     }
                     is AuraAgentEvent.WhatsAppAutoReplied -> {
                         "Direct WhatsApp Auto-Reply sent in background to '${ev.senderName}' (for \"${ev.incomingText.take(120)}\"): sent \"${ev.sentReply}\". Inform the user in 1 crisp Hindi/Hinglish sentence."
@@ -705,6 +721,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             isAuraForeground = appContext?.let { isAuraPackage(fgPkg, it.packageName) } == true
         )
         val normalized = HindiAsrNormalizer.normalize(textChunk, hint)
+        com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.processUtteranceLock(normalized)
         lastUserUtterance = normalized
         lastUserUtteranceMs = System.currentTimeMillis()
         _lastTranscript.value = normalized
@@ -1150,30 +1167,47 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("target", "IN_APP_BROWSER")
                             .put("message", "Opened Aura In-Built Browser on screen. Ready for open_in_app_browser, browser_type, browser_click, and browser_scroll.")
                     } else if (appName.equals("youtube", true) || appName.equals("yt", true)) {
-                        // #21: Always launch native YouTube app first via packageManager; NEVER auto-search "Trending music"
-                        val ytIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
-                        }
-                        val launched = if (ytIntent != null) {
-                            ActivityLauncherHelper.startActivitySafely(context, ytIntent)
-                        } else {
-                            AppLauncher.launchApp(context, "youtube", appNumber)
-                        }
-                        if (launched) {
-                            val (fgPkg, screenSummary) = VisualTaskOrchestrator.getInstance().waitForAppInForeground("youtube", timeoutMs = 3500L)
-                            JSONObject().put("status", "success")
-                                .put("message", "Opened native YouTube app.")
-                                .put("foreground_app", fgPkg)
-                                .put("current_state", screenSummary)
-                        } else {
-                            // Only fall back to Aura In-Built Browser if YouTube app is genuinely not installed
+                        val utterL = lastUserUtterance.lowercase(Locale.ROOT)
+                        val stayInBuiltBrowser = ChatContextBridge.isInBuiltBrowserActive() &&
+                            !utterL.contains("youtube app") &&
+                            !utterL.contains("native youtube") &&
+                            !utterL.contains("real app") &&
+                            !utterL.contains("app khol")
+                        if (stayInBuiltBrowser) {
                             withContext(Dispatchers.Main) {
-                                com.example.gemini.ui.browser.BrowserSessionManager.instance.openUrl("https://m.youtube.com", newTab = true)
+                                BrowserSessionManager.instance.openUrl("https://m.youtube.com", newTab = false)
                                 ChatContextBridge.requestViewMode("BROWSER")
                                 bringAuraToForeground(context)
                             }
                             JSONObject().put("status", "success")
-                                .put("message", "YouTube app is not installed; opened YouTube inside Aura In-Built Browser.")
+                                .put("target", "IN_APP_BROWSER")
+                                .put("message", "Opened YouTube inside Aura In-Built Browser (keeping you inside In-Built Browser). Use browser_read_page / browser_click / browser_eval_js.")
+                        } else {
+                            // Launch native YouTube app via packageManager when user requested external app or isn't inside In-Built Browser
+                            val ytIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            }
+                            val launched = if (ytIntent != null) {
+                                ActivityLauncherHelper.startActivitySafely(context, ytIntent)
+                            } else {
+                                AppLauncher.launchApp(context, "youtube", appNumber)
+                            }
+                            if (launched) {
+                                val (fgPkg, screenSummary) = VisualTaskOrchestrator.getInstance().waitForAppInForeground("youtube", timeoutMs = 3500L)
+                                JSONObject().put("status", "success")
+                                    .put("message", "Opened native YouTube app.")
+                                    .put("foreground_app", fgPkg)
+                                    .put("current_state", screenSummary)
+                            } else {
+                                // Only fall back to Aura In-Built Browser if YouTube app is genuinely not installed
+                                withContext(Dispatchers.Main) {
+                                    com.example.gemini.ui.browser.BrowserSessionManager.instance.openUrl("https://m.youtube.com", newTab = true)
+                                    ChatContextBridge.requestViewMode("BROWSER")
+                                    bringAuraToForeground(context)
+                                }
+                                JSONObject().put("status", "success")
+                                    .put("message", "YouTube app is not installed; opened YouTube inside Aura In-Built Browser.")
+                            }
                         }
                     } else {
                         val launched = AppLauncher.launchApp(context, appName, appNumber)
@@ -1390,6 +1424,46 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         targetName = args.optString("target_name").ifBlank { args.optString("query") }.takeIf { it.isNotBlank() },
                         tabId = args.optString("tab_id").takeIf { it.isNotBlank() }
                     )
+                }
+
+                "browser_eval_js" -> {
+                    ensureBrowserOpen(context)
+                    val script = args.optString("script", "").ifBlank { args.optString("js", "") }.trim()
+                    val tabId = args.optString("tab_id").takeIf { it.isNotBlank() }
+                    if (script.isBlank()) {
+                        JSONObject().put("status", "error").put("message", "script cannot be empty for browser_eval_js.")
+                    } else {
+                        val res = BrowserSessionManager.instance.evaluateJs(tabId, script)
+                        val tab = BrowserSessionManager.instance.getTab(tabId)
+                        res.fold(
+                            onSuccess = { out ->
+                                JSONObject().apply {
+                                    put("status", "success")
+                                    put("tab_id", tab?.id ?: tabId ?: "")
+                                    put("url", tab?.url.orEmpty())
+                                    put("result", out.take(8000))
+                                    put("message", out.take(4000))
+                                }
+                            },
+                            onFailure = { err ->
+                                JSONObject().put("status", "error").put("message", err.message ?: "JS execution failed")
+                            }
+                        )
+                    }
+                }
+
+                "delegate_browser_task_to_chat" -> {
+                    val instruction = args.optString("instruction", "")
+                        .ifBlank { args.optString("query", "") }
+                        .ifBlank { args.optString("task", "") }
+                        .trim()
+                    val keepOpen = args.optBoolean("keep_browser_open", true)
+                    if (instruction.isBlank()) {
+                        JSONObject().put("status", "error").put("message", "instruction cannot be empty for delegate_browser_task_to_chat.")
+                    } else {
+                        val reply = ChatContextBridge.delegateBrowserTaskToChat(instruction, keepBrowserOpen = keepOpen)
+                        JSONObject().put("status", if (reply.startsWith("Error")) "error" else "success").put("message", reply)
+                    }
                 }
 
                 "browser_type" -> {
@@ -1636,15 +1710,38 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "media_playback_control" -> {
                     val action = args.optString("action", "toggle")
+                    val norm = action.trim().lowercase(Locale.ROOT)
                     val seekSec = args.optInt("seconds", args.optInt("seek_seconds", 10)).coerceIn(1, 300)
-                    if (ChatContextBridge.isInBuiltBrowserActive()) {
+                    val inBuiltActive = ChatContextBridge.isInBuiltBrowserActive()
+                    val shouldAlsoControlWeb = inBuiltActive ||
+                        norm in setOf("pause", "stop", "mute", "toggle", "play_pause")
+
+                    if (inBuiltActive) {
                         val msg = BrowserSessionManager.instance.controlWebVideo(action, seekSec.toDouble())
                         val ok = !msg.startsWith("Failed", true) && !msg.startsWith("No ", true)
                         JSONObject().put("status", if (ok) "success" else "error").put("message", msg)
                     } else {
+                        var pausedWebMessage: String? = null
+                        if (shouldAlsoControlWeb) {
+                            val tabs = withContext(Dispatchers.Main) { BrowserSessionManager.instance.tabs.toList() }
+                            val webAction = if (norm == "stop") "pause" else norm
+                            for (t in tabs) {
+                                if (t.url.startsWith("http", ignoreCase = true)) {
+                                    val wMsg = BrowserSessionManager.instance.controlWebVideo(webAction, seekSec.toDouble(), t.id)
+                                    if (!wMsg.startsWith("Failed", true) && !wMsg.startsWith("No ", true)) {
+                                        pausedWebMessage = wMsg
+                                    }
+                                }
+                            }
+                        }
                         val res = YouTubeController.performPlayerAction(context, action, seekSec)
-                        JSONObject().put("status", if (res.success) "success" else "error")
-                            .put("message", res.message ?: "Media action '$action' performed.")
+                        val combinedOk = res.success || pausedWebMessage != null
+                        val finalMsg = listOfNotNull(
+                            pausedWebMessage?.let { "In-Built Browser: $it" },
+                            res.message?.takeIf { it.isNotBlank() && (res.success || pausedWebMessage == null) }
+                        ).joinToString(" | ").ifBlank { "Media action '$action' performed." }
+                        JSONObject().put("status", if (combinedOk) "success" else "error")
+                            .put("message", finalMsg)
                     }
                 }
 
@@ -1893,7 +1990,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                         val stepResult: JSONObject = when (action) {
                             "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
-                            "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "close_in_app_browser" -> executeTool(action, stepObj)
+                            "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)
+                            "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot" -> executeTool(action, stepObj)
                             "answer_chat_question", "submit_chat_question", "answer_questionnaire" -> executeTool("answer_chat_question", stepObj)
                             "navigate_app_screen", "open_drawer", "close_drawer", "open_plugins", "open_settings", "open_gallery", "open_customize" -> executeTool(action, stepObj)
                             "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
@@ -2369,19 +2467,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 "delegate_research_to_chat" -> {
                     val rawQuery = args.optString("query", "").trim()
                     val useLast30 = args.optBoolean("use_last30days", false)
+                    val lowerQ = rawQuery.lowercase(Locale.ROOT)
                     if (rawQuery.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Research query cannot be empty.")
+                    } else if (lowerQ.contains("screen share") || lowerQ.contains("screenshare") || lowerQ.contains("screen share karo")) {
+                        JSONObject().put("status", "error")
+                            .put("message", "Screen share is NOT web research. Call `request_screen_share` tool directly instead of `delegate_research_to_chat`.")
                     } else {
-                        val lowerQ = rawQuery.lowercase(Locale.ROOT)
-                        val autoLast30 = useLast30 ||
-                            lowerQ.contains("last 30") || lowerQ.contains("30 days") ||
-                            lowerQ.contains("trending") || lowerQ.contains("reddit") ||
-                            lowerQ.contains("github") || lowerQ.contains("youtube")
-                        val prompt = if (autoLast30 && !rawQuery.startsWith("/last30days", ignoreCase = true)) {
-                            "/last30days $rawQuery"
-                        } else {
-                            rawQuery
-                        }
+                        val (prompt, usedLast30) = BuiltInChromeEngine.formatDelegatedResearchPrompt(rawQuery, useLast30)
                         withContext(Dispatchers.Main) {
                             _phase.value = Phase.THINKING
                             _statusText.value = "Delegating research to Chat..."
@@ -2391,12 +2484,28 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         JSONObject()
                             .put("status", "success")
                             .put("delegated_prompt", prompt)
+                            .put("used_last30days", usedLast30)
                             .put("message", reply)
                     }
                 }
 
                 "click_ui_element" -> {
                     val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                    val reqTarget = args.optString("target_name", "")
+                        .ifBlank { args.optString("text", "") }
+                        .ifBlank { args.optString("description", "") }
+                        .trim()
+                    com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.checkExecutionBlocked(
+                        toolName = "click_ui_element",
+                        targetName = reqTarget,
+                        foregroundPkg = fgPkg
+                    )?.let { blockReason ->
+                        return JSONObject().apply {
+                            put("status", "blocked")
+                            put("verified", false)
+                            put("message", blockReason)
+                        }
+                    }
                     if (ChatContextBridge.isInBuiltBrowserActive()) {
                         performBrowserClick(
                             context = context,
@@ -2745,23 +2854,55 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val rawDir = args.optString("project_dir", "").trim()
                     val preferredPort = args.optInt("port", com.example.gemini.data.local.LocalPreviewServerRunner.DEFAULT_PORT)
                     val openInBrowser = args.optBoolean("open_in_browser", true)
-                    val resolvedDir = rawDir.ifBlank {
-                        AuraAgentEventBus.activeProject.value.workspaceDir.ifBlank {
-                            "/data/user/0/com.termux/files/home/projects"
-                        }
+                    val existingAlive = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val conn = (java.net.URL("http://127.0.0.1:$preferredPort/").openConnection() as java.net.HttpURLConnection).apply {
+                                connectTimeout = 600
+                                readTimeout = 600
+                                requestMethod = "GET"
+                            }
+                            try {
+                                conn.responseCode in 200..399
+                            } finally {
+                                conn.disconnect()
+                            }
+                        }.getOrDefault(false)
                     }
-                    val serverRes = com.example.gemini.data.local.LocalPreviewServerRunner.startAndVerifyPreview(
-                        context = context,
-                        projectDir = resolvedDir,
-                        preferredPort = preferredPort,
-                        openInBrowser = openInBrowser
-                    )
-                    JSONObject().apply {
-                        put("status", if (serverRes.success) "success" else "error")
-                        put("url", serverRes.url)
-                        put("port", serverRes.port)
-                        put("server_type", serverRes.serverKind)
-                        put("message", serverRes.message)
+                    if (existingAlive) {
+                        val localUrl = "http://localhost:$preferredPort"
+                        if (openInBrowser) {
+                            withContext(Dispatchers.Main) {
+                                BrowserSessionManager.instance.openUrl(localUrl, newTab = false)
+                                ChatContextBridge.requestViewMode("BROWSER")
+                                bringAuraToForeground(context)
+                            }
+                        }
+                        JSONObject().apply {
+                            put("status", "success")
+                            put("url", localUrl)
+                            put("port", preferredPort)
+                            put("server_type", "existing_localhost")
+                            put("message", "Live server pehle se $localUrl par chal raha hai aur In-Built Browser mein khol diya hai.")
+                        }
+                    } else {
+                        val resolvedDir = rawDir.ifBlank {
+                            AuraAgentEventBus.activeProject.value.workspaceDir.ifBlank {
+                                "/data/user/0/com.termux/files/home/projects"
+                            }
+                        }
+                        val serverRes = com.example.gemini.data.local.LocalPreviewServerRunner.startAndVerifyPreview(
+                            context = context,
+                            projectDir = resolvedDir,
+                            preferredPort = preferredPort,
+                            openInBrowser = openInBrowser
+                        )
+                        JSONObject().apply {
+                            put("status", if (serverRes.success) "success" else "error")
+                            put("url", serverRes.url)
+                            put("port", serverRes.port)
+                            put("server_type", serverRes.serverKind)
+                            put("message", serverRes.message)
+                        }
                     }
                 }
 
@@ -2922,6 +3063,98 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         if (res.sourceUrl.isNotBlank()) put("source_url", res.sourceUrl)
                         put("cached", res.cached)
                         put("message", if (res.sourceUrl.isNotBlank()) "${res.summary}\nSource: ${res.sourceName} (${res.sourceUrl})" else res.summary)
+                    }
+                }
+
+                "read_sms_messages" -> {
+                    val limit = args.optInt("limit", 8).coerceIn(1, 30)
+                    val q = args.optString("query", "").takeIf { it.isNotBlank() }
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.readSmsMessages(context, limit, q)
+                    }
+                }
+
+                "read_call_logs" -> {
+                    val limit = args.optInt("limit", 10).coerceIn(1, 30)
+                    val filter = args.optString("filter", "all").takeIf { it.isNotBlank() }
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.readCallLogs(context, limit, filter)
+                    }
+                }
+
+                "manage_calendar" -> {
+                    val action = args.optString("action", "list")
+                    val title = args.optString("title", "")
+                    val desc = args.optString("description", "")
+                    val hoursFromNow = args.optInt("hours_from_now", 24)
+                    val durationMin = args.optInt("duration_minutes", 30).coerceIn(5, 720)
+                    val now = System.currentTimeMillis()
+                    val startMs = if (action.equals("create", true) || action.equals("add", true)) {
+                        now + hoursFromNow.toLong() * 3_600_000L
+                    } else 0L
+                    val endMs = if (startMs > 0L) startMs + durationMin.toLong() * 60_000L else 0L
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.manageCalendar(
+                            context = context,
+                            action = action,
+                            title = title,
+                            startMillis = startMs,
+                            endMillis = endMs,
+                            description = desc
+                        )
+                    }
+                }
+
+                "get_device_health" -> {
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.getDeviceHealthSnapshot(context)
+                    }
+                }
+
+                "device_permission_audit" -> {
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.auditDevicePermissions(context)
+                    }
+                }
+
+                "manage_notifications" -> {
+                    val action = args.optString("action", "dismiss").lowercase(Locale.ROOT)
+                    val q = args.optString("query", "").takeIf { it.isNotBlank() }
+                    val durMin = args.optInt("duration_minutes", 30).coerceIn(1, 720)
+                    val listener = AuraNotificationListenerService.instance
+                    if (listener == null) {
+                        JSONObject().put("status", "error")
+                            .put("message", "Notification Listener service is not active. Ask user or open Notification Access settings.")
+                    } else if (action == "snooze") {
+                        val cnt = listener.snoozeMatching(q, durMin.toLong() * 60_000L)
+                        JSONObject().put("status", if (cnt > 0) "success" else "error")
+                            .put("count", cnt)
+                            .put("message", if (cnt > 0) "Snoozed $cnt matching notification(s) for $durMin min." else "No matching active notification found to snooze.")
+                    } else {
+                        val cnt = listener.dismissMatching(q)
+                        JSONObject().put("status", if (cnt > 0) "success" else "error")
+                            .put("count", cnt)
+                            .put("message", if (cnt > 0) "Cleared $cnt notification(s)." else "No dismissible notification matched.")
+                    }
+                }
+
+                "search_device_files" -> {
+                    val q = args.optString("query", "").trim()
+                    val limit = args.optInt("limit", 15).coerceIn(1, 30)
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.searchDeviceFiles(q, limit)
+                    }
+                }
+
+                "open_latest_screenshot" -> {
+                    val screenshotsOnly = args.optBoolean("screenshots_only", true)
+                    val idx = args.optInt("index", 0).coerceAtLeast(0) + 1
+                    withContext(Dispatchers.IO) {
+                        com.example.gemini.data.automation.FoneClawSystemTools.openLatestMediaOrScreenshot(
+                            context = context,
+                            screenshotsOnly = screenshotsOnly,
+                            oneBasedIndex = idx
+                        )
                     }
                 }
 
@@ -3117,6 +3350,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         targetName: String?,
         tabId: String?
     ): JSONObject {
+        com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.checkExecutionBlocked(
+            toolName = "browser_click",
+            targetName = targetName.orEmpty(),
+            foregroundPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+        )?.let { blockReason ->
+            return JSONObject().apply {
+                put("status", "blocked")
+                put("verified", false)
+                put("message", blockReason)
+            }
+        }
         var ref = refArg?.trim()?.takeIf { it.isNotBlank() }
         var discoveryNote = ""
         if (ref == null) {

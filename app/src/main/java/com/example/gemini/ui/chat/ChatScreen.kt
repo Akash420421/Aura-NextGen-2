@@ -2514,7 +2514,8 @@ fun ChatScreen(
                                     com.example.gemini.data.remote.SystemStatus.UNAUTHENTICATED -> {
                                         if (isNetworkConnected) {
                                             com.example.gemini.ui.components.NewChatSignInPromptCard(
-                                                onSignInClick = { viewModel.loginToAgyHub(force = true) }
+                                                onSignInClick = { viewModel.loginToAgyHub(force = true) },
+                                                onTryOpenCodeFree = { viewModel.activateOpenCodeFreeQuickStart() }
                                             )
                                         }
                                     }
@@ -2841,6 +2842,11 @@ fun ChatScreen(
                     val isAtMentioning = mention != null
                     val atQuery = mention?.query ?: ""
 
+                    val roleSuggestions = remember(atQuery, isAtMentioning) {
+                        if (!isAtMentioning) emptyList()
+                        else com.example.gemini.data.remote.MultiAgentSwarmRoles.suggestions(atQuery)
+                    }
+
                     val fileSuggestions = remember(atQuery, chatProjectFiles, isAtMentioning) {
                         if (!isAtMentioning || chatProjectFiles.isEmpty()) emptyList()
                         else {
@@ -2851,7 +2857,7 @@ fun ChatScreen(
                     }
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = fileSuggestions.isNotEmpty(),
+                        visible = roleSuggestions.isNotEmpty() || fileSuggestions.isNotEmpty(),
                         enter = fadeIn() + expandVertically(expandFrom = Alignment.Bottom),
                         exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Bottom),
                         modifier = Modifier
@@ -2869,9 +2875,43 @@ fun ChatScreen(
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 220.dp)
+                                    .heightIn(max = 240.dp)
                                     .padding(vertical = 4.dp)
                             ) {
+                                items(roleSuggestions, key = { role -> "role_${role.handle}" }) { role ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable {
+                                                val newText = inputState.text.substring(0, atIndex) + "@${role.handle} "
+                                                inputState.setTextAndPlaceCursorAtEnd(newText)
+                                            }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (role.handle == "swarm" || role.handle == "team") Icons.Outlined.AutoAwesome else Icons.Outlined.SmartToy,
+                                            contentDescription = null,
+                                            tint = com.example.gemini.ui.components.OpenCodeAccent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "@${role.handle}",
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "${role.title} — ${role.subtitle}",
+                                            fontSize = 11.sp,
+                                            color = Color.Gray,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                                 items(fileSuggestions, key = { file -> file.path }) { file ->
                                     Row(
                                         modifier = Modifier

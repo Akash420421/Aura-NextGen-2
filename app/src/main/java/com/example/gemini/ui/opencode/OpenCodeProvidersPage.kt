@@ -164,8 +164,12 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
 
         val connected = integrations.filter { it.connected }
         if (connected.isEmpty() && error == null && !loading) {
-            Text("Nothing connected yet: OpenCode's free models work without an account.", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(top = 8.dp))
+            Text(
+                "Free Tier Ready — Zero API Key Needed: OpenCode's free Zen models work immediately without a subscription or sign-in. Toggle free models ON in the Models card below to start right away.",
+                fontSize = 12.sp,
+                color = OpenCodeAccent,
+                modifier = Modifier.padding(top = 8.dp)
+            )
         }
         connected.forEach { integ ->
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))

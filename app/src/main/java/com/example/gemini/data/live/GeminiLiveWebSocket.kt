@@ -833,7 +833,7 @@ class GeminiLiveWebSocket(
             // 12b. delegate_research_to_chat
             put(JSONObject().apply {
                 put("name", "delegate_research_to_chat")
-                put("description", "Delegates deep web research, comparisons, '/last30days' trending community research, or explicit 'chat me search karo / chat ko bhejo' requests to Aura's Chat agent (which has full search_web, read_url, and /last30days tools) and reports completion back in Voice.")
+                put("description", "Delegates deep live web search or explicit 'chat me search karo / chat ko bhejo' requests to Aura's Chat agent (`search_web`, `read_url`, and `/last30days`). For 'aaj ka / today / latest / abhi' trends or news, ALWAYS keep use_last30days=false (or call builtin_chrome_search first) so today's results are returned — use use_last30days=true ONLY when the user asks for past 30 days / monthly pulse. NEVER call this for Screen Share requests.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -843,7 +843,7 @@ class GeminiLiveWebSocket(
                         })
                         put("use_last30days", JSONObject().apply {
                             put("type", "BOOLEAN")
-                            put("description", "Set true for recent 30-day trends, Reddit/X/YouTube/GitHub community pulse, or '/last30days' topics.")
+                            put("description", "Set true ONLY when the user explicitly asks for last 30 days / past month trends or '/last30days'. Keep false for 'today / aaj ka / latest right now'.")
                         })
                     })
                     put("required", JSONArray().put("query"))
@@ -1208,7 +1208,7 @@ class GeminiLiveWebSocket(
             // 26. open_in_app_browser (Primary)
             put(JSONObject().apply {
                 put("name", "open_in_app_browser")
-                put("description", "Opens ANY website, URL, shortcut (e.g. 'google flow' opens labs.google/fx/tools/flow directly, 'youtube', 'amazon', 'flipkart'), or Google search inside Aura's own In-Built Browser and waits for the page to load cleanly so you can control it with browser_read_page/browser_find/browser_click/browser_type.")
+                put("description", "Opens ANY website, URL, shortcut (e.g. 'google flow' opens labs.google/fx/tools/flow directly, 'youtube', 'amazon', 'flipkart', 'localhost:3000', 'local server'), or Google search inside Aura's own In-Built Browser and waits for the page to load cleanly so you can control it with browser_read_page/browser_find/browser_click/browser_type/browser_eval_js/delegate_browser_task_to_chat.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -1417,6 +1417,46 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 26b. browser_eval_js
+            put(JSONObject().apply {
+                put("name", "browser_eval_js")
+                put("description", "Runs JavaScript directly inside Aura's In-Built Browser active tab and returns the result JSON/string. Ideal for resilient DOM actions (clicking SVG heart/wishlist icons, querying structured cards/prices, toggling YouTube Shorts/video state, reading computed states) when ref clicks miss.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("tab_id", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional browser tab ID; defaults to active tab.")
+                        })
+                        put("script", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "JavaScript code or IIFE to execute on the active page.")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("script") })
+                })
+            })
+
+            // 26c. delegate_browser_task_to_chat
+            put(JSONObject().apply {
+                put("name", "delegate_browser_task_to_chat")
+                put("description", "Delegates a complex multi-step In-Built Browser DOM task (e.g., liking multiple items, comparing prices, filling multi-field web forms, scraping filtered cards via Chat's full browser_mcp runner with browser_eval_js/browser_batch) WITHOUT creating Website Discovery chats or exiting In-Built Browser.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("instruction", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Clear instruction of what Chat's browser_mcp agent should perform on the active In-Built Browser tab.")
+                        })
+                        put("keep_browser_open", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Keep In-Built Browser visible on screen while Chat executes browser_mcp (default true).")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("instruction") })
+                })
+            })
+
             // Canonical open_in_app_browser is declared above (#26); aliases open_inbuilt_browser/open_url route identically without schema bloat.
 
             // 27. close_in_app_browser
@@ -1516,13 +1556,21 @@ class GeminiLiveWebSocket(
                         })
                         put("steps", JSONObject().apply {
                             put("type", "ARRAY")
-                            put("description", "Ordered list of automation steps to execute sequentially. Each item is an object with 'action' ('open_in_app_browser', 'browser_read_page', 'browser_find', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_tabs', 'browser_media_control', 'close_in_app_browser', 'answer_chat_question', 'navigate_app_screen', 'open_chat_by_name', 'open_app', 'send_whatsapp_message', 'reply_whatsapp_notification', 'configure_whatsapp_auto_reply', 'click_ui_element', 'answer_quiz_question', 'generate_image', 'type_text', 'scroll_screen', 'swipe_reel', 'search_and_play_youtube', 'youtube_action', 'set_volume', 'set_brightness', 'set_flashlight', 'set_ringer_mode', 'set_device_setting', 'system_action', 'media_playback_control', 'get_device_status', 'close_app', 'close_current_app', 'press_key', 'wait', 'inspect_screen') and parameters ('url', 'query', 'mode', 'tab_name', 'answer', 'screen_name', 'chat_name', 'app_name', 'target_name', 'text', 'recipient_name', 'sender_name', 'message', 'direction', 'submit', 'key', 'wait_ms', 'option', 'click_next', 'prompt', 'aspect_ratio', 'percentage', 'stream', 'step_percent', 'sections', 'setting', 'enabled', 'value').")
+                            put("description", "Ordered list of automation steps to execute sequentially. Each item is an object with 'action' ('open_in_app_browser', 'browser_read_page', 'browser_find', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_tabs', 'browser_media_control', 'browser_eval_js', 'delegate_browser_task_to_chat', 'close_in_app_browser', 'answer_chat_question', 'navigate_app_screen', 'open_chat_by_name', 'open_app', 'send_whatsapp_message', 'reply_whatsapp_notification', 'configure_whatsapp_auto_reply', 'click_ui_element', 'answer_quiz_question', 'generate_image', 'type_text', 'scroll_screen', 'swipe_reel', 'search_and_play_youtube', 'youtube_action', 'set_volume', 'set_brightness', 'set_flashlight', 'set_ringer_mode', 'set_device_setting', 'system_action', 'media_playback_control', 'get_device_status', 'read_sms_messages', 'read_call_logs', 'manage_calendar', 'get_device_health', 'device_permission_audit', 'manage_notifications', 'search_device_files', 'open_latest_screenshot', 'close_app', 'close_current_app', 'press_key', 'wait', 'inspect_screen') and parameters ('url', 'query', 'mode', 'tab_name', 'tab_id', 'script', 'instruction', 'answer', 'screen_name', 'chat_name', 'app_name', 'target_name', 'text', 'recipient_name', 'sender_name', 'message', 'direction', 'submit', 'key', 'wait_ms', 'option', 'click_next', 'prompt', 'aspect_ratio', 'percentage', 'stream', 'step_percent', 'sections', 'setting', 'enabled', 'value').")
                             put("items", JSONObject().apply {
                                 put("type", "OBJECT")
                                 put("properties", JSONObject().apply {
                                     put("action", JSONObject().apply {
                                         put("type", "STRING")
-                                        put("description", "Step action type: 'open_in_app_browser', 'browser_read_page', 'browser_find', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_tabs', 'browser_media_control', 'close_in_app_browser', 'answer_chat_question', 'navigate_app_screen', 'open_chat_by_name', 'open_app', 'send_whatsapp_message', 'reply_whatsapp_notification', 'configure_whatsapp_auto_reply', 'click_ui_element', 'answer_quiz_question', 'generate_image', 'type_text', 'scroll_screen', 'swipe_reel', 'search_and_play_youtube', 'youtube_action', 'set_volume', 'set_brightness', 'set_flashlight', 'set_ringer_mode', 'set_device_setting', 'system_action', 'media_playback_control', 'get_device_status', 'close_app', 'close_current_app', 'press_key', 'wait', 'inspect_screen'.")
+                                        put("description", "Step action type: 'open_in_app_browser', 'browser_read_page', 'browser_find', 'browser_click', 'browser_type', 'browser_scroll', 'browser_navigate', 'browser_tabs', 'browser_media_control', 'browser_eval_js', 'delegate_browser_task_to_chat', 'close_in_app_browser', 'answer_chat_question', 'navigate_app_screen', 'open_chat_by_name', 'open_app', 'send_whatsapp_message', 'reply_whatsapp_notification', 'configure_whatsapp_auto_reply', 'click_ui_element', 'answer_quiz_question', 'generate_image', 'type_text', 'scroll_screen', 'swipe_reel', 'search_and_play_youtube', 'youtube_action', 'set_volume', 'set_brightness', 'set_flashlight', 'set_ringer_mode', 'set_device_setting', 'system_action', 'media_playback_control', 'get_device_status', 'read_sms_messages', 'read_call_logs', 'manage_calendar', 'get_device_health', 'device_permission_audit', 'manage_notifications', 'search_device_files', 'open_latest_screenshot', 'close_app', 'close_current_app', 'press_key', 'wait', 'inspect_screen'.")
+                                    })
+                                    put("script", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "JavaScript code for browser_eval_js.")
+                                    })
+                                    put("instruction", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Instruction for delegate_browser_task_to_chat.")
                                     })
                                     put("percentage", JSONObject().apply {
                                         put("type", "INTEGER")
@@ -1694,7 +1742,7 @@ class GeminiLiveWebSocket(
             // 37. answer_quiz_question
             put(JSONObject().apply {
                 put("name", "answer_quiz_question")
-                put("description", "Fast, verified MCQ & quiz answer tool for Chrome and web exams: finds the requested option ('a', 'b', 'c', 'd', 'option 2', or Hindi/English text — scrolling if below fold), taps it cleanly, verifies the radio/checkbox tick is actually CHECKED, and optionally clicks 'Next' ONLY if tick verification passed so questions are never skipped.")
+                put("description", "Fast, verified MCQ & quiz answer tool for Chrome and web exams: finds the requested option ('a', 'b', 'c', 'd', 'option 2', or Hindi/English text — scrolling if below fold), taps it cleanly, verifies the radio/checkbox tick is actually CHECKED, and optionally clicks 'Next' ONLY if tick verification passed so questions are never skipped. NEVER call this tool when user says 'click mat kar', 'read only', or 'sirf answer aur reason bata' — use inspect_screen instead and answer verbally.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -1850,6 +1898,161 @@ class GeminiLiveWebSocket(
                         })
                     })
                     put("required", JSONArray().put("query"))
+                })
+            })
+
+            // 43b. read_sms_messages (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "read_sms_messages")
+                put("description", "Reads recent SMS inbox messages safely (OTPs masked/handled carefully) with optional sender/keyword query filter. Requests runtime READ_SMS permission via 1-tap dialog if missing.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("limit", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Max SMS messages to read (default 10).")
+                        })
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional sender or body keyword filter.")
+                        })
+                    })
+                })
+            })
+
+            // 43c. read_call_logs (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "read_call_logs")
+                put("description", "Reads recent call history (incoming, outgoing, missed) with contact names, durations, and timestamps. Supports filter: 'all', 'missed', 'incoming', 'outgoing'.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("limit", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Max call log entries (default 12).")
+                        })
+                        put("filter", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Filter: 'all', 'missed', 'incoming', or 'outgoing'.")
+                        })
+                    })
+                })
+            })
+
+            // 43d. manage_calendar (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "manage_calendar")
+                put("description", "Lists upcoming Android calendar events or creates a new calendar event/reminder. Action: 'list' or 'create'.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "'list' (default) or 'create'.")
+                        })
+                        put("title", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Event title when creating.")
+                        })
+                        put("hours_from_now", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Start offset in hours for new event (default 24) or days window for listing.")
+                        })
+                        put("duration_minutes", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Duration in minutes (default 30).")
+                        })
+                        put("description", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional event notes/description.")
+                        })
+                        put("days_ahead", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Lookahead days when listing (default 7).")
+                        })
+                    })
+                })
+            })
+
+            // 43e. get_device_health (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "get_device_health")
+                put("description", "Returns rich device health diagnostics: free/total storage, available RAM, battery %, temperature, charging state, network transport, and Android API level.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject())
+                })
+            })
+
+            // 43f. device_permission_audit (Phone-MCP)
+            put(JSONObject().apply {
+                put("name", "device_permission_audit")
+                put("description", "Audits critical Android permissions & services (Accessibility, Notification Listener, Overlay, Storage, Contacts, SMS, Call Log, Calendar, Phone) to report what is granted or missing.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject())
+                })
+            })
+
+            // 43g. manage_notifications (Phone-MCP)
+            put(JSONObject().apply {
+                put("name", "manage_notifications")
+                put("description", "Dismisses/clears or snoozes active Android status bar notifications matching a keyword or package, or clears dismissible notifications.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "'dismiss' (default) or 'snooze'.")
+                        })
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional app name, sender, or text keyword to match (blank matches all dismissible when action='dismiss').")
+                        })
+                        put("duration_minutes", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Snooze duration in minutes (default 30).")
+                        })
+                    })
+                })
+            })
+
+            // 43h. search_device_files (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "search_device_files")
+                put("description", "Searches accessible device Downloads, Documents, Pictures, DCIM, and Projects folders by filename/extension keyword.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Filename keyword or extension (e.g., 'resume', '.pdf', 'apk').")
+                        })
+                        put("limit", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Max matching files to return (default 15).")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("query") })
+                })
+            })
+
+            // 43i. open_latest_screenshot (FoneClaw)
+            put(JSONObject().apply {
+                put("name", "open_latest_screenshot")
+                put("description", "Finds and opens the user's latest screenshot (or recent photo) in Android Gallery/Viewer via MediaStore.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("screenshots_only", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True to search Screenshots folder/names first (default true).")
+                        })
+                        put("index", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "0 for latest, 1 for second latest, etc. (default 0).")
+                        })
+                    })
                 })
             })
 

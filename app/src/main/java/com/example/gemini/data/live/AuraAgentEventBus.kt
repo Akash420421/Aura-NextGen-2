@@ -134,6 +134,7 @@ sealed class AuraAgentEvent {
         val groupName: String?,
         val isSensitive: Boolean,
         val reason: String,
+        val mentionedTargets: List<String> = emptyList(),
         override val timestamp: Long = System.currentTimeMillis()
     ) : AuraAgentEvent()
 
