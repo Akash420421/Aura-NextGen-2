@@ -15,14 +15,16 @@ object AuraPromptBuilder {
         savedUserName: String? = null,
         quizReadOnlyLocked: Boolean = false,
         appHintsBlock: String = "",
-        intentsSummary: String = ""
+        intentsSummary: String = "",
+        learnedMistakesBlock: String = ""
     ): String = AuraVoicePromptProfile.compileRealtimePrompt(
         enforceMalePersona = enforceMalePersona,
         customUserPrompt = customUserPrompt,
         savedUserName = savedUserName,
         quizReadOnlyLocked = quizReadOnlyLocked,
         appHintsBlock = appHintsBlock,
-        intentsSummary = intentsSummary
+        intentsSummary = intentsSummary,
+        learnedMistakesBlock = learnedMistakesBlock
     )
 
     /** The hidden kickoff prompt voice sends to chat. */

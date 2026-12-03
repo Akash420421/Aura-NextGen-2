@@ -220,6 +220,12 @@ object PhoneControlKernel {
             while (history.size > MAX_ENTRIES) history.removeFirst()
             if (!success && !error.isNullOrBlank()) {
                 AccessibilityHintStore.recordHint(packageName, "Avoid failing action '$action' on '$target': $error")
+                com.example.gemini.data.agent.AgentHabitAndMistakeStore.recordMistake(
+                    context = packageName,
+                    mistakePattern = "$action($target): $error",
+                    avoidRule = "Action '$action' on '$target' failed ($error); verify fresh screen elements before retrying with alternate strategy.",
+                    source = "execution_failure"
+                )
             }
         }
 

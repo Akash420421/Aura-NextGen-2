@@ -74,7 +74,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         listOf(
             listOf(
                 row(JarvisSettingsPage.LIVE_API, I.Key, c.accentTeal, "Gemini Live API", if (liveApiKey.isNotBlank()) "Configured • Ready" else "Enter API Key"),
-                row(JarvisSettingsPage.MEMORY, I.Psychology, c.accentIndigo, "Persistent Memory", "${allMemories.size} facts"),
+                row(JarvisSettingsPage.MEMORY, I.Psychology, c.accentIndigo, "Memory, Rules & Content Studio", "${allMemories.size} facts"),
                 row(JarvisSettingsPage.AUTHORIZATIONS, I.Security, c.danger, "System Authorizations", "13 System Capabilities"),
                 row(JarvisSettingsPage.CONTACTS, I.Contacts, c.accentTeal, "Contacts & Quick Dial", "WhatsApp & Call Nicknames"),
                 row(
@@ -945,6 +945,142 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(18.dp)
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // ECC-powered Learned Mistakes & Instincts (auto-populated from failures & user corrections)
+                JCard(cardBg, cardBorder, "Learned Rules & Mistake Guard (ECC)") {
+                    com.example.gemini.data.agent.AgentHabitAndMistakeStore.init(context.applicationContext)
+                    val mistakeRules by com.example.gemini.data.agent.AgentHabitAndMistakeStore.rules.collectAsState()
+                    var customRuleText by remember { mutableStateOf("") }
+
+                    Text(
+                        "Aura automatically notes past failures & corrections ('bhejo mat', 'screen dekho pehle') so mistakes are never repeated.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = customRuleText,
+                            onValueChange = { customRuleText = it },
+                            label = { Text("Add avoid rule manually", fontSize = 12.sp) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        OutlinedButton(
+                            onClick = {
+                                if (customRuleText.isNotBlank()) {
+                                    com.example.gemini.data.agent.AgentHabitAndMistakeStore.recordMistake(
+                                        context = "global",
+                                        mistakePattern = "Manual rule",
+                                        avoidRule = customRuleText.trim(),
+                                        source = "manual"
+                                    )
+                                    customRuleText = ""
+                                }
+                            },
+                            enabled = customRuleText.isNotBlank()
+                        ) { Text("Save") }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Active Guard Rules (${mistakeRules.size})", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                        if (mistakeRules.isNotEmpty()) {
+                            TextButton(onClick = { com.example.gemini.data.agent.AgentHabitAndMistakeStore.clearAll() }) {
+                                Text("Clear", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    if (mistakeRules.isEmpty()) {
+                        JHint("No mistake guards saved yet.")
+                    } else {
+                        mistakeRules.take(10).forEach { r ->
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                    .padding(8.dp)
+                            ) {
+                                Text("[${r.contextKey}] • ${r.source} (${r.hits}x)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = JarvisCyan)
+                                Text(r.avoidRule, fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+
+                // YouTube Automation Agent Manual & Voice-Shared Studio
+                JCard(cardBg, cardBorder, "Content & Today Trend Studio") {
+                    val studioArtifacts by com.example.gemini.data.content.ContentStudioEngine.recentArtifacts.collectAsState()
+                    var studioInput by remember { mutableStateOf("") }
+                    var busy by remember { mutableStateOf(false) }
+
+                    JHint("Manual or Voice-triggered: scan real-time TODAY trends (no stale 30-day fallback) or generate approval-gated YouTube + 3 Shorts packs from any topic/URL.")
+                    OutlinedTextField(
+                        value = studioInput,
+                        onValueChange = { studioInput = it },
+                        label = { Text("Topic, niche, or GitHub/web URL", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                busy = true
+                                scope.launch {
+                                    val res = com.example.gemini.data.content.ContentStudioEngine.researchTodayTrends(
+                                        topicOrNiche = studioInput.ifBlank { "tech AI India trending today" }
+                                    )
+                                    busy = false
+                                    Toast.makeText(context, res.optString("message", "Done").take(140), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            enabled = !busy
+                        ) { Text("Today Trends", fontSize = 12.sp) }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (studioInput.isBlank()) {
+                                    Toast.makeText(context, "Enter topic or URL first", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    busy = true
+                                    scope.launch {
+                                        val res = com.example.gemini.data.content.ContentStudioEngine.generateContentPlan(
+                                            topicOrUrl = studioInput.trim()
+                                        )
+                                        busy = false
+                                        Toast.makeText(context, res.optString("message", "Generated").take(140), Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            },
+                            enabled = !busy
+                        ) { Text("Shorts Script Pack", fontSize = 12.sp) }
+                    }
+                    studioArtifacts.take(6).forEach { art ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f), RoundedCornerShape(8.dp))
+                                .padding(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text("${art.kind} • ${art.approvalStatus}", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = JarvisCyan)
+                            Text(art.title, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            Text(art.summary, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                            if (art.approvalStatus == "pending_approval") {
+                                TextButton(onClick = { com.example.gemini.data.content.ContentStudioEngine.approveArtifact(art.id) }) {
+                                    Text("Approve Pack", fontSize = 12.sp)
                                 }
                             }
                         }

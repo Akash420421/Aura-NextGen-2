@@ -1,14 +1,13 @@
 {
-  "version_code": 260,
-  "version_name": "2.4.20",
+  "version_code": 261,
+  "version_name": "2.4.21",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.20 — Part 7 Scroll/Volume Engine & Screen-Recording Bug Fixes",
-    "Restored Part 7 single-stroke touch-first scroll/swipe across YouTube, Instagram Reels/Shorts, feeds, and explicit left-to-right / right-to-left card swipes + Devanagari Hindi ASR normalization",
-    "Aligned VolumeController with Part 7 direct STREAM_MUSIC execution and added Devanagari/trailing-filler Hinglish volume parsing without security blocks",
-    "Added save_voice_contact, get_voice_contacts, and delete_last_whatsapp_message tools; prevented Settings/Add Voice Contact modal typing from jumping to Chat",
-    "Fixed WhatsApp active open-chat ('isko bhej do'), 'X wala chat' foreground boundary, composer placeholder glue ('Message+91...'), Smart-Confirm cough auto-send guard, contact-number lookup, and web.whatsapp.com auto Desktop Mode",
-    "Upgraded active realtime voice system prompt & Voice Personality template with full user personality, 5-level length policy, 3-tier ASR confidence, interruption, and self-recovery rules"
+    "Aura AI v2.4.21 — Noise-Gated Near-Field Mic, WhatsApp Notification-to-Reply Flow, ECC Instincts & Content Studio",
+    "Disabled hardware AutomaticGainControl, tuned near-field vocal spectral gating + START_SENSITIVITY_LOW, paused unsolicited announcements while typing/dictating, filtered noisy group/Threads spam, and eliminated noisy 'sirf Hindi/English' refusal loops",
+    "Unified WhatsApp/Business LatestIncomingMessage tracking (sender, group, app package) + end-to-end Search -> Verified Row -> Composer Inject -> Dual-Verified Send flow + Media Caption Preview no-auto-send guard",
+    "Added ECC-powered AgentHabitAndMistakeStore (learns from failures & user corrections) and AutonomousTaskLoop (Plan -> Execute -> Verify -> Recover/Retry with instant voice stop)",
+    "Added ContentStudioEngine (real today-scoped trend radar + YouTube/Shorts script pack with approval gate) with voice + manual triggers in Memory/Rules/Studio settings; preserved Shorts & Reels swiping untouched"
   ],
   "is_critical": false
 }

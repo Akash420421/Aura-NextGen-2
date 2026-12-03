@@ -151,27 +151,44 @@ class AuraNotificationListenerService : NotificationListenerService() {
 
         if (isOngoing || isGroupSummary) return
 
-        // Route WhatsApp / WhatsApp Business notifications to #18 Smart Confirm / Auto-Reply when enabled
+        // Always capture rich WhatsApp / Messaging sender + package context for voice reply ("use ye reply de"), even if Auto-Reply toggle is OFF
         JarvisPreferences.init(applicationContext)
         val isWhatsApp = WhatsAppAutoReplyHelper.isWhatsAppPackage(pkg)
-        if (isWhatsApp && JarvisPreferences.waAutoReplyEnabled.value) {
+        if (isWhatsApp) {
             val replyHandle = extractReplyActionHandle(sbn.key, notification)
-            WhatsAppAutoReplyManager.onWhatsAppNotificationPosted(
+            val cleanGroupName = conversationTitle?.trim()?.takeIf { it.isNotBlank() }
+            WhatsAppAutoReplyManager.recordLatestIncomingNotification(
                 context = applicationContext,
                 notificationKey = sbn.key,
                 packageName = pkg,
+                appLabel = resolveAppFriendlyName(pkg),
                 rawTitle = rawTitle,
                 rawText = messageBody,
-                conversationTitle = conversationTitle,
+                conversationTitle = cleanGroupName,
                 isGroupConversationExtra = isGroupConv,
                 isGroupSummary = isGroupSummary,
                 replyHandle = replyHandle
             )
-            return
+            if (JarvisPreferences.waAutoReplyEnabled.value) {
+                WhatsAppAutoReplyManager.onWhatsAppNotificationPosted(
+                    context = applicationContext,
+                    notificationKey = sbn.key,
+                    packageName = pkg,
+                    rawTitle = rawTitle,
+                    rawText = messageBody,
+                    conversationTitle = conversationTitle,
+                    isGroupConversationExtra = isGroupConv,
+                    isGroupSummary = isGroupSummary,
+                    replyHandle = replyHandle
+                )
+                return
+            }
+            // When Auto-Reply is OFF, skip noisy WhatsApp group messages from proactive read-aloud
+            if (isGroupConv || !cleanGroupName.isNullOrBlank()) return
         }
 
-        // Emit live voice read-aloud event for incoming messages across SMS, Telegram, Instagram, Messenger, Gmail, etc.
-        if (shouldAnnounceGenericNotification(pkg, notification, extras, rawTitle, messageBody)) {
+        // Emit live voice read-aloud event ONLY for 1:1 DMs / SMS / Emails / OTPs (filter out Threads & group spam)
+        if (shouldAnnounceGenericNotification(pkg, notification, extras, rawTitle, messageBody, isGroupConv)) {
             val sender = rawTitle.trim().ifBlank { resolveAppFriendlyName(pkg) }
             val text = messageBody.trim()
             val combined = "$sender: $text"
@@ -206,17 +223,20 @@ class AuraNotificationListenerService : NotificationListenerService() {
         notification: Notification,
         extras: Bundle,
         title: String,
-        body: String
+        body: String,
+        isGroupConv: Boolean = false
     ): Boolean {
         val pkgLower = pkg.lowercase(Locale.ROOT)
         if (pkgLower == "android" || pkgLower == "com.android.systemui" ||
-            pkgLower.contains("downloadmanager") || pkgLower.contains("vending")
+            pkgLower.contains("downloadmanager") || pkgLower.contains("vending") ||
+            pkgLower.contains("barcelona") || pkgLower.contains("threads")
         ) {
             return false
         }
         val cat = notification.category
         if (cat == Notification.CATEGORY_PROGRESS || cat == Notification.CATEGORY_SERVICE ||
-            cat == Notification.CATEGORY_TRANSPORT || cat == Notification.CATEGORY_SYSTEM
+            cat == Notification.CATEGORY_TRANSPORT || cat == Notification.CATEGORY_SYSTEM ||
+            cat == Notification.CATEGORY_PROMO || cat == Notification.CATEGORY_RECOMMENDATION
         ) {
             return false
         }
@@ -224,25 +244,32 @@ class AuraNotificationListenerService : NotificationListenerService() {
         val bodyLower = body.lowercase(Locale.ROOT)
         if (bodyLower.contains("checking for new messages") ||
             bodyLower.contains("backup in progress") ||
-            bodyLower.contains("downloading")
+            bodyLower.contains("downloading") ||
+            bodyLower.contains("view post") ||
+            bodyLower.contains("for you")
         ) {
+            return false
+        }
+
+        val combined = "$title: $body"
+        val hasOtp = AccessibilityGestureMath.extractOtpCode(combined) != null
+        // Quiet noisy group chats & social feeds unless an explicit OTP code arrived
+        val hasGroupTitle = !extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE).isNullOrBlank()
+        if ((isGroupConv || hasGroupTitle || cat == Notification.CATEGORY_SOCIAL) && !hasOtp) {
             return false
         }
 
         val isMessagingCategory = cat == Notification.CATEGORY_MESSAGE ||
             cat == Notification.CATEGORY_EMAIL ||
-            cat == Notification.CATEGORY_SOCIAL ||
             extras.containsKey(Notification.EXTRA_MESSAGES) ||
-            extras.containsKey(Notification.EXTRA_CONVERSATION_TITLE) ||
             notification.actions?.any { it.remoteInputs?.isNotEmpty() == true } == true
 
         val isKnownMsgPkg = listOf(
-            "whatsapp", "messaging", "mms", "sms", "telegram", "instagram", "orca",
-            "facebook.mlite", "snapchat", "signal", "viber", "slack", "discord",
-            "teams", "gm", "gmail", "outlook", "yahoo", "truecaller", "dialer", "contacts"
+            "whatsapp", "messaging", "mms", "sms", "telegram", "orca",
+            "facebook.mlite", "signal", "viber", "gm", "gmail", "outlook", "yahoo", "truecaller", "dialer", "contacts"
         ).any { pkgLower.contains(it) }
 
-        return isMessagingCategory || isKnownMsgPkg
+        return isMessagingCategory || isKnownMsgPkg || hasOtp
     }
 
     private fun resolveAppFriendlyName(pkg: String): String {

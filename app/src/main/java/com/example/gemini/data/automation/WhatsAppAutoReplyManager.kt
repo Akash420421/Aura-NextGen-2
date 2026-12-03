@@ -80,7 +80,22 @@ object WhatsAppAutoReplyManager {
         val method: String,
         val recipientName: String,
         val sentMessage: String,
-        val errorMessage: String? = null
+        val errorMessage: String? = null,
+        val targetPackageName: String = "",
+        val searchTarget: String = ""
+    )
+
+    data class LatestIncomingMessage(
+        val notificationKey: String,
+        val packageName: String,
+        val appLabel: String,
+        val senderName: String,
+        val groupName: String?,
+        val isGroupChat: Boolean,
+        val searchTarget: String,
+        val messageText: String,
+        val arrivedAtMs: Long,
+        val hasRemoteInput: Boolean
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -102,6 +117,13 @@ object WhatsAppAutoReplyManager {
     private val _listenerConnected = MutableStateFlow(false)
     val listenerConnected: StateFlow<Boolean> = _listenerConnected.asStateFlow()
 
+    private val _recentIncoming = MutableStateFlow<List<LatestIncomingMessage>>(emptyList())
+    val recentIncoming: StateFlow<List<LatestIncomingMessage>> = _recentIncoming.asStateFlow()
+
+    @Volatile
+    var latestIncoming: LatestIncomingMessage? = null
+        private set
+
     private val actionHandles = ConcurrentHashMap<String, ReplyActionHandle>()
     private val notifIdMap = ConcurrentHashMap<String, Int>()
     private val lastRepliedBySender = ConcurrentHashMap<String, Long>()
@@ -122,6 +144,111 @@ object WhatsAppAutoReplyManager {
         !JarvisPreferences.waAutoReplyEnabled.value -> "Off"
         JarvisPreferences.waDirectSavedContacts.value -> "Direct Auto-Reply (Saved Contacts)"
         else -> "Smart Confirm Mode"
+    }
+
+    /**
+     * Records sender, app/package source, and message text for EVERY WhatsApp/WhatsApp Business notification
+     * regardless of Auto-Reply toggle so voice reply ("use ye reply de do") always knows who & where to reply.
+     */
+    fun recordLatestIncomingNotification(
+        context: Context,
+        notificationKey: String,
+        packageName: String,
+        appLabel: String,
+        rawTitle: String,
+        rawText: String,
+        conversationTitle: String?,
+        isGroupConversationExtra: Boolean,
+        isGroupSummary: Boolean,
+        replyHandle: ReplyActionHandle?
+    ) {
+        if (WhatsAppAutoReplyHelper.shouldIgnoreNotificationContent(rawTitle, rawText, packageName, isGroupSummary)) {
+            return
+        }
+        val cleanText = WhatsAppAutoReplyHelper.sanitizeText(rawText)
+        val (parsedGroup, groupName, individualSender) = WhatsAppAutoReplyHelper.parseGroupMetadata(
+            rawTitle = rawTitle,
+            conversationTitle = conversationTitle,
+            isGroupConversationExtra = isGroupConversationExtra
+        )
+        val cleanSender = WhatsAppAutoReplyHelper.cleanSenderDisplay(individualSender)
+            .ifBlank { WhatsAppAutoReplyHelper.cleanSenderDisplay(rawTitle) }
+        if (cleanSender.isBlank()) return
+
+        // For groups, WhatsApp UI search matches the group name; for 1:1 DMs, the sender's display name.
+        val searchTarget = if (parsedGroup && !groupName.isNullOrBlank()) {
+            WhatsAppAutoReplyHelper.cleanSenderDisplay(groupName).ifBlank { cleanSender }
+        } else {
+            cleanSender
+        }
+
+        if (replyHandle != null) {
+            actionHandles["key::$notificationKey"] = replyHandle
+            val senderKey = WhatsAppAutoReplyHelper.normalizeSenderKey(cleanSender)
+            if (senderKey.isNotBlank()) {
+                actionHandles["sender::$senderKey"] = replyHandle
+            }
+        }
+
+        val entry = LatestIncomingMessage(
+            notificationKey = notificationKey,
+            packageName = packageName,
+            appLabel = appLabel.ifBlank { if (packageName.contains("w4b", true)) "WhatsApp Business" else "WhatsApp" },
+            senderName = cleanSender,
+            groupName = groupName,
+            isGroupChat = parsedGroup,
+            searchTarget = searchTarget,
+            messageText = cleanText.take(300),
+            arrivedAtMs = System.currentTimeMillis(),
+            hasRemoteInput = replyHandle != null
+        )
+        latestIncoming = entry
+        val deduped = _recentIncoming.value.filterNot {
+            it.notificationKey == notificationKey ||
+                (it.senderName.equals(cleanSender, true) && it.messageText == entry.messageText)
+        }
+        _recentIncoming.value = (listOf(entry) + deduped).take(MAX_PENDING)
+    }
+
+    fun findLatestIncoming(senderQuery: String?): LatestIncomingMessage? {
+        val list = _recentIncoming.value
+        if (list.isEmpty()) return null
+        val q = senderQuery?.trim().orEmpty()
+        if (q.isBlank()) return list.first()
+        val pronoun = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.isPronounReference(q)
+        if (pronoun) return list.first()
+
+        var best: LatestIncomingMessage? = null
+        var bestScore = 0
+        for (item in list) {
+            val s1 = WhatsAppAutoReplyHelper.matchPendingSenderScore(q, item.senderName, item.searchTarget)
+            val s2 = item.groupName?.let { WhatsAppAutoReplyHelper.matchPendingSenderScore(q, it, it) } ?: 0
+            val score = maxOf(s1, s2)
+            if (score > bestScore) {
+                bestScore = score
+                best = item
+            }
+        }
+        return if (bestScore >= 40) best else null
+    }
+
+    fun formatLatestIncomingPromptContext(): String {
+        val recent = _recentIncoming.value.take(3)
+        if (recent.isEmpty()) return ""
+        val now = System.currentTimeMillis()
+        return buildString {
+            append("\n[RECENT INCOMING WHATSAPP CONTEXT — exact sender & app source for 'use reply do']\n")
+            for (item in recent) {
+                val ageSec = ((now - item.arrivedAtMs) / 1000L).coerceAtLeast(0L)
+                if (ageSec > 1800L) continue
+                val where = if (item.isGroupChat && !item.groupName.isNullOrBlank()) {
+                    "${item.appLabel} (${item.packageName}) • Group '${item.groupName}' • Sender '${item.senderName}'"
+                } else {
+                    "${item.appLabel} (${item.packageName}) • DM '${item.senderName}'"
+                }
+                append("- [$ageSec s ago] $where • SearchTarget='${item.searchTarget}': \"${item.messageText.take(140)}\"\n")
+            }
+        }.trimEnd()
     }
 
     fun onWhatsAppNotificationPosted(
@@ -383,7 +510,19 @@ object WhatsAppAutoReplyManager {
         }
 
         val pending = findPending(senderOrId)
-        val recipientName = pending?.message?.cleanSenderName ?: cleanQuery
+        val trackedIncoming = findLatestIncoming(senderOrId)
+        val targetPackageName = pending?.message?.packageName
+            ?: trackedIncoming?.packageName.orEmpty()
+        val searchTarget = when {
+            pending != null && pending.message.isGroupChat && !pending.message.groupName.isNullOrBlank() ->
+                pending.message.groupName
+            pending != null -> pending.message.cleanSenderName
+            trackedIncoming != null -> trackedIncoming.searchTarget
+            else -> cleanQuery
+        }
+        val recipientName = pending?.message?.cleanSenderName
+            ?: trackedIncoming?.senderName
+            ?: cleanQuery
         val explicitMsg = customMessage?.trim()?.takeIf { it.isNotBlank() }
 
         if (pending != null && pending.isSensitive && explicitMsg == null) {
@@ -392,7 +531,9 @@ object WhatsAppAutoReplyManager {
                 method = "safety_guard",
                 recipientName = pending.message.cleanSenderName,
                 sentMessage = "",
-                errorMessage = "Message from ${pending.message.cleanSenderName} looks sensitive (OTP/payment/emergency). Speak your exact reply text to confirm before sending."
+                errorMessage = "Message from ${pending.message.cleanSenderName} looks sensitive (OTP/payment/emergency). Speak your exact reply text to confirm before sending.",
+                targetPackageName = targetPackageName,
+                searchTarget = searchTarget
             )
         }
 
@@ -403,7 +544,9 @@ object WhatsAppAutoReplyManager {
                 method = "safety_guard",
                 recipientName = grpLabel,
                 sentMessage = "",
-                errorMessage = "Latest message is in group '$grpLabel'. Confirm group/sender name before replying."
+                errorMessage = "Latest message is in group '$grpLabel'. Confirm group/sender name before replying.",
+                targetPackageName = targetPackageName,
+                searchTarget = searchTarget
             )
         }
 
@@ -414,11 +557,28 @@ object WhatsAppAutoReplyManager {
                 method = "none",
                 recipientName = recipientName,
                 sentMessage = "",
-                errorMessage = "No matching pending WhatsApp message or reply text found."
+                errorMessage = "No matching pending WhatsApp message or reply text found.",
+                targetPackageName = targetPackageName,
+                searchTarget = searchTarget
             )
+
+        // Try tracked RemoteInput handle even if pending queue didn't have an entry
+        val directHandle = if (pending == null && trackedIncoming != null) {
+            actionHandles["key::${trackedIncoming.notificationKey}"]
+                ?: actionHandles["sender::${WhatsAppAutoReplyHelper.normalizeSenderKey(trackedIncoming.senderName)}"]
+        } else null
 
         val result = if (pending != null) {
             sendViaHandleOrFallback(appCtx, pending.message, messageToSend, allowMessengerFallback = explicitMsg != null)
+        } else if (directHandle != null && executeRemoteInput(appCtx, directHandle, messageToSend)) {
+            ReplyExecutionResult(
+                success = true,
+                method = "RemoteInput",
+                recipientName = recipientName,
+                sentMessage = messageToSend,
+                targetPackageName = targetPackageName,
+                searchTarget = searchTarget
+            )
         } else {
             if (recipientName.isBlank() || explicitMsg == null) {
                 return ReplyExecutionResult(
@@ -426,10 +586,17 @@ object WhatsAppAutoReplyManager {
                     method = "safety_guard",
                     recipientName = recipientName,
                     sentMessage = "",
-                    errorMessage = "No active WhatsApp notification matched '$cleanQuery'. Confirm exact recipient & message to send a new DM."
+                    errorMessage = "No active WhatsApp notification matched '$cleanQuery'. Confirm exact recipient & message to send a new DM.",
+                    targetPackageName = targetPackageName,
+                    searchTarget = searchTarget
                 )
             }
-            sendViaMessengerFallback(appCtx, recipientName, messageToSend)
+            sendViaMessengerFallback(appCtx, searchTarget.ifBlank { recipientName }, messageToSend)
+        }.let { r ->
+            r.copy(
+                targetPackageName = r.targetPackageName.ifBlank { targetPackageName },
+                searchTarget = r.searchTarget.ifBlank { searchTarget }
+            )
         }
 
         if (result.success) {

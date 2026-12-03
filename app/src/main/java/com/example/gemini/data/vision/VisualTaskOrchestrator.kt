@@ -1873,6 +1873,13 @@ class VisualTaskOrchestrator(
                 verified = false
             )
         }
+        val isCaptionScreen = currentTypingPkg.contains("whatsapp", ignoreCase = true) && isWhatsAppMediaCaptionScreen(elementsForTyping)
+        val effectiveSubmit = if (isCaptionScreen && !goalLower.contains("bhej") && !goalLower.contains("send")) {
+            false
+        } else {
+            submit
+        }
+
         AgentTaskEngine.setState(AgentTaskEngine.State.ACTING)
         val injectionResult = SerializedActionExecutor.execute(
             "type:${targetInputName ?: "focused-field"}",
@@ -1882,7 +1889,7 @@ class VisualTaskOrchestrator(
                 textToType = text,
                 targetRect = targetRect,
                 targetInputName = targetInputName,
-                submit = submit,
+                submit = effectiveSubmit,
                 clearExisting = clearExisting
             )
         } ?: AutomationAccessibilityService.DirectInjectionResult(
@@ -2357,14 +2364,35 @@ class VisualTaskOrchestrator(
         finalPkg to summary
     }
 
+    /** Detects WhatsApp's photo/video caption preview screen ("Add a caption...") before sending. */
+    fun isWhatsAppMediaCaptionScreen(elements: List<UiElementInfo>? = null): Boolean {
+        val els = elements ?: run {
+            val svc = AutomationAccessibilityService.instance ?: return false
+            val root = svc.getActiveRootNode(forceRefresh = true) ?: return false
+            if (!root.packageName?.toString().orEmpty().contains("whatsapp", ignoreCase = true)) return false
+            groundingEngine.scanScreen(root)
+        }
+        val hasCaptionField = els.any { el ->
+            val v = el.viewId.lowercase(Locale.ROOT)
+            val l = el.primaryLabel.lowercase(Locale.ROOT)
+            (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
+                (v.contains("caption") || l.contains("add a caption") || l == "caption")
+        }
+        val hasNormalThreadComposer = els.any { el ->
+            val v = el.viewId.lowercase(Locale.ROOT)
+            v.contains("entry") && !v.contains("caption")
+        }
+        return hasCaptionField && !hasNormalThreadComposer
+    }
+
     /**
      * In-App UI Search & Send fallback for WhatsApp when a contact/group is not in Android phone contacts
-     * (or Contacts permission is missing).
+     * (or Contacts permission is missing / notification quick-reply expired).
      * Flow:
-     * 1. Launch WhatsApp and wait for foreground UI.
-     * 2. Tap Search icon/bar and directly inject [recipientName].
-     * 3. Locate and tap the matching contact/chat row from search results.
-     * 4. Directly inject [message] into the chat message composer and trigger verified Send.
+     * 1. Launch exact WhatsApp / WhatsApp Business package if known.
+     * 2. Tap Search icon/bar, inject & verify [recipientName].
+     * 3. Locate and tap the first verified matching contact/chat row and verify toolbar header.
+     * 4. Directly inject [message] into composer, trigger Send (if !openOnly), and dual-verify send.
      */
     suspend fun runWhatsAppInAppSearchAndSend(
         context: android.content.Context,
@@ -2372,7 +2400,8 @@ class VisualTaskOrchestrator(
         message: String,
         appNumber: Int? = null,
         openOnly: Boolean = false,
-        preferOpenThread: Boolean = false
+        preferOpenThread: Boolean = false,
+        explicitPackageName: String? = null
     ): TaskActionResult = withContext(Dispatchers.IO) {
         val service = AutomationAccessibilityService.instance
         if (service == null) {
@@ -2381,13 +2410,35 @@ class VisualTaskOrchestrator(
         }
 
         val currentFgPkg = service.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
-        if (!currentFgPkg.contains("whatsapp")) {
-            val launched = com.example.gemini.data.automation.AppLauncher.launchApp(context, "WhatsApp", appNumber)
+        val cleanExplicitPkg = explicitPackageName?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.contains("whatsapp") }
+        val needsLaunch = if (cleanExplicitPkg != null) {
+            currentFgPkg != cleanExplicitPkg
+        } else {
+            !currentFgPkg.contains("whatsapp")
+        }
+        if (needsLaunch) {
+            val launchedExplicit = if (cleanExplicitPkg != null) {
+                runCatching {
+                    val launchIntent = context.packageManager.getLaunchIntentForPackage(cleanExplicitPkg)?.apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    }
+                    if (launchIntent != null) {
+                        com.example.gemini.data.automation.ActivityLauncherHelper.startActivitySafely(context, launchIntent)
+                        true
+                    } else false
+                }.getOrDefault(false)
+            } else false
+
+            val launched = launchedExplicit || com.example.gemini.data.automation.AppLauncher.launchApp(
+                context,
+                if (cleanExplicitPkg?.contains("w4b") == true) "WhatsApp Business" else "WhatsApp",
+                appNumber
+            )
             if (!launched) {
                 return@withContext TaskActionResult(false, "Could not launch WhatsApp on this device.")
             }
-            waitForAppInForeground("whatsapp", timeoutMs = 4200L)
-            delay(350L)
+            waitForAppInForeground(cleanExplicitPkg ?: "whatsapp", timeoutMs = 4500L)
+            delay(400L)
         }
 
         val cleanRecipient = recipientName
@@ -2540,14 +2591,29 @@ class VisualTaskOrchestrator(
                         )
                     }
 
-                    // Step 2: Inject ONLY target name into verified Search field
-                    val searchTypeRes = handleType(
+                    // Step 2: Inject ONLY target name into verified Search field & verify typed query
+                    var searchTypeRes = handleType(
                         text = effectiveTarget,
                         targetInputName = "Search",
                         submit = false,
                         clearExisting = true
                     )
                     if (!searchTypeRes.success) {
+                        delay(250L)
+                        searchTypeRes = handleType(
+                            text = effectiveTarget,
+                            targetInputName = "Ask Meta AI or Search",
+                            submit = false,
+                            clearExisting = true
+                        )
+                    }
+                    if (!searchTypeRes.success) {
+                        com.example.gemini.data.agent.AgentHabitAndMistakeStore.recordMistake(
+                            context = "whatsapp",
+                            mistakePattern = "Failed to inject search query '$effectiveTarget' in WhatsApp Search",
+                            avoidRule = "Verify editable search_src_text is focused before typing contact name in WhatsApp Search.",
+                            source = "execution_failure"
+                        )
                         return@withContext TaskActionResult(
                             success = false,
                             message = "Opened WhatsApp, but could not type '$effectiveTarget' into the search bar.",
@@ -2556,44 +2622,52 @@ class VisualTaskOrchestrator(
                         )
                     }
 
-                    delay(850L)
-
-                    // Step 3: Find strictly matching contact row below search bar
-                    rootNow = service.getActiveRootNode(forceRefresh = true)
-                    elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
-
+                    // Step 3: Poll search results (400ms..1200ms) & find first verified matching row below search bar
                     val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
-                    val nonAvatarCandidates = elemsNow.filter { el ->
-                        val vId = el.viewId.lowercase(Locale.ROOT)
-                        val desc = el.contentDescription.lowercase(Locale.ROOT)
-                        !el.isEditable &&
-                        el.bounds.top > 220 &&
-                        !vId.contains("search_src_text") &&
-                        !vId.contains("search_input") &&
-                        !vId.contains("contact_photo") &&
-                        !vId.contains("avatar") &&
-                        !vId.contains("profile_pic") &&
-                        !vId.contains("conversations_row_contact_photo") &&
-                        !desc.contains("profile photo") &&
-                        !desc.contains("profile picture") &&
-                        !(el.bounds.right < screenW * 0.24f && el.bounds.width() < screenW * 0.25f)
-                    }
-                    val strictNamedRows = nonAvatarCandidates.filter { el ->
-                        el.viewId.contains("conversations_row_contact_name", ignoreCase = true) ||
-                        el.viewId.contains("contactpicker_row_name", ignoreCase = true)
-                    }
-                    val candidateRow = strictNamedRows.firstOrNull {
-                        it.primaryLabel.equals(effectiveTarget, ignoreCase = true)
-                    } ?: strictNamedRows.firstOrNull { el ->
-                        el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                            lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                    var candidateRow: UiElementInfo? = null
+                    var nonAvatarCandidates: List<UiElementInfo> = emptyList()
+                    for (resultPoll in 0 until 4) {
+                        delay(if (resultPoll == 0) 650L else 300L)
+                        rootNow = service.getActiveRootNode(forceRefresh = true)
+                        elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
+
+                        nonAvatarCandidates = elemsNow.filter { el ->
+                            val vId = el.viewId.lowercase(Locale.ROOT)
+                            val desc = el.contentDescription.lowercase(Locale.ROOT)
+                            val lblLower = el.primaryLabel.lowercase(Locale.ROOT)
+                            !el.isEditable &&
+                            el.bounds.top > 220 &&
+                            !vId.contains("search_src_text") &&
+                            !vId.contains("search_input") &&
+                            !vId.contains("contact_photo") &&
+                            !vId.contains("avatar") &&
+                            !vId.contains("profile_pic") &&
+                            !vId.contains("conversations_row_contact_photo") &&
+                            !desc.contains("profile photo") &&
+                            !desc.contains("profile picture") &&
+                            lblLower !in setOf("chats", "messages", "contacts", "other contacts", "unread") &&
+                            !(el.bounds.right < screenW * 0.24f && el.bounds.width() < screenW * 0.25f)
                         }
-                    } ?: nonAvatarCandidates.firstOrNull { el ->
-                        !el.viewId.contains("last_message", ignoreCase = true) &&
-                        !el.viewId.contains("single_msg", ignoreCase = true) &&
-                        el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                            lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                        val strictNamedRows = nonAvatarCandidates.filter { el ->
+                            el.viewId.contains("conversations_row_contact_name", ignoreCase = true) ||
+                            el.viewId.contains("contactpicker_row_name", ignoreCase = true) ||
+                            el.viewId.contains("contact_name", ignoreCase = true) ||
+                            el.viewId.contains("row_name", ignoreCase = true)
                         }
+                        candidateRow = strictNamedRows.firstOrNull {
+                            it.primaryLabel.equals(effectiveTarget, ignoreCase = true)
+                        } ?: strictNamedRows.firstOrNull { el ->
+                            el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
+                                lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                            }
+                        } ?: nonAvatarCandidates.firstOrNull { el ->
+                            !el.viewId.contains("last_message", ignoreCase = true) &&
+                            !el.viewId.contains("single_msg", ignoreCase = true) &&
+                            el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
+                                lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+                            }
+                        }
+                        if (candidateRow != null) break
                     }
 
                     if (candidateRow == null) {
@@ -2663,12 +2737,46 @@ class VisualTaskOrchestrator(
             clearExisting = true
         )
 
-        val sentVerified = service.awaitWhatsAppAutoSend(timeoutMs = 3500L) || msgTypeRes.success
+        var sentVerified = service.awaitWhatsAppAutoSend(timeoutMs = 3500L)
+        val snippetLower = message.trim().take(24).lowercase(Locale.ROOT)
+        // Step 5 (Dual Verification): verify composer cleared OR message bubble actually rendered in chat!
+        if (!sentVerified && msgTypeRes.success) {
+            delay(350L)
+            val afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+            val composerAfter = afterElems.firstOrNull { el ->
+                val v = el.viewId.lowercase(Locale.ROOT)
+                (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
+                    (v.contains("entry") || v.contains("composer"))
+            }
+            val stillInsideComposer = composerAfter != null &&
+                snippetLower.isNotBlank() &&
+                composerAfter.text.lowercase(Locale.ROOT).contains(snippetLower)
+            if (stillInsideComposer) {
+                // Retry tapping visible Send button once if text is in composer but wasn't submitted yet
+                val sendBtn = afterElems.firstOrNull { el ->
+                    el.viewId.contains("send", ignoreCase = true) ||
+                        el.contentDescription.equals("Send", ignoreCase = true)
+                }
+                if (sendBtn != null) {
+                    service.performClickAtRect(sendBtn.bounds)
+                    delay(450L)
+                }
+            }
+            sentVerified = verifyTextInTree(service, snippetLower) || service.awaitWhatsAppAutoSend(timeoutMs = 1500L)
+        }
         val finalLabel = openedHeader ?: effectiveTarget
+        if (!sentVerified) {
+            com.example.gemini.data.agent.AgentHabitAndMistakeStore.recordMistake(
+                context = "whatsapp",
+                mistakePattern = "Typed WhatsApp message for '$finalLabel' without verified send",
+                avoidRule = "After typing in WhatsApp composer, tap visible Send icon and confirm bubble appears before saying Sent.",
+                source = "execution_failure"
+            )
+        }
         return@withContext TaskActionResult(
             success = sentVerified,
-            message = if (sentVerified) "WhatsApp chat '$finalLabel' mein message bhej diya: \"$message\"."
-                      else "Opened chat with '$finalLabel', but could not verify message send.",
+            message = if (sentVerified) "WhatsApp chat '$finalLabel' mein message bhej diya (verified): \"$message\"."
+                      else "Chat '$finalLabel' khul gaya aur text type bhi hua, lekin Send verify nahi ho paaya — kripya Send button check karein.",
             currentStateSummary = captureCurrentStateSummary(service),
             verified = sentVerified
         )

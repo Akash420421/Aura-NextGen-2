@@ -252,10 +252,10 @@ class GeminiLiveWebSocket(
                     put("realtime_input_config", JSONObject().apply {
                         put("automatic_activity_detection", JSONObject().apply {
                             put("disabled", false)
-                            put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
+                            put("start_of_speech_sensitivity", "START_SENSITIVITY_LOW")
                             put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
-                            put("prefix_padding_ms", 80)
-                            put("silence_duration_ms", 850)
+                            put("prefix_padding_ms", 40)
+                            put("silence_duration_ms", 950)
                         })
                     })
                     put("context_window_compression", JSONObject().apply {
@@ -2211,6 +2211,77 @@ class GeminiLiveWebSocket(
                         })
                     })
                     put("required", JSONArray().apply { put("category"); put("query") })
+                })
+            })
+
+            // 47. content_studio_action (YouTube Automation Agent + Today Trend Radar)
+            put(JSONObject().apply {
+                put("name", "content_studio_action")
+                put("description", "YouTube & Shorts Content Studio + Real Today Trend Radar. Use `research_today_trends` for 'aaj ka latest trend / today breaking news' (strictly today, NEVER 30-day lookbacks unless requested), `generate_content_plan` / `ingest_url` for YouTube/Shorts script + hooks + SEO pack from any topic or GitHub/web URL (strictly requires approval before publishing), and `list_artifacts` to inspect pending packs.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply {
+                                put("research_today_trends"); put("generate_content_plan"); put("ingest_url"); put("list_artifacts")
+                            })
+                        })
+                        put("query_or_url", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Topic, niche, or full URL/GitHub repo link.")
+                        })
+                        put("recipe", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional recipe: 'ai-tech-digest', 'faceless-history', 'storytime-shorts', 'github-repo-explainer', 'quiz-did-you-know'.")
+                        })
+                        put("language", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Script/caption language (default 'Hinglish').")
+                        })
+                        put("include_shorts", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Whether to generate 3 Shorts hooks alongside main video beats (default true).")
+                        })
+                    })
+                    put("required", JSONArray().put("action"))
+                })
+            })
+
+            // 48. get_learned_mistakes & 49. record_user_correction (ECC Instincts / Mistake-Avoidance Memory)
+            put(JSONObject().apply {
+                put("name", "get_learned_mistakes")
+                put("description", "Lists Aura's persisted mistake-avoidance rules and learned user habits (ECC instincts) for an app/task so previous mistakes are never repeated.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("context_filter", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional app/domain filter (e.g. 'whatsapp', 'browser', 'youtube', 'global').")
+                        })
+                    })
+                })
+            })
+            put(JSONObject().apply {
+                put("name", "record_user_correction")
+                put("description", "Saves an explicit user correction or boundary permanently so Aura never repeats that mistake (e.g. 'bhejo mat', 'screen dekho pehle').")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("context", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "App or domain context ('whatsapp', 'browser', 'global', etc.).")
+                        })
+                        put("mistake", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Brief description of what went wrong.")
+                        })
+                        put("avoid_rule", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Actionable rule describing what to avoid and do instead.")
+                        })
+                    })
+                    put("required", JSONArray().put("avoid_rule"))
                 })
             })
         }

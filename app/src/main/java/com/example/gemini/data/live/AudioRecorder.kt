@@ -5,7 +5,6 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.AutomaticGainControl
 import android.media.audiofx.NoiseSuppressor
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
@@ -31,7 +30,6 @@ class AudioRecorder(
     private var audioRecord: AudioRecord? = null
     private var echoCanceler: AcousticEchoCanceler? = null
     private var noiseSuppressor: NoiseSuppressor? = null
-    private var automaticGainControl: AutomaticGainControl? = null
     private var recordingJob: Job? = null
     private val isRecording = AtomicBoolean(false)
     val isMuted = AtomicBoolean(false)
@@ -90,16 +88,7 @@ class AudioRecorder(
                 }
             }
 
-            if (AutomaticGainControl.isAvailable()) {
-                try {
-                    automaticGainControl = AutomaticGainControl.create(sessionId)?.apply {
-                        enabled = true
-                    }
-                    Log.i(TAG, "Hardware AutomaticGainControl enabled on session $sessionId")
-                } catch (e: Exception) {
-                    Log.w(TAG, "Failed to enable AutomaticGainControl: ${e.message}")
-                }
-            }
+            // AutomaticGainControl intentionally omitted: AGC amplifies quiet room noise and distant background voices.
 
             record.startRecording()
             audioRecord = record
@@ -193,7 +182,5 @@ class AudioRecorder(
         echoCanceler = null
         try { noiseSuppressor?.release() } catch (_: Exception) {}
         noiseSuppressor = null
-        try { automaticGainControl?.release() } catch (_: Exception) {}
-        automaticGainControl = null
     }
 }

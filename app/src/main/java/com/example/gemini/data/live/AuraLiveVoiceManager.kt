@@ -211,9 +211,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val lastUserSpeechTimestamp = AtomicLong(0L)
     private val speechStartTimestamp = AtomicLong(0L)
     private val bargeInStartTimestamp = AtomicLong(0L)
-    private const val VAD_SPEECH_DEBOUNCE_MS = 100L
-    private const val VAD_BARGE_IN_DEBOUNCE_MS = 140L
-    private const val VAD_SILENCE_HYSTERESIS_MS = 500L
+    private const val VAD_SPEECH_DEBOUNCE_MS = 180L
+    private const val VAD_BARGE_IN_DEBOUNCE_MS = 170L
+    private const val VAD_SILENCE_HYSTERESIS_MS = 420L
     @Volatile
     private var ambientNoiseFloor: Float = 0.025f
     @Volatile
@@ -224,6 +224,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         com.example.gemini.data.voice.AgyVoicePreferences.init(context)
         AuraMemoryV2.init(context)
         VoiceSessionStore.init(context)
+        com.example.gemini.data.agent.AgentHabitAndMistakeStore.init(context)
         phoneControlManager = PhoneControlManager(context.applicationContext)
     }
 
@@ -349,15 +350,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             val currentPhase = _phase.value
             val hasHeadset = headsetRouter?.isHeadsetConnected() == true
 
-            // Adaptive ambient noise floor tracks steady background TV / fan / room noise
-            if (!isAssistantSpeaking && amp < ambientNoiseFloor * 1.7f) {
-                ambientNoiseFloor = (ambientNoiseFloor * 0.96f + amp * 0.04f).coerceIn(0.015f, 0.095f)
+            // Adaptive ambient noise floor tracks steady background TV / fan / distant-person chatter
+            if (!isAssistantSpeaking && amp < ambientNoiseFloor * 1.75f) {
+                ambientNoiseFloor = (ambientNoiseFloor * 0.95f + amp * 0.05f).coerceIn(0.018f, 0.11f)
             }
 
-            // Human near-field speech profile: strong vocal mid-band (300Hz-3400Hz) relative to bass rumble,
-            // and amplitude clearly above the rolling ambient TV/room noise floor.
-            val speechThreshold = maxOf(0.068f, ambientNoiseFloor * 2.25f)
-            val hasHumanVocalMidBand = freq.mid >= (freq.bass * 0.50f) && (freq.pitchHz in 75f..1400f || freq.mid >= 0.055f)
+            // Tighter near-field human speech gate: rejects tiny sounds and distant background speakers
+            val speechThreshold = maxOf(0.105f, ambientNoiseFloor * 2.85f)
+            val hasHumanVocalMidBand = freq.mid >= (freq.bass * 0.72f) && (freq.pitchHz in 80f..1100f || freq.mid >= 0.080f)
             val isNearFieldHumanSpeech = amp >= speechThreshold && hasHumanVocalMidBand
 
             if (isMuted) {
@@ -440,9 +440,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
             }
 
-            // Stream audio to Gemini Live when user is actively speaking or during short post-speech tail (650ms),
-            // feeding clean silence otherwise so trailing noise never triggers foreign/Spanish ASR hallucinations.
-            val withinSpeechHangover = (now - lastUserSpeechTimestamp.get()) < 650L
+            // Stream audio to Gemini Live when user is actively speaking or during short post-speech tail (380ms),
+            // feeding clean silence otherwise so distant speakers/room noise never trigger false turns or language loops.
+            val withinSpeechHangover = (now - lastUserSpeechTimestamp.get()) < 380L
             if (!isAedpActive || hasHeadset) {
                 if (isNearFieldHumanSpeech || withinSpeechHangover || currentPhase == Phase.LISTENING) {
                     webSocket?.sendAudioChunk(chunk)
@@ -527,6 +527,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         appContext?.let { com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.init(it) }
         val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
         val savedUserName = AuraMemoryV2.getRememberedUserName()
+        val learnedMistakesBlock = com.example.gemini.data.agent.AgentHabitAndMistakeStore.formatPromptBlock(fgPkg)
         sb.append(
             com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt(
                 enforceMalePersona = enforceMale,
@@ -534,6 +535,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 savedUserName = savedUserName,
                 quizReadOnlyLocked = com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.isQuizReadOnly(),
                 appHintsBlock = com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.formatPromptBlock(fgPkg),
+                learnedMistakesBlock = learnedMistakesBlock,
                 intentsSummary = buildString {
                     append(com.example.gemini.data.automation.PhoneControlKernel.IntentRegistry.compactPromptCatalog())
                     val hist = com.example.gemini.data.automation.PhoneControlKernel.ActionHistoryTracker.formatRecentHistory(5)
@@ -555,10 +557,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- In-Built Browser: `open_in_app_browser(url)`, `browser_read_page(mode=\"interactive\"|\"text\"|\"images\")`, `browser_find(query)`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js(script)`, `delegate_browser_task_to_chat(instruction)`, `close_in_app_browser()`.\n")
         sb.append("- Screen Share: ONLY when asked explicitly ('screen share karo') or visual-only media (`request_screen_share`), binding visual inspiration to `[ACTIVE PROJECT CONTEXT]` when present.\n")
-        sb.append("- Memory: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`.\n\n")
+        sb.append("- Memory & Agent Self-Correction: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`, `get_learned_mistakes(context_filter)`, `record_user_correction(context, mistake, avoid_rule)`, `content_studio_action(action, query_or_url, recipe, language)`.\n\n")
 
         sb.append(AuraMemoryV2.getSystemPromptContext(lastUserUtterance))
         sb.append(ChatContextBridge.getActiveChatPromptContext())
+        WhatsAppAutoReplyManager.formatLatestIncomingPromptContext()
+            .takeIf { it.isNotBlank() }
+            ?.let { sb.append("\n").append(it).append("\n") }
         runCatching { phoneControlManager?.getQuickBatteryAndAudioLine() }
             .getOrNull()
             ?.takeIf { it.isNotBlank() }
@@ -618,8 +623,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         "Direct WhatsApp Auto-Reply sent in background to '${ev.senderName}' (for \"${ev.incomingText.take(120)}\"): sent \"${ev.sentReply}\". Inform the user in 1 crisp Hindi/Hinglish sentence."
                     }
                     is AuraAgentEvent.IncomingMessageNotification -> {
+                        val isTyping = AutomationAccessibilityService.instance?.isKeyboardVisible() == true
+                        if (isTyping && ev.otpCode.isNullOrBlank()) {
+                            return@collect
+                        }
                         val otpInfo = ev.otpCode?.let { " Detected OTP code: $it." }.orEmpty()
-                        "Incoming notification on ${ev.appName} from '${ev.senderName}': \"${ev.messageText.take(220)}\".$otpInfo Read out who messaged and what the message says clearly in 1-2 short Hindi/Hinglish sentences."
+                        "Incoming notification on ${ev.appName} (${ev.packageName}) from '${ev.senderName}': \"${ev.messageText.take(220)}\".$otpInfo Read out who messaged and what the message says clearly in 1-2 short Hindi/Hinglish sentences."
                     }
                 }
                 waitUntilSafeToAnnounce()
@@ -661,7 +670,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private suspend fun waitUntilSafeToAnnounce() {
         var waited = 0L
-        while (waited < 4000L && (_phase.value == Phase.LISTENING || _phase.value == Phase.SPEAKING || toolExecutionMutex.isLocked)) {
+        while (waited < 6000L && (
+                _phase.value == Phase.LISTENING ||
+                    _phase.value == Phase.SPEAKING ||
+                    toolExecutionMutex.isLocked ||
+                    AutomationAccessibilityService.instance?.isKeyboardVisible() == true
+                )
+        ) {
             delay(250L)
             waited += 250L
         }
@@ -724,16 +739,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         )
         val normalized = HindiAsrNormalizer.normalize(textChunk, hint)
         com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.processUtteranceLock(normalized)
+        com.example.gemini.data.agent.AgentHabitAndMistakeStore.detectAndRecordUserCorrection(normalized, fgPkg)
         lastUserUtterance = normalized
         lastUserUtteranceMs = System.currentTimeMillis()
         _lastTranscript.value = normalized
         _spokenSentence.value = ""
-        // Instant voice stop hook for continuous auto-scroll (#17)
-        if (svc != null && svc.isContinuousScrolling) {
-            val lower = normalized.lowercase(Locale.ROOT)
-            if (lower.contains("ruko") || lower.contains("stop") || lower.contains("bas") ||
-                lower.contains("rok do") || lower.contains("roko") || lower.contains("band karo")
-            ) {
+        // Instant voice stop hook for continuous auto-scroll (#17) & autonomous task loop
+        val lower = normalized.lowercase(Locale.ROOT)
+        if (lower.contains("ruko") || lower.contains("stop") || lower.contains("bas karo") ||
+            lower.contains("rok do") || lower.contains("roko") || lower.contains("band karo") ||
+            lower.contains("cancel")
+        ) {
+            com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("user_voice_stop")
+            if (svc != null && svc.isContinuousScrolling) {
                 svc.stopContinuousScroll("user_voice_stop")
             }
         }
@@ -1814,11 +1832,27 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
                     val confirmed = args.optBoolean("confirmed", true)
                     val openOnly = args.optBoolean("open_only", false) || message.isBlank()
+                    val draftOnly = args.optBoolean("draft_only", false)
                     audioPlayer?.flush()
 
-                    val isPronoun = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.isPronounReference(recipient)
-                    val activeChatHeader = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
-                    if (openOnly || (isPronoun && !activeChatHeader.isNullOrBlank())) {
+                    // Guard WhatsApp Image/Media Caption Preview ("Add a caption..."): NEVER jump to text thread & auto-send!
+                    val isCaptionScreen = VisualTaskOrchestrator.getInstance().isWhatsAppMediaCaptionScreen()
+                    if (isCaptionScreen && (draftOnly || openOnly || message.isNotBlank())) {
+                        val capRes = VisualTaskOrchestrator.getInstance().handleType(
+                            text = message,
+                            targetInputName = "Add a caption",
+                            submit = false,
+                            clearExisting = true
+                        )
+                        JSONObject().put("status", if (capRes.success) "success" else "error")
+                            .put("sent", false)
+                            .put("verified", capRes.verified ?: capRes.success)
+                            .put("message", if (capRes.success) "Caption box mein draft likh diya (send nahi kiya)." else capRes.message)
+                            .put("current_state", capRes.currentStateSummary)
+                    } else {
+                        val isPronoun = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.isPronounReference(recipient)
+                        val activeChatHeader = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
+                        if (openOnly || (isPronoun && !activeChatHeader.isNullOrBlank())) {
                         val uiRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
                             context = context,
                             recipientName = recipient.ifBlank { activeChatHeader.orEmpty() },
@@ -1880,6 +1914,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 JSONObject().put("status", "error").put("message", waResult.reason)
                             }
                         }
+                    }
                     }
                 }
 
@@ -1992,21 +2027,53 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             senderOrId = senderName.ifBlank { null },
                             customMessage = customMsg.ifBlank { null }
                         )
-                        JSONObject().apply {
-                            put("status", if (execRes.success) "success" else "error")
-                            put("sent", execRes.success)
-                            put("method", execRes.method)
-                            put("recipient", execRes.recipientName)
-                            put("sent_message", execRes.sentMessage)
-                            put("remaining_pending", WhatsAppAutoReplyManager.pendingReplies.value.size)
-                            put(
-                                "message",
-                                if (execRes.success) {
-                                    "Reply sent to ${execRes.recipientName} via ${execRes.method}: \"${execRes.sentMessage}\""
-                                } else {
-                                    execRes.errorMessage ?: "Failed to reply to WhatsApp notification."
-                                }
+                        val uiSearchTarget = execRes.searchTarget.ifBlank { senderName }
+                        val fallbackMsg = execRes.sentMessage.ifBlank { customMsg }
+                        val canRunUiFallback = !execRes.success &&
+                            execRes.method != "safety_guard" &&
+                            uiSearchTarget.isNotBlank() &&
+                            fallbackMsg.isNotBlank() &&
+                            (customMsg.isNotBlank() || confirmDraft)
+
+                        if (canRunUiFallback) {
+                            Log.i(TAG, "RemoteInput/messenger reply failed (${execRes.errorMessage}); launching WhatsApp UI Search->Tap->Inject->Verify for '$uiSearchTarget' (pkg='${execRes.targetPackageName}')")
+                            val uiRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
+                                context = context,
+                                recipientName = uiSearchTarget,
+                                message = fallbackMsg,
+                                openOnly = false,
+                                preferOpenThread = false,
+                                explicitPackageName = execRes.targetPackageName.ifBlank { null }
                             )
+                            JSONObject().apply {
+                                put("status", if (uiRes.success) "success" else "error")
+                                put("sent", uiRes.success)
+                                put("verified", uiRes.verified ?: uiRes.success)
+                                put("method", "WhatsAppUiSearchAndVerify")
+                                put("recipient", uiSearchTarget)
+                                put("package", execRes.targetPackageName)
+                                put("sent_message", if (uiRes.success) fallbackMsg else "")
+                                put("message", uiRes.message)
+                                if (uiRes.currentStateSummary.isNotBlank()) put("current_state", uiRes.currentStateSummary)
+                            }
+                        } else {
+                            JSONObject().apply {
+                                put("status", if (execRes.success) "success" else "error")
+                                put("sent", execRes.success)
+                                put("method", execRes.method)
+                                put("recipient", execRes.recipientName)
+                                put("package", execRes.targetPackageName)
+                                put("sent_message", execRes.sentMessage)
+                                put("remaining_pending", WhatsAppAutoReplyManager.pendingReplies.value.size)
+                                put(
+                                    "message",
+                                    if (execRes.success) {
+                                        "Reply sent to ${execRes.recipientName} via ${execRes.method}: \"${execRes.sentMessage}\""
+                                    } else {
+                                        execRes.errorMessage ?: "Failed to reply to WhatsApp notification."
+                                    }
+                                )
+                            }
                         }
                     }
                 }
@@ -2071,136 +2138,156 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         return JSONObject().put("status", "error").put("message", "No steps provided in execute_app_workflow.")
                     }
 
-                    val stepLogs = JSONArray()
-                    var allSucceeded = true
-                    var lastStateSummary = ""
-
+                    val planSteps = mutableListOf<com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep>()
+                    val stepPayloads = mutableMapOf<String, Pair<String, JSONObject>>()
                     for (i in 0 until stepsArray.length()) {
                         val stepObj = stepsArray.optJSONObject(i) ?: continue
                         val action = stepObj.optString("action", "").trim().lowercase(Locale.ROOT)
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.WORKING
-                            _statusText.value = "Workflow ${i + 1}/${stepsArray.length()}: $action..."
-                        }
-
-                        val stepResult: JSONObject = when (action) {
-                            "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
-                            "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)
-                            "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot" -> executeTool(action, stepObj)
-                            "answer_chat_question", "submit_chat_question", "answer_questionnaire" -> executeTool("answer_chat_question", stepObj)
-                            "navigate_app_screen", "open_drawer", "close_drawer", "open_plugins", "open_settings", "open_gallery", "open_customize" -> executeTool(action, stepObj)
-                            "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
-                            "open_app" -> executeTool("open_app", stepObj)
-                            "send_whatsapp_message", "send_whatsapp" -> executeTool("send_whatsapp_message", stepObj)
-                            "send_whatsapp_images" -> executeTool("send_whatsapp_images", stepObj)
-                            "reply_whatsapp_notification", "reply_whatsapp" -> executeTool("reply_whatsapp_notification", stepObj)
-                            "delete_last_whatsapp_message" -> executeTool("delete_last_whatsapp_message", stepObj)
-                            "save_voice_contact", "add_voice_contact" -> executeTool("save_voice_contact", stepObj)
-                            "get_voice_contacts", "list_voice_contacts" -> executeTool("get_voice_contacts", stepObj)
-                            "configure_whatsapp_auto_reply" -> executeTool("configure_whatsapp_auto_reply", stepObj)
-                            "read_notifications" -> executeTool("read_notifications", stepObj)
-                            "click_ui_element", "click" -> executeTool("click_ui_element", stepObj)
-                            "answer_quiz_question" -> executeTool("answer_quiz_question", stepObj)
-                            "generate_image" -> executeTool("generate_image", stepObj)
-                            "type_text", "type" -> {
-                                val typeArgs = JSONObject(stepObj.toString()).apply {
-                                    if (!has("target_input_name") && has("target_name")) {
-                                        put("target_input_name", optString("target_name"))
-                                    }
-                                }
-                                executeTool("type_text", typeArgs)
-                            }
-                            "scroll_screen", "scroll" -> executeTool("scroll_screen", stepObj)
-                            "swipe_reel" -> executeTool("swipe_reel", stepObj)
-                            "youtube_action" -> {
-                                val subAction = stepObj.optString("player_action", "")
-                                    .ifBlank { stepObj.optString("youtube_action", "") }
-                                    .ifBlank { stepObj.optString("target_name", "") }
-                                    .ifBlank { stepObj.optString("text", "") }
-                                    .ifBlank { "skip_ad" }
-                                val yArgs = JSONObject().put("action", subAction)
-                                if (stepObj.has("seconds")) yArgs.put("seconds", stepObj.optInt("seconds", 10))
-                                executeTool("youtube_action", yArgs)
-                            }
-                            "search_and_play_youtube", "play_youtube" -> {
-                                val ytQuery = stepObj.optString("query", "")
-                                    .ifBlank { stepObj.optString("text", "") }
-                                    .ifBlank { stepObj.optString("target_name", "") }
-                                executeTool("search_and_play_youtube", JSONObject().put("query", ytQuery))
-                            }
-                            "close_app" -> {
-                                val closeArgs = JSONObject(stepObj.toString()).apply {
-                                    if (!has("remove_from_recents")) put("remove_from_recents", true)
-                                }
-                                executeTool("close_app", closeArgs)
-                            }
-                            "close_current_app" -> executeTool("close_current_app", stepObj)
-                            "press_key" -> executeTool("press_key", stepObj)
-                            "set_volume", "volume" -> executeTool("set_volume", stepObj)
-                            "set_brightness", "brightness" -> executeTool("set_brightness", stepObj)
-                            "set_flashlight", "flashlight", "torch" -> executeTool("set_flashlight", stepObj)
-                            "set_ringer_mode", "ringer_mode" -> executeTool("set_ringer_mode", stepObj)
-                            "set_device_setting", "device_setting" -> executeTool("set_device_setting", stepObj)
-                            "system_action" -> executeTool("system_action", stepObj)
-                            "media_playback_control" -> executeTool("media_playback_control", stepObj)
-                            "set_alarm", "alarm" -> executeTool("set_alarm", stepObj)
-                            "save_memory", "remember" -> executeTool("save_memory", stepObj)
-                            "forget_memory" -> executeTool("forget_memory", stepObj)
-                            "get_device_status", "get_battery_level", "get_battery_status", "check_battery" -> executeTool(action, stepObj)
-                            "inspect_screen", "read_screen" -> executeTool("inspect_screen", stepObj)
-                            "wait" -> {
-                                val waitMs = stepObj.optLong("wait_ms", 1000L).coerceIn(200L, 8000L)
-                                delay(waitMs)
-                                JSONObject().put("status", "success").put("message", "Waited ${waitMs}ms.")
-                            }
-                            else -> JSONObject().put("status", "error").put("message", "Unsupported workflow step action: $action")
-                        }
-
-                        val statusStr = stepResult.optString("status", "").lowercase(Locale.ROOT)
-                        val stepOk = statusStr == "success" || statusStr == "partial"
-                        val stepState = stepResult.optString("current_state", stepResult.optString("screen_summary", ""))
-                        if (stepState.isNotBlank()) {
-                            lastStateSummary = stepState
-                        }
-
-                        stepLogs.put(JSONObject().apply {
-                            put("step", i + 1)
-                            put("action", action)
-                            put("status", stepResult.optString("status", "unknown"))
-                            put("message", stepResult.optString("message", ""))
-                        })
-
-                        if (!stepOk) {
-                            allSucceeded = false
-                            // Abort early on failure so subsequent steps don't tap blindly on the wrong screen
-                            break
-                        }
-
-                        if (i < stepsArray.length() - 1) {
-                            delay(450L)
-                        }
+                        val stepId = "step_${i + 1}"
+                        planSteps.add(
+                            com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep(
+                                id = stepId,
+                                action = action,
+                                description = "Execute $action",
+                                maxAttempts = if (action in setOf("wait", "inspect_screen", "read_notifications")) 1 else 2,
+                                retryDelayMs = 450L
+                            )
+                        )
+                        stepPayloads[stepId] = action to stepObj
                     }
+
+                    val stepLogs = JSONArray()
+                    var lastStateSummary = ""
+                    val loopRes = com.example.gemini.data.agent.AutonomousTaskLoop.run(
+                        goal = workflowGoal,
+                        steps = planSteps,
+                        executor = { planStep, attempt ->
+                            val (action, stepObj) = stepPayloads[planStep.id]!!
+                            withContext(Dispatchers.Main) {
+                                _phase.value = Phase.WORKING
+                                _statusText.value = "Plan ${planStep.id}/${planSteps.size} (try $attempt): $action..."
+                            }
+                            val stepResult: JSONObject = when (action) {
+                                "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
+                                "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)
+                                "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot" -> executeTool(action, stepObj)
+                                "answer_chat_question", "submit_chat_question", "answer_questionnaire" -> executeTool("answer_chat_question", stepObj)
+                                "navigate_app_screen", "open_drawer", "close_drawer", "open_plugins", "open_settings", "open_gallery", "open_customize" -> executeTool(action, stepObj)
+                                "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
+                                "open_app" -> executeTool("open_app", stepObj)
+                                "send_whatsapp_message", "send_whatsapp" -> executeTool("send_whatsapp_message", stepObj)
+                                "send_whatsapp_images" -> executeTool("send_whatsapp_images", stepObj)
+                                "reply_whatsapp_notification", "reply_whatsapp" -> executeTool("reply_whatsapp_notification", stepObj)
+                                "delete_last_whatsapp_message" -> executeTool("delete_last_whatsapp_message", stepObj)
+                                "save_voice_contact", "add_voice_contact" -> executeTool("save_voice_contact", stepObj)
+                                "get_voice_contacts", "list_voice_contacts" -> executeTool("get_voice_contacts", stepObj)
+                                "configure_whatsapp_auto_reply" -> executeTool("configure_whatsapp_auto_reply", stepObj)
+                                "content_studio_action" -> executeTool("content_studio_action", stepObj)
+                                "get_learned_mistakes", "record_user_correction" -> executeTool(action, stepObj)
+                                "read_notifications" -> executeTool("read_notifications", stepObj)
+                                "click_ui_element", "click" -> executeTool("click_ui_element", stepObj)
+                                "answer_quiz_question" -> executeTool("answer_quiz_question", stepObj)
+                                "generate_image" -> executeTool("generate_image", stepObj)
+                                "type_text", "type" -> {
+                                    val typeArgs = JSONObject(stepObj.toString()).apply {
+                                        if (!has("target_input_name") && has("target_name")) {
+                                            put("target_input_name", optString("target_name"))
+                                        }
+                                    }
+                                    executeTool("type_text", typeArgs)
+                                }
+                                "scroll_screen", "scroll" -> executeTool("scroll_screen", stepObj)
+                                "swipe_reel" -> executeTool("swipe_reel", stepObj)
+                                "youtube_action" -> {
+                                    val subAction = stepObj.optString("player_action", "")
+                                        .ifBlank { stepObj.optString("youtube_action", "") }
+                                        .ifBlank { stepObj.optString("target_name", "") }
+                                        .ifBlank { stepObj.optString("text", "") }
+                                        .ifBlank { "skip_ad" }
+                                    val yArgs = JSONObject().put("action", subAction)
+                                    if (stepObj.has("seconds")) yArgs.put("seconds", stepObj.optInt("seconds", 10))
+                                    executeTool("youtube_action", yArgs)
+                                }
+                                "search_and_play_youtube", "play_youtube" -> {
+                                    val ytQuery = stepObj.optString("query", "")
+                                        .ifBlank { stepObj.optString("text", "") }
+                                        .ifBlank { stepObj.optString("target_name", "") }
+                                    executeTool("search_and_play_youtube", JSONObject().put("query", ytQuery))
+                                }
+                                "close_app" -> {
+                                    val closeArgs = JSONObject(stepObj.toString()).apply {
+                                        if (!has("remove_from_recents")) put("remove_from_recents", true)
+                                    }
+                                    executeTool("close_app", closeArgs)
+                                }
+                                "close_current_app" -> executeTool("close_current_app", stepObj)
+                                "press_key" -> executeTool("press_key", stepObj)
+                                "set_volume", "volume" -> executeTool("set_volume", stepObj)
+                                "set_brightness", "brightness" -> executeTool("set_brightness", stepObj)
+                                "set_flashlight", "flashlight", "torch" -> executeTool("set_flashlight", stepObj)
+                                "set_ringer_mode", "ringer_mode" -> executeTool("set_ringer_mode", stepObj)
+                                "set_device_setting", "device_setting" -> executeTool("set_device_setting", stepObj)
+                                "system_action" -> executeTool("system_action", stepObj)
+                                "media_playback_control" -> executeTool("media_playback_control", stepObj)
+                                "set_alarm", "alarm" -> executeTool("set_alarm", stepObj)
+                                "save_memory", "remember" -> executeTool("save_memory", stepObj)
+                                "forget_memory" -> executeTool("forget_memory", stepObj)
+                                "get_device_status", "get_battery_level", "get_battery_status", "check_battery" -> executeTool(action, stepObj)
+                                "inspect_screen", "read_screen" -> executeTool("inspect_screen", stepObj)
+                                "wait" -> {
+                                    val waitMs = stepObj.optLong("wait_ms", 1000L).coerceIn(200L, 8000L)
+                                    delay(waitMs)
+                                    JSONObject().put("status", "success").put("message", "Waited ${waitMs}ms.")
+                                }
+                                else -> JSONObject().put("status", "error").put("message", "Unsupported workflow step action: $action")
+                            }
+
+                            val statusStr = stepResult.optString("status", "").lowercase(Locale.ROOT)
+                            val stepOk = statusStr == "success" || statusStr == "partial"
+                            val verifiedFlag = stepResult.optBoolean("verified", stepOk)
+                            val stepState = stepResult.optString("current_state", stepResult.optString("screen_summary", ""))
+                            if (stepState.isNotBlank()) lastStateSummary = stepState
+                            stepLogs.put(JSONObject().apply {
+                                put("step", planStep.id)
+                                put("attempt", attempt)
+                                put("action", action)
+                                put("status", stepResult.optString("status", "unknown"))
+                                put("verified", verifiedFlag)
+                                put("message", stepResult.optString("message", ""))
+                            })
+                            val fg = AutomationAccessibilityService.instance?.foregroundPackage ?: "global"
+                            com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(
+                                success = stepOk,
+                                verified = verifiedFlag,
+                                summary = stepResult.optString("message", ""),
+                                recoverable = statusStr != "needs_confirmation" && statusStr != "pending_confirmation",
+                                contextKey = fg
+                            )
+                        },
+                        recoverer = { _, _, _ ->
+                            // Refresh screen context cleanly before retrying failed step
+                            lastStateSummary = VisualTaskOrchestrator.getInstance().inspectScreen(waitForContent = false)
+                        }
+                    )
 
                     if (lastStateSummary.isBlank()) {
                         lastStateSummary = VisualTaskOrchestrator.getInstance().inspectScreen(waitForContent = false)
                     }
 
-                    val anySucceeded = stepLogs.length() > 1 || allSucceeded
                     JSONObject().apply {
                         put("status", when {
-                            allSucceeded -> "success"
-                            anySucceeded -> "partial"
+                            loopRes.completed -> "success"
+                            loopRes.cancelled -> "cancelled"
+                            loopRes.completedSteps > 0 -> "partial"
                             else -> "error"
                         })
                         put("workflow_goal", workflowGoal)
-                        put("completed_steps", stepLogs.length())
+                        put("verified", loopRes.completed)
+                        put("completed_steps", loopRes.completedSteps)
+                        put("total_steps", loopRes.totalSteps)
                         put("step_results", stepLogs)
                         put("current_state", lastStateSummary)
-                        put(
-                            "message",
-                            if (allSucceeded) "Executed all ${stepLogs.length()} workflow steps for '$workflowGoal'."
-                            else "Workflow stopped at step ${stepLogs.length()} of ${stepsArray.length()} because that step failed. Inspect current_state to continue cleanly."
-                        )
+                        put("message", loopRes.finalMessage)
                     }
                 }
 
@@ -3784,6 +3871,88 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     put("message", res.message)
                     if (res.currentStateSummary.isNotBlank()) put("current_state", res.currentStateSummary)
                 }
+            }
+
+            "content_studio_action" -> {
+                val action = args.optString("action", "research_today_trends").trim().lowercase(Locale.ROOT)
+                val queryOrUrl = args.optString("query_or_url", "")
+                    .ifBlank { args.optString("query", "") }
+                    .ifBlank { args.optString("topic", "") }
+                    .ifBlank { args.optString("url", "") }
+                    .trim()
+                when (action) {
+                    "research_today_trends" -> {
+                        com.example.gemini.data.content.ContentStudioEngine.researchTodayTrends(
+                            topicOrNiche = queryOrUrl.ifBlank { "tech AI India trending today" }
+                        )
+                    }
+                    "generate_content_plan", "ingest_url" -> {
+                        com.example.gemini.data.content.ContentStudioEngine.generateContentPlan(
+                            topicOrUrl = queryOrUrl,
+                            recipeRaw = args.optString("recipe", "").ifBlank { null },
+                            language = args.optString("language", "Hinglish").ifBlank { "Hinglish" },
+                            includeShorts = args.optBoolean("include_shorts", true)
+                        )
+                    }
+                    "list_artifacts" -> {
+                        val items = com.example.gemini.data.content.ContentStudioEngine.recentArtifacts.value
+                        val arr = JSONArray()
+                        items.forEach { a ->
+                            arr.put(JSONObject().apply {
+                                put("id", a.id)
+                                put("kind", a.kind)
+                                put("title", a.title)
+                                put("summary", a.summary)
+                                put("approval_status", a.approvalStatus)
+                            })
+                        }
+                        JSONObject().put("status", "success")
+                            .put("count", arr.length())
+                            .put("artifacts", arr)
+                            .put("message", if (arr.length() == 0) "Abhi Content Studio mein koi artifact nahi bana hai." else "${arr.length()} Content Studio packs available hain.")
+                    }
+                    else -> JSONObject().put("status", "error").put("message", "Unknown content_studio_action: $action")
+                }
+            }
+
+            "get_learned_mistakes" -> {
+                com.example.gemini.data.agent.AgentHabitAndMistakeStore.init(context.applicationContext)
+                val filter = args.optString("context_filter", "").ifBlank { null }
+                val list = com.example.gemini.data.agent.AgentHabitAndMistakeStore.getRulesForContext(filter, limit = 12)
+                val arr = JSONArray()
+                list.forEach { r ->
+                    arr.put(JSONObject().apply {
+                        put("context", r.contextKey)
+                        put("mistake", r.mistakePattern)
+                        put("avoid_rule", r.avoidRule)
+                        put("hits", r.hits)
+                        put("source", r.source)
+                    })
+                }
+                JSONObject().put("status", "success")
+                    .put("count", arr.length())
+                    .put("rules", arr)
+                    .put("message", if (list.isEmpty()) "Abhi koi stored mistake rule nahi hai." else "Learned ${list.size} rules: " + list.take(3).joinToString(" | ") { "${it.contextKey}: ${it.avoidRule}" })
+            }
+
+            "record_user_correction" -> {
+                com.example.gemini.data.agent.AgentHabitAndMistakeStore.init(context.applicationContext)
+                val ctxKey = args.optString("context", "").ifBlank {
+                    AutomationAccessibilityService.instance?.foregroundPackage ?: "global"
+                }
+                val mistake = args.optString("mistake", "User corrected Aura behavior")
+                val avoidRule = args.optString("avoid_rule", "").trim()
+                val saved = com.example.gemini.data.agent.AgentHabitAndMistakeStore.recordMistake(
+                    context = ctxKey,
+                    mistakePattern = mistake,
+                    avoidRule = avoidRule,
+                    source = "user_correction"
+                )
+                JSONObject().put("status", "success")
+                    .put("verified", saved.id != "noop")
+                    .put("context", saved.contextKey)
+                    .put("avoid_rule", saved.avoidRule)
+                    .put("message", "Noted for future ('${saved.contextKey}'): ${saved.avoidRule}")
             }
 
             else -> null

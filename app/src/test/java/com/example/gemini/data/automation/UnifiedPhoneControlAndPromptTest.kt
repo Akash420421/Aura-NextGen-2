@@ -197,7 +197,99 @@ class UnifiedPhoneControlAndPromptTest {
         assertTrue(compiled.contains("NEVER invoke `/last30days`"))
         assertTrue(compiled.contains("5-Level Spoken Length"))
         assertTrue(compiled.contains("Understand -> Observe -> Plan -> Act -> Verify"))
+        assertTrue(compiled.contains("SILENCE ON NOISE"))
+        assertTrue(compiled.contains("WhatsApp Draft & Caption Preview Safety"))
         assertTrue(AuraVoicePromptProfile.USER_FULL_VOICE_SPEC_TEMPLATE.contains("OBSERVE -> THINK -> PLAN -> ACT -> VERIFY"))
         assertTrue(AuraVoicePromptProfile.USER_FULL_VOICE_SPEC_TEMPLATE.contains("5-LEVEL SPOKEN LENGTH"))
+    }
+
+    @Test
+    fun eccMistakeStoreLearnsAndFormatsAvoidanceRules() {
+        com.example.gemini.data.agent.AgentHabitAndMistakeStore.clearAll()
+        val rec = com.example.gemini.data.agent.AgentHabitAndMistakeStore.detectAndRecordUserCorrection(
+            utterance = "bhejo mat abhi sirf likho",
+            foregroundPackage = "com.whatsapp"
+        )
+        assertNotNull(rec)
+        assertEquals("whatsapp", rec?.contextKey)
+        val promptBlock = com.example.gemini.data.agent.AgentHabitAndMistakeStore.formatPromptBlock("com.whatsapp")
+        assertTrue(promptBlock.contains("AVOID:"))
+        assertTrue(promptBlock.contains("NEVER tap Send"))
+    }
+
+    @Test
+    fun autonomousTaskLoopRetriesRecordsMistakesAndRespectsStopSignal() {
+        com.example.gemini.data.agent.AgentHabitAndMistakeStore.clearAll()
+        var attemptsStep1 = 0
+        val res = kotlinx.coroutines.runBlocking {
+            com.example.gemini.data.agent.AutonomousTaskLoop.run(
+                goal = "Open WhatsApp search and send",
+                steps = listOf(
+                    com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep("s1", "open_search", "Open Search", maxAttempts = 2, retryDelayMs = 1L),
+                    com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep("s2", "tap_row", "Tap verified row", maxAttempts = 1, retryDelayMs = 1L)
+                ),
+                executor = { step, attempt ->
+                    if (step.id == "s1") {
+                        attemptsStep1++
+                        if (attempt == 1) {
+                            com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(
+                                success = false, verified = false, summary = "Search input not yet open",
+                                contextKey = "com.whatsapp", avoidHintOnFail = "Wait for editable Search bar before typing"
+                            )
+                        } else {
+                            com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(
+                                success = true, verified = true, summary = "Search opened", contextKey = "com.whatsapp"
+                            )
+                        }
+                    } else {
+                        com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(
+                            success = true, verified = true, summary = "Row tapped", contextKey = "com.whatsapp"
+                        )
+                    }
+                }
+            )
+        }
+        assertTrue(res.completed)
+        assertEquals(2, attemptsStep1)
+        assertEquals(2, res.completedSteps)
+        val rules = com.example.gemini.data.agent.AgentHabitAndMistakeStore.getRulesForContext("com.whatsapp")
+        assertTrue(rules.any { it.avoidRule.contains("Search bar") })
+
+        // Verify stop signal aborts cleanly before completing steps
+        val stopped = kotlinx.coroutines.runBlocking {
+            com.example.gemini.data.agent.AutonomousTaskLoop.run(
+                goal = "Long workflow",
+                steps = listOf(
+                    com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep("a", "stepA", "Step A", retryDelayMs = 1L),
+                    com.example.gemini.data.agent.AutonomousTaskLoop.PlanStep("b", "stepB", "Step B", retryDelayMs = 1L)
+                ),
+                executor = { step, _ ->
+                    if (step.id == "a") {
+                        com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("user_stop")
+                    }
+                    com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(true, true, "done")
+                }
+            )
+        }
+        assertTrue(stopped.cancelled)
+        assertFalse(stopped.completed)
+        assertEquals(1, stopped.completedSteps)
+    }
+
+    @Test
+    fun contentStudioGeneratesApprovalGatedShortsPlanAndRecipeSelection() {
+        val pack = kotlinx.coroutines.runBlocking {
+            com.example.gemini.data.content.ContentStudioEngine.buildContentPlanData(
+                topicOrUrl = "Gemini Live Voice Automation",
+                recipeRaw = "ai-tech-digest",
+                language = "Hinglish",
+                includeShorts = true
+            )
+        }
+        assertEquals("pending_approval", pack.status)
+        assertTrue(pack.requiresUserApproval)
+        assertEquals("ai-tech-digest", pack.recipe)
+        assertEquals(3, pack.shortsHooks.size)
+        assertEquals(3, pack.scriptBeats.size)
     }
 }
