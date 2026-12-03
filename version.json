@@ -1,12 +1,14 @@
 {
-  "version_code": 259,
-  "version_name": "2.4.19",
+  "version_code": 260,
+  "version_name": "2.4.20",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.19 — Unified Phone Control Architecture (Sanna/AdbPhoneAgent/FoneClaw/DeVA/phone-for-ai-agent/Phone-MCP) & Personal AI Voice Operator/Companion System Prompt",
-    "Added FoneClaw & Phone-MCP voice tools (read_sms_messages, read_call_logs, manage_calendar, get_device_health, device_permission_audit, manage_notifications, search_device_files, open_latest_screenshot), SnapshotGuard + ActionHistoryTracker + RiskPolicyGate (Quiz Read-Only Lock) + 1-tap Runtime Permission dialog",
-    "Fixed Part 1+2 voice/browser issues: today trends never forced into /last30days, personalized Chat welcome, Italian ASR hallucination filter, cross-chat Discovery routing & clean titles, localhost:3000 preview reuse, browser_eval_js + delegate_browser_task_to_chat, WebView audio stop, WhatsApp search-vs-composer & @mention attribution, Reels scroll & Quiz click lock",
-    "Added Chat @swarm/@planner/@researcher/@coder/@reviewer/@tester Multi-Agent Collaboration Room & OpenCode Free-Tier 1-Tap Quick Start"
+    "Aura AI v2.4.20 — Part 7 Scroll/Volume Engine & Screen-Recording Bug Fixes",
+    "Restored Part 7 single-stroke touch-first scroll/swipe across YouTube, Instagram Reels/Shorts, feeds, and explicit left-to-right / right-to-left card swipes + Devanagari Hindi ASR normalization",
+    "Aligned VolumeController with Part 7 direct STREAM_MUSIC execution and added Devanagari/trailing-filler Hinglish volume parsing without security blocks",
+    "Added save_voice_contact, get_voice_contacts, and delete_last_whatsapp_message tools; prevented Settings/Add Voice Contact modal typing from jumping to Chat",
+    "Fixed WhatsApp active open-chat ('isko bhej do'), 'X wala chat' foreground boundary, composer placeholder glue ('Message+91...'), Smart-Confirm cough auto-send guard, contact-number lookup, and web.whatsapp.com auto Desktop Mode",
+    "Upgraded active realtime voice system prompt & Voice Personality template with full user personality, 5-level length policy, 3-tier ASR confidence, interruption, and self-recovery rules"
   ],
   "is_critical": false
 }

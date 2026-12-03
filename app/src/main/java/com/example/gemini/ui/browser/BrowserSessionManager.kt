@@ -620,14 +620,20 @@ class BrowserSessionManager private constructor() {
 
     fun getMainHandler(): Handler = mainHandler
 
+    private fun requiresDesktopUserAgent(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.contains("web.whatsapp.com")
+    }
+
     fun addNewTab(url: String = "", title: String = "New Tab", activate: Boolean = true, desktopMode: Boolean? = null): BrowserTabSession {
         val formatted = if (url.isNotBlank()) formatUrl(url) else ""
+        val effectiveDesktop = desktopMode ?: if (requiresDesktopUserAgent(formatted)) true else null
         val newTab = BrowserTabSession(
             initialUrl = formatted,
             initialTitle = if (formatted.isNotBlank()) formatted else title
         )
-        if (desktopMode != null) {
-            newTab.isDesktopMode = desktopMode
+        if (effectiveDesktop != null) {
+            newTab.isDesktopMode = effectiveDesktop
         }
         tabs.add(newTab)
         if (activate || activeTabId == null) {
@@ -787,12 +793,13 @@ class BrowserSessionManager private constructor() {
      */
     fun openUrl(url: String, tabId: String? = null, newTab: Boolean = false, desktopMode: Boolean? = null): BrowserTabSession {
         val formatted = formatUrl(url)
+        val effectiveDesktop = desktopMode ?: if (requiresDesktopUserAgent(formatted)) true else null
         val targetTab = if (newTab || tabs.isEmpty()) {
-            addNewTab(formatted, formatted, activate = true, desktopMode = desktopMode)
+            addNewTab(formatted, formatted, activate = true, desktopMode = effectiveDesktop)
         } else {
-            val t = getTab(tabId) ?: addNewTab(formatted, formatted, activate = true, desktopMode = desktopMode)
-            if (desktopMode != null && t.isDesktopMode != desktopMode) {
-                setDesktopMode(t, desktopMode)
+            val t = getTab(tabId) ?: addNewTab(formatted, formatted, activate = true, desktopMode = effectiveDesktop)
+            if (effectiveDesktop != null && t.isDesktopMode != effectiveDesktop) {
+                setDesktopMode(t, effectiveDesktop)
             }
             t.url = formatted
             t.title = formatted
@@ -841,7 +848,12 @@ class BrowserSessionManager private constructor() {
     fun loadUrlInTab(tab: BrowserTabSession, url: String, context: Context? = null) {
         val ctx = context ?: appContext
         var effectiveUrl = url
-        if (tab.isDesktopMode) {
+        val autoDesktop = requiresDesktopUserAgent(effectiveUrl)
+        if (autoDesktop && !tab.isDesktopMode) {
+            tab.isDesktopMode = true
+        }
+        val desktopNow = tab.isDesktopMode
+        if (desktopNow) {
             if (effectiveUrl.contains("://m.youtube.com")) {
                 effectiveUrl = effectiveUrl.replace("://m.youtube.com", "://www.youtube.com")
                 if (!effectiveUrl.contains("app=desktop")) {
@@ -867,6 +879,14 @@ class BrowserSessionManager private constructor() {
                 if (wv == null) {
                     // Create WebView without loading tab.url first to avoid a duplicate loadUrl() cancellation race
                     wv = ensureWebViewAttached(effectiveCtx, tab, isDark = true, loadInitialUrl = false)
+                }
+                if (desktopNow) {
+                    BrowserIdentity.applyTo(wv.settings, wv.context, true)
+                    wv.settings.useWideViewPort = true
+                    wv.settings.loadWithOverviewMode = true
+                    wv.settings.setSupportZoom(true)
+                    wv.settings.builtInZoomControls = true
+                    wv.settings.displayZoomControls = false
                 }
 
                 try {

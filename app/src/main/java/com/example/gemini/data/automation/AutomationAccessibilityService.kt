@@ -801,36 +801,21 @@ class AutomationAccessibilityService : AccessibilityService() {
         plan: AccessibilityGestureMath.SwipeMotionPlan,
         totalDurationMs: Long
     ): GestureDescription {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val engagePath = Path().apply {
-                moveTo(plan.start.x, plan.start.y)
-                lineTo(plan.engageEnd.x, plan.engageEnd.y)
-            }
-            val flingPath = Path().apply {
-                moveTo(plan.engageEnd.x, plan.engageEnd.y)
-                lineTo(plan.flingEnd.x, plan.flingEnd.y)
-            }
-            val stage1 = GestureDescription.StrokeDescription(
-                engagePath,
-                0L,
-                plan.engageDurationMs.coerceIn(30L, 250L),
-                true
-            )
-            val stage2 = stage1.continueStroke(
-                flingPath,
-                0L,
-                plan.flingDurationMs.coerceIn(60L, 600L),
-                false
-            )
-            GestureDescription.Builder().addStroke(stage2).build()
-        } else {
-            val path = Path().apply {
-                moveTo(plan.start.x, plan.start.y)
-                lineTo(plan.flingEnd.x, plan.flingEnd.y)
-            }
-            val stroke = GestureDescription.StrokeDescription(path, 0L, totalDurationMs.coerceIn(80L, 800L))
-            GestureDescription.Builder().addStroke(stroke).build()
+        // Use a single continuous StrokeDescription (Part 7 pattern) instead of an un-dispatched
+        // stage1.continueStroke(...) whose parent stroke was never dispatched — Android's Accessibility
+        // dispatcher drops orphan continueStroke gestures.
+        val path = Path().apply {
+            moveTo(plan.start.x, plan.start.y)
+            lineTo(plan.engageEnd.x, plan.engageEnd.y)
+            lineTo(plan.flingEnd.x, plan.flingEnd.y)
         }
+        val computedDuration = (plan.engageDurationMs + plan.flingDurationMs).takeIf { it > 0L } ?: totalDurationMs
+        val stroke = GestureDescription.StrokeDescription(
+            path,
+            0L,
+            computedDuration.coerceIn(120L, 800L)
+        )
+        return GestureDescription.Builder().addStroke(stroke).build()
     }
 
     private fun dispatchGestureSync(gesture: GestureDescription): Boolean = try {
@@ -957,14 +942,13 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     fun performSmartScroll(direction: String, distance: String = "medium"): Boolean {
-        if (performBestVisibleAccessibilityScroll(direction)) {
-            Log.i(TAG, "performSmartScroll($direction) succeeded via AccessibilityNodeInfo")
-            return true
-        }
+        // Part 7 touch-first pattern: dispatch real touch swipe FIRST so YouTube/Instagram
+        // feeds don't silently swallow node ACTION_SCROLL_FORWARD without moving pixels.
         val (gesture, durationMs) = buildSmartScrollGesture(direction, distance)
         val dispatched = dispatchGestureSync(gesture)
-        Log.i(TAG, "Dispatched fallback gesture scroll $direction (distance=$distance, duration=${durationMs}ms): $dispatched")
-        return dispatched
+        Log.i(TAG, "Dispatched touch scroll $direction (distance=$distance, duration=${durationMs}ms): $dispatched")
+        if (dispatched) return true
+        return performBestVisibleAccessibilityScroll(direction)
     }
 
     suspend fun performSmartScrollGestureOnlyAndAwait(direction: String, distance: String = "medium"): Boolean {
@@ -975,11 +959,14 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     suspend fun performSmartScrollAndAwait(direction: String, distance: String = "medium"): Boolean {
-        if (performBestVisibleAccessibilityScroll(direction)) {
-            Log.i(TAG, "performSmartScrollAndAwait($direction) succeeded via AccessibilityNodeInfo")
+        if (performSmartScrollGestureOnlyAndAwait(direction, distance)) {
             return true
         }
-        return performSmartScrollGestureOnlyAndAwait(direction, distance)
+        if (performBestVisibleAccessibilityScroll(direction)) {
+            Log.i(TAG, "performSmartScrollAndAwait($direction) succeeded via fallback AccessibilityNodeInfo")
+            return true
+        }
+        return false
     }
 
     /**
@@ -1242,21 +1229,30 @@ class AutomationAccessibilityService : AccessibilityService() {
         val targetNode = focusedNode ?: candidate
 
         // ==========================================
-        // STAGE 2: Clean Existing Text Handling
+        // STAGE 2: Clean Existing Text Handling (prevent placeholder glue like "Message+91...")
         // ==========================================
-        val isHint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        val rawNodeText = targetNode.text?.toString().orEmpty()
+        val rawNormLower = rawNodeText.trim().lowercase(Locale.ROOT)
+        val knownPlaceholderText = rawNormLower in setOf(
+            "message", "type a message", "write a message", "chat message",
+            "add a comment...", "add a comment", "comment...", "search", "search...",
+            "ask meta ai or search"
+        )
+        val isHint = knownPlaceholderText || if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             targetNode.isShowingHintText || (targetNode.text != null && targetNode.hintText != null && targetNode.text?.toString() == targetNode.hintText?.toString())
         } else {
             false
         }
-        val realExistingText = if (isHint) "" else targetNode.text?.toString().orEmpty()
+        val realExistingText = if (isHint) "" else rawNodeText
         val existingLength = realExistingText.length
 
-        if (clearExisting && existingLength > 0) {
+        if (clearExisting && (existingLength > 0 || knownPlaceholderText)) {
             try {
                 targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
                     putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
                 })
+                delay(50)
+                targetNode.refresh()
             } catch (_: Exception) {}
         }
 
@@ -1278,7 +1274,8 @@ class AutomationAccessibilityService : AccessibilityService() {
                 delay(120)
                 targetNode.refresh()
                 val readback = targetNode.text?.toString().orEmpty()
-                if (readback.contains(textToType) || (clearExisting && readback.trim() == textToType.trim())) {
+                val gluedPlaceholder = clearExisting && readback.startsWith("Message", ignoreCase = false) && !textToType.startsWith("Message", ignoreCase = true)
+                if (!gluedPlaceholder && (readback.contains(textToType) || (clearExisting && readback.trim() == textToType.trim()))) {
                     injectionVerified = true
                     injectionMethod = "SET_TEXT"
                     Log.i(TAG, "directInjectText: Tier 1 (ACTION_SET_TEXT) succeeded and verified.")
@@ -1301,10 +1298,18 @@ class AutomationAccessibilityService : AccessibilityService() {
                     clipboard?.setPrimaryClip(ClipData.newPlainText("AuraDirectInjection", textToType))
                 }
 
-                if (clearExisting && existingLength > 0) {
+                targetNode.refresh()
+                val liveNow = targetNode.text?.toString().orEmpty()
+                val liveIsPlaceholder = liveNow.trim().lowercase(Locale.ROOT) in setOf(
+                    "message", "type a message", "write a message", "search", "search..."
+                )
+                if (clearExisting && liveNow.isNotEmpty() && !liveIsPlaceholder) {
+                    targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
+                    })
                     targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, Bundle().apply {
                         putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0)
-                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, existingLength)
+                        putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, liveNow.length)
                     })
                 }
 
@@ -1324,10 +1329,19 @@ class AutomationAccessibilityService : AccessibilityService() {
                 delay(180)
                 targetNode.refresh()
                 val readback = targetNode.text?.toString().orEmpty()
-                if (pasted || readback.contains(textToType)) {
+                if (clearExisting && readback.startsWith("Message", ignoreCase = false) && !textToType.startsWith("Message", ignoreCase = true) && readback.contains(textToType)) {
+                    // Recover cleanly if OEM Accessibility still concatenated placeholder text before paste
+                    targetNode.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, textToType)
+                    })
+                    delay(90)
+                    targetNode.refresh()
+                }
+                val finalReadback = targetNode.text?.toString().orEmpty()
+                if (pasted || finalReadback.contains(textToType)) {
                     injectionVerified = true
                     injectionMethod = "CLIPBOARD_PASTE"
-                    Log.i(TAG, "directInjectText: Tier 2 (ACTION_PASTE) succeeded (readback len=${readback.length}).")
+                    Log.i(TAG, "directInjectText: Tier 2 (ACTION_PASTE) succeeded (readback len=${finalReadback.length}).")
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "directInjectText: Tier 2 exception: ${e.message}")

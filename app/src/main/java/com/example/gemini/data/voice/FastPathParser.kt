@@ -38,10 +38,18 @@ object FastPathParser {
         """\b(?:(?:prev|previous|pichla|pichli|piche|peeche|back)\s+(?:reel|reels|short|shorts|video|videos)|(?:reel|short)\s+(?:prev|previous|pichla|piche|peeche|back))\b"""
     )
     private val SCROLL_UP_REGEX = Regex(
-        """\b(?:scroll\s+up|up\s+scroll|(?:upar|oopar)\s+(?:ki\s+taraf\s+)?(?:scroll|jao|karo|aao|le\s+jao|khiskao|move)|scroll\s+(?:upar|oopar)|page\s+up|top\s+par\s+scroll)\b"""
+        """\b(?:scroll\s+up|up\s+scroll|swipe\s+down|down\s+swipe|(?:upar|oopar)\s+(?:ki\s+taraf\s+)?(?:scroll|jao|karo|aao|le\s+jao|khiskao|move)|(?:neeche|niche)\s+swipe(?:\s+karo)?|scroll\s+(?:upar|oopar)|page\s+up|top\s+par\s+scroll)\b"""
     )
     private val SCROLL_DOWN_REGEX = Regex(
-        """\b(?:scroll\s+down|down\s+scroll|(?:neeche|niche|neche|nichhe)\s+(?:ki\s+taraf\s+)?(?:scroll|jao|karo|aao|le\s+jao|khiskao|move)|scroll\s+(?:neeche|niche|neche|nichhe)|page\s+down|aage\s+scroll\s+karo)\b"""
+        """\b(?:scroll\s+down|down\s+scroll|swipe\s+up|up\s+swipe|(?:neeche|niche|neche|nichhe)\s+(?:ki\s+taraf\s+)?(?:scroll|jao|karo|aao|le\s+jao|khiskao|move)|(?:upar|oopar)\s+swipe(?:\s+karo)?|scroll\s+(?:neeche|niche|neche|nichhe)|page\s+down|aage\s+scroll\s+karo)\b"""
+    )
+    // "right to left" moves finger RIGHT -> LEFT (ACTION_SCROLL_LEFT);
+    // "left to right" moves finger LEFT -> RIGHT (ACTION_SCROLL_RIGHT).
+    private val SWIPE_LEFT_REGEX = Regex(
+        """\b(?:right\s+(?:to|se)\s+left(?:\s+(?:swipe|scroll|karo|move))?|swipe\s+left|left\s+(?:swipe|scroll|khiskao)|scroll\s+left|baayein\s+(?:swipe|scroll|karo))\b"""
+    )
+    private val SWIPE_RIGHT_REGEX = Regex(
+        """\b(?:left\s+(?:to|se)\s+right(?:\s+(?:swipe|scroll|karo|move))?|swipe\s+right|right\s+(?:swipe|scroll|khiskao)|scroll\s+right|daayein\s+(?:swipe|scroll|karo))\b"""
     )
     private val AMBIGUOUS_SCROLL_ONLY_REGEX = Regex(
         """^(?:please\s+|zara\s+|thoda\s+|halka\s+|fast\s+|zyada\s+)?scroll(?:\s+(?:karo|kar\s+do|kardo|kar\s+de))?$"""
@@ -135,14 +143,44 @@ object FastPathParser {
             .replace(Regex("\\b(?:oopar)\\b"), "upar")
             .replace(Regex("\\b(?:niche|neche|nichhe)\\b"), "neeche")
 
-        if (NON_SCROLL_VERBS.containsMatchIn(cleanScroll) && !cleanScroll.contains("scroll")) {
+        if (NON_SCROLL_VERBS.containsMatchIn(cleanScroll) && !cleanScroll.contains("scroll") && !cleanScroll.contains("swipe")) {
             return null
         }
 
         val intensity = extractIntensity(cleanScroll)
         val repeatCount = OrdinalParser.extractRepeatCount(cleanScroll)
 
-        // 2. Pager Reels / Shorts next & previous
+        // 2. Explicit Horizontal Card / Page Swipe ("left to right swipe karo", "right to left swipe karo")
+        if (SWIPE_RIGHT_REGEX.containsMatchIn(cleanScroll)) {
+            return VoiceIntent(
+                action = VoiceIntent.ACTION_SCROLL_RIGHT,
+                parameters = VoiceIntentParams(
+                    intensity = intensity,
+                    repeatCount = repeatCount,
+                    pagerBehavior = false
+                ),
+                confidence = 0.94f,
+                languageDetected = lang,
+                rawUtterance = utterance,
+                source = "fast_path"
+            ).sanitized()
+        }
+        if (SWIPE_LEFT_REGEX.containsMatchIn(cleanScroll)) {
+            return VoiceIntent(
+                action = VoiceIntent.ACTION_SCROLL_LEFT,
+                parameters = VoiceIntentParams(
+                    intensity = intensity,
+                    repeatCount = repeatCount,
+                    pagerBehavior = false
+                ),
+                confidence = 0.94f,
+                languageDetected = lang,
+                rawUtterance = utterance,
+                source = "fast_path"
+            ).sanitized()
+        }
+
+        // 3. Pager Reels / Shorts next & previous
         if (PAGER_NEXT_REGEX.containsMatchIn(cleanScroll)) {
             return VoiceIntent(
                 action = VoiceIntent.ACTION_SCROLL_DOWN,

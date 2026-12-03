@@ -244,7 +244,7 @@ class GeminiLiveWebSocket(
                         })
                     }
                 })
-                if (tier <= 1) {
+                if (tier <= 2) {
                     put("input_audio_transcription", JSONObject())
                     put("output_audio_transcription", JSONObject())
                 }
@@ -255,7 +255,7 @@ class GeminiLiveWebSocket(
                             put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
                             put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
                             put("prefix_padding_ms", 80)
-                            put("silence_duration_ms", 550)
+                            put("silence_duration_ms", 850)
                         })
                     })
                     put("context_window_compression", JSONObject().apply {
@@ -604,17 +604,21 @@ class GeminiLiveWebSocket(
             // 7. send_whatsapp_message
             put(JSONObject().apply {
                 put("name", "send_whatsapp_message")
-                put("description", "Opens WhatsApp to a contact and sends/queues a message. If multiple instances exist, app_number specifies 1 or 2.")
+                put("description", "Opens or replies in a WhatsApp chat and sends a message. When a WhatsApp chat is ALREADY open and user says 'isko bhej do' / 'yahan bhej do', pass recipient_name='isko' (or the visible chat name) so it stays in that chat instead of backing out. Set open_only=true (or omit message) ONLY to open a WhatsApp chat like 'Inhouse wala chat kholiyo' without switching back to Aura.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("recipient_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Name of the contact as spoken by the user (e.g. \"Rahul\", \"Priya\", \"Dad\").")
+                            put("description", "Name of the contact/chat as spoken by the user (e.g. \"Verma Enterprises\", \"Rahul\", or \"isko\" for currently open chat).")
                         })
                         put("message", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "The text message content to send.")
+                            put("description", "The text message content to send (omit or empty if open_only=true).")
+                        })
+                        put("open_only", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Set true to open the WhatsApp chat without sending a message.")
                         })
                         put("app_number", JSONObject().apply {
                             put("type", "INTEGER")
@@ -625,7 +629,7 @@ class GeminiLiveWebSocket(
                             put("description", "True if user confirmed sending.")
                         })
                     })
-                    put("required", JSONArray().apply { put("recipient_name"); put("message") })
+                    put("required", JSONArray().apply { put("recipient_name") })
                 })
             })
 
@@ -661,21 +665,91 @@ class GeminiLiveWebSocket(
             // 7b. reply_whatsapp_notification (#18)
             put(JSONObject().apply {
                 put("name", "reply_whatsapp_notification")
-                put("description", "Replies to an incoming WhatsApp message from notification Smart Confirm queue in background using RemoteInput (fast, without opening WhatsApp), or dismisses it. Use when user confirms sending a suggested draft ('haan bhej do') or dictates a reply ('Rahul ko reply karo...').")
+                put("description", "Replies to an incoming WhatsApp notification from Smart Confirm queue using RemoteInput, or dismisses it. CRITICAL SAFETY: NEVER omit 'message' unless the user EXPLICITLY confirmed sending the suggested draft (then set confirm_suggested_draft=true). If the user started dictating ('Verma ko tum bhejo...') or coughed mid-sentence, wait for their full text instead of firing the default draft.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("sender_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Sender name to reply to (leave blank to reply to the latest pending WhatsApp notification).")
+                            put("description", "Sender name to reply to.")
                         })
                         put("message", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Reply message text. Omit or leave blank to send the pre-generated suggested draft.")
+                            put("description", "Exact dictated reply message text. Required unless confirm_suggested_draft=true.")
+                        })
+                        put("confirm_suggested_draft", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Set true ONLY when the user explicitly approved sending the suggested draft verbatim ('haan wahi bhej do').")
                         })
                         put("action", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "'send' (default) to reply now, or 'dismiss' to ignore/clear the pending message.")
+                            put("description", "'send' (default) to reply now, or 'dismiss' to clear.")
+                        })
+                    })
+                })
+            })
+
+            // 7b2. delete_last_whatsapp_message
+            put(JSONObject().apply {
+                put("name", "delete_last_whatsapp_message")
+                put("description", "Deletes the user's most recently sent outgoing WhatsApp message in the currently open chat ('Delete for everyone'). ALWAYS ask/require explicit user command ('nahi wo delete karo') and set confirm=true only when explicitly ordered.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("confirm", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Must be true after explicit user instruction to delete the last sent WhatsApp message.")
+                        })
+                    })
+                    put("required", JSONArray().put("confirm"))
+                })
+            })
+
+            // 7b3. save_voice_contact & get_voice_contacts
+            put(JSONObject().apply {
+                put("name", "save_voice_contact")
+                put("description", "Directly saves or updates a contact in Aura's built-in 'Contacts & Quick Dial' store (with instant verification). Use this whenever user asks to save a contact/number into Aura/App contacts ('apne contacts me save kar'). NEVER pretend to save without calling this tool.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Full contact display name (e.g., 'Verma Enterprises').")
+                        })
+                        put("phone_number", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Exact phone number with country code if known (e.g., '+91 97175 49515').")
+                        })
+                        put("aliases", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional comma-separated nicknames/aliases.")
+                        })
+                        put("whatsapp_enabled", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Enable WhatsApp quick messaging for this contact (default true).")
+                        })
+                        put("direct_call", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Enable direct voice call for this contact (default true).")
+                        })
+                        put("auto_reply_enabled", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Allow direct WhatsApp auto-reply (default false).")
+                        })
+                    })
+                    put("required", JSONArray().put("name").put("phone_number"))
+                })
+            })
+
+            put(JSONObject().apply {
+                put("name", "get_voice_contacts")
+                put("description", "Reads or searches Aura's saved 'Contacts & Quick Dial' and Android phone contacts locally. ALWAYS call this BEFORE claiming a contact is saved or before searching outside the device.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional name, alias, or number filter (omit to list all saved contacts).")
                         })
                     })
                 })
@@ -751,7 +825,7 @@ class GeminiLiveWebSocket(
             // 10. set_volume (#11)
             put(JSONObject().apply {
                 put("name", "set_volume")
-                put("description", "Controls Android device volume directly via AudioManager ('set', 'increase', 'decrease', 'mute', 'unmute', 'get'). Supports 0-100% ('volume ko 100% par set kar', 'volume 50 kar do', 'mute karo', 'thoda badhao'). NEVER refuse volume changes for security/suraksha reasons. If permission_required=true, tell the user to tap Allow on the popup.")
+                put("description", "Directly adjusts Android AudioManager volume just like Part 7 ('set', 'increase', 'decrease', 'mute', 'unmute', 'get') from 0-100%. NEVER refuse for security reasons; execute directly when asked.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -1021,13 +1095,13 @@ class GeminiLiveWebSocket(
             // 16. scroll_screen
             put(JSONObject().apply {
                 put("name", "scroll_screen")
-                put("description", "Scrolls the active phone screen ('down', 'up', 'left', 'right') using AccessibilityNodeInfo actions first, then inset-safe touch gesture fallback. Supports intensity ('low'/'normal'/'high'), repeat_count (1-10 for e.g. '3 baar scroll down karo'), and pager_behavior=true for 'next reel'/'agla video'/'previous short'.")
+                put("description", "Part 7 touch-first screen scroll & swipe. Context-aware: if user is watching Instagram Reels or YouTube Shorts, vertical directions ('down'/'swipe_up' = next video, 'up'/'swipe_down' = previous video) auto-swipe the short video cleanly. For horizontal card/carousel swipes ONLY when user asks ('left to right swipe karo' -> direction='right', 'right to left swipe karo' -> direction='left'), executes crisp horizontal swipe without leaving the screen.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("direction", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Direction to scroll: 'down', 'up', 'left', or 'right'.")
+                            put("description", "Direction: 'down' (or 'swipe_up'/'next'), 'up' (or 'swipe_down'/'previous'), 'left' (or 'right_to_left'), or 'right' (or 'left_to_right').")
                         })
                         put("distance", JSONObject().apply {
                             put("type", "STRING")
@@ -1043,7 +1117,7 @@ class GeminiLiveWebSocket(
                         })
                         put("pager_behavior", JSONObject().apply {
                             put("type", "BOOLEAN")
-                            put("description", "True for pager feeds like Reels/Shorts ('next reel', 'agla video', 'previous short').")
+                            put("description", "True for Reels/Shorts ('next reel', 'agla video', 'previous short'). Ignored for horizontal 'left'/'right' card swipes.")
                         })
                     })
                     put("required", JSONArray().put("direction"))

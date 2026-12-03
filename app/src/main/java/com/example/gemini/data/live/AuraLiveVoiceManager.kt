@@ -117,6 +117,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val actionRegistry = ActionRegistry().apply {
         register(ScrollAction("up"))
         register(ScrollAction("down"))
+        register(ScrollAction("left"))
+        register(ScrollAction("right"))
         register(VolumeAction(silentFeedbackProvider = { webSocket != null }))
         register(whatsAppImageAction)
     }
@@ -548,8 +550,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/today-trend answers; `delegate_research_to_chat(query, use_last30days=false)` for deep research or 'chat me search karo' (use_last30days=true ONLY for 30-day queries); `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
-        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`.\n")
-        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
+        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
+        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)`, `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- In-Built Browser: `open_in_app_browser(url)`, `browser_read_page(mode=\"interactive\"|\"text\"|\"images\")`, `browser_find(query)`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js(script)`, `delegate_browser_task_to_chat(instruction)`, `close_in_app_browser()`.\n")
         sb.append("- Screen Share: ONLY when asked explicitly ('screen share karo') or visual-only media (`request_screen_share`), binding visual inspiration to `[ACTIVE PROJECT CONTEXT]` when present.\n")
@@ -737,7 +739,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         ChatContextBridge.recordVoiceUserTurn(normalized)
         val (snapshot, turnId) = synchronized(userTurnBufferLock) {
-            if (lastFastPathFiredAtMs > 0L && System.currentTimeMillis() - lastFastPathFiredAtMs > 900L) {
+            if (lastFastPathFiredAtMs > 0L && System.currentTimeMillis() - lastFastPathFiredAtMs > 500L) {
                 pendingUserTurnBuffer.clear()
                 currentTurnId.incrementAndGet()
                 lastFastPathFiredAtMs = 0L
@@ -817,6 +819,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "set_ringer_mode", "read_notifications", "system_action", "set_device_setting",
         "media_playback_control", "close_in_app_browser",
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
+        "save_voice_contact", "get_voice_contacts",
         "save_memory", "forget_memory", "recall_memory", "list_memories"
     )
 
@@ -886,6 +889,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 ?: executeAppAndBrowserTool(name, args, context, phoneControl)
                 ?: executeMediaCommsAndSettingsTool(name, args, context, phoneControl)
                 ?: executeUiSearchAndSystemTool(name, args, context, phoneControl)
+                ?: executeContactsAndExtrasTool(name, args, context)
                 ?: JSONObject().put("status", "error").put("message", "Unknown tool: $name")
         } catch (e: Exception) {
             Log.e(TAG, "Tool execution error ($name): ${e.message}", e)
@@ -967,22 +971,41 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "open_chat_by_name", "open_chat" -> {
                     val name = args.optString("chat_name").ifBlank { args.optString("name").ifBlank { args.optString("title").ifBlank { args.optString("id") } } }.trim()
-                    val res = ChatContextBridge.openChatByName(name)
-                    if (res.success) bringAuraToForeground(context)
-                    JSONObject().apply {
-                        put(
-                            "status",
-                            when {
-                                res.success -> "success"
-                                res.message.startsWith("Could not find", ignoreCase = true) -> "not_found"
-                                else -> "error"
-                            }
+                    val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
+                    val explicitAuraChat = listOf("aura", "antigem", "history", "pinned chat", "website").any {
+                        name.contains(it, ignoreCase = true)
+                    }
+                    if (fgPkg.contains("whatsapp") && !explicitAuraChat && name.isNotBlank()) {
+                        val waOpenRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
+                            context = context,
+                            recipientName = name,
+                            message = "",
+                            openOnly = true
                         )
-                        put("message", res.message)
-                        put("verified", res.success)
-                        if (res.matchedId != null) put("chat_id", res.matchedId)
-                        if (res.matchedTitle != null) put("chat_title", res.matchedTitle)
-                        put("is_pinned", res.isPinned)
+                        JSONObject().apply {
+                            put("status", if (waOpenRes.success) "success" else "error")
+                            put("message", waOpenRes.message)
+                            put("verified", waOpenRes.verified ?: waOpenRes.success)
+                            if (waOpenRes.currentStateSummary.isNotBlank()) put("current_state", waOpenRes.currentStateSummary)
+                        }
+                    } else {
+                        val res = ChatContextBridge.openChatByName(name)
+                        if (res.success) bringAuraToForeground(context)
+                        JSONObject().apply {
+                            put(
+                                "status",
+                                when {
+                                    res.success -> "success"
+                                    res.message.startsWith("Could not find", ignoreCase = true) -> "not_found"
+                                    else -> "error"
+                                }
+                            )
+                            put("message", res.message)
+                            put("verified", res.success)
+                            if (res.matchedId != null) put("chat_id", res.matchedId)
+                            if (res.matchedTitle != null) put("chat_title", res.matchedTitle)
+                            put("is_pinned", res.isPinned)
+                        }
                     }
                 }
 
@@ -1790,51 +1813,72 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val message = args.optString("message", "").trim()
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
                     val confirmed = args.optBoolean("confirmed", true)
+                    val openOnly = args.optBoolean("open_only", false) || message.isBlank()
                     audioPlayer?.flush()
 
-                    val waResult = WhatsAppMessenger.sendMessage(context, recipient, message, appNumber, confirmed)
-                    when (waResult) {
-                        is WhatsAppMessenger.SendResult.Success -> {
-                            // Synchronously wait for WhatsApp's Send button tap to complete before returning
-                            val sentVerified = AutomationAccessibilityService.instance?.awaitWhatsAppAutoSend(timeoutMs = 5000L) ?: true
-                            JSONObject().put("status", "success")
-                                .put("sent", sentVerified)
-                                .put("message", "Message sent to ${waResult.contactName} on WhatsApp.")
-                        }
-                        is WhatsAppMessenger.SendResult.RequiresConfirmation -> {
-                            JSONObject().put("status", "pending_confirmation")
-                                .put("message", "Please confirm sending the message to ${waResult.contactName}.")
-                        }
-                        is WhatsAppMessenger.SendResult.MultipleAppsFound -> {
-                            JSONObject().put("status", "multiple_apps")
-                                .put("message", "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2.")
-                        }
-                        is WhatsAppMessenger.SendResult.MultipleContactsFound -> {
-                            JSONObject()
-                                .put("status", "multiple_contacts")
-                                .put("requires_confirmation", true)
-                                .put(
-                                    "message",
-                                    "'${waResult.name}' naam ke ek se zyada contacts mile: ${waResult.matches.take(5).joinToString(", ")}. Safety ke liye exact contact name poochho before sending."
+                    val isPronoun = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.isPronounReference(recipient)
+                    val activeChatHeader = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
+                    if (openOnly || (isPronoun && !activeChatHeader.isNullOrBlank())) {
+                        val uiRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
+                            context = context,
+                            recipientName = recipient.ifBlank { activeChatHeader.orEmpty() },
+                            message = message,
+                            appNumber = appNumber,
+                            openOnly = openOnly,
+                            preferOpenThread = !activeChatHeader.isNullOrBlank() && (isPronoun || activeChatHeader.contains(recipient, true))
+                        )
+                        JSONObject().put("status", if (uiRes.success) "success" else "error")
+                            .put("sent", !openOnly && uiRes.success)
+                            .put("verified", uiRes.verified ?: uiRes.success)
+                            .put("message", uiRes.message)
+                            .put("current_state", uiRes.currentStateSummary)
+                    } else {
+                        val waResult = WhatsAppMessenger.sendMessage(context, recipient, message, appNumber, confirmed)
+                        when (waResult) {
+                            is WhatsAppMessenger.SendResult.Success -> {
+                                // Synchronously wait for WhatsApp's Send button tap to complete before returning
+                                val sentVerified = AutomationAccessibilityService.instance?.awaitWhatsAppAutoSend(timeoutMs = 5000L) ?: true
+                                JSONObject().put("status", "success")
+                                    .put("sent", sentVerified)
+                                    .put("message", "Message sent to ${waResult.contactName} on WhatsApp.")
+                            }
+                            is WhatsAppMessenger.SendResult.RequiresConfirmation -> {
+                                JSONObject().put("status", "pending_confirmation")
+                                    .put("message", "Please confirm sending the message to ${waResult.contactName}.")
+                            }
+                            is WhatsAppMessenger.SendResult.MultipleAppsFound -> {
+                                JSONObject().put("status", "multiple_apps")
+                                    .put("message", "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2.")
+                            }
+                            is WhatsAppMessenger.SendResult.MultipleContactsFound -> {
+                                JSONObject()
+                                    .put("status", "multiple_contacts")
+                                    .put("requires_confirmation", true)
+                                    .put(
+                                        "message",
+                                        "'${waResult.name}' naam ke ek se zyada contacts mile: ${waResult.matches.take(5).joinToString(", ")}. Safety ke liye exact contact name poochho before sending."
+                                    )
+                            }
+                            is WhatsAppMessenger.SendResult.ContactNotFound,
+                            is WhatsAppMessenger.SendResult.MissingPermission -> {
+                                // Fallback: Open WhatsApp, search for recipient in WhatsApp's UI via Direct Injection, open chat, and send message!
+                                Log.i(TAG, "Contact '$recipient' not resolved via phone contacts ($waResult). Running WhatsApp In-App UI Search & Send...")
+                                val fallbackRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
+                                    context = context,
+                                    recipientName = recipient,
+                                    message = message,
+                                    appNumber = appNumber,
+                                    openOnly = openOnly,
+                                    preferOpenThread = false
                                 )
-                        }
-                        is WhatsAppMessenger.SendResult.ContactNotFound,
-                        is WhatsAppMessenger.SendResult.MissingPermission -> {
-                            // Fallback: Open WhatsApp, search for recipient in WhatsApp's UI via Direct Injection, open chat, and send message!
-                            Log.i(TAG, "Contact '$recipient' not resolved via phone contacts ($waResult). Running WhatsApp In-App UI Search & Send...")
-                            val fallbackRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
-                                context = context,
-                                recipientName = recipient,
-                                message = message,
-                                appNumber = appNumber
-                            )
-                            JSONObject().put("status", if (fallbackRes.success) "success" else "error")
-                                .put("sent", fallbackRes.success)
-                                .put("message", fallbackRes.message)
-                                .put("current_state", fallbackRes.currentStateSummary)
-                        }
-                        is WhatsAppMessenger.SendResult.Error -> {
-                            JSONObject().put("status", "error").put("message", waResult.reason)
+                                JSONObject().put("status", if (fallbackRes.success) "success" else "error")
+                                    .put("sent", fallbackRes.success)
+                                    .put("message", fallbackRes.message)
+                                    .put("current_state", fallbackRes.currentStateSummary)
+                            }
+                            is WhatsAppMessenger.SendResult.Error -> {
+                                JSONObject().put("status", "error").put("message", waResult.reason)
+                            }
                         }
                     }
                 }
@@ -1910,6 +1954,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         .trim()
                     val customMsg = args.optString("message", "").trim()
                     val replyAction = args.optString("action", "send").trim().lowercase(Locale.ROOT)
+                    val confirmDraft = args.optBoolean("confirm_suggested_draft", false) ||
+                        args.optBoolean("confirm", false) ||
+                        args.optBoolean("confirmed", false)
                     audioPlayer?.flush()
 
                     if (replyAction == "dismiss" || replyAction == "ignore" || replyAction == "cancel") {
@@ -1921,6 +1968,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             put(
                                 "message",
                                 if (cleared > 0) "Dismissed $cleared pending WhatsApp message(s)." else "No matching pending WhatsApp message found to dismiss."
+                            )
+                        }
+                    } else if (customMsg.isBlank() && !confirmDraft) {
+                        val latestPending = WhatsAppAutoReplyManager.pendingReplies.value.firstOrNull {
+                            senderName.isBlank() || it.message.cleanSenderName.contains(senderName, ignoreCase = true)
+                        }
+                        JSONObject().apply {
+                            put("status", "needs_confirmation")
+                            put("sent", false)
+                            put(
+                                "message",
+                                if (latestPending != null) {
+                                    "Did NOT auto-send suggested draft \"${latestPending.suggestedDraft}\" to ${latestPending.message.cleanSenderName}. Ask the user for their exact message or set confirm_suggested_draft=true ONLY after user explicitly approves sending the suggested draft."
+                                } else {
+                                    "Reply message text is empty. Ask the user what exact message to send before calling reply_whatsapp_notification."
+                                }
                             )
                         }
                     } else {
@@ -2031,6 +2094,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             "send_whatsapp_message", "send_whatsapp" -> executeTool("send_whatsapp_message", stepObj)
                             "send_whatsapp_images" -> executeTool("send_whatsapp_images", stepObj)
                             "reply_whatsapp_notification", "reply_whatsapp" -> executeTool("reply_whatsapp_notification", stepObj)
+                            "delete_last_whatsapp_message" -> executeTool("delete_last_whatsapp_message", stepObj)
+                            "save_voice_contact", "add_voice_contact" -> executeTool("save_voice_contact", stepObj)
+                            "get_voice_contacts", "list_voice_contacts" -> executeTool("get_voice_contacts", stepObj)
                             "configure_whatsapp_auto_reply" -> executeTool("configure_whatsapp_auto_reply", stepObj)
                             "read_notifications" -> executeTool("read_notifications", stepObj)
                             "click_ui_element", "click" -> executeTool("click_ui_element", stepObj)
@@ -2318,6 +2384,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("message", already)
                     }
                     val rawAction = args.optString("action", "")
+                        .ifBlank { args.optString("direction", "") }
                         .ifBlank { args.optString("command", "") }
                         .ifBlank { args.optString("query", "") }
                     val rawStream = args.optString("stream", "music").ifBlank { "music" }
@@ -2555,7 +2622,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             targetName = args.optString("target_name", "").ifBlank { args.optString("text", "") }.takeIf { it.isNotBlank() },
                             tabId = args.optString("tab_id").takeIf { it.isNotBlank() }
                         )
-                    } else if (isAuraPackage(fgPkg, context.packageName)) {
+                    } else if (isAuraPackage(fgPkg, context.packageName) && !ChatContextBridge.isSettingsOrModalActive()) {
                         val target = args.optString("target_name", "")
                             .ifBlank { args.optString("text", "") }
                             .ifBlank { args.optString("description", "") }
@@ -2684,7 +2751,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             clearFirst = clearExisting,
                             tabId = null
                         )
-                    } else if (isAuraPackage(fgPkg, context.packageName)) {
+                    } else if (isAuraPackage(fgPkg, context.packageName) && !ChatContextBridge.isSettingsOrModalActive()) {
                         // #6: Route natively to Aura's ChatContextBridge — NEVER use Accessibility on Aura chat UI!
                         val reply = ChatContextBridge.sendMessageToChat(text, target = "CURRENT", autoSend = submit)
                         JSONObject().put("status", "SUCCESS")
@@ -2720,9 +2787,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("already_executed", true)
                             .put("message", already)
                     }
-                    val dir = args.optString("direction", "down").lowercase(Locale.ROOT)
+                    val rawDir = args.optString("direction", "down").lowercase(Locale.ROOT)
+                    val dir = when (rawDir.trim().replace("-", "_").replace(" ", "_")) {
+                        "left_to_right", "left_to_right_swipe", "right_swipe", "swipe_right" -> "right"
+                        "right_to_left", "right_to_left_swipe", "left_swipe", "swipe_left" -> "left"
+                        "next", "swipe_up", "up_swipe" -> "down"
+                        "prev", "previous", "swipe_down", "down_swipe" -> "up"
+                        else -> rawDir
+                    }
+                    val isHorizontal = dir == "left" || dir == "right"
                     val repeatCount = args.optInt("repeat_count", 1).coerceIn(1, 10)
-                    val pagerBehavior = args.optBoolean("pager_behavior", false)
+                    val pagerBehavior = !isHorizontal && args.optBoolean("pager_behavior", false)
                     val dist = args.optString("distance", "")
                         .ifBlank { args.optString("intensity", "medium") }
                         .lowercase(Locale.ROOT)
@@ -2816,7 +2891,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("foreground_app", "Aura In-Built Browser")
                             .put("screen_summary", combined)
                             .put("screen_sharing_active", ScreenCaptureManager.getInstance().isSharing.value)
-                    } else if (isAuraPackage(pkg, context.packageName)) {
+                    } else if (isAuraPackage(pkg, context.packageName) && !ChatContextBridge.isSettingsOrModalActive()) {
                         val appState = ChatContextBridge.inspectAppState()
                         JSONObject().put("status", "success")
                             .put("foreground_app", pkg)
@@ -2825,9 +2900,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     } else {
                         val orchestrator = VisualTaskOrchestrator.getInstance()
                         val inspection = orchestrator.inspectScreen(waitForContent = true)
+                        val isShortFeed = a11y?.isCurrentlyShortVideoFeed() == true
                         JSONObject().put("status", "success")
                             .put("foreground_app", pkg)
-                            .put("screen_summary", inspection)
+                            .put("is_short_video_feed", isShortFeed)
+                            .put(
+                                "screen_summary",
+                                if (isShortFeed) {
+                                    "[ACTIVE MODE: SHORT VIDEO FEED (Reels/Shorts) — vertical scroll/swipe_reel advances next/prev video; left/right ONLY for explicit horizontal card swipes]\n$inspection"
+                                } else {
+                                    inspection
+                                }
+                            )
                             .put("screen_sharing_active", ScreenCaptureManager.getInstance().isSharing.value)
                     }
                 }
@@ -3573,6 +3657,136 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             } else {
                 "Typed \"$text\" into $ref, but submit did NOT navigate (${outcome.reason}). Click the Search/Go button explicitly or verify page.\n${afterMedia.second}"
             })
+        }
+    }
+
+    private suspend fun executeContactsAndExtrasTool(
+        name: String,
+        args: JSONObject,
+        context: Context
+    ): JSONObject? {
+        return when (name) {
+            "save_voice_contact", "add_voice_contact" -> {
+                com.example.gemini.data.automation.AuraContactsManager.init(context.applicationContext)
+                val contactName = args.optString("name", "")
+                    .ifBlank { args.optString("contact_name", "") }
+                    .trim()
+                val rawNumber = args.optString("phone_number", "")
+                    .ifBlank { args.optString("number", "") }
+                    .ifBlank { args.optString("phone", "") }
+                    .trim()
+                if (contactName.isBlank() || rawNumber.isBlank()) {
+                    JSONObject()
+                        .put("status", "error")
+                        .put("verified", false)
+                        .put("message", "Contact name aur phone_number dono zaroori hain.")
+                } else {
+                    val aliasesList = mutableListOf<String>()
+                    args.optJSONArray("aliases")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i, "").trim().takeIf { it.isNotEmpty() }?.let { aliasesList.add(it) }
+                        }
+                    }
+                    if (aliasesList.isEmpty()) {
+                        args.optString("aliases", "").split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                            .forEach { aliasesList.add(it) }
+                    }
+                    val isWa = args.optBoolean("whatsapp_enabled", args.optBoolean("is_whatsapp", true))
+                    val isPhone = args.optBoolean("direct_call", args.optBoolean("is_phone", true))
+                    val autoReply = args.optBoolean("auto_reply_enabled", args.optBoolean("auto_reply", false))
+                    val saved = com.example.gemini.data.automation.AuraContactsManager.upsertContact(
+                        name = contactName,
+                        number = rawNumber,
+                        aliases = aliasesList,
+                        isWhatsApp = isWa,
+                        isPhone = isPhone,
+                        autoReplyEnabled = autoReply
+                    )
+                    val verifiedInStore = com.example.gemini.data.automation.AuraContactsManager.contacts.value
+                        .any { it.id == saved.id && it.number == saved.number }
+                    JSONObject().apply {
+                        put("status", if (verifiedInStore) "success" else "error")
+                        put("verified", verifiedInStore)
+                        put("contact_id", saved.id)
+                        put("name", saved.name)
+                        put("number", saved.number)
+                        put(
+                            "message",
+                            if (verifiedInStore) {
+                                "Saved '${saved.name}' (${saved.number}) in Aura Contacts & Quick Dial (verified)."
+                            } else {
+                                "Could not verify saving contact '${saved.name}'."
+                            }
+                        )
+                    }
+                }
+            }
+
+            "get_voice_contacts", "list_voice_contacts" -> {
+                com.example.gemini.data.automation.AuraContactsManager.init(context.applicationContext)
+                val query = args.optString("query", "").ifBlank { args.optString("name", "") }.trim()
+                val auraMatches = com.example.gemini.data.automation.AuraContactsManager.searchContacts(query.ifBlank { null })
+                val systemMatches = if (query.isNotBlank() && ContactCaller.hasContactsPermission(context)) {
+                    ContactCaller.findMatches(context, query)
+                } else {
+                    emptyList()
+                }
+                val arr = JSONArray()
+                for (c in auraMatches.take(15)) {
+                    arr.put(JSONObject().apply {
+                        put("source", "aura_contacts")
+                        put("name", c.name)
+                        put("number", c.number)
+                        put("aliases", JSONArray(c.aliases))
+                        put("whatsapp_enabled", c.isWhatsApp)
+                        put("direct_call", c.isPhone)
+                    })
+                }
+                for (c in systemMatches.take(10)) {
+                    if (auraMatches.none { it.name.equals(c.name, true) && it.number == c.number }) {
+                        arr.put(JSONObject().apply {
+                            put("source", "phone_contacts")
+                            put("name", c.name)
+                            put("number", c.number)
+                        })
+                    }
+                }
+                val summary = if (arr.length() == 0) {
+                    if (query.isBlank()) "Aura Contacts & Quick Dial mein abhi koi saved contact nahi hai."
+                    else "Aura ya phone contacts mein '$query' naam ka koi contact nahi mila."
+                } else {
+                    buildString {
+                        append("Found ${arr.length()} contact(s): ")
+                        val parts = mutableListOf<String>()
+                        for (i in 0 until arr.length().coerceAtMost(8)) {
+                            val o = arr.getJSONObject(i)
+                            parts.add("${o.optString("name")} (${o.optString("number")})")
+                        }
+                        append(parts.joinToString(", "))
+                    }
+                }
+                JSONObject().apply {
+                    put("status", "success")
+                    put("count", arr.length())
+                    put("contacts", arr)
+                    put("message", summary)
+                }
+            }
+
+            "delete_last_whatsapp_message" -> {
+                val confirm = args.optBoolean("confirm", false) || args.optBoolean("confirmed", false)
+                val res = VisualTaskOrchestrator.getInstance().deleteLastOutgoingWhatsAppMessage(confirmed = confirm)
+                JSONObject().apply {
+                    put("status", if (res.success) "success" else if (res.requiresUserConfirmation) "needs_confirmation" else "error")
+                    put("verified", res.verified ?: res.success)
+                    put("message", res.message)
+                    if (res.currentStateSummary.isNotBlank()) put("current_state", res.currentStateSummary)
+                }
+            }
+
+            else -> null
         }
     }
 

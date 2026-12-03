@@ -41,9 +41,7 @@ object WhatsAppSendStrategy {
         }
 
         val rawContact = contactName?.trim()?.takeIf { it.isNotBlank() }
-        val isPronounForActiveChat = rawContact == null || rawContact.lowercase(java.util.Locale.ROOT) in setOf(
-            "current", "this", "this chat", "current chat", "isko", "is chat", "ise", "yahan", "inhe", "unhe"
-        )
+        val isPronounForActiveChat = isPronounReference(rawContact)
         val detectedActiveChat = if (isPronounForActiveChat) detectActiveWhatsAppChatTitle() else null
         val cleanContact = detectedActiveChat ?: if (isPronounForActiveChat) null else rawContact
         var resolvedName: String? = cleanContact
@@ -134,8 +132,16 @@ object WhatsAppSendStrategy {
         )
     }
 
-    /** Reads the currently open WhatsApp chat header title from Accessibility so 'isko photo bhej de' auto-targets the active chat. */
-    private fun detectActiveWhatsAppChatTitle(): String? {
+    fun isPronounReference(rawContact: String?): Boolean {
+        val clean = rawContact?.trim()?.lowercase(java.util.Locale.ROOT).orEmpty()
+        return clean.isBlank() || clean in setOf(
+            "current", "this", "this chat", "current chat", "isko", "is chat",
+            "ise", "yahan", "inhe", "unhe", "ispar", "is par", "active", "active chat"
+        )
+    }
+
+    /** Reads the currently open WhatsApp chat header title from Accessibility so 'isko photo/msg bhej de' auto-targets the active chat. */
+    fun detectActiveWhatsAppChatTitle(): String? {
         val svc = AutomationAccessibilityService.instance ?: return null
         val root = svc.getActiveRootNode(forceRefresh = true) ?: return null
         val pkg = root.packageName?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()

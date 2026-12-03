@@ -140,6 +140,8 @@ object DeviceControlHelper {
             .replace(Regex("\\bghata\\s*do\\b|\\bghata\\s*de\\b|\\bghatao\\b"), "ghatao")
             .replace(Regex("\\bkam\\s*kar\\s*do\\b|\\bkam\\s*kar\\s*de\\b|\\bkam\\s*karo\\b|\\bkam\\s*kardo\\b|\\bkam\\s*kar\\b"), "kam karo")
             .replace(Regex("\\bkar\\s*do\\b|\\bkar\\s*de\\b|\\bkar\\s*dena\\b|\\bkardo\\b|\\bkarde\\b|\\bkijiye\\b"), "karo")
+            .replace(Regex("(?:\\s+(?:bhai|bhaiya|yaar|dost|please|pls|na|abhi|jara|zara))+$"), "")
+            .trim()
 
         val stream = detectStreamInText(clean, normalizeStream(defaultStream))
         val hasVolumeAnchor = Regex(
@@ -279,6 +281,7 @@ object DeviceControlHelper {
         var stepPct = parseStepPercentAny(rawStepPercent) ?: 15
         var steps = parseIntAny(rawSteps)?.coerceIn(1, 20)
         val actLower = HindiAsrNormalizer.normalize(rawAction.orEmpty())
+            .replace('_', ' ')
             .trim()
             .lowercase(Locale.ROOT)
 
@@ -606,6 +609,7 @@ object DeviceControlHelper {
         var pct = parsePercentageAny(rawPercentage)
         val stepPct = (parsePercentageAny(rawStepPercent) ?: 20).coerceIn(5, 50)
         val actLower = HindiAsrNormalizer.normalize(rawAction.orEmpty())
+            .replace('_', ' ')
             .trim()
             .lowercase(Locale.ROOT)
         val boolEnabled = parseBooleanAny(rawEnabled)

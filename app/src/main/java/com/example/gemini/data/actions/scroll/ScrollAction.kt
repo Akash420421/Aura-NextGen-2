@@ -23,20 +23,26 @@ import kotlinx.coroutines.withContext
  * 3) Inset-safe [dispatchGesture] via [ScrollGestureBuilder]
  */
 class ScrollAction(
-    private val direction: String // "up" | "down"
+    private val direction: String // "up" | "down" | "left" | "right"
 ) : VoiceAction {
 
-    override val actionName: String =
-        if (direction.equals("up", ignoreCase = true)) VoiceIntent.ACTION_SCROLL_UP else VoiceIntent.ACTION_SCROLL_DOWN
+    override val actionName: String = when (direction.lowercase()) {
+        "up" -> VoiceIntent.ACTION_SCROLL_UP
+        "left" -> VoiceIntent.ACTION_SCROLL_LEFT
+        "right" -> VoiceIntent.ACTION_SCROLL_RIGHT
+        else -> VoiceIntent.ACTION_SCROLL_DOWN
+    }
 
     override suspend fun execute(context: Context, params: VoiceIntentParams): ActionResult =
         withContext(Dispatchers.IO) {
             val repeatCount = params.repeatCount.coerceIn(1, 10)
             val intensity = params.intensity ?: "normal"
-            val dirDown = direction.equals("down", ignoreCase = true)
+            val dirLower = direction.lowercase()
+            val dirDown = dirLower == "down"
+            val isHorizontal = dirLower == "left" || dirLower == "right"
 
             if (ChatContextBridge.isInBuiltBrowserActive()) {
-                return@withContext executeInBuiltBrowserScroll(dirDown, intensity, repeatCount, params.pagerBehavior)
+                return@withContext executeInBuiltBrowserScroll(dirLower, intensity, repeatCount, params.pagerBehavior)
             }
 
             val service = AutomationAccessibilityService.instance
@@ -48,16 +54,18 @@ class ScrollAction(
                 )
             }
 
-            val isShortFeed = params.pagerBehavior || service.isCurrentlyShortVideoFeed()
+            // Horizontal swipes ("left to right" / "right to left") are ONLY card/carousel swipes —
+            // never override them with vertical Reels/Shorts pager swiping!
+            val isShortFeed = !isHorizontal && (params.pagerBehavior || service.isCurrentlyShortVideoFeed())
             var completedCount = 0
 
             for (step in 1..repeatCount) {
                 val ok = if (isShortFeed) {
-                    val upwardSwipe = dirDown // "scroll down" / "next reel" moves finger UP to advance to next reel
+                    val upwardSwipe = dirDown // "scroll down" / "swipe up" / "next reel" moves finger UP to advance to next reel
                     service.performReelSwipeAndAwait(upward = upwardSwipe, attempt = 1) ||
                         service.performReelAccessibilityScroll(upward = upwardSwipe)
                 } else {
-                    service.performSmartScrollAndAwait(direction = direction, distance = intensity)
+                    service.performSmartScrollAndAwait(direction = dirLower, distance = intensity)
                 }
                 if (ok) {
                     completedCount++
@@ -77,6 +85,8 @@ class ScrollAction(
             }
 
             val msg = when {
+                dirLower == "left" -> if (completedCount > 1) "$completedCount baar right to left swipe kar diya." else "Right to left swipe kar diya."
+                dirLower == "right" -> if (completedCount > 1) "$completedCount baar left to right swipe kar diya." else "Left to right swipe kar diya."
                 isShortFeed && dirDown -> if (completedCount > 1) "$completedCount reels aage swipe kar diye." else "Agli reel/video par swipe kar diya."
                 isShortFeed -> if (completedCount > 1) "$completedCount reels peeche swipe kar diye." else "Pichli reel/video par swipe kar diya."
                 dirDown -> if (completedCount > 1) "$completedCount baar neeche scroll kar diya." else "Neeche scroll kar diya."
@@ -87,7 +97,7 @@ class ScrollAction(
                 message = msg,
                 verified = true,
                 data = mapOf(
-                    "direction" to direction,
+                    "direction" to dirLower,
                     "intensity" to intensity,
                     "completed_count" to completedCount,
                     "pager" to isShortFeed
@@ -96,15 +106,17 @@ class ScrollAction(
         }
 
     private suspend fun executeInBuiltBrowserScroll(
-        dirDown: Boolean,
+        dirLower: String,
         intensity: String,
         repeatCount: Int,
         pagerBehavior: Boolean
     ): ActionResult {
+        val dirDown = dirLower == "down"
+        val isHorizontal = dirLower == "left" || dirLower == "right"
         val activeUrl = withContext(Dispatchers.Main) {
             BrowserSessionManager.instance.getActiveTab()?.let { it.webView?.url ?: it.url }.orEmpty().lowercase()
         }
-        if (pagerBehavior || activeUrl.contains("/shorts") || activeUrl.contains("/reel")) {
+        if (!isHorizontal && (pagerBehavior || activeUrl.contains("/shorts") || activeUrl.contains("/reel"))) {
             val act = if (dirDown) "next" else "previous"
             var lastMsg = ""
             repeat(repeatCount) { idx ->
@@ -119,19 +131,27 @@ class ScrollAction(
             ?: return ActionResult.Failure("No active browser tab.")
         val webView = withContext(Dispatchers.Main) { tab.webView }
             ?: return ActionResult.Failure("Browser WebView not ready.")
-        val factor = when (intensity.lowercase()) {
+        val mult = when (intensity.lowercase()) {
             "low", "small" -> 0.40
             "high", "large" -> 0.85
             else -> 0.65
-        } * (if (dirDown) 1.0 else -1.0) * repeatCount
+        } * repeatCount
+        val js = when (dirLower) {
+            "left" -> "window.scrollBy({left: Math.round(window.innerWidth * $mult), behavior: 'smooth'});"
+            "right" -> "window.scrollBy({left: -Math.round(window.innerWidth * $mult), behavior: 'smooth'});"
+            "up" -> "window.scrollBy({top: -Math.round(window.innerHeight * $mult), behavior: 'smooth'});"
+            else -> "window.scrollBy({top: Math.round(window.innerHeight * $mult), behavior: 'smooth'});"
+        }
         withContext(Dispatchers.Main) {
-            webView.evaluateJavascript(
-                "window.scrollBy({top: Math.round(window.innerHeight * $factor), behavior: 'smooth'});",
-                null
-            )
+            webView.evaluateJavascript(js, null)
         }
         return ActionResult.Success(
-            message = if (dirDown) "Browser neeche scroll kar diya." else "Browser upar scroll kar diya.",
+            message = when (dirLower) {
+                "left" -> "Browser right to left scroll kar diya."
+                "right" -> "Browser left to right scroll kar diya."
+                "up" -> "Browser upar scroll kar diya."
+                else -> "Browser neeche scroll kar diya."
+            },
             verified = true
         )
     }

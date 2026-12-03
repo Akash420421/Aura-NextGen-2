@@ -46,6 +46,45 @@ object ChatContextBridge {
     }
 
     @Volatile var isMainActivityResumed: Boolean = false
+    @Volatile var isSettingsOpen: Boolean = false
+    @Volatile var isModalDialogOpen: Boolean = false
+
+    fun setSettingsOverlayActive(active: Boolean) {
+        isSettingsOpen = active
+    }
+
+    fun setModalDialogActive(active: Boolean) {
+        isModalDialogOpen = active
+    }
+
+    fun isSettingsOrModalActive(): Boolean {
+        if (isSettingsOpen || isModalDialogOpen) return true
+        val svc = com.example.gemini.data.automation.AutomationAccessibilityService.instance ?: return false
+        val root = svc.getActiveRootNode() ?: return false
+        val pkg = root.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        if (!pkg.contains("com.example.gemini") && !pkg.contains("com.aura.ai")) return false
+        // Secondary Accessibility fallback check in case a Compose dialog/modal is visible
+        val q = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
+        q.add(root)
+        var scanned = 0
+        while (q.isNotEmpty() && scanned < 90) {
+            val n = q.removeFirst()
+            scanned++
+            val label = "${n.text ?: ""} ${n.contentDescription ?: ""}".lowercase(Locale.ROOT)
+            if (label.contains("add voice contact") ||
+                label.contains("edit contact") ||
+                label.contains("contacts & quick dial") ||
+                label.contains("save contact") ||
+                label.contains("settings & preferences")
+            ) {
+                return true
+            }
+            for (i in 0 until n.childCount.coerceAtMost(20)) {
+                n.getChild(i)?.let { q.add(it) }
+            }
+        }
+        return false
+    }
 
     fun isInBuiltBrowserOpen(): Boolean {
         return currentViewMode == "BROWSER" ||

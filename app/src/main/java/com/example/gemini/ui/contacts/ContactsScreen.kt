@@ -316,6 +316,13 @@ private fun ContactEditDialog(
     var isPhone by remember { mutableStateOf(initial?.isPhone ?: true) }
     var autoReplyEnabled by remember { mutableStateOf(initial?.autoReplyEnabled ?: false) }
 
+    DisposableEffect(Unit) {
+        com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(true)
+        onDispose {
+            com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(false)
+        }
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(20.dp),

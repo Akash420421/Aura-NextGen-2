@@ -104,4 +104,34 @@ class Phase2VoiceRouterAndScrollTest {
         assertEquals("increase", mapped.action)
         assertEquals(30, mapped.stepPercent)
     }
+
+    @Test
+    fun `fast path parser supports horizontal card swipes, Devanagari scroll-volume, and ASR swipe variants`() {
+        val leftToRight = FastPathParser.parse("isko left to right swipe karo")
+        assertEquals(VoiceIntent.ACTION_SCROLL_RIGHT, leftToRight?.action)
+        assertTrue(leftToRight?.parameters?.pagerBehavior == false)
+
+        val rightToLeft = FastPathParser.parse("right to left swipe karo")
+        assertEquals(VoiceIntent.ACTION_SCROLL_LEFT, rightToLeft?.action)
+        assertTrue(rightToLeft?.parameters?.pagerBehavior == false)
+
+        val asrTuFive = FastPathParser.parse("left tu right five karo")
+        assertEquals(VoiceIntent.ACTION_SCROLL_RIGHT, asrTuFive?.action)
+
+        val swipeUp = FastPathParser.parse("swipe up karo")
+        assertEquals(VoiceIntent.ACTION_SCROLL_DOWN, swipeUp?.action)
+
+        val swipeDown = FastPathParser.parse("swipe down karo")
+        assertEquals(VoiceIntent.ACTION_SCROLL_UP, swipeDown?.action)
+
+        val hindiScroll = FastPathParser.parse("नीचे स्क्रॉल करो")
+        assertEquals(VoiceIntent.ACTION_SCROLL_DOWN, hindiScroll?.action)
+
+        val hindiVolUp = DeviceControlHelper.parseNaturalVolumeCommand("वॉल्यूम बढ़ाओ")
+        assertEquals("increase", hindiVolUp?.action)
+
+        val hindiVolSet = DeviceControlHelper.parseNaturalVolumeCommand("आवाज़ ५० परसेंट कर दो भाई")
+        assertEquals("set", hindiVolSet?.action)
+        assertEquals(50, hindiVolSet?.percentage)
+    }
 }

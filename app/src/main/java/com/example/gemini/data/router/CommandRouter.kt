@@ -27,7 +27,12 @@ class CommandRouter(
     private var lastExecution: ExecutionRecord? = null
 
     fun familyForAction(action: String): String = when (action.lowercase(Locale.ROOT)) {
-        VoiceIntent.ACTION_SCROLL_UP, VoiceIntent.ACTION_SCROLL_DOWN, "scroll_screen", "swipe_reel" -> "scroll"
+        VoiceIntent.ACTION_SCROLL_UP,
+        VoiceIntent.ACTION_SCROLL_DOWN,
+        VoiceIntent.ACTION_SCROLL_LEFT,
+        VoiceIntent.ACTION_SCROLL_RIGHT,
+        "scroll_screen",
+        "swipe_reel" -> "scroll"
         VoiceIntent.ACTION_SET_VOLUME, "set_volume" -> "volume"
         VoiceIntent.ACTION_SEND_WHATSAPP_IMAGES -> "whatsapp_images"
         else -> action.lowercase(Locale.ROOT)

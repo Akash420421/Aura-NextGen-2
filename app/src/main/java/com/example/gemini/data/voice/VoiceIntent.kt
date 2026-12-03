@@ -72,6 +72,8 @@ data class VoiceIntent(
     companion object {
         const val ACTION_SCROLL_UP = "scroll_up"
         const val ACTION_SCROLL_DOWN = "scroll_down"
+        const val ACTION_SCROLL_LEFT = "scroll_left"
+        const val ACTION_SCROLL_RIGHT = "scroll_right"
         const val ACTION_SEND_WHATSAPP_IMAGES = "send_whatsapp_images"
         const val ACTION_SET_VOLUME = "set_volume"
         const val ACTION_OTHER = "other"
@@ -79,6 +81,8 @@ data class VoiceIntent(
         val ALLOWED_ACTIONS = setOf(
             ACTION_SCROLL_UP,
             ACTION_SCROLL_DOWN,
+            ACTION_SCROLL_LEFT,
+            ACTION_SCROLL_RIGHT,
             ACTION_SEND_WHATSAPP_IMAGES,
             ACTION_SET_VOLUME,
             ACTION_OTHER

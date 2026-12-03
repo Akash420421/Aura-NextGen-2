@@ -144,6 +144,65 @@ object AuraContactsManager {
         saveContacts()
     }
 
+    fun upsertContact(
+        name: String,
+        number: String,
+        aliases: List<String> = emptyList(),
+        isWhatsApp: Boolean = true,
+        isPhone: Boolean = true,
+        autoReplyEnabled: Boolean = false
+    ): ContactItem {
+        val cleanName = name.trim()
+        val cleanNum = number.trim()
+        val normDigits = cleanNum.filter { it.isDigit() }.let { d ->
+            if (d.length > 10) d.takeLast(10) else d
+        }
+        val existing = _contacts.value.firstOrNull { item ->
+            item.name.equals(cleanName, ignoreCase = true) ||
+                (normDigits.length >= 7 && item.number.filter { it.isDigit() }.endsWith(normDigits))
+        }
+        return if (existing != null) {
+            val mergedAliases = (existing.aliases + aliases)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+            updateContact(
+                id = existing.id,
+                name = cleanName.ifBlank { existing.name },
+                number = cleanNum.ifBlank { existing.number },
+                aliases = mergedAliases,
+                isWhatsApp = isWhatsApp,
+                isPhone = isPhone,
+                autoReplyEnabled = autoReplyEnabled
+            )
+            _contacts.value.first { it.id == existing.id }
+        } else {
+            val newItem = ContactItem(
+                name = cleanName,
+                number = cleanNum,
+                aliases = aliases.map { it.trim() }.filter { it.isNotEmpty() },
+                isWhatsApp = isWhatsApp,
+                isPhone = isPhone,
+                autoReplyEnabled = autoReplyEnabled
+            )
+            _contacts.value = _contacts.value + newItem
+            saveContacts()
+            newItem
+        }
+    }
+
+    fun searchContacts(query: String? = null): List<ContactItem> {
+        val q = query?.trim()?.lowercase().orEmpty()
+        if (q.isBlank()) return _contacts.value
+        val qDigits = q.filter { it.isDigit() }
+        return _contacts.value.filter { item ->
+            item.name.lowercase().contains(q) ||
+                item.aliases.any { it.lowercase().contains(q) || q.contains(it.lowercase()) } ||
+                item.number.lowercase().contains(q) ||
+                (qDigits.length >= 4 && item.number.filter { it.isDigit() }.contains(qDigits))
+        }
+    }
+
     /**
      * Resolves matching contact from custom contacts by name or alias.
      */

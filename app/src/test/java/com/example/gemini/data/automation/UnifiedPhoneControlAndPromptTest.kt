@@ -195,5 +195,9 @@ class UnifiedPhoneControlAndPromptTest {
         assertTrue(compiled.contains("ACTIVE EXAM / QUIZ READ-ONLY LOCK"))
         assertTrue(compiled.contains("Always confirm before deleting files."))
         assertTrue(compiled.contains("NEVER invoke `/last30days`"))
+        assertTrue(compiled.contains("5-Level Spoken Length"))
+        assertTrue(compiled.contains("Understand -> Observe -> Plan -> Act -> Verify"))
+        assertTrue(AuraVoicePromptProfile.USER_FULL_VOICE_SPEC_TEMPLATE.contains("OBSERVE -> THINK -> PLAN -> ACT -> VERIFY"))
+        assertTrue(AuraVoicePromptProfile.USER_FULL_VOICE_SPEC_TEMPLATE.contains("5-LEVEL SPOKEN LENGTH"))
     }
 }

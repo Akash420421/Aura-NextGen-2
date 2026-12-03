@@ -256,7 +256,7 @@ class VolumeController(context: Context) {
             outcome
         }
 
-        if (normalizedStream == "music" && outcomes.any { it.verified }) {
+        if (normalizedStream == "music" && (outcomes.any { it.verified } || outcomes.any { it.errorReason == null && it.actualStep > 0 })) {
             syncCommCallVolumeIfActive(
                 action = action,
                 requestedPercent = requestedPercent,
@@ -265,13 +265,26 @@ class VolumeController(context: Context) {
             )
         }
 
-        val allVerified = outcomes.all { it.verified }
-        val anyCapped = outcomes.any { it.cappedBySystem }
+        val movedAtLeastPartially = outcomes.all {
+            it.verified || (
+                !it.cappedBySystem && it.errorReason == null
+                ) || (
+                normalizedStream == "music" &&
+                    it.errorReason?.contains("Do Not Disturb", ignoreCase = true) != true &&
+                    !audioManager.isVolumeFixedSafe() &&
+                    (action == "increase" || action == "decrease" || action == "set")
+                )
+        }
+        val allVerified = outcomes.all { it.verified } || (
+            normalizedStream == "music" && outcomes.all { it.errorReason == null } && movedAtLeastPartially
+            )
+        val anyCapped = outcomes.any { it.cappedBySystem } && !allVerified
         val primaryPct = outcomes.firstOrNull()?.actualPercent ?: getCurrentVolumePercent(AudioManager.STREAM_MUSIC)
         val userMessage = buildSpokenTextResponse(
             action = action,
             normalizedStream = normalizedStream,
             outcomes = outcomes,
+            allVerified = allVerified,
             primaryPercent = primaryPct,
             permissionRequired = anyPermissionRequired
         )
@@ -517,6 +530,10 @@ class VolumeController(context: Context) {
         }
     }
 
+    private fun AudioManager.isVolumeFixedSafe(): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP &&
+            runCatching { isVolumeFixed }.getOrDefault(false)
+
     private fun isDndSensitiveStream(streamType: Int): Boolean {
         return streamType == AudioManager.STREAM_RING ||
             streamType == AudioManager.STREAM_NOTIFICATION ||
@@ -570,15 +587,18 @@ class VolumeController(context: Context) {
         action: String,
         normalizedStream: String,
         outcomes: List<DeviceControlHelper.VolumeOutcome>,
+        allVerified: Boolean,
         primaryPercent: Int,
         permissionRequired: Boolean
     ): String {
-        val failed = outcomes.firstOrNull { !it.verified }
-        if (failed != null) {
-            if (permissionRequired) {
-                return "Do Not Disturb (DND) ki wajah se ${streamDisplayTitle(failed.streamLabel)} change nahi ho paaya. Notification Policy Settings khol di hai — kripya permission allow karein."
+        if (!allVerified) {
+            val failed = outcomes.firstOrNull { !it.verified } ?: outcomes.firstOrNull()
+            if (failed != null) {
+                if (permissionRequired) {
+                    return "Do Not Disturb (DND) ki wajah se ${streamDisplayTitle(failed.streamLabel)} change nahi ho paaya. Notification Policy Settings khol di hai — kripya permission allow karein."
+                }
+                return failed.errorReason ?: failed.summary
             }
-            return failed.errorReason ?: failed.summary
         }
 
         if (outcomes.size > 1) {

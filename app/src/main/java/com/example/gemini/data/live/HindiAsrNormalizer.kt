@@ -111,9 +111,65 @@ object HindiAsrNormalizer {
         """(?iu)(?<!\p{L})(?:question|sawaal|sawal|mcq|option|vikalp|answer|tick|next|prev|previous|exam|quiz|test)(?!\p{L})"""
     )
 
+    // Normalize common Devanagari control/direction/volume vocabulary so local deterministic parsers
+    // handle Hindi-script ASR transcripts identically to Romanized Hinglish.
+    private val DEVANAGARI_DIGITS_MAP = mapOf(
+        '०' to '0', '१' to '1', '२' to '2', '३' to '3', '४' to '4',
+        '५' to '5', '६' to '6', '७' to '7', '८' to '8', '९' to '9'
+    )
+    private val DEVANAGARI_TERM_REPLACEMENTS: List<Pair<Regex, String>> = listOf(
+        Regex("वॉल्यूम|वाल्यूम|वोल्यूम|वल्यूम") to "volume",
+        Regex("आवाज़|आवाज|अवाज़|अवाज|साउंड") to "awaz",
+        Regex("मीडिया") to "media",
+        Regex("रिंगटोन") to "ringtone",
+        Regex("अलार्म") to "alarm",
+        Regex("बढ़ा\\s*दो|बढ़ा\\s*दे|बढ़ाओ|तेज़\\s*करो|तेज\\s*करो") to "badhao",
+        Regex("घटा\\s*दो|घटा\\s*दे|घटाओ") to "ghatao",
+        Regex("कम\\s*कर\\s*दो|कम\\s*कर\\s*दे|कम\\s*करो|कम") to "kam",
+        Regex("अनम्यूट|अन-म्यूट") to "unmute",
+        Regex("म्यूट|साइलेंट|चुप") to "mute",
+        Regex("फुल|पूरा|ज़्यादा|ज्यादा") to "zyada",
+        Regex("थोड़ा|थोडा|हल्का") to "thoda",
+        Regex("परसेंट|प्रतिशत|फ़ीसदी|फीसदी") to "percent",
+        Regex("स्क्रॉल") to "scroll",
+        Regex("स्वाइप|स्वाईप") to "swipe",
+        Regex("नीचे|निचे") to "neeche",
+        Regex("ऊपर|उपर") to "upar",
+        Regex("रील्स|रील") to "reel",
+        Regex("शॉर्ट्स|शॉर्ट|वीडियो") to "short",
+        Regex("अगली|अगला|आगे") to "agla",
+        Regex("पिछली|पिछला|पीछे") to "pichla",
+        Regex("लेफ्ट|बाएं|बाएँ|बायें") to "left",
+        Regex("राइट|दाएं|दाएँ|दायें") to "right",
+        Regex("कार्ड") to "card",
+        Regex("कर\\s*दो|कर\\s*दे|करो|कीजिए") to "karo",
+        Regex("बार") to "baar",
+        Regex("मत|नहीं|ना") to "nahi",
+        Regex("कितना|कितनी|चेक|बताओ") to "kitna"
+    )
+    private val SWIPE_FIVE_ASR_REGEX = Regex(
+        """(?iu)\b((?:left|right|upar|neeche|card)\s+(?:to|tu|se|side|mein|par|pe)?\s*(?:left|right|card)?)\s*five\b"""
+    )
+
     fun normalize(input: String, hint: ScreenContextHint = ScreenContextHint()): String {
         if (input.isBlank()) return input
         var text = AuraBrandAliasNormalizer.normalize(input)
+
+        if (text.any { it in '\u0900'..'\u097F' }) {
+            val mappedDigits = StringBuilder(text.length)
+            for (ch in text) {
+                mappedDigits.append(DEVANAGARI_DIGITS_MAP[ch] ?: ch)
+            }
+            text = mappedDigits.toString()
+            for ((rx, repl) in DEVANAGARI_TERM_REPLACEMENTS) {
+                text = rx.replace(text, " $repl ")
+            }
+            text = text.replace(Regex("\\s+"), " ").trim()
+        }
+        text = text.replace(Regex("""(?iu)\b(left|right)\s+tu\s+(left|right)\b""")) {
+            "${it.groupValues[1]} to ${it.groupValues[2]}"
+        }
+        text = SWIPE_FIVE_ASR_REGEX.replace(text) { "${it.groupValues[1].trim()} swipe" }
 
         text = ANTIGEM_ALIAS_REGEX.replace(text, "AntiGem")
         text = INBUILT_BROWSER_REGEX.replace(text, "In-Built Browser")

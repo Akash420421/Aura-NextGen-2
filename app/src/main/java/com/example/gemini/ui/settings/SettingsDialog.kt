@@ -350,6 +350,13 @@ fun SettingsDialog(
         }
     }
 
+    DisposableEffect(Unit) {
+        com.example.gemini.data.live.ChatContextBridge.setSettingsOverlayActive(true)
+        onDispose {
+            com.example.gemini.data.live.ChatContextBridge.setSettingsOverlayActive(false)
+        }
+    }
+
     val isDark = isAppInDarkTheme()
     val cardBg = com.example.gemini.theme.AppColors.card
     val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
