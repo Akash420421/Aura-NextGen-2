@@ -219,6 +219,7 @@ fun AccountsDialog(
     /** Version, connected providers, model count. */
     openCodeFacts: List<String> = emptyList(),
     onOpenCodeSettings: () -> Unit = {},
+    onOpenCodeProviders: (() -> Unit)? = null,
     codex: AgentStatusEntry? = null,
     codexEmail: String? = null,
     /** Plan, version, usage. */
@@ -344,7 +345,7 @@ fun AccountsDialog(
 
                 openCode?.let { entry ->
                     if (agy != null || claude != null) Spacer(Modifier.height(12.dp))
-                    OpenCodeAccountSection(entry, openCodeFacts, onOpenCodeSettings, onDismiss)
+                    OpenCodeAccountSection(entry, openCodeFacts, onOpenCodeSettings, onOpenCodeProviders ?: onOpenCodeSettings, onDismiss)
                 }
 
                 codex?.let { entry ->
@@ -368,12 +369,12 @@ private fun CodexAccountSection(
     AccountSection(
         entry = entry,
         avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 44.dp) },
-        title = AgentKind.CODEX.label(),
-        subtitle = if (entry.isReady) email ?: "Signed in" else entry.detail,
+        title = "Codex · ChatGPT",
+        subtitle = if (entry.isReady) email ?: "Signed in with ChatGPT" else entry.detail,
         facts = facts
     ) {
         if (entry.isReady) {
-            SectionButton("Codex settings", Icons.Outlined.Settings) {
+            SectionButton("Account & usage", Icons.Outlined.Settings) {
                 onSettings()
                 onDismiss()
             }
@@ -385,7 +386,7 @@ private fun CodexAccountSection(
                     onDismiss()
                 }
             }
-            if (!entry.pending) SectionButton("Codex settings", Icons.Outlined.Settings) {
+            if (!entry.pending) SectionButton("Install & ChatGPT login", Icons.Outlined.Settings) {
                 onSettings()
                 onDismiss()
             }
@@ -394,12 +395,18 @@ private fun CodexAccountSection(
 }
 
 @Composable
-private fun OpenCodeAccountSection(entry: AgentStatusEntry, facts: List<String>, onSettings: () -> Unit, onDismiss: () -> Unit) {
+private fun OpenCodeAccountSection(
+    entry: AgentStatusEntry,
+    facts: List<String>,
+    onSettings: () -> Unit,
+    onProviders: () -> Unit,
+    onDismiss: () -> Unit
+) {
     AccountSection(
         entry = entry,
         avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 44.dp) },
         title = AgentKind.OPENCODE.label(),
-        subtitle = if (entry.isReady) "No sign-in: each provider uses its own API key (free models need none)." else entry.detail,
+        subtitle = if (entry.isReady) "Connect ChatGPT / OpenAI, GitHub Copilot, API keys & free models." else entry.detail,
         facts = facts
     ) {
         if (!entry.isReady) entry.action?.let {
@@ -407,8 +414,13 @@ private fun OpenCodeAccountSection(entry: AgentStatusEntry, facts: List<String>,
                 it.onClick()
                 onDismiss()
             }
+        } else {
+            SectionButton("Providers & ChatGPT", primary = AgentKind.OPENCODE.accent()) {
+                onProviders()
+                onDismiss()
+            }
         }
-        SectionButton(if (entry.isReady) "Providers & settings" else "OpenCode settings", Icons.Outlined.Settings) {
+        SectionButton("Settings", Icons.Outlined.Settings) {
             onSettings()
             onDismiss()
         }

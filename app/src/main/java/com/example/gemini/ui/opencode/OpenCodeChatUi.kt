@@ -136,13 +136,19 @@ private fun openCodeAgentDescription(a: com.example.gemini.data.agent.opencode.O
     else -> a.description.ifBlank { "Your own agent from the OpenCode config." }
 }
 
-/** OpenCode chat controls above the input: agent (Build / Plan), approval mode, and the retry / compaction notice. */
+/** OpenCode chat controls above the input: model picker, agent (Build / Plan), approval mode, and provider shortcut. */
 @Composable
-fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
+fun OpenCodeControlsStrip(
+    backend: OpenCodeChatBackend,
+    onSelectModel: () -> Unit = {},
+    onOpenProviders: () -> Unit = {}
+) {
     val agents by backend.agents.collectAsState()
     val agent by backend.agent.collectAsState()
     val mode by backend.permissionMode.collectAsState()
     val notice by backend.notice.collectAsState()
+    val models by backend.availableModels.collectAsState()
+    val selectedModelId by backend.selectedModelId.collectAsState()
     var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) {
@@ -154,6 +160,15 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val modelLabel = models.firstOrNull { it.id == selectedModelId }?.displayName?.ifBlank { null }
+                ?: selectedModelId.substringAfter('/').ifBlank { "Pick model" }
+            ControlChip(
+                text = modelLabel,
+                icon = Icons.Outlined.Psychology,
+                color = OpenCodeAccent,
+                highlighted = models.isNotEmpty(),
+                onClick = onSelectModel
+            )
             val name = agents.firstOrNull { it.id == agent }?.name ?: agent
             ControlChip(
                 text = name.replaceFirstChar { it.uppercase() },
@@ -169,6 +184,15 @@ fun OpenCodeControlsStrip(backend: OpenCodeChatBackend) {
                 color = if (mode == OpenCodePreferences.MODE_AUTO) openCodeModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { modeSheet = true }
             )
+            if (models.isEmpty()) {
+                ControlChip(
+                    text = "Connect ChatGPT / Key",
+                    icon = Icons.Outlined.Extension,
+                    color = OpenCodeAccent,
+                    highlighted = true,
+                    onClick = onOpenProviders
+                )
+            }
         }
     }
     if (agentSheet) {

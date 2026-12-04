@@ -181,41 +181,101 @@ fun CodexSettingsScreen(
                                 modifier = Modifier.padding(vertical = 8.dp))
                         }
                     } else {
-                        Text("Finish signing in in your browser. Codex picks it up by itself.", fontSize = 12.5.sp, lineHeight = 17.sp)
+                        Text("Sign in with your ChatGPT account. Aura Browser finishes login and returns you automatically.", fontSize = 12.5.sp, lineHeight = 17.sp)
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Button(
+                        onClick = {
+                            if (l.code != null) {
+                                val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("Code", l.code))
+                            }
+                            com.example.gemini.data.live.ChatContextBridge.openOAuthUrlInApp(l.url) {
+                                backend.refreshAccount()
+                                backend.refreshModels()
+                                com.example.gemini.ui.components.AppToastHelper.showToast("Signed in to ChatGPT", com.example.gemini.ui.components.ChatToastType.SUCCESS)
+                            }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CodexAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text(if (l.code != null) "Copy code & sign in inside Aura" else "Sign in with ChatGPT (In-App)") }
+                    Spacer(Modifier.height(6.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Button(
-                            onClick = { open(l.url) },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = CodexAccent, contentColor = Color.White)
-                        ) { Text("Open sign-in page") }
+                        OutlinedButton(onClick = { open(l.url) }, shape = RoundedCornerShape(12.dp)) { Text("Open external browser") }
                         Spacer(Modifier.width(8.dp))
                         TextButton(onClick = { backend.cancelLogin() }) { Text("Cancel") }
                     }
                     Text(l.url, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                 }
-                state == CodexState.SIGNED_OUT -> {
+                state == CodexState.NOT_INSTALLED || state == CodexState.ERROR || state == CodexState.OFFLINE -> {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "Sign in with the ChatGPT account whose plan Codex should use (Free, Plus, Pro, Business…).",
-                        fontSize = 12.5.sp, lineHeight = 17.sp
+                        if (state == CodexState.NOT_INSTALLED)
+                            "Codex CLI is not installed yet. Install it directly (auto-downloads OpenAI's official ARM64 binary if Termux pkg is unavailable), then sign in with your ChatGPT account."
+                        else status?.error ?: "Codex server is not ready yet.",
+                        fontSize = 12.5.sp,
+                        lineHeight = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Button(
-                            onClick = { backend.startLogin(deviceCode = remote) },
+                            onClick = {
+                                if (state == CodexState.NOT_INSTALLED) backend.startCliJob("install")
+                                else scope.launch { reload() }
+                            },
+                            enabled = !jobRunning,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = CodexAccent, contentColor = Color.White)
-                        ) { Text("Sign in with ChatGPT") }
-                        Spacer(Modifier.width(8.dp))
-                        if (!remote) TextButton(onClick = { backend.startLogin(deviceCode = true) }) { Text("Use a code") }
+                        ) {
+                            Text(
+                                when {
+                                    jobRunning -> "Installing Codex…"
+                                    state == CodexState.NOT_INSTALLED -> "Install Codex"
+                                    else -> "Retry Connection"
+                                }
+                            )
+                        }
+                        if (jobRunning) {
+                            Spacer(Modifier.width(10.dp))
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
+                        }
+                    }
+                    job?.let { j ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            j.log.trim().lines().takeLast(8).joinToString("\n"),
+                            fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp,
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(8.dp)
+                        )
+                    }
+                }
+                state == CodexState.SIGNED_OUT -> {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "Sign in with your ChatGPT account (Free, Plus, Pro, Business) to unlock GPT / Codex models directly here.",
+                        fontSize = 12.5.sp, lineHeight = 17.sp
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Button(
+                        onClick = { backend.startLogin(deviceCode = remote) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CodexAccent, contentColor = Color.White),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) { Text("Sign in with ChatGPT") }
+                    if (!remote) {
+                        TextButton(onClick = { backend.startLogin(deviceCode = true) }, modifier = Modifier.padding(top = 2.dp)) {
+                            Text("Or sign in with one-time Device Code")
+                        }
                     }
                     Text(
                         if (remote) "The server is remote: you get a code to enter on the sign-in page."
-                        else "\"Use a code\" works when the browser cannot come back to the app. It may first need to be allowed in ChatGPT → Settings → Security.",
+                        else "Use Device Code if browser loopback redirects don't return on your device.",
                         fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(top = 6.dp)
+                        modifier = Modifier.padding(top = 4.dp)
                     )
                 }
                 account != null -> {

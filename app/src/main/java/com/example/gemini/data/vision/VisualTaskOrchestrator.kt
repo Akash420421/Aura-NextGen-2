@@ -284,20 +284,34 @@ class VisualTaskOrchestrator(
         val trackVisible = playbackElements.any { item ->
             !item.isEditable && item.hasTextOrDesc && requestedTokens.all { item.primaryLabel.contains(it, true) }
         }
-        val isPlaying = playbackElements.any { item ->
+        val isAdPlaying = isSpotifyAdvertisementActive(playbackElements)
+        val isPlaying = !isAdPlaying && playbackElements.any { item ->
             val label = item.primaryLabel.lowercase(Locale.ROOT)
             label == "pause" || label.contains("pause playback") || label.contains("now playing") || label.contains("currently playing")
         }
         val verified = trackVisible && isPlaying
         AgentTaskEngine.recordCompletionEvidence(
             if (verified) AgentTaskEngine.CompletionEvidence.VERIFIED_GOAL else AgentTaskEngine.CompletionEvidence.AMBIGUOUS,
-            if (verified) "Requested song and active playback controls are visible" else "Playback state or requested song title is not visible after selection"
+            when {
+                verified -> "Requested song and active playback controls are visible"
+                isAdPlaying -> "Spotify is currently playing an advertisement, not the requested track"
+                else -> "Playback state or requested song title is not visible after selection"
+            }
         )
-        AgentTaskEngine.recordAction("play ${match.primaryLabel}", "trackVisible=$trackVisible, activePlayback=$isPlaying", verified)
+        AgentTaskEngine.recordAction("play ${match.primaryLabel}", "trackVisible=$trackVisible, activePlayback=$isPlaying, ad=$isAdPlaying", verified)
         AgentTaskEngine.completeStepByTitle("Select one unique match", "Selected '${match.primaryLabel}'", clicked.verified == true)
-        AgentTaskEngine.completeStepByTitle("Verify playback", "trackVisible=$trackVisible; activePlayback=$isPlaying", verified)
+        AgentTaskEngine.completeStepByTitle("Verify playback", "trackVisible=$trackVisible; activePlayback=$isPlaying; ad=$isAdPlaying", verified)
         AgentTaskEngine.setState(if (verified) AgentTaskEngine.State.COMPLETED else AgentTaskEngine.State.RECOVERING)
-        TaskActionResult(verified, if (verified) "Verified Spotify is playing '${match.primaryLabel}'." else "Selected '${match.primaryLabel}', but playback could not be verified.", groundingEngine.formatElementsSummary(playbackElements, playbackRoot), verified = verified)
+        TaskActionResult(
+            verified,
+            when {
+                verified -> "Verified Spotify is playing '${match.primaryLabel}'."
+                isAdPlaying -> "Spotify is playing an Advertisement right now, NOT '${match.primaryLabel}' yet."
+                else -> "Selected '${match.primaryLabel}', but active playback is NOT verified yet."
+            },
+            groundingEngine.formatElementsSummary(playbackElements, playbackRoot),
+            verified = verified
+        )
     }
 
     /** Processes an Instagram liked-items list only when each visible Unlike control can be verified. */
@@ -1432,8 +1446,7 @@ class VisualTaskOrchestrator(
             lastUnverifiedClickScreen = null
         }
 
-        val recentOtp = AutomationAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
+        val otpNotice = buildRelevantOtpNotice(elementsAfter)
         val clickedLabelLower = target.primaryLabel.lowercase(Locale.ROOT)
         val isInstallOrDownload = clickedLabelLower == "install" || clickedLabelLower.contains("install") || clickedLabelLower == "download" || clickedLabelLower.contains("download")
         val isPlayStore = rootPkg.contains("vending", ignoreCase = true)
@@ -1442,11 +1455,12 @@ class VisualTaskOrchestrator(
         val targetLabel = target.primaryLabel.lowercase(Locale.ROOT)
         val visibleTargetLabels = elementsAfter.filterNot { it.isEditable }
             .map { it.primaryLabel.lowercase(Locale.ROOT) }
-        val playbackExpected = listOf("play", "play it", "play karo", "bajao").any(normalizedGoal::contains)
+        val isAdPlaying = isSpotifyAdvertisementActive(elementsAfter)
+        val playbackExpected = listOf("play", "play it", "play karo", "bajao", "chalao").any(normalizedGoal::contains)
         val requestedTrackTokens = normalizedGoal.split(Regex("[^\\p{L}\\p{N}]+"))
             .filter { it.length >= 3 }
-            .filterNot { it in setOf("please", "spotify", "youtube", "playlist", "meri", "mera", "par", "mein", "song", "track", "find", "search", "play", "karo", "kar", "do", "dhundo", "dhoondh", "aur", "the", "for", "and", "with") }
-        val playbackVerified = playbackExpected && requestedTrackTokens.isNotEmpty() &&
+            .filterNot { it in setOf("please", "spotify", "youtube", "playlist", "meri", "mera", "par", "mein", "song", "track", "find", "search", "play", "karo", "kar", "do", "dhundo", "dhoondh", "aur", "the", "for", "and", "with", "chalao") }
+        val playbackVerified = !isAdPlaying && playbackExpected && requestedTrackTokens.isNotEmpty() &&
             requestedTrackTokens.all(targetLabel::contains) &&
             visibleTargetLabels.any { it.contains(targetLabel) } &&
             visibleTargetLabels.any { it.contains("pause") || it.contains("now playing") || it.contains("currently playing") }
@@ -1462,6 +1476,8 @@ class VisualTaskOrchestrator(
                 "Tick VERIFIED ✓: '${matchedMcqOpt?.label ?: target.primaryLabel}' is now CHECKED/SELECTED."
             mcqNavVerified ->
                 "Moved to next MCQ question cleanly. Read the updated [MCQ / QUIZ STATE] below."
+            isAdPlaying && playbackExpected ->
+                "Spotify is currently playing an Advertisement instead of your requested music; do NOT claim the playlist has started yet."
             playbackVerified ->
                 "Clicked '${target.primaryLabel}'; the requested track is visible and the player exposes an active playback state."
             stateChanged ->
@@ -1690,6 +1706,9 @@ class VisualTaskOrchestrator(
                 verified = false
             )
         }
+
+        // Support multi-box segmented code inputs (e.g., WhatsApp 8-char 'Enter code' linking boxes or OTP pin grids)
+        trySegmentedBoxTypeIfApplicable(service, elementsForTyping, text, targetInputName)?.let { return@withContext it }
 
         // PREFER the input's REAL accessibility bounds over model-estimated coordinates.
         // (The model was copying example numbers like x=500,y=895 instead of reading the screen.)
@@ -2301,11 +2320,10 @@ class VisualTaskOrchestrator(
         }
 
         dispatchImmediateScreenFrame()
-        val recentOtp = AutomationAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
         val seq = inspectSequence.incrementAndGet()
         val snapTime = java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(java.util.Date())
         val pkgName = root?.packageName?.toString() ?: service.foregroundPackage ?: "unknown"
+        val otpNotice = buildRelevantOtpNotice(elements)
         val freshStamp = "[LIVE SCREEN SNAPSHOT #$seq @ $snapTime | APP=$pkgName — Treat THIS snapshot as the ONLY current ground truth; ignore any older screen memory!]\n"
         val screenSource = if (screenCaptureManager.hasRecentFrame()) {
             "$freshStamp[Screen share active: visual frame + refreshed multi-window accessibility tree.]\n"
@@ -2846,9 +2864,89 @@ class VisualTaskOrchestrator(
     private fun captureCurrentStateSummary(service: AutomationAccessibilityService): String {
         val (root, _, elements) = observeMultiWindow(service)
         if (root == null && elements.isEmpty()) return "Screen empty or not accessible."
-        val recentOtp = AutomationAccessibilityService.getRecentOtp()
-        val otpNotice = if (recentOtp != null) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
+        val otpNotice = buildRelevantOtpNotice(elements)
         return groundingEngine.formatElementsSummary(elements, root) + otpNotice
+    }
+
+    private fun isSpotifyAdvertisementActive(elements: List<UiElement>): Boolean {
+        val text = elements.joinToString(" ") { "${it.text} ${it.contentDescription}" }.lowercase(Locale.ROOT)
+        return text.contains("advertisement") ||
+            text.contains("sponsored audio") ||
+            (text.contains("sponsored") && !text.contains("ad-free"))
+    }
+
+    private fun buildRelevantOtpNotice(elements: List<UiElement>): String {
+        val recentOtp = AutomationAccessibilityService.getRecentOtp() ?: return ""
+        val screenText = elements.joinToString(" ") { "${it.text} ${it.contentDescription} ${it.viewId}" }.lowercase(Locale.ROOT)
+        // Never leak unrelated SMS/Email OTPs into WhatsApp device linking (8-char alphanumeric link codes).
+        if (screenText.contains("link a device") ||
+            screenText.contains("link with phone") ||
+            screenText.contains("enter code on phone") ||
+            screenText.contains("whatsapp web")
+        ) {
+            return ""
+        }
+        val expectsOtp = listOf("otp", "verification code", "one-time", "passcode", "security code", "verify your")
+            .any { screenText.contains(it) }
+        return if (expectsOtp) "\n[SYSTEM NOTICE: Detected incoming SMS/Notification OTP: '$recentOtp' (available for auto-entry)]" else ""
+    }
+
+    private suspend fun trySegmentedBoxTypeIfApplicable(
+        service: AutomationAccessibilityService,
+        elements: List<UiElement>,
+        rawText: String,
+        targetInputName: String?
+    ): TaskActionResult? {
+        val cleanCode = rawText.replace(Regex("[\\s-]+"), "").uppercase(Locale.ROOT)
+        if (!cleanCode.matches(Regex("^[A-Z0-9]{4,8}$"))) return null
+        val editableBoxes = elements.filter {
+            (it.isEditable || it.className.contains("EditText", ignoreCase = true)) &&
+                !it.viewId.contains("url_bar", ignoreCase = true) &&
+                !it.viewId.contains("omnibox", ignoreCase = true)
+        }.sortedWith(compareBy({ it.bounds.top / 40 }, { it.bounds.left }))
+        if (editableBoxes.size !in 4..8 || editableBoxes.size != cleanCode.length) return null
+
+        val targetL = targetInputName.orEmpty().lowercase(Locale.ROOT)
+        val screenText = elements.joinToString(" ") { "${it.text} ${it.contentDescription}" }.lowercase(Locale.ROOT)
+        val isCodeContext = targetL.isBlank() ||
+            listOf("code", "pin", "otp", "box", "enter", "link").any(targetL::contains) ||
+            listOf("enter code", "link", "otp", "verify", "passcode").any(screenText::contains)
+        if (!isCodeContext) return null
+
+        var injectedAll = true
+        for ((index, box) in editableBoxes.withIndex()) {
+            val ch = cleanCode[index].toString()
+            val res = SerializedActionExecutor.execute(
+                "type:seg-$index",
+                expectedGeneration = AgentTaskEngine.current()?.actionGeneration
+            ) {
+                service.directInjectText(
+                    textToType = ch,
+                    targetRect = box.bounds,
+                    targetInputName = null,
+                    submit = false,
+                    clearExisting = true
+                )
+            }
+            if (res?.isSuccess != true) {
+                injectedAll = false
+                break
+            }
+            delay(45L)
+        }
+        if (!injectedAll) return null
+        delay(350L)
+        dispatchImmediateScreenFrame()
+        val afterRoot = service.getAppRootNode() ?: service.getActiveRootNode()
+        val afterElements = if (afterRoot != null) groundingEngine.scanScreen(afterRoot) else emptyList()
+        val summary = groundingEngine.formatElementsSummary(afterElements, afterRoot)
+        AgentTaskEngine.recordAction("type:segmented-code", "Filled ${cleanCode.length}-character code '$cleanCode' across ${editableBoxes.size} boxes", true)
+        return TaskActionResult(
+            success = true,
+            message = "Entered ${cleanCode.length}-character code '$cleanCode' across ${editableBoxes.size} segmented boxes.",
+            currentStateSummary = summary,
+            verified = true
+        )
     }
 
     private fun isTogglePhrase(phrase: String): Boolean {

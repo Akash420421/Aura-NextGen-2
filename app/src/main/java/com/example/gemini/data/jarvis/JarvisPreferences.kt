@@ -78,6 +78,10 @@ object JarvisPreferences {
     val liveModel = pref("live_model", "models/gemini-3.8-live")
     val liveVoice = pref("live_voice", "Charon")
     val permanentMaleVoice = pref("permanent_male_voice", true)
+    /** Dynamic auto-sensitivity adjusts voice pickup threshold from room ambient noise floor. */
+    val micDynamicSensitivity = pref("mic_dynamic_sensitivity", true)
+    /** User-adjustable mic sensitivity scale: 0f = strict (noisy crowd), 0.72f = high default, 1f = max sensitive. */
+    val micSensitivityLevel = pref("mic_sensitivity_level", 0.72f)
     /** Custom user-editable Voice Agent system prompt merged cleanly into AuraVoicePromptProfile. */
     val customVoicePrompt = pref("custom_voice_prompt", "")
     /** Runtime Chrome Exam / Quiz Read-Only Lock ('click mat kar'): blocks all option/Next clicks while true. */

@@ -48,7 +48,8 @@ fun AttachmentSelectorBottomSheet(
     onPickImage: () -> Unit,
     onPickFile: () -> Unit,
     onPickFromFiles: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    agentKind: com.example.gemini.domain.model.AgentKind = com.example.gemini.domain.model.AgentKind.AGY
 ) {
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
@@ -115,18 +116,17 @@ fun AttachmentSelectorBottomSheet(
                     .fillMaxWidth()
                     .verticalScroll(scrollState)
             ) {
-                // Horizontally scrollable attachment cards
+                // Equal-width responsive row so all 4 attachment options stay completely visible on any phone width
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     AttachmentCard(
                         icon = Icons.Outlined.PhotoCamera,
-                        label = "Camera / Photo",
-                        modifier = Modifier.width(126.dp),
+                        label = "Camera",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
                             onPickCamera()
@@ -135,8 +135,8 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.Image,
-                        label = "Photo / Image",
-                        modifier = Modifier.width(120.dp),
+                        label = "Gallery",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
                             onPickImage()
@@ -145,8 +145,8 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.Description,
-                        label = "Document / File",
-                        modifier = Modifier.width(126.dp),
+                        label = "File",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
                             onPickFile()
@@ -155,8 +155,8 @@ fun AttachmentSelectorBottomSheet(
 
                     AttachmentCard(
                         icon = Icons.Outlined.FolderOpen,
-                        label = "From Files",
-                        modifier = Modifier.width(106.dp),
+                        label = "Workspace",
+                        modifier = Modifier.weight(1f),
                         onClick = {
                             onDismiss()
                             onPickFromFiles()
@@ -164,14 +164,18 @@ fun AttachmentSelectorBottomSheet(
                     )
                 }
 
-                // Model Section - Filtered to Gemini models only (Low, Medium, High)
-                val geminiModels = remember(availableModels) {
-                    val filtered = availableModels.filter {
-                        it.family == com.example.gemini.domain.model.ModelFamily.GEMINI ||
-                        it.id.contains("gemini", ignoreCase = true) ||
-                        it.displayName.contains("gemini", ignoreCase = true)
+                // Only filter for Gemini when the active agent is AGY; OpenCode/Codex/Claude show their own real models.
+                val geminiModels = remember(availableModels, agentKind) {
+                    if (agentKind != com.example.gemini.domain.model.AgentKind.AGY) {
+                        availableModels
+                    } else {
+                        val filtered = availableModels.filter {
+                            it.family == com.example.gemini.domain.model.ModelFamily.GEMINI ||
+                                it.id.contains("gemini", ignoreCase = true) ||
+                                it.displayName.contains("gemini", ignoreCase = true)
+                        }
+                        if (filtered.isNotEmpty()) filtered else availableModels
                     }
-                    if (filtered.isNotEmpty()) filtered else availableModels
                 }
 
                 if (geminiModels.isNotEmpty()) {
@@ -189,7 +193,12 @@ fun AttachmentSelectorBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Model",
+                            text = when (agentKind) {
+                                com.example.gemini.domain.model.AgentKind.OPENCODE -> "OpenCode Model"
+                                com.example.gemini.domain.model.AgentKind.CODEX -> "Codex / ChatGPT Model"
+                                com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude Model"
+                                com.example.gemini.domain.model.AgentKind.AGY -> "Model"
+                            },
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF8A8A8E)

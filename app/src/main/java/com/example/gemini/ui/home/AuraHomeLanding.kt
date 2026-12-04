@@ -96,7 +96,8 @@ private val AuraBlue = Color(0xFF3478D4)
 @Composable
 fun AuraChatWelcome(
     onPromptSelected: (String) -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    agentHeader: (@Composable () -> Unit)? = null
 ) {
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val memories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
@@ -113,6 +114,10 @@ fun AuraChatWelcome(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            if (agentHeader != null) {
+                agentHeader()
+                Spacer(Modifier.height(14.dp))
+            }
             Text(
                 heading,
                 color = if (isDark) Color(0xFFEDEDED) else Color(0xFF171717),
@@ -135,8 +140,7 @@ fun AuraChatWelcome(
                 val suggestions = listOf(
                     "Create a mobile web app",
                     "Analyze code and fix bugs",
-                    "Design a landing page",
-                    "@swarm Plan and review my next feature"
+                    "Design a landing page"
                 )
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -194,7 +198,8 @@ fun AuraSuggestionPillChip(
                 color = if (isDark) Color(0xFFEDEDED) else Color(0xFF1A1A1A),
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
-                maxLines = 1
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -532,7 +537,7 @@ fun VoiceLanguagePickerModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Voice Spoken Language",
+                        text = "Voice & Mic Settings",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF1A1A1A)
@@ -559,10 +564,20 @@ fun VoiceLanguagePickerModal(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
+                        .heightIn(max = 460.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color(0xFFF8F7FA),
+                        border = BorderStroke(1.dp, Color(0x14000000)),
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                    ) {
+                        com.example.gemini.ui.components.MicSensitivityControls(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        )
+                    }
                     options.forEach { (tag, label, desc) ->
                         val isSelected = currentLang == tag
                         Surface(

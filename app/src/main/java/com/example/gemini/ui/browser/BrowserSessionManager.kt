@@ -586,6 +586,43 @@ class BrowserSessionManager private constructor() {
     @Volatile
     private var pendingChooser: PendingChooser? = null
 
+    @Volatile
+    private var oAuthTabId: String? = null
+    @Volatile
+    private var pendingOAuthCallback: ((String) -> Unit)? = null
+
+    /** Optional ActivityResult hook registered by BrowserScreen for camera/mic web permissions. */
+    @Volatile
+    var runtimePermissionRequester: ((Array<String>, (Map<String, Boolean>) -> Unit) -> Unit)? = null
+
+    fun openOAuthTab(url: String, onCallbackDetected: (String) -> Unit): BrowserTabSession {
+        val prevId = oAuthTabId
+        if (prevId != null) closeTab(prevId)
+        val tab = openUrl(url, newTab = true, desktopMode = false)
+        oAuthTabId = tab.id
+        pendingOAuthCallback = onCallbackDetected
+        return tab
+    }
+
+    private fun handleLoopbackOAuthIfNeeded(tab: BrowserTabSession, rawUrl: String?): Boolean {
+        val cb = pendingOAuthCallback ?: return false
+        if (tab.id != oAuthTabId || rawUrl.isNullOrBlank()) return false
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host != "127.0.0.1" && host != "localhost" && host != "[::1]") return false
+        val path = uri.path?.lowercase().orEmpty()
+        val isCallback = path.contains("callback") || path.contains("success") ||
+            uri.queryParameterNames.any { it == "code" || it == "id_token" }
+        if (!isCallback) return false
+        pendingOAuthCallback = null
+        oAuthTabId = null
+        mainHandler.post {
+            runCatching { cb(rawUrl) }
+            closeTab(tab.id)
+        }
+        return true
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         WebView.setWebContentsDebuggingEnabled(true)
@@ -1091,6 +1128,7 @@ class BrowserSessionManager private constructor() {
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
+                    if (handleLoopbackOAuthIfNeeded(tab, url)) return
                     tab.isLoading = false
                     tab.cancelLoadingWatchdog(mainHandler)
                     if (url.isNullOrBlank() || url == "about:blank") {
@@ -1151,6 +1189,7 @@ class BrowserSessionManager private constructor() {
                     )
                     tab.addNetworkError(err)
                     if (isMain) {
+                        if (handleLoopbackOAuthIfNeeded(tab, reqUrl)) return
                         tab.cancelLoadingWatchdog(mainHandler)
                         tab.lastError = err
                         tab.isLoading = false
@@ -1406,6 +1445,70 @@ class BrowserSessionManager private constructor() {
                         )
                     }
                     return super.onConsoleMessage(consoleMessage)
+                }
+
+                override fun onPermissionRequest(request: PermissionRequest?) {
+                    if (request == null) return
+                    val requested = request.resources.orEmpty()
+                    val grantable = mutableListOf<String>()
+                    val androidPermsNeeded = mutableListOf<String>()
+                    for (res in requested) {
+                        when (res) {
+                            PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> grantable.add(res)
+                            PermissionRequest.RESOURCE_VIDEO_CAPTURE -> {
+                                grantable.add(res)
+                                val hasCam = androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context, android.Manifest.permission.CAMERA
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (!hasCam) androidPermsNeeded.add(android.Manifest.permission.CAMERA)
+                            }
+                            PermissionRequest.RESOURCE_AUDIO_CAPTURE -> {
+                                grantable.add(res)
+                                val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+                                    context, android.Manifest.permission.RECORD_AUDIO
+                                ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                if (!hasMic) androidPermsNeeded.add(android.Manifest.permission.RECORD_AUDIO)
+                            }
+                        }
+                    }
+                    if (grantable.isEmpty()) {
+                        request.deny()
+                        return
+                    }
+                    if (androidPermsNeeded.isEmpty()) {
+                        mainHandler.post { runCatching { request.grant(grantable.toTypedArray()) } }
+                        return
+                    }
+                    val requester = runtimePermissionRequester
+                    if (requester == null) {
+                        // Still grant protected media DRM even if OS camera/mic isn't available without UI
+                        val nonCapture = grantable.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+                        mainHandler.post {
+                            runCatching {
+                                if (nonCapture.isNotEmpty()) request.grant(nonCapture.toTypedArray()) else request.deny()
+                            }
+                        }
+                        return
+                    }
+                    mainHandler.post {
+                        requester(androidPermsNeeded.distinct().toTypedArray()) { results ->
+                            val approved = requested.filter { res ->
+                                when (res) {
+                                    PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID -> true
+                                    PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
+                                        results[android.Manifest.permission.CAMERA] == true ||
+                                            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
+                                        results[android.Manifest.permission.RECORD_AUDIO] == true ||
+                                            androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                    else -> false
+                                }
+                            }
+                            runCatching {
+                                if (approved.isNotEmpty()) request.grant(approved.toTypedArray()) else request.deny()
+                            }
+                        }
+                    }
                 }
 
                 override fun onShowFileChooser(

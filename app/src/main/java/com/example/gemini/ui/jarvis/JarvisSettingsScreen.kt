@@ -433,6 +433,9 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val lang by P.sttLanguage.state.collectAsState()
                     JField("Language (e.g. en, hi, es)", lang) { P.sttLanguage.set(it) }
                 }
+                JCard(cardBg, cardBorder, "Microphone Sensitivity") {
+                    com.example.gemini.ui.components.MicSensitivityControls()
+                }
                 JCard(cardBg, cardBorder, "Voice shortcuts") {
                     JHint("Your own phrases that act at once, without asking the model, when you say them on their own (optionally with “Jarvis” or “please”). " +
                         "There are none until you add them, so a plain “okay” or “stop” in a conversation always goes to Jarvis like anything else.")
@@ -834,6 +837,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             P.persona.set("male")
                         }
                     }
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    com.example.gemini.ui.components.MicSensitivityControls()
                 }
             }
             JarvisSettingsPage.MEMORY -> {

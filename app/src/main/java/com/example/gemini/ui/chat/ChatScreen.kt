@@ -2425,11 +2425,55 @@ fun ChatScreen(
                                 com.example.gemini.ui.components.EngineWarmingUpView()
                             }
                         } else if (visibleMessages.isEmpty()) {
-                            if (isAuraHome) {
+                            val needsAgentSetup = (isClaudeChat && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.READY) ||
+                                (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
+                                (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY)
+                            if (isAuraHome && !needsAgentSetup) {
+                                val welcomeAgentHeader: (@Composable () -> Unit)? = when {
+                                    isOpenCodeChat || isCodexChat -> {
+                                        {
+                                            val kind = if (isOpenCodeChat) com.example.gemini.domain.model.AgentKind.OPENCODE else com.example.gemini.domain.model.AgentKind.CODEX
+                                            val accent = if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else com.example.gemini.ui.components.CodexAccent
+                                            val modelText = currentModel.displayName.takeIf { it.isNotBlank() && it != "Choose model" && it != "No models" }
+                                                ?: if (isOpenCodeChat && openCodeModelCount == 0) "Connect ChatGPT / API" else "Pick model"
+                                            Surface(
+                                                onClick = {
+                                                    if (isOpenCodeChat && openCodeModelCount == 0) {
+                                                        openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS
+                                                        showSettingsDialog = true
+                                                    } else {
+                                                        showModelSelector = true
+                                                    }
+                                                },
+                                                shape = RoundedCornerShape(20.dp),
+                                                color = accent.copy(alpha = 0.08f),
+                                                border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    com.example.gemini.ui.agents.AgentMark(kind, size = 18.dp)
+                                                    Spacer(Modifier.width(7.dp))
+                                                    Text(
+                                                        text = "${if (isOpenCodeChat) "OpenCode" else "Codex · ChatGPT"} · $modelText",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = accent,
+                                                        maxLines = 1,
+                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    else -> null
+                                }
                                 com.example.gemini.ui.home.AuraChatWelcome(
                                     onPromptSelected = { prompt ->
                                         inputState.setTextAndPlaceCursorAtEnd(prompt)
-                                    }
+                                    },
+                                    agentHeader = welcomeAgentHeader
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -3233,10 +3277,20 @@ fun ChatScreen(
                     com.example.gemini.ui.claude.ClaudeControlsStrip(claudeBackend, viewModel.claudePrefs)
                 }
                 if (isOpenCodeChat) {
-                    com.example.gemini.ui.opencode.OpenCodeControlsStrip(openCodeBackend)
+                    com.example.gemini.ui.opencode.OpenCodeControlsStrip(
+                        backend = openCodeBackend,
+                        onSelectModel = { showModelSelector = true },
+                        onOpenProviders = {
+                            openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS
+                            showSettingsDialog = true
+                        }
+                    )
                 }
                 if (isCodexChat) {
-                    com.example.gemini.ui.codex.CodexControlsStrip(codexBackend)
+                    com.example.gemini.ui.codex.CodexControlsStrip(
+                        backend = codexBackend,
+                        onSelectModel = { showModelSelector = true }
+                    )
                 }
 
                 // Jarvis chat: cute floating robot badge for mission & tasks dialog
@@ -3913,6 +3967,11 @@ fun ChatScreen(
                 openOpenCodeSettings = true
                 showSettingsDialog = true
             },
+            onOpenCodeProviders = {
+                scope.launch { drawerState.close() }
+                openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS
+                showSettingsDialog = true
+            },
             codex = codexEntry,
             codexEmail = codexAccount?.email,
             codexFacts = listOfNotNull(
@@ -4307,7 +4366,8 @@ fun ChatScreen(
             onPickImage = { photoPickerLauncher.launch("image/*") },
             onPickFile = { filePickerLauncher.launch("*/*") },
             onPickFromFiles = { showAttachFromFiles = true },
-            onDismiss = { showAttachmentSelector = false }
+            onDismiss = { showAttachmentSelector = false },
+            agentKind = currentConv?.agent ?: newChatAgent
         )
     }
 

@@ -45,6 +45,14 @@ object ChatContextBridge {
         currentViewMode = upper
     }
 
+    fun openOAuthUrlInApp(url: String, onCallbackDetected: ((String) -> Unit)? = null) {
+        com.example.gemini.ui.browser.BrowserSessionManager.instance.openOAuthTab(url) { callbackUrl ->
+            onCallbackDetected?.invoke(callbackUrl)
+            requestViewMode("CHAT")
+        }
+        requestViewMode("BROWSER")
+    }
+
     @Volatile var isMainActivityResumed: Boolean = false
     @Volatile var isSettingsOpen: Boolean = false
     @Volatile var isModalDialogOpen: Boolean = false
@@ -75,7 +83,9 @@ object ChatContextBridge {
                 label.contains("edit contact") ||
                 label.contains("contacts & quick dial") ||
                 label.contains("save contact") ||
-                label.contains("settings & preferences")
+                label.contains("settings & preferences") ||
+                label.contains("add shortcut") ||
+                label.contains("remove shortcut")
             ) {
                 return true
             }
@@ -93,6 +103,7 @@ object ChatContextBridge {
 
     fun isInBuiltBrowserActive(): Boolean {
         if (!isMainActivityResumed) return false
+        if (isSettingsOrModalActive()) return false
         if (isVoiceLandingVisible && currentViewMode != "BROWSER") return false
         if (!isInBuiltBrowserOpen()) return false
         val svc = com.example.gemini.data.automation.AutomationAccessibilityService.instance

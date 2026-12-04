@@ -30,6 +30,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"gemini-server/pkg/androiddns"
 )
 
 const (
@@ -259,16 +261,36 @@ func (m *Manager) ResolveBinary() (string, error) {
 // which stays preloaded, to run /bin/bash); the official Linux build is static, so it runs in proot as is.
 func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	env := os.Environ()
+	env := append([]string(nil), os.Environ()...)
 	hasTmp := false
+	hasProxy := false
+	hasNoProxy := false
 	for _, e := range env {
 		if strings.HasPrefix(e, "TMPDIR=") && len(e) > len("TMPDIR=") {
 			hasTmp = true
 		}
+		upper := strings.ToUpper(strings.SplitN(e, "=", 2)[0])
+		if upper == "HTTPS_PROXY" || upper == "ALL_PROXY" {
+			hasProxy = true
+		}
+		if upper == "NO_PROXY" {
+			hasNoProxy = true
+		}
 	}
+	prefix := m.termuxPrefix()
 	// Android has no /tmp
-	if prefix := m.termuxPrefix(); !hasTmp && prefix != "" {
+	if !hasTmp && prefix != "" {
 		env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
+	}
+	env = androiddns.AppendSSLCertEnv(prefix, env)
+	// Static musl codex binaries cannot read Termux resolv.conf on Android; tunnel external HTTPS via the bridge's DNS-aware proxy.
+	if !hasProxy && androiddns.NeedsAndroidProxyForBinary(bin) {
+		if pURL := androiddns.LoopbackConnectProxyURL(); pURL != "" {
+			env = append(env, "HTTP_PROXY="+pURL, "HTTPS_PROXY="+pURL)
+			if !hasNoProxy {
+				env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
+			}
+		}
 	}
 	cmd.Env = env
 	return cmd

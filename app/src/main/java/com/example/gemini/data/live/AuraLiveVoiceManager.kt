@@ -211,9 +211,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val lastUserSpeechTimestamp = AtomicLong(0L)
     private val speechStartTimestamp = AtomicLong(0L)
     private val bargeInStartTimestamp = AtomicLong(0L)
-    private const val VAD_SPEECH_DEBOUNCE_MS = 180L
-    private const val VAD_BARGE_IN_DEBOUNCE_MS = 170L
-    private const val VAD_SILENCE_HYSTERESIS_MS = 420L
+    private const val VAD_SPEECH_DEBOUNCE_MS = 95L
+    private const val VAD_BARGE_IN_DEBOUNCE_MS = 140L
+    private const val VAD_SILENCE_HYSTERESIS_MS = 450L
     @Volatile
     private var ambientNoiseFloor: Float = 0.025f
     @Volatile
@@ -350,14 +350,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             val currentPhase = _phase.value
             val hasHeadset = headsetRouter?.isHeadsetConnected() == true
 
-            // Adaptive ambient noise floor tracks steady background TV / fan / distant-person chatter
-            if (!isAssistantSpeaking && amp < ambientNoiseFloor * 1.75f) {
-                ambientNoiseFloor = (ambientNoiseFloor * 0.95f + amp * 0.05f).coerceIn(0.018f, 0.11f)
-            }
+            // Dynamic ambient noise floor tracks room acoustics while honoring manual/dynamic user sensitivity
+            ambientNoiseFloor = VoiceSensitivityGate.updateAmbientFloor(ambientNoiseFloor, amp, isAssistantSpeaking)
 
-            // Tighter near-field human speech gate: rejects tiny sounds and distant background speakers
-            val speechThreshold = maxOf(0.105f, ambientNoiseFloor * 2.85f)
-            val hasHumanVocalMidBand = freq.mid >= (freq.bass * 0.72f) && (freq.pitchHz in 80f..1100f || freq.mid >= 0.080f)
+            val gates = VoiceSensitivityGate.computeThresholds(
+                ambientNoiseFloor = ambientNoiseFloor,
+                sensitivityLevel = JarvisPreferences.micSensitivityLevel.value,
+                dynamicMode = JarvisPreferences.micDynamicSensitivity.value,
+                hasHeadset = hasHeadset,
+                lastSpeakerPlaybackAmp = lastSpeakerPlaybackAmp
+            )
+            val speechThreshold = gates.speechThreshold
+            val hasHumanVocalMidBand = freq.mid >= (freq.bass * 0.55f) && (freq.pitchHz in 70f..1200f || freq.mid >= 0.045f)
             val isNearFieldHumanSpeech = amp >= speechThreshold && hasHumanVocalMidBand
 
             if (isMuted) {
@@ -369,12 +373,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
             // 1. INSTANT BARGE-IN WHILE ASSISTANT IS SPEAKING ("bich mein tokne par ruk jaye aur hamari baat sune")
             if (isAssistantSpeaking) {
-                // On loudspeaker, require stronger near-field vocal energy above speaker playback echo
-                val bargeInThreshold = if (hasHeadset) {
-                    speechThreshold
-                } else {
-                    maxOf(0.145f, lastSpeakerPlaybackAmp * 0.62f, ambientNoiseFloor * 2.8f)
-                }
+                val bargeInThreshold = gates.bargeInThreshold
                 val isBargeInVoice = amp >= bargeInThreshold && hasHumanVocalMidBand
                 if (isBargeInVoice) {
                     val bStart = bargeInStartTimestamp.get()
@@ -3654,12 +3653,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         val tab = BrowserSessionManager.instance.getTab(tabId)
         val beforeUrl = withContext(Dispatchers.Main) { tab?.webView?.url ?: tab?.url.orEmpty() }
+        // On web.whatsapp.com phone linking screen, +91 is pre-selected; strip duplicate leading +91 from 10-digit numbers
+        val effectiveText = if (beforeUrl.contains("web.whatsapp.com", ignoreCase = true)) {
+            Regex("""^\+?91[\s-]*([6-9]\d{9})$""").matchEntire(text.trim())?.groupValues?.get(1) ?: text
+        } else {
+            text
+        }
         val beforeMedia = if (submit) inspectBrowserViewportMedia(context, "inspect", tabId).third else null
         val beforeSig = beforeMedia?.optString("sig").orEmpty()
 
         val formArgs = JSONObject()
             .put("ref", ref)
-            .put("value", text)
+            .put("value", effectiveText)
             .put("action_summary", "Typing into ${targetName ?: ref}")
             .apply { if (tabId != null) put("tab_id", tabId) }
         var (setOk, setMsg) = callBrowserMcpText(context, "browser_form_input", formArgs)
@@ -3675,7 +3680,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 context,
                 "browser_computer",
                 JSONObject().put("action", "type")
-                    .put("text", text)
+                    .put("text", effectiveText)
                     .put("clear_first", clearFirst)
                     .apply { if (tabId != null) put("tab_id", tabId) }
             )
@@ -3691,7 +3696,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (!submit) {
             return JSONObject().put("status", "SUCCESS")
                 .put("verified", true)
-                .put("message", "Typed \"$text\" into browser input ($ref). $setMsg")
+                .put("message", "Typed \"$effectiveText\" into browser input ($ref). $setMsg")
         }
 
         // Submit cleanly (DOM Enter events + Form Submit/Go button click + Enter fallback)

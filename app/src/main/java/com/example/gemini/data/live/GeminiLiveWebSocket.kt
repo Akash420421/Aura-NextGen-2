@@ -252,10 +252,16 @@ class GeminiLiveWebSocket(
                     put("realtime_input_config", JSONObject().apply {
                         put("automatic_activity_detection", JSONObject().apply {
                             put("disabled", false)
-                            put("start_of_speech_sensitivity", "START_SENSITIVITY_LOW")
+                            put(
+                                "start_of_speech_sensitivity",
+                                VoiceSensitivityGate.geminiStartSensitivity(
+                                    com.example.gemini.data.jarvis.JarvisPreferences.micSensitivityLevel.value,
+                                    com.example.gemini.data.jarvis.JarvisPreferences.micDynamicSensitivity.value
+                                )
+                            )
                             put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
-                            put("prefix_padding_ms", 40)
-                            put("silence_duration_ms", 950)
+                            put("prefix_padding_ms", 120)
+                            put("silence_duration_ms", 900)
                         })
                     })
                     put("context_window_compression", JSONObject().apply {

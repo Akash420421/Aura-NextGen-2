@@ -1,13 +1,13 @@
 {
-  "version_code": 261,
-  "version_name": "2.4.21",
+  "version_code": 262,
+  "version_name": "2.4.22",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.21 — Noise-Gated Near-Field Mic, WhatsApp Notification-to-Reply Flow, ECC Instincts & Content Studio",
-    "Disabled hardware AutomaticGainControl, tuned near-field vocal spectral gating + START_SENSITIVITY_LOW, paused unsolicited announcements while typing/dictating, filtered noisy group/Threads spam, and eliminated noisy 'sirf Hindi/English' refusal loops",
-    "Unified WhatsApp/Business LatestIncomingMessage tracking (sender, group, app package) + end-to-end Search -> Verified Row -> Composer Inject -> Dual-Verified Send flow + Media Caption Preview no-auto-send guard",
-    "Added ECC-powered AgentHabitAndMistakeStore (learns from failures & user corrections) and AutonomousTaskLoop (Plan -> Execute -> Verify -> Recover/Retry with instant voice stop)",
-    "Added ContentStudioEngine (real today-scoped trend radar + YouTube/Shorts script pack with approval gate) with voice + manual triggers in Memory/Rules/Studio settings; preserved Shorts & Reels swiping untouched"
+    "Aura AI v2.4.22 — OpenCode/Codex/ChatGPT Login & UI Fixes, Mic Sensitivity Slider + Dynamic Mode, Browser DRM/Camera & WhatsApp Web Linking",
+    "Fixed OpenCode glibc DNS (EAI_AGAIN) via package-ID path patching, resolv.conf sync, and TLS certs; fixed Codex install fallback to official static ARM64 binary + loopback proxy",
+    "Redesigned OpenCode & Codex/ChatGPT UI, added in-app OAuth auto-return, fixed non-Gemini Add-to-Chat model filtering, and removed truncated 4th @swarm home chip",
+    "Added Voice Mic Sensitivity slider + Dynamic Auto-Sensitivity toggle in Voice Settings and Voice quick modal, restoring responsive indoor speech detection",
+    "Added In-Built Browser camera/mic & Widevine DRM permissions (Google selfie + Spotify Web), Add Shortcut modal guard, Spotify Ad vs track check, and WhatsApp 8-box linking code entry; preserved Shorts & Reels swiping untouched"
   ],
   "is_critical": false
 }

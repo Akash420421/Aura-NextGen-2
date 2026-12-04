@@ -1943,6 +1943,134 @@ object LocalEnvironmentManager {
         }
     }
 
+    private fun readAndroidNameservers(): List<String> {
+        val ips = LinkedHashSet<String>()
+        listOf("net.dns1", "net.dns2", "net.dns3").forEach { prop ->
+            runCatching {
+                val proc = ProcessBuilder("/system/bin/getprop", prop).redirectErrorStream(true).start()
+                val valStr = proc.inputStream.bufferedReader().readText().trim()
+                proc.waitFor()
+                if (valStr.matches(Regex("""^\d{1,3}(\.\d{1,3}){3}$""")) || valStr.contains(':')) {
+                    if (valStr.isNotBlank()) ips.add(valStr)
+                }
+            }
+        }
+        ips.add("8.8.8.8")
+        ips.add("8.8.4.4")
+        ips.add("1.1.1.1")
+        return ips.toList()
+    }
+
+    private fun patchFixedLengthBytes(file: File, replacements: List<Pair<ByteArray, ByteArray>>) {
+        if (!file.isFile || isSymlink(file)) return
+        val bytes = runCatching { file.readBytes() }.getOrNull() ?: return
+        var modified = false
+        for ((oldBytes, newBytes) in replacements) {
+            if (oldBytes.size != newBytes.size) continue
+            var i = 0
+            while (i <= bytes.size - oldBytes.size) {
+                var match = true
+                for (j in oldBytes.indices) {
+                    if (bytes[i + j] != oldBytes[j]) {
+                        match = false
+                        break
+                    }
+                }
+                if (match) {
+                    System.arraycopy(newBytes, 0, bytes, i, newBytes.size)
+                    modified = true
+                    i += oldBytes.size
+                } else {
+                    i++
+                }
+            }
+        }
+        if (modified) {
+            val tmp = File(file.parentFile, "${file.name}.tmp")
+            tmp.writeBytes(bytes)
+            runCatching { Os.chmod(tmp.absolutePath, 493) }
+            if (!tmp.renameTo(file)) {
+                tmp.delete()
+            }
+        }
+    }
+
+    private fun ensureSymlinkTarget(linkFile: File, targetPath: String) {
+        runCatching {
+            if (isSymlink(linkFile)) {
+                val existing = Os.readlink(linkFile.absolutePath)
+                if (existing == targetPath) return
+                linkFile.delete()
+            } else if (linkFile.exists()) {
+                return
+            }
+            Os.symlink(targetPath, linkFile.absolutePath)
+        }
+    }
+
+    /** Shared glibc resolver + com.termux path-patching setup for both bootstrap and self-heal. */
+    private fun configureGlibcRuntimeFiles(context: Context, prefixDir: File, etcDir: File, homeDir: File) {
+        etcDir.mkdirs()
+        val resolvContent = readAndroidNameservers().joinToString("\n", postfix = "\n") { "nameserver $it" }
+        val etcResolv = File(etcDir, "resolv.conf")
+        if (!etcResolv.exists() || etcResolv.length() == 0L) {
+            etcResolv.writeText(resolvContent)
+            runCatching { Os.chmod(etcResolv.absolutePath, 420) }
+        }
+        val etcHosts = File(etcDir, "hosts")
+        if (!etcHosts.exists()) {
+            etcHosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
+            runCatching { Os.chmod(etcHosts.absolutePath, 420) }
+        }
+
+        val glibcDir = File(prefixDir, "glibc")
+        val glibcEtc = File(glibcDir, "etc").apply { mkdirs() }
+        File(glibcEtc, "nsswitch.conf").writeText("hosts: files dns\nnetworks: files\nprotocols: files\nservices: files\n")
+
+        val glibcResolv = File(glibcEtc, "resolv.conf")
+        if (!glibcResolv.exists() && !isSymlink(glibcResolv)) {
+            runCatching { Os.symlink(etcResolv.absolutePath, glibcResolv.absolutePath) }
+                .onFailure { glibcResolv.writeText(resolvContent) }
+        }
+        val glibcHosts = File(glibcEtc, "hosts")
+        if (!glibcHosts.exists() && !isSymlink(glibcHosts)) {
+            runCatching { Os.symlink(etcHosts.absolutePath, glibcHosts.absolutePath) }
+                .onFailure { glibcHosts.writeText("127.0.0.1 localhost\n::1 localhost\n") }
+        }
+
+        val glibcLib = File(glibcDir, "lib")
+        if (glibcLib.exists()) {
+            runCatching {
+                val nssDns = File(glibcLib, "libnss_dns.so")
+                if (!nssDns.exists()) Os.symlink("libnss_dns.so.2", nssDns.absolutePath)
+                val nssFiles = File(glibcLib, "libnss_files.so")
+                if (!nssFiles.exists()) Os.symlink("libnss_files.so.2", nssFiles.absolutePath)
+            }.onFailure { Log.w(TAG, "Glibc lib symlink setup: ${it.message}") }
+
+            // Patch hardcoded /data/data/com.termux/files/{usr,home} in bundled glibc .so files for non-Termux packages.
+            val oldUsr = "/data/data/com.termux/files/usr"
+            val oldHome = "/data/data/com.termux/files/home"
+            val filesNorm = context.filesDir.absolutePath.trimEnd('/').let {
+                if (it.startsWith("/data/user/0/")) "/data/data/" + it.removePrefix("/data/user/0/") else it
+            }
+            val uZeros = oldUsr.length - filesNorm.length - 2
+            val hZeros = oldHome.length - filesNorm.length - 2
+            if (filesNorm.startsWith("/data/data/") && filesNorm != "/data/data/com.termux/files" && uZeros >= 0 && hZeros >= 0) {
+                val usrAliasName = "u" + "0".repeat(uZeros)
+                val homeAliasName = "h" + "0".repeat(hZeros)
+                ensureSymlinkTarget(File(context.filesDir, usrAliasName), prefixDir.absolutePath)
+                ensureSymlinkTarget(File(context.filesDir, homeAliasName), homeDir.absolutePath)
+                val replacements = listOf(
+                    oldUsr.toByteArray(Charsets.US_ASCII) to "$filesNorm/$usrAliasName".toByteArray(Charsets.US_ASCII),
+                    oldHome.toByteArray(Charsets.US_ASCII) to "$filesNorm/$homeAliasName".toByteArray(Charsets.US_ASCII)
+                )
+                glibcLib.listFiles()?.filter { it.name.contains(".so") }?.forEach { libFile ->
+                    patchFixedLengthBytes(libFile, replacements)
+                }
+            }
+        }
+    }
+
     fun ensureGlibcEnvironment(context: Context): Boolean {
         val prefixDir = getPrefixDir(context)
         val glibcDir = File(prefixDir, "glibc")
@@ -1953,48 +2081,7 @@ object LocalEnvironmentManager {
             extractGlibcMinAsset(context, prefixDir)
         }
 
-        // Configure Glibc DNS & NSS resolver
-        val glibcEtc = File(glibcDir, "etc")
-        glibcEtc.mkdirs()
-        val glibcNsswitch = File(glibcEtc, "nsswitch.conf")
-        if (!glibcNsswitch.exists()) {
-            glibcNsswitch.writeText("hosts: files dns\nnetworks: files\nprotocols: files\nservices: files\n")
-        }
-
-        val etcResolv = File(getEtcDir(context), "resolv.conf")
-        val glibcResolv = File(glibcEtc, "resolv.conf")
-        if (!glibcResolv.exists() && !isSymlink(glibcResolv)) {
-            try {
-                Os.symlink(etcResolv.absolutePath, glibcResolv.absolutePath)
-            } catch (_: Exception) {
-                glibcResolv.writeText("nameserver 8.8.8.8\nnameserver 8.8.4.4\nnameserver 1.1.1.1\n")
-            }
-        }
-
-        val etcHosts = File(getEtcDir(context), "hosts")
-        val glibcHosts = File(glibcEtc, "hosts")
-        if (!glibcHosts.exists() && !isSymlink(glibcHosts)) {
-            try {
-                Os.symlink(etcHosts.absolutePath, glibcHosts.absolutePath)
-            } catch (_: Exception) {
-                glibcHosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
-            }
-        }
-
-        if (glibcLib.exists()) {
-            try {
-                val nssDns = File(glibcLib, "libnss_dns.so")
-                if (!nssDns.exists()) {
-                    Os.symlink("libnss_dns.so.2", nssDns.absolutePath)
-                }
-                val nssFiles = File(glibcLib, "libnss_files.so")
-                if (!nssFiles.exists()) {
-                    Os.symlink("libnss_files.so.2", nssFiles.absolutePath)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Glibc lib symlink setup: ${e.message}")
-            }
-        }
+        configureGlibcRuntimeFiles(context, prefixDir, getEtcDir(context), getHomeDir(context))
         return ldLinux.exists()
     }
 
@@ -2230,15 +2317,19 @@ object LocalEnvironmentManager {
             }
         }
 
-        val loginFile = File(binDir, "login")
-        if (loginFile.isFile) {
+        binDir.listFiles()?.filter { it.isFile && it.length() in 3L..524288L }?.forEach { script ->
             runCatching {
-                val contents = loginFile.readText()
-                val firstLine = contents.lineSequence().firstOrNull().orEmpty()
-                if (firstLine.startsWith("#!") && firstLine.contains("com.termux")) {
-                    loginFile.writeText(contents.replaceFirst(firstLine, "#!${shFile.absolutePath}"))
+                val buf = ByteArray(256)
+                val n = script.inputStream().use { it.read(buf) }
+                if (n >= 4 && buf[0] == '#'.code.toByte() && buf[1] == '!'.code.toByte()) {
+                    val header = String(buf, 0, n, Charsets.UTF_8)
+                    val firstLine = header.lineSequence().firstOrNull().orEmpty()
+                    if (firstLine.contains("/data/data/com.termux/files/usr")) {
+                        val contents = script.readText()
+                        script.writeText(contents.replaceFirst("/data/data/com.termux/files/usr", prefixDir.absolutePath))
+                    }
                 }
-            }.onFailure { Log.w(TAG, "Could not repair login shebang: ${it.message}") }
+            }.onFailure { Log.w(TAG, "Could not repair shebang on ${script.name}: ${it.message}") }
         }
 
         binDir.listFiles()?.filter { it.isFile }?.forEach { executable ->
@@ -2324,61 +2415,11 @@ export LC_ALL="en_US.UTF-8"
             }
         }
 
-        // Ensure standard DNS resolution files exist in $PREFIX/etc if missing
-        val etcResolv = File(etcDir, "resolv.conf")
-        if (!etcResolv.exists()) {
-            etcResolv.writeText("nameserver 8.8.8.8\nnameserver 8.8.4.4\nnameserver 1.1.1.1\n")
-            try { Os.chmod(etcResolv.absolutePath, 420) } catch (_: Exception) {} // 0644
-        }
-        val etcHosts = File(etcDir, "hosts")
-        if (!etcHosts.exists()) {
-            etcHosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
-            try { Os.chmod(etcHosts.absolutePath, 420) } catch (_: Exception) {} // 0644
-        }
-
         // Extract bundled minimal glibc runtime (1.7MB) if available
         extractGlibcMinAsset(context, prefixDir)
 
-        // Configure Glibc DNS & NSS resolver if glibc directory is present
-        val glibcDir = File(prefixDir, "glibc")
-        val glibcEtc = File(glibcDir, "etc")
-        glibcEtc.mkdirs()
-        val glibcNsswitch = File(glibcEtc, "nsswitch.conf")
-        glibcNsswitch.writeText("hosts: files dns\nnetworks: files\nprotocols: files\nservices: files\n")
-
-        val glibcResolv = File(glibcEtc, "resolv.conf")
-        if (!glibcResolv.exists() && !isSymlink(glibcResolv)) {
-            try {
-                android.system.Os.symlink(etcResolv.absolutePath, glibcResolv.absolutePath)
-            } catch (_: Exception) {
-                glibcResolv.writeText("nameserver 8.8.8.8\nnameserver 8.8.4.4\nnameserver 1.1.1.1\n")
-            }
-        }
-
-        val glibcHosts = File(glibcEtc, "hosts")
-        if (!glibcHosts.exists() && !isSymlink(glibcHosts)) {
-            try {
-                android.system.Os.symlink(etcHosts.absolutePath, glibcHosts.absolutePath)
-            } catch (_: Exception) {
-                glibcHosts.writeText("127.0.0.1 localhost\n::1 localhost\n")
-            }
-        }
-
-        val glibcLib = File(glibcDir, "lib")
-        if (glibcLib.exists()) {
-            try {
-                val nssDns = File(glibcLib, "libnss_dns.so")
-                if (!nssDns.exists()) {
-                    android.system.Os.symlink("libnss_dns.so.2", nssDns.absolutePath)
-                }
-                val nssFiles = File(glibcLib, "libnss_files.so")
-                if (!nssFiles.exists()) {
-                    android.system.Os.symlink("libnss_files.so.2", nssFiles.absolutePath)
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "Glibc lib symlink setup: ${e.message}")
-            }
-        }
+        // Configure Glibc DNS, NSS resolver, and com.termux path patches via shared helper
+        configureGlibcRuntimeFiles(context, prefixDir, etcDir, homeDir)
 
         // Ensure README in projects directory
         val readme = File(projectsDir, "README.md")

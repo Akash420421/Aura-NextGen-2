@@ -519,15 +519,34 @@ private fun ProviderSignInSheet(backend: OpenCodeChatBackend, integ: OpenCodeAut
                     Button(
                         onClick = {
                             if (code != null) (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Code", code))
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-                                .onFailure { toast("No browser to open the page", ok = false) }
+                            com.example.gemini.data.live.ChatContextBridge.openOAuthUrlInApp(a.url) { callbackUrl ->
+                                if (remote) {
+                                    scope.launch {
+                                        backend.client.forwardOAuthCallback(callbackUrl)
+                                            .onSuccess { toast("Sent to the server, finishing…") }
+                                            .onFailure { failed = it.message }
+                                    }
+                                }
+                            }
                         },
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = OpenCodeAccent, contentColor = Color.White),
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, Modifier.size(17.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (code != null) "Copy code & open sign-in page" else "Open sign-in page")
+                        Text(if (code != null) "Copy code & open inside Aura" else "Sign in inside Aura Browser")
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    OutlinedButton(
+                        onClick = {
+                            if (code != null) (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Code", code))
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                .onFailure { toast("No browser to open the page", ok = false) }
+                        },
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Open external browser (Chrome)")
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -629,7 +648,15 @@ private fun ProviderSignInSheet(backend: OpenCodeChatBackend, integ: OpenCodeAut
                                             // a device code or a browser page: open it right away (the code is copied first)
                                             a.userCode?.let { c -> (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("Code", c)) }
                                             if (a.url.isNotBlank() && a.userCode == null) {
-                                                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                                                com.example.gemini.data.live.ChatContextBridge.openOAuthUrlInApp(a.url) { callbackUrl ->
+                                                    if (remote) {
+                                                        scope.launch {
+                                                            backend.client.forwardOAuthCallback(callbackUrl)
+                                                                .onSuccess { toast("Sent to the server, finishing…") }
+                                                                .onFailure { failed = it.message }
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                         .onFailure { failed = it.message }

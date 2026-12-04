@@ -31,6 +31,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"gemini-server/pkg/androiddns"
 )
 
 // startTimeout: how long a cold `opencode serve` may take to answer (it is a ~250 MB Bun binary; a phone is slow).
@@ -147,6 +149,9 @@ func glibcInterp(bin string) bool {
 // ($PREFIX/glibc/lib), without termux-exec preloaded (a bionic library cannot load into a glibc process).
 func (m *Manager) command(ctx context.Context, bin string, args ...string) (*exec.Cmd, error) {
 	prefix := m.termuxPrefix()
+	if prefix != "" {
+		androiddns.EnsureGlibcDNSAndPaths(prefix, m.HomeDir)
+	}
 	var cmd *exec.Cmd
 	if prefix != "" && glibcInterp(bin) {
 		lib := filepath.Join(prefix, "glibc", "lib")
@@ -161,7 +166,7 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) (*exe
 	} else {
 		cmd = exec.CommandContext(ctx, bin, args...)
 	}
-	env := make([]string, 0, len(os.Environ())+4)
+	env := make([]string, 0, len(os.Environ())+6)
 	hasTmp := false
 	for _, e := range os.Environ() {
 		if prefix != "" && strings.HasPrefix(e, "LD_PRELOAD=") {
@@ -176,6 +181,7 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) (*exe
 	if !hasTmp && prefix != "" {
 		env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
 	}
+	env = androiddns.AppendSSLCertEnv(prefix, env)
 	cmd.Env = env
 	return cmd, nil
 }

@@ -1,11 +1,13 @@
 {
-  "version_code": 258,
-  "version_name": "2.4.18",
+  "version_code": 261,
+  "version_name": "2.4.21",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.18 — Phase 6 & Phase 7: Permanent Light Porcelain theme lock, Normal (100%) text scaling reset, UI declutter & scroll lag fixes, clean /api/agy/hub/restart multi-account sync",
-    "Added Zero-Key Live Public APIs (Open-Meteo weather/AQI, Frankfurter/Currency-api FX, CoinGecko/CoinPaprika crypto, Razorpay IFSC, MFAPI India NAV, India PIN code, Free Dictionary, Wikipedia, arXiv, Google OSV CVEs, npm, Iconify SVG icons, USGS Earthquakes, TheMealDB, OpenFoodFacts, Nager.Date, Spaceflight News, JokeAPI, Radio Browser) in Voice & live_data_mcp",
-    "Fixed AuraBrandAliasNormalizer wake capitalization/wapas phrases and HindiAsrNormalizer Spanish active-language guard, with Phase 2-7 unit test suites"
+    "Aura AI v2.4.21 — Noise-Gated Near-Field Mic, WhatsApp Notification-to-Reply Flow, ECC Instincts & Content Studio",
+    "Disabled hardware AutomaticGainControl, tuned near-field vocal spectral gating + START_SENSITIVITY_LOW, paused unsolicited announcements while typing/dictating, filtered noisy group/Threads spam, and eliminated noisy 'sirf Hindi/English' refusal loops",
+    "Unified WhatsApp/Business LatestIncomingMessage tracking (sender, group, app package) + end-to-end Search -> Verified Row -> Composer Inject -> Dual-Verified Send flow + Media Caption Preview no-auto-send guard",
+    "Added ECC-powered AgentHabitAndMistakeStore (learns from failures & user corrections) and AutonomousTaskLoop (Plan -> Execute -> Verify -> Recover/Retry with instant voice stop)",
+    "Added ContentStudioEngine (real today-scoped trend radar + YouTube/Shorts script pack with approval gate) with voice + manual triggers in Memory/Rules/Studio settings; preserved Shorts & Reels swiping untouched"
   ],
   "is_critical": false
 }

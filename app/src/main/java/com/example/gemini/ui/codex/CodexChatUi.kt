@@ -202,9 +202,12 @@ fun codexEffortLabel(effort: String): String = when (effort) {
     else -> effort.replaceFirstChar { it.uppercase() }
 }
 
-/** Codex chat controls above the input: reasoning effort, approval mode, and the retry notice. */
+/** Codex chat controls above the input: active model, reasoning effort, approval mode, and the retry notice. */
 @Composable
-fun CodexControlsStrip(backend: CodexChatBackend) {
+fun CodexControlsStrip(
+    backend: CodexChatBackend,
+    onSelectModel: () -> Unit = {}
+) {
     val efforts by backend.efforts.collectAsState()
     val effort by backend.effort.collectAsState()
     val mode by backend.permissionMode.collectAsState()
@@ -212,6 +215,8 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
     val plan by backend.planMode.collectAsState()
     val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
+    val models by backend.availableModels.collectAsState()
+    val selectedModelId by backend.selectedModelId.collectAsState()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) {
@@ -223,6 +228,15 @@ fun CodexControlsStrip(backend: CodexChatBackend) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val modelLabel = models.firstOrNull { it.id == selectedModelId }?.displayName?.ifBlank { null }
+                ?: selectedModelId.ifBlank { "Pick model" }
+            ControlChip(
+                text = modelLabel,
+                icon = Icons.Outlined.Extension,
+                color = CodexAccent,
+                highlighted = models.isNotEmpty(),
+                onClick = onSelectModel
+            )
             if (plan && lastPlan != null && !running) ControlChip(
                 text = "Implement plan",
                 icon = Icons.Outlined.PlayArrow,

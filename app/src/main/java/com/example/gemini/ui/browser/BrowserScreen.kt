@@ -121,6 +121,23 @@ fun BrowserScreen(
     val footerOverlapDp = with(density) { (footerHeightPx - navBarBottomPx).coerceAtLeast(0f).toDp() }
 
     val context = LocalContext.current
+    var pendingPermissionCallback by remember { mutableStateOf<((Map<String, Boolean>) -> Unit)?>(null) }
+    val webPermissionLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val cb = pendingPermissionCallback
+        pendingPermissionCallback = null
+        cb?.invoke(result)
+    }
+    DisposableEffect(sessionManager) {
+        sessionManager.runtimePermissionRequester = { perms, callback ->
+            pendingPermissionCallback = callback
+            webPermissionLauncher.launch(perms)
+        }
+        onDispose {
+            sessionManager.runtimePermissionRequester = null
+        }
+    }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -1524,6 +1541,10 @@ private fun SpeedDialHomeView(
     if (showAddDialog) {
         var newTitle by remember { mutableStateOf("") }
         var newUrl by remember { mutableStateOf("") }
+        DisposableEffect(Unit) {
+            com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(true)
+            onDispose { com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(false) }
+        }
 
         AlertDialog(
             onDismissRequest = { showAddDialog = false },
@@ -1572,6 +1593,10 @@ private fun SpeedDialHomeView(
 
     // Delete Shortcut Confirmation Dialog
     shortcutToDelete?.let { sc ->
+        DisposableEffect(sc.id) {
+            com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(true)
+            onDispose { com.example.gemini.data.live.ChatContextBridge.setModalDialogActive(false) }
+        }
         AlertDialog(
             onDismissRequest = { shortcutToDelete = null },
             title = { Text("Remove Shortcut") },

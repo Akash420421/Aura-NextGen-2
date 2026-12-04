@@ -52,11 +52,12 @@ func (j *installJob) snapshot() map[string]interface{} {
 
 func (m *Manager) install(ctx context.Context, j *installJob, update bool) error {
 	if m.termuxNative() {
-		if err := m.installTermuxPackage(ctx, j); err != nil {
-			return err
+		if err := m.installTermuxPackage(ctx, j); err == nil {
+			m.afterInstall(j)
+			return nil
+		} else {
+			j.logf("Termux package install failed (%v); falling back to official static Linux binary…", err)
 		}
-		m.afterInstall(j)
-		return nil
 	}
 	if update {
 		if bin, err := m.ResolveBinary(); err == nil {
@@ -97,15 +98,21 @@ func (m *Manager) runLogged(ctx context.Context, j *installJob, bin string, args
 }
 
 func (m *Manager) installTermuxPackage(ctx context.Context, j *installJob) error {
-	bin := filepath.Join(m.termuxPrefix(), "bin", "pkg")
-	if _, err := os.Stat(bin); err != nil {
-		bin = filepath.Join(m.termuxPrefix(), "bin", "apt-get")
-		if err := m.runLogged(ctx, j, bin, "update"); err != nil {
-			return err
+	prefix := m.termuxPrefix()
+	pkgScript := filepath.Join(prefix, "bin", "pkg")
+	bashBin := filepath.Join(prefix, "bin", "bash")
+	if _, err := os.Stat(pkgScript); err == nil {
+		// Run `pkg` through bash explicitly: inside non-com.termux app sandboxes pkg's #! may point to /data/data/com.termux/...
+		if _, err := os.Stat(bashBin); err == nil {
+			return m.runLogged(ctx, j, bashBin, pkgScript, "install", "-y", "codex")
 		}
+		return m.runLogged(ctx, j, pkgScript, "install", "-y", "codex")
 	}
-	// installing an installed package upgrades it to the newest version
-	return m.runLogged(ctx, j, bin, "install", "-y", "codex")
+	aptBin := filepath.Join(prefix, "bin", "apt-get")
+	if err := m.runLogged(ctx, j, aptBin, "update"); err != nil {
+		return err
+	}
+	return m.runLogged(ctx, j, aptBin, "install", "-y", "codex")
 }
 
 // afterInstall forgets the cached version and restarts a running app-server on its next use.
