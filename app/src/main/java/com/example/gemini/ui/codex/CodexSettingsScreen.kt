@@ -191,7 +191,7 @@ fun CodexSettingsScreen(
                                 cm.setPrimaryClip(android.content.ClipData.newPlainText("Code", l.code))
                             }
                             com.example.gemini.data.live.ChatContextBridge.openOAuthUrlInApp(l.url) {
-                                backend.refreshAccount()
+                                scope.launch { backend.refreshAccount() }
                                 backend.refreshModels()
                                 com.example.gemini.ui.components.AppToastHelper.showToast("Signed in to ChatGPT", com.example.gemini.ui.components.ChatToastType.SUCCESS)
                             }
