@@ -2868,14 +2868,14 @@ class VisualTaskOrchestrator(
         return groundingEngine.formatElementsSummary(elements, root) + otpNotice
     }
 
-    private fun isSpotifyAdvertisementActive(elements: List<UiElement>): Boolean {
+    private fun isSpotifyAdvertisementActive(elements: List<UiElementInfo>): Boolean {
         val text = elements.joinToString(" ") { "${it.text} ${it.contentDescription}" }.lowercase(Locale.ROOT)
         return text.contains("advertisement") ||
             text.contains("sponsored audio") ||
             (text.contains("sponsored") && !text.contains("ad-free"))
     }
 
-    private fun buildRelevantOtpNotice(elements: List<UiElement>): String {
+    private fun buildRelevantOtpNotice(elements: List<UiElementInfo>): String {
         val recentOtp = AutomationAccessibilityService.getRecentOtp() ?: return ""
         val screenText = elements.joinToString(" ") { "${it.text} ${it.contentDescription} ${it.viewId}" }.lowercase(Locale.ROOT)
         // Never leak unrelated SMS/Email OTPs into WhatsApp device linking (8-char alphanumeric link codes).
@@ -2893,7 +2893,7 @@ class VisualTaskOrchestrator(
 
     private suspend fun trySegmentedBoxTypeIfApplicable(
         service: AutomationAccessibilityService,
-        elements: List<UiElement>,
+        elements: List<UiElementInfo>,
         rawText: String,
         targetInputName: String?
     ): TaskActionResult? {
