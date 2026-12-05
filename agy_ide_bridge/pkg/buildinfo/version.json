@@ -1,13 +1,14 @@
 {
-  "version_code": 261,
-  "version_name": "2.4.21",
+  "version_code": 263,
+  "version_name": "2.4.23",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.21 — Noise-Gated Near-Field Mic, WhatsApp Notification-to-Reply Flow, ECC Instincts & Content Studio",
-    "Disabled hardware AutomaticGainControl, tuned near-field vocal spectral gating + START_SENSITIVITY_LOW, paused unsolicited announcements while typing/dictating, filtered noisy group/Threads spam, and eliminated noisy 'sirf Hindi/English' refusal loops",
-    "Unified WhatsApp/Business LatestIncomingMessage tracking (sender, group, app package) + end-to-end Search -> Verified Row -> Composer Inject -> Dual-Verified Send flow + Media Caption Preview no-auto-send guard",
-    "Added ECC-powered AgentHabitAndMistakeStore (learns from failures & user corrections) and AutonomousTaskLoop (Plan -> Execute -> Verify -> Recover/Retry with instant voice stop)",
-    "Added ContentStudioEngine (real today-scoped trend radar + YouTube/Shorts script pack with approval gate) with voice + manual triggers in Memory/Rules/Studio settings; preserved Shorts & Reels swiping untouched"
+    "Aura AI v2.4.23 — New Aura Icon & Notification Branding, Claude-Style White UI, Runtime Fixes, Faithful Voice Relay, Smart Speech Screen Verify & Lightpanda Plan-First Browser",
+    "Applied custom Aura 'A' orbital app logo across launcher adaptive/legacy icons, splash wordmark ('AURA AI'), notification small icons, and de-branded remaining AntiGem labels cleanly",
+    "Fixed apt-get/pkg exit 100 pathing across bundled binaries and libraries, Codex companion executable extraction (codex-code-mode-host) + web_search access, and Antigravity account switching Connecting... hang",
+    "Upgraded Voice <-> Chat relay to report exact structured agent responses (questions, options, blockers, next steps) through a serialized queue, plus silent fresh screen verification on speech start",
+    "Added Plan-First Browser Orchestration (execute_browser_plan) and optional on-demand Lightpanda headless MCP engine (/lightpanda) while preserving all existing Shorts & Reels scroll logic untouched",
+    "Redesigned Chat Home, + sheet (3 cards + Expert/Intelligent/Fast Agent Preference with mid-chat context handover), Sidebar Accounts pill, and categorized Settings (Account/App/Aura, Capabilities, Connectors, Speech & Dictation with shake-to-wake)"
   ],
   "is_critical": false
 }

@@ -103,6 +103,13 @@ object JarvisPreferences {
     val floatingOrbEnabled = pref("floating_orb_enabled", false)
     /** Jarvis says short progress updates while it works. */
     val speakProgress = pref("speak_progress", false)
+    /** Background firm double-shake gesture to wake Aura Voice even in background. */
+    val shakeToWake = pref("shake_to_wake", false)
+    /** Plan-First Browser control: generate ordered step plan before browser execution. */
+    val browserPlanFirst = pref("browser_plan_first", true)
+    /** Connectors toggles for device location and calendar access. */
+    val locationConnectorEnabled = pref("location_connector_enabled", true)
+    val calendarConnectorEnabled = pref("calendar_connector_enabled", true)
     /** Quiet mode: Jarvis shows its answers on the card instead of saying them (meetings, night). */
     val quietMode = pref("quiet_mode", false)
 

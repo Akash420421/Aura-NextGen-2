@@ -1,12 +1,41 @@
 package codex
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestExtractCodexTarballInstallsCompanionBinaries(t *testing.T) {
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	files := map[string]string{
+		"codex-aarch64-unknown-linux-musl":                "#!/bin/sh\necho codex\n",
+		"codex-code-mode-host-aarch64-unknown-linux-musl": "#!/bin/sh\necho host\n",
+	}
+	for name, body := range files {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0755, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(body))
+	}
+	_ = tw.Close()
+	_ = gw.Close()
+
+	dest := t.TempDir()
+	if err := extractCodexTarball(&buf, "aarch64-unknown-linux-musl", dest); err != nil {
+		t.Fatalf("extractCodexTarball failed: %v", err)
+	}
+	for _, want := range []string{"codex", "codex-code-mode-host"} {
+		if _, err := os.Stat(filepath.Join(dest, want)); err != nil {
+			t.Fatalf("expected %s to be extracted: %v", want, err)
+		}
+	}
+}
 
 func TestInstallTermuxPackageUsesBashWrapperWhenPkgShebangBroken(t *testing.T) {
 	tmp := t.TempDir()

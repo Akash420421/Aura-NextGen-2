@@ -84,11 +84,11 @@ import com.example.gemini.data.daemon.TermuxDaemonManager
 import com.example.gemini.data.daemon.IdeApiClient
 
 enum class SettingsSection(val title: String, val subtitle: String) {
-    MAIN("Settings & Preferences", "Configure your AntiGem experience"),
+    MAIN("Settings & Preferences", "Configure your Aura AI experience"),
     THEMES("Themes", "Light and dark mode, and the theme gallery"),
     APPEARANCE("Appearance", "Chat list, header icons and the app switcher"),
     SERVERS("Servers & Connectivity", "Configure AGY Hub and IDE Bridge endpoints"),
-    WEBVIEW_EXTENSIONS("Custom AntiGem Plugins", "Install and manage plugins: MCP tools and skills"),
+    WEBVIEW_EXTENSIONS("Custom Plugins", "Install and manage plugins: MCP tools and skills"),
     SLASH_COMMANDS("Slash Commands", "Your own / commands and what they expand to"),
     MCP("MCP Servers", "Model Context Protocol tools & integrations"),
     SKILLS_PLUGINS("Skills & Plugins", "Agent capabilities, Google plugins, and extensions"),
@@ -96,20 +96,24 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     BACKUPS("Backups & Restore", "Backup rootfs environment and AGY chat histories"),
     DATA_PROTECTION("Data Loss Protection", "Uninstall shield & App Info clear data protection"),
     COMMANDS("Commands & Permissions", "Auto-run policy, sandbox mode, and tool approvals"),
-    ANTIGRAVITY("Antigravity", "CLI, MCP servers, skills & plugins, commands & permissions"),
-    AGY_CLI("Antigravity CLI", "agy version and install, on this device or the server"),
-    AGY_CLOUD("Cloud agents", "Antigravity chats on a Google cloud machine (Remote Agents)"),
+    ANTIGRAVITY("Expert", "Tools, skills & plugins, commands & permissions"),
+    AGY_CLI("Accounts list", "Manage signed-in accounts"),
+    AGY_CLOUD("Cloud sessions", "Cloud workspaces and remote execution"),
     CLAUDE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
     /** One Claude Code page (which one: the dialog's claudePage); not a page of its own for Jarvis. */
     CLAUDE_PAGE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
-    OPENCODE("OpenCode", "Server, providers, custom OpenAI-compatible endpoints & approvals"),
+    OPENCODE("Fast", "Providers, custom endpoints, MCP & approvals"),
     /** One OpenCode page (which one: the dialog's openCodePage). */
-    OPENCODE_PAGE("OpenCode", "Server, providers, endpoints, MCP & approvals"),
-    CODEX("Codex", "Account, usage limits, permissions, MCP, server & install"),
+    OPENCODE_PAGE("Fast", "Providers, endpoints, MCP & approvals"),
+    CODEX("Intelligent", "Account, permissions, MCP, server & install"),
     /** One Codex page (which one: the dialog's codexPage). */
-    CODEX_PAGE("Codex", "Account, usage limits, permissions, MCP, server & install"),
-    AGENTS("Agents", "Run Antigravity, Claude Code, OpenCode, Codex or several"),
-    GLOBAL_CONTEXT("Global context", "What every chat is told about this app, and your own instructions"),
+    CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
+    CAPABILITIES("Capabilities", "Memory, Plan-First Web, and optional fast headless engine"),
+    CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
+    VOICE_DICTATION("Speech & Dictation", "Voice preview, speed, language & shake-to-wake"),
+    PRIVACY("Privacy", "Local-first data storage and telemetry controls"),
+    AGENTS("Intelligence Tiers", "Manage Expert, Intelligent & Fast tiers"),
+    GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
     AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
     AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
     JARVIS("Aura Voice", "Hands-free voice control of the whole app"),
@@ -139,7 +143,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     TERMUX_SUPPORT("Termux Support", "Termux:API and the X11 desktop"),
     TERMUX_API("Termux:API", "How termux-api commands are handled"),
     X11_DESKTOP("X11 Desktop", "Linux desktop apps with Termux:X11"),
-    CHANGELOG("What's new", "Every AntiGem version and what changed"),
+    CHANGELOG("What's new", "Every Aura AI version and what changed"),
     ABOUT("About & Info", "App version, package details, and repository links");
 
     /** The Jarvis section this page shows (Settings → Jarvis → …), or null. */
@@ -800,6 +804,24 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
+                    SettingsSection.CAPABILITIES -> CapabilitiesSubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder
+                    )
+                    SettingsSection.CONNECTORS -> ConnectorsSubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onNavigate = { currentSection = it }
+                    )
+                    SettingsSection.VOICE_DICTATION -> VoiceAndDictationSubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onOpenFullVoiceSettings = { currentSection = SettingsSection.JARVIS }
+                    )
+                    SettingsSection.PRIVACY -> PrivacySubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder
+                    )
                 }
             }
         }
@@ -866,63 +888,48 @@ private fun MainSettingsMenu(
         claudeColor = state.dotColor
     }
 
-    SettingsRowList(
+    SettingsCategorizedList(
         scrollState = scrollState,
         cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
-                row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor)
+        categories = listOf(
+            SettingsCategoryGroup(
+                title = "Account",
+                items = listOfNotNull(
+                    row(SettingsSection.AGENTS, Icons.Outlined.WorkspacePremium, c.accentAlt),
+                    row(SettingsSection.JARVIS_PERMISSIONS, Icons.Outlined.VerifiedUser, c.success),
+                    row(SettingsSection.CAPABILITIES, Icons.Outlined.AutoAwesome, c.accentTeal),
+                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo),
+                    row(SettingsSection.PRIVACY, Icons.Outlined.Lock, c.info)
+                )
             ),
-            listOfNotNull(
-                row(SettingsSection.AGENTS, Icons.Outlined.SmartToy, MaterialTheme.colorScheme.primary, when {
-                    enabledAgents.size == com.example.gemini.domain.model.AgentKind.entries.size -> "All agents"
-                    enabledAgents.size >= 3 -> "${enabledAgents.size} agents"
-                    enabledAgents.size == 2 -> com.example.gemini.domain.model.AgentKind.entries.filter { it in enabledAgents }
-                        .joinToString(" + ") {
-                            when (it) {
-                                com.example.gemini.domain.model.AgentKind.AGY -> "AGY"
-                                com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
-                                com.example.gemini.domain.model.AgentKind.OPENCODE -> "OpenCode"
-                                com.example.gemini.domain.model.AgentKind.CODEX -> "Codex"
-                            }
-                        }
-                    claudeOn -> "Claude Code"
-                    openCodeOn -> "OpenCode"
-                    codexOn -> "Codex"
-                    else -> "Antigravity"
-                }),
-                if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
-                    if (activeMcp > 0) "$activeMcp MCP" else null) else null,
-                if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
-                if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Code, com.example.gemini.ui.components.OpenCodeAccent, openCodeState?.label,
-                    if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
-                if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, com.example.gemini.ui.components.CodexAccent, codexState?.label,
-                    if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
-                    if (jarvisOn) QuotaGreen else null)
+            SettingsCategoryGroup(
+                title = "App",
+                items = listOfNotNull(
+                    row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
+                    row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor),
+                    row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
+                    row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
+                    row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
+                    if (isLocalToolsInstalled && !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode)
+                        row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
+                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}")
+                )
             ),
-            listOf(
-                row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
-                row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning)
-            ),
-            listOfNotNull(
-                row(SettingsSection.TERMINAL, Icons.Outlined.Terminal, c.accentIndigo),
-                githubRow,
-                deviceTools.automation,
-                reaRow,
-                androidDevRow,
-                // Utilities only shows once it has something in it (its old items are rows of their own now)
-                if (utilityRows(onNavigate).isNotEmpty()) row(SettingsSection.UTILITIES, Icons.Outlined.Handyman, c.accentTeal) else null
-            ),
-            listOfNotNull(
-                // backups are of the phone's own Linux environment, so only with it installed and not in server mode
-                if (isLocalToolsInstalled && !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode)
-                    row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
-                row(SettingsSection.DATA_PROTECTION, Icons.Outlined.Security, c.success)
-            ),
-            listOf(
-                row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}")
+            SettingsCategoryGroup(
+                title = "Aura",
+                items = listOfNotNull(
+                    if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.WorkspacePremium, GeminiBlue,
+                        if (activeMcp > 0) "$activeMcp MCP" else null) else null,
+                    if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Psychology, com.example.gemini.ui.components.CodexAccent, codexState?.label,
+                        if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
+                    if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Bolt, com.example.gemini.ui.components.OpenCodeAccent, openCodeState?.label,
+                        if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
+                    if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
+                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
+                        if (jarvisOn) QuotaGreen else null),
+                    row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
+                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning)
+                )
             )
         )
     )
@@ -963,9 +970,7 @@ private fun AntigravitySettingsMenu(
         cardBg = cardBg,
         groups = listOf(
             listOf(
-                SettingsRowItem(Icons.Outlined.Terminal, GeminiBlue, SettingsSection.AGY_CLI.title, cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                SettingsRowItem(Icons.Outlined.Cloud, GeminiBlue, SettingsSection.AGY_CLOUD.title,
-                    if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) }
+                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) }
             ),
             listOf(
                 SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
@@ -2325,9 +2330,10 @@ private fun McpSubScreen(
             com.example.gemini.domain.model.McpServerSpec(serverName = name, serverUrl = "$local$path", headers = deviceHeaders)
         listOfNotNull(
             McpPreset("Custom Plugin MCP", "Pick an installed plugin", Icons.Outlined.Extension, ClaudeTerracotta, null),
-            McpPreset("Plugin Developer", "Build & test AntiGem plugins", Icons.Outlined.DeveloperMode, GeminiPurple,
+            McpPreset("Plugin Developer", "Build & test custom plugins", Icons.Outlined.DeveloperMode, GeminiPurple,
                 localSpec(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
             McpPreset("Browser", "Control the in-app browser", Icons.Outlined.Language, GeminiBlue, localSpec("browser_mcp", "/browser")),
+            McpPreset("Lightpanda", "Fast headless web & Keenable search", Icons.Outlined.TravelExplore, com.example.gemini.theme.AppColors.accentTeal, localSpec(bridge.LIGHTPANDA_MCP_NAME, "/lightpanda")),
             McpPreset("Terminal", "Run commands in the terminal", Icons.Outlined.Terminal, QuotaGreen, localSpec("terminal_mcp", "/terminal")),
             McpPreset("Android", "Tap, type & read this phone", Icons.Outlined.PhoneAndroid, com.example.gemini.theme.AppColors.accentTeal,
                 localSpec(bridge.ANDROID_AUTOMATION_MCP_NAME, "/android")),
@@ -2336,11 +2342,7 @@ private fun McpSubScreen(
             McpPreset("Theme", "Create & switch app themes", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme")),
             McpPreset("Live Data & APIs", "Weather, FX, Crypto, OSV, IFSC, Wiki", Icons.Outlined.Hub, GeminiBlue, localSpec(bridge.LIVE_DATA_MCP_NAME, "/live_data")),
             McpPreset("Stitch", "Google Stitch UI design · API key", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentPink,
-                com.example.gemini.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to ""))),
-            if (com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(mcpContext))
-                McpPreset("REA", "Reverse engineering · APK & native", Icons.Outlined.BugReport, com.example.gemini.theme.AppColors.accentPink, null,
-                    onClick = { showReaDialog = true })
-            else null
+                com.example.gemini.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
         )
     }
     if (chooseWebViewExtension) WebViewExtensionMcpPicker(onDismiss = { chooseWebViewExtension = false }) { extension ->
@@ -8160,20 +8162,20 @@ private fun AboutSubScreen(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 com.example.gemini.ui.components.AppIconImage(
-                    contentDescription = "AntiGem",
+                    contentDescription = "Aura AI",
                     modifier = Modifier
                         .size(64.dp)
                         .clip(RoundedCornerShape(16.dp))
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "AntiGem",
+                    text = "Aura AI",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Antigravity Mobile Hub & AI Pair Programmer",
+                    text = "Personal Mobile AI Assistant & Autonomous Workspace",
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -8410,8 +8412,8 @@ private fun AboutSubScreen(
                                         updateCheckResultText = null
                                     } else {
                                         isUpdateCheckError = false
-                                        updateCheckResultText = "AntiGem is up to date (v${BuildConfig.VERSION_NAME})."
-                                        Toast.makeText(context, "AntiGem is up to date!", Toast.LENGTH_SHORT).show()
+                                        updateCheckResultText = "Aura AI is up to date (v${BuildConfig.VERSION_NAME})."
+                                        Toast.makeText(context, "Aura AI is up to date!", Toast.LENGTH_SHORT).show()
                                     }
                                 }.onFailure { err ->
                                     isUpdateCheckError = true
@@ -8517,55 +8519,7 @@ private fun AboutSubScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/santoshkurmi/antigem"))
-                            context.startActivity(intent)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Code,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "GitHub Repository",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "github.com/santoshkurmi/antigem",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/santoshkurmi/antigem/releases"))
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Akash420421/Aura-NextGen-2/releases"))
                             context.startActivity(intent)
                         }
                 ) {

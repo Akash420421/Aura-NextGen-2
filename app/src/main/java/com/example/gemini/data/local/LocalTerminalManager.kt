@@ -308,8 +308,11 @@ class LocalPtySession(
                     }
                 } catch (_: Exception) {}
 
+                LocalEnvironmentManager.ensureTermuxAptAndPrefixPaths(context)
                 envMap["PREFIX"] = prefix.absolutePath
                 envMap["HOME"] = home.absolutePath
+                envMap["APT_CONFIG"] = "${prefix.absolutePath}/etc/apt/aura-apt.conf"
+                envMap["DPKG_ADMINDIR"] = "${prefix.absolutePath}/var/lib/dpkg"
                 envMap["PATH"] = "${home.absolutePath}/.local/bin:${bin.absolutePath}:${bin.absolutePath}/applets:/system/bin:/system/xbin"
                 envMap["TMPDIR"] = tmp.absolutePath
                 envMap["TERM"] = "xterm-256color"

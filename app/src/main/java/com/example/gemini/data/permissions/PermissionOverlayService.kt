@@ -300,7 +300,7 @@ class PermissionOverlayService : Service() {
 
     private fun createForegroundNotification(text: String): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_jarvis_mic)
+            .setSmallIcon(R.drawable.ic_aura_notification)
             .setContentTitle("Aura AI")
             .setContentText(text)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -380,7 +380,7 @@ class PermissionOverlayService : Service() {
             val dismissPi = buildActionPendingIntent(app, ACTION_DISMISS, req, requestCode = 9102)
 
             val notif = NotificationCompat.Builder(app, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_jarvis_mic)
+                .setSmallIcon(R.drawable.ic_aura_notification)
                 .setContentTitle(req.title)
                 .setContentText(req.message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(req.message))

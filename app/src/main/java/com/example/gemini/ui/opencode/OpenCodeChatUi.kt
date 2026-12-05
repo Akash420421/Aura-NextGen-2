@@ -160,15 +160,6 @@ fun OpenCodeControlsStrip(
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val modelLabel = models.firstOrNull { it.id == selectedModelId }?.displayName?.ifBlank { null }
-                ?: selectedModelId.substringAfter('/').ifBlank { "Pick model" }
-            ControlChip(
-                text = modelLabel,
-                icon = Icons.Outlined.Psychology,
-                color = OpenCodeAccent,
-                highlighted = models.isNotEmpty(),
-                onClick = onSelectModel
-            )
             val name = agents.firstOrNull { it.id == agent }?.name ?: agent
             ControlChip(
                 text = name.replaceFirstChar { it.uppercase() },
@@ -176,13 +167,6 @@ fun OpenCodeControlsStrip(
                 color = OpenCodeAccent,
                 highlighted = agent == "plan",
                 onClick = { agentSheet = true }
-            )
-            ControlChip(
-                text = openCodeModeLabel(mode),
-                icon = openCodeModeIcon(mode),
-                highlighted = mode == OpenCodePreferences.MODE_AUTO,
-                color = if (mode == OpenCodePreferences.MODE_AUTO) openCodeModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                onClick = { modeSheet = true }
             )
             if (models.isEmpty()) {
                 ControlChip(

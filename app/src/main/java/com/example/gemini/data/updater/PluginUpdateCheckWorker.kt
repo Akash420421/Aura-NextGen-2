@@ -71,7 +71,7 @@ class PluginUpdateCheckWorker(context: Context, params: WorkerParameters) : Coro
         val name = extension.name.ifBlank { extension.folderName }
         val change = "${PluginVersions.label(extension.version)} → ${PluginVersions.label(offered.version)}"
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_aura_notification)
             .setContentTitle("Plugin update: $name")
             .setContentText("$change · update it in Settings → Plugins")
             .setStyle(NotificationCompat.BigTextStyle().bigText(

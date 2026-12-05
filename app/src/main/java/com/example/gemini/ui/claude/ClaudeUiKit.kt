@@ -141,18 +141,22 @@ fun ControlChip(
     highlighted: Boolean = false,
     onClick: (() -> Unit)? = null
 ) {
+    val monoContent = Color(0xFF171717)
+    val monoSubtle = Color(0xFF525252)
+    val tintColor = if (highlighted) monoContent else monoSubtle
     Surface(
         modifier = modifier.clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) color.copy(alpha = 0.14f) else MaterialTheme.colorScheme.background,
-        border = BorderStroke(1.dp, if (highlighted) color.copy(alpha = 0.45f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+        color = if (highlighted) Color(0xFFF3F3F1) else Color.White,
+        shadowElevation = 2.dp,
+        border = BorderStroke(1.dp, if (highlighted) Color(0xFFD0CFC9) else Color(0xFFE6E5E1))
     ) {
-        Row(Modifier.padding(horizontal = 9.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {
-                Icon(icon, null, tint = color, modifier = Modifier.size(13.dp))
+                Icon(icon, null, tint = tintColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = color, maxLines = 1)
+            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tintColor, maxLines = 1)
         }
     }
 }

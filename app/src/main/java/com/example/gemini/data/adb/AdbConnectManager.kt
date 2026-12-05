@@ -436,7 +436,7 @@ object AdbConnectManager {
         val device = _state.value.connectedDevice?.serial
         postResult(
             if (connected) "ADB connected" else "ADB paired",
-            if (connected) "Connected to $device. Use adb in the terminal." else "Paired. Open AntiGem → Settings → ADB Connect to connect."
+            if (connected) "Connected to $device. Use adb in the terminal." else "Paired. Open Aura AI → Settings → ADB Connect to connect."
         )
         if (!connected) report("Paired, but couldn't find the Wireless debugging port yet. Tap Connect.", true)
         if (pairingServiceRunning) stopPairing(context)
@@ -511,7 +511,7 @@ object AdbConnectManager {
             else -> "Waiting for pairing code" to "Open Wireless debugging → Pair device with pairing code. Then enter the code here."
         }
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_aura_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -555,7 +555,7 @@ object AdbConnectManager {
         notificationManager().notify(
             RESULT_NOTIFICATION_ID,
             NotificationCompat.Builder(appContext, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_aura_notification)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(text))

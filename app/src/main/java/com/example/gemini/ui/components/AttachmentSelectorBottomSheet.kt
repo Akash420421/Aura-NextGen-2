@@ -16,10 +16,13 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,7 +52,8 @@ fun AttachmentSelectorBottomSheet(
     onPickFile: () -> Unit,
     onPickFromFiles: () -> Unit,
     onDismiss: () -> Unit,
-    agentKind: com.example.gemini.domain.model.AgentKind = com.example.gemini.domain.model.AgentKind.AGY
+    agentKind: com.example.gemini.domain.model.AgentKind = com.example.gemini.domain.model.AgentKind.AGY,
+    onSelectAgentTier: ((com.example.gemini.domain.model.AgentKind) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
@@ -116,12 +120,12 @@ fun AttachmentSelectorBottomSheet(
                     .fillMaxWidth()
                     .verticalScroll(scrollState)
             ) {
-                // Equal-width responsive row so all 4 attachment options stay completely visible on any phone width
+                // Claude-style clean 3-card row: Camera | Gallery | File
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AttachmentCard(
                         icon = Icons.Outlined.PhotoCamera,
@@ -152,19 +156,151 @@ fun AttachmentSelectorBottomSheet(
                             onPickFile()
                         }
                     )
-
-                    AttachmentCard(
-                        icon = Icons.Outlined.FolderOpen,
-                        label = "Workspace",
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            onDismiss()
-                            onPickFromFiles()
-                        }
-                    )
                 }
 
-                // Only filter for Gemini when the active agent is AGY; OpenCode/Codex/Claude show their own real models.
+                // Agent Preference Selector Row ("Expert | Intelligent | Fast") + Model Sync
+                val tierTitle = when (agentKind) {
+                    com.example.gemini.domain.model.AgentKind.AGY -> "Expert"
+                    com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Fast"
+                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Expert"
+                }
+                val tierSubtitle = when (agentKind) {
+                    com.example.gemini.domain.model.AgentKind.AGY -> "Deep reasoning & autonomous coding"
+                    com.example.gemini.domain.model.AgentKind.CODEX -> "Precision logic & verification"
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Instant everyday assistance"
+                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep architectural reasoning"
+                }
+                var isTierExpanded by remember { mutableStateOf(false) }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color(0xFFF7F7F5),
+                    border = BorderStroke(1.dp, Color(0xFFE6E5E1))
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { isTierExpanded = !isTierExpanded }
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF171717)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = when (agentKind) {
+                                        com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
+                                        com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
+                                        else -> Icons.Outlined.WorkspacePremium
+                                    },
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Agent Preference · $tierTitle",
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF171717)
+                                )
+                                Text(
+                                    text = tierSubtitle,
+                                    fontSize = 11.5.sp,
+                                    color = Color(0xFF737373),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                onClick = { isTierExpanded = !isTierExpanded },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White,
+                                border = BorderStroke(1.dp, Color(0xFFD6D5D0))
+                            ) {
+                                Text(
+                                    text = if (isTierExpanded) "Done" else "Change",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF171717),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        AnimatedVisibility(visible = isTierExpanded) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val tiers = listOf(
+                                    Triple(com.example.gemini.domain.model.AgentKind.AGY, "Expert", "Deep reasoning & full autonomy"),
+                                    Triple(com.example.gemini.domain.model.AgentKind.CODEX, "Intelligent", "Precision coding & structured analysis"),
+                                    Triple(com.example.gemini.domain.model.AgentKind.OPENCODE, "Fast", "Lightweight instant everyday help")
+                                )
+                                tiers.forEach { (kind, name, desc) ->
+                                    val selected = kind == agentKind
+                                    Surface(
+                                        onClick = {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onSelectAgentTier?.invoke(kind)
+                                            isTierExpanded = false
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (selected) Color.White else Color.Transparent,
+                                        border = if (selected) BorderStroke(1.dp, Color(0xFF171717)) else BorderStroke(1.dp, Color(0xFFE6E5E1))
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = name,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                    color = Color(0xFF171717)
+                                                )
+                                                Text(
+                                                    text = desc,
+                                                    fontSize = 11.5.sp,
+                                                    color = Color(0xFF737373)
+                                                )
+                                            }
+                                            if (selected) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(8.dp)
+                                                        .clip(CircleShape)
+                                                        .background(Color(0xFF171717))
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Only filter for Gemini when the active agent is AGY; Intelligent/Fast show their own live models.
                 val geminiModels = remember(availableModels, agentKind) {
                     if (agentKind != com.example.gemini.domain.model.AgentKind.AGY) {
                         availableModels
@@ -183,7 +319,7 @@ fun AttachmentSelectorBottomSheet(
                     val currentModel = geminiModels.find { it.id == selectedModelId }
                         ?: geminiModels.firstOrNull()
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier
@@ -193,12 +329,7 @@ fun AttachmentSelectorBottomSheet(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = when (agentKind) {
-                                com.example.gemini.domain.model.AgentKind.OPENCODE -> "OpenCode Model"
-                                com.example.gemini.domain.model.AgentKind.CODEX -> "Codex / ChatGPT Model"
-                                com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude Model"
-                                com.example.gemini.domain.model.AgentKind.AGY -> "Model"
-                            },
+                            text = "Model",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF8A8A8E)
@@ -365,13 +496,14 @@ private fun AttachmentCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    SoftElevatedBox(
-        modifier = modifier.height(96.dp),
+    Surface(
+        modifier = modifier
+            .height(92.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        backgroundColor = Color.White,
-        elevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0x10000000)),
-        onClick = onClick
+        color = Color(0xFFF7F7F5),
+        border = BorderStroke(1.dp, Color(0xFFE6E5E1))
     ) {
         Column(
             modifier = Modifier

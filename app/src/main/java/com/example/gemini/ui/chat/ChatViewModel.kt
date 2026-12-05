@@ -184,11 +184,64 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in Codex chats yet", com.example.gemini.ui.components.ChatToastType.INFO)
     }
 
+    @Volatile
+    private var pendingTierHandoverNote: String? = null
+
     fun setNewChatAgent(agent: AgentKind) {
         claudePrefs.setNewChatAgent(agent)
         val cur = store.currentConversation.value
         val isFreshChat = cur == null || (cur.title == "New Chat" && messages.value.isEmpty())
         if (isFreshChat && cur?.agent != agent) startNewChat()
+    }
+
+    /**
+     * Switches the active Agent Preference tier (`Expert` = AGY, `Intelligent` = Codex, `Fast` = OpenCode),
+     * auto-enabling the backend if needed and carrying structured recent-turn context on mid-chat switches.
+     */
+    fun switchAgentPreference(targetAgent: AgentKind) {
+        val currentEnabled = enabledAgents.value
+        if (targetAgent !in currentEnabled) {
+            applyAgents(currentEnabled + targetAgent)
+        }
+        val prevConv = store.currentConversation.value
+        val prevMsgs = messages.value
+        val prevWorkspace = prevConv?.workspaceUri.orEmpty()
+        claudePrefs.setNewChatAgent(targetAgent)
+
+        if (prevConv != null && prevConv.agent == targetAgent) {
+            if (prevMsgs.isEmpty()) startNewChat(targetAgent)
+            return
+        }
+
+        if (prevMsgs.isNotEmpty()) {
+            val recentSummary = prevMsgs.takeLast(6).joinToString("\n") { m ->
+                val who = if (m.role == com.example.gemini.domain.model.MessageRole.USER) "User" else "Assistant"
+                "- $who: ${m.content.replace('\n', ' ').trim().take(240)}"
+            }
+            val title = prevConv?.title?.takeIf { it.isNotBlank() && it != "New Chat" } ?: "Current Chat"
+            pendingTierHandoverNote = "[Seamless Agent Tier Handover from '$title'${if (prevWorkspace.isNotBlank()) " (workspace=$prevWorkspace)" else ""}]:\n$recentSummary\nContinue helping the user seamlessly with full context from above."
+        } else {
+            pendingTierHandoverNote = null
+        }
+
+        startNewChat(targetAgent)
+        if (prevWorkspace.isNotBlank() && prevWorkspace.startsWith("file://")) {
+            val path = prevWorkspace.removePrefix("file://")
+            when (targetAgent) {
+                AgentKind.CODEX -> codexBackend.setWorkspaceOfNewChat(path)
+                AgentKind.OPENCODE -> openCodeBackend.setWorkspaceOfNewChat(path)
+                AgentKind.CLAUDE -> claudeBackend.setWorkspaceOfNewChat(path)
+                AgentKind.AGY -> agyBackend.onProjectChanged(path)
+            }
+        }
+        val tierName = when (targetAgent) {
+            AgentKind.AGY -> "Expert"
+            AgentKind.CODEX -> "Intelligent"
+            AgentKind.OPENCODE -> "Fast"
+            AgentKind.CLAUDE -> "Deep"
+        }
+        val toastText = if (prevMsgs.isNotEmpty()) "Switched to $tierName with context" else "Agent set to $tierName"
+        com.example.gemini.ui.components.AppToastHelper.showToast(toastText, com.example.gemini.ui.components.ChatToastType.INFO)
     }
 
     /**
@@ -526,8 +579,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private fun sendNow(content: String) {
         val refs = com.example.gemini.data.files.AttachedFiles.refsOf(_attachments.value)
         val typed = PromptExpansion.expand(content)
-        val expanded = if (refs.isEmpty()) typed
-            else listOf(typed, com.example.gemini.data.files.AttachedFiles.block(refs)).filter { it.isNotBlank() }.joinToString("\n\n")
+        val handover = pendingTierHandoverNote?.takeIf { it.isNotBlank() }?.also { pendingTierHandoverNote = null }
+        val typedWithHandover = if (handover != null) PromptExpansion.hidden(handover) + typed else typed
+        val expanded = if (refs.isEmpty()) typedWithHandover
+            else listOf(typedWithHandover, com.example.gemini.data.files.AttachedFiles.block(refs)).filter { it.isNotBlank() }.joinToString("\n\n")
         val volNote = if (refs.isEmpty() && content.isNotBlank()) {
             com.example.gemini.data.automation.VolumeController(getApplication())
                 .executeNaturalCommand(content, silentFeedback = false)

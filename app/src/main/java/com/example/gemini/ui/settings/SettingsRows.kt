@@ -41,6 +41,42 @@ class SettingsRowItem(
     val onClick: () -> Unit
 )
 
+/** A categorized section with uppercase muted label and rounded card group matching Claude's settings layout. */
+data class SettingsCategoryGroup(
+    val title: String,
+    val items: List<SettingsRowItem>
+)
+
+@Composable
+fun SettingsCategorizedList(
+    categories: List<SettingsCategoryGroup>,
+    cardBg: Color,
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    headerContent: (@Composable () -> Unit)? = null
+) {
+    Column(
+        modifier.fillMaxSize()
+            .bouncyVerticalScroll(scrollState)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        headerContent?.invoke()
+        categories.filter { it.items.isNotEmpty() }.forEach { cat ->
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = cat.title,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+                SettingsRowGroup(cat.items, cardBg)
+            }
+        }
+    }
+}
+
 /** A page of settings rows: rounded groups (no titles) like a phone's settings app; empty groups are skipped. */
 @Composable
 fun SettingsRowList(

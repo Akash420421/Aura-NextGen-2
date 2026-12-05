@@ -106,8 +106,8 @@ class AgyVoiceCallService : Service() {
             }
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_jarvis_mic)
-            .setContentTitle(st.title.ifBlank { "Antigravity" } + " · voice call")
+            .setSmallIcon(R.drawable.ic_aura_notification)
+            .setContentTitle(st.title.ifBlank { "Aura AI" } + " · voice call")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

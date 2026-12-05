@@ -255,14 +255,31 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 	if _, err := tgz.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	gz, err := gzip.NewReader(tgz)
+	if err := extractCodexTarball(tgz, target, destDir); err != nil {
+		return err
+	}
+	m.verMu.Lock()
+	m.version = ""
+	m.verMu.Unlock()
+	dest := filepath.Join(destDir, "codex")
+	if v := m.Version(dest); v == "" {
+		return fmt.Errorf("installed %s, but it does not start on this device", dest)
+	}
+	m.afterInstall(j)
+	return nil
+}
+
+// extractCodexTarball installs `codex-<target>` as `<destDir>/codex` and preserves any companion
+// executables (e.g. `codex-code-mode-host`) shipped alongside it in the release archive.
+func extractCodexTarball(r io.Reader, target, destDir string) error {
+	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return err
 	}
+	defer gz.Close()
 	tr := tar.NewReader(gz)
-	dest := filepath.Join(destDir, "codex")
-	tmp := dest + ".new"
-	found := false
+	foundMain := false
+	targetSuffix := "-" + target
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -271,9 +288,24 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 		if err != nil {
 			return err
 		}
-		if filepath.Base(hdr.Name) != "codex-"+target {
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA && hdr.Typeflag != 0 {
 			continue
 		}
+		base := filepath.Base(hdr.Name)
+		var outName string
+		if base == "codex"+targetSuffix || base == "codex" {
+			outName = "codex"
+			foundMain = true
+		} else if strings.HasPrefix(base, "codex-") || strings.HasPrefix(base, "codex_") {
+			if strings.HasSuffix(base, ".sig") || strings.HasSuffix(base, ".sha256") || strings.HasSuffix(base, ".txt") || strings.HasSuffix(base, ".md") {
+				continue
+			}
+			outName = strings.TrimSuffix(base, targetSuffix)
+		} else {
+			continue
+		}
+		dest := filepath.Join(destDir, outName)
+		tmp := dest + ".new"
 		f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0755)
 		if err != nil {
 			return err
@@ -284,24 +316,15 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 			return err
 		}
 		f.Close()
-		found = true
-		break
+		// a running app-server keeps its (old, now unlinked) binary until it restarts
+		if err := os.Rename(tmp, dest); err != nil {
+			os.Remove(tmp)
+			return err
+		}
 	}
-	if !found {
+	if !foundMain {
 		return errors.New("the download has no codex binary")
 	}
-	// a running app-server keeps its (old, now unlinked) binary until it restarts
-	if err := os.Rename(tmp, dest); err != nil {
-		os.Remove(tmp)
-		return err
-	}
-	m.verMu.Lock()
-	m.version = ""
-	m.verMu.Unlock()
-	if v := m.Version(dest); v == "" {
-		return fmt.Errorf("installed %s, but it does not start on this device", dest)
-	}
-	m.afterInstall(j)
 	return nil
 }
 

@@ -882,7 +882,7 @@ object WhatsAppAutoReplyManager {
 
         try {
             val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_jarvis_mic)
+                .setSmallIcon(R.drawable.ic_aura_notification)
                 .setContentTitle("WhatsApp from $senderLabel")
                 .setContentText("Suggested: ${pending.suggestedDraft}")
                 .setStyle(NotificationCompat.BigTextStyle().bigText(bodyText))

@@ -132,15 +132,6 @@ fun ClaudeControlsStrip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // permission mode
-        ControlChip(
-            text = permissionModeLabel(mode),
-            icon = permissionModeIcon(mode),
-            color = permissionModeColor(mode),
-            highlighted = mode != "default",
-            onClick = { modeMenu = true }
-        )
-
         // effort
         val levels = info?.supportedEffortLevels.orEmpty()
         if (levels.isNotEmpty()) {

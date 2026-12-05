@@ -125,8 +125,8 @@ class AuraLiveVoiceService : Service() {
         )
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_jarvis_mic)
-            .setContentTitle("Jarvis · Gemini Live")
+            .setSmallIcon(R.drawable.ic_aura_notification)
+            .setContentTitle("Aura AI · Live Voice")
             .setContentText(statusText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -78,7 +78,7 @@ class CodexPreferences(context: Context) {
             else -> buildJsonObject {
                 put("type", "workspaceWrite")
                 put("writableRoots", JsonArray(emptyList()))
-                put("networkAccess", false)
+                put("networkAccess", true)
                 put("excludeTmpdirEnvVar", false)
                 put("excludeSlashTmp", false)
             }

@@ -1368,11 +1368,14 @@ object ChatContextBridge {
             val lastMsg = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }
             if (isStreaming) {
                 sb.append("Currently generating and updating files right now.\n")
-                if (lastMsg != null) {
-                    sb.append("Latest progress: ${lastMsg.content.takeLast(180)}\n")
+            }
+            if (lastMsg != null) {
+                val structured = formatMessageForExactVoiceRelay(lastMsg, isRunning = isStreaming)
+                if (isStreaming) {
+                    sb.append("Latest progress:\n").append(structured).append("\n")
+                } else {
+                    sb.append("Latest agent response:\n").append(structured).append("\n")
                 }
-            } else if (lastMsg != null && sb.isEmpty()) {
-                sb.append("Latest output: ${lastMsg.content.take(250)}\n")
             }
         }
 
@@ -1603,6 +1606,87 @@ object ChatContextBridge {
         } catch (e: Exception) {
             Log.e(TAG, "appendMessageToStore failed: ${e.message}")
         }
+    }
+
+    /**
+     * Extracts a structured, faithful summary of an agent chat reply for Voice relay,
+     * preserving questions, required confirmations, options, blockers/errors, commands, paths, and next steps.
+     */
+    suspend fun extractExactAgentReplyForVoice(conversationId: String?, title: String = ""): String = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext "Agent finished work${if (title.isNotBlank()) " in '$title'" else ""}."
+        val curId = vm.currentConversation.value?.id
+        val isActiveConv = conversationId.isNullOrBlank() || conversationId == curId
+
+        val parts = mutableListOf<String>()
+        if (isActiveConv) {
+            findActivePendingQuestion(vm)?.toolCall?.questionnaire?.let { q ->
+                parts += "PENDING USER QUESTION / CHOICE (must be asked cleanly to user so chat can proceed):\n" +
+                    ChatQuestionnaireHelper.formatPendingQuestionnairePrompt(q)
+            }
+            val msgs = vm.messages.value
+            val latestAssistant = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }
+            val waitingPerm = latestAssistant?.toolCalls?.lastOrNull {
+                it.status.contains("WAITING", ignoreCase = true) ||
+                    it.status.contains("PENDING", ignoreCase = true) ||
+                    it.status.contains("CONFIRM", ignoreCase = true)
+            }
+            if (waitingPerm != null) {
+                parts += "APPROVAL / PERMISSION NEEDED: tool '${waitingPerm.name}'${if (waitingPerm.command.isNotBlank()) " (${waitingPerm.command.take(180)})" else ""}"
+            }
+            val failedTool = latestAssistant?.toolCalls?.lastOrNull { tc ->
+                (tc.status.equals("ERROR", ignoreCase = true) || tc.status.equals("FAILED", ignoreCase = true)) &&
+                    tc.output.isNotBlank() &&
+                    !tc.output.contains("Stopped", ignoreCase = true) &&
+                    !tc.output.contains("cancel", ignoreCase = true)
+            }
+            if (failedTool != null) {
+                parts += "BLOCKER / ERROR in '${failedTool.name}': ${failedTool.output.take(400)}"
+            }
+            if (latestAssistant != null && latestAssistant.content.isNotBlank()) {
+                parts += "AGENT MESSAGE:\n" + formatMessageForExactVoiceRelay(latestAssistant, isRunning = vm.isStreaming.value)
+            }
+        }
+        if (parts.isEmpty()) {
+            val activeStatus = checkActiveTaskStatus()
+            if (activeStatus.isNotBlank()) parts += activeStatus
+        }
+        parts.joinToString("\n\n").ifBlank {
+            "Chat${if (title.isNotBlank()) " '$title'" else ""} finished."
+        }
+    }
+
+    private fun formatMessageForExactVoiceRelay(msg: ChatMessage, isRunning: Boolean): String {
+        val raw = msg.content.trim()
+        if (raw.isEmpty()) return ""
+        val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (raw.length <= 1400) return raw
+
+        // Preserve questions, options, numbered steps, commands, errors, and final conclusion cleanly
+        val criticalLines = lines.filter { line ->
+            line.endsWith("?") ||
+                line.startsWith("-") ||
+                line.startsWith("*") ||
+                line.firstOrNull()?.isDigit() == true ||
+                line.contains("error", ignoreCase = true) ||
+                line.contains("confirm", ignoreCase = true) ||
+                line.contains("select", ignoreCase = true) ||
+                line.contains("choose", ignoreCase = true) ||
+                line.contains("next", ignoreCase = true) ||
+                line.contains("http", ignoreCase = true) ||
+                line.contains("permission", ignoreCase = true)
+        }
+        val sb = StringBuilder()
+        sb.append(raw.take(450))
+        if (criticalLines.isNotEmpty()) {
+            sb.append("\n...\nKey points / questions / steps:\n")
+            criticalLines.takeLast(10).forEach { sb.append("- ").append(it.take(180)).append("\n") }
+        }
+        val tail = raw.takeLast(450)
+        if (!sb.contains(tail.take(80))) {
+            sb.append("\n...\nEnding:\n").append(tail)
+        }
+        if (isRunning) sb.append("\n(Agent still streaming)")
+        return sb.toString().trim().take(1800)
     }
 
     private fun updateStoreMessages(vm: ChatViewModel, list: List<ChatMessage>) {

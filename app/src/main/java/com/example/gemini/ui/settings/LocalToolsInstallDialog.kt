@@ -154,7 +154,7 @@ fun LocalToolsInstallDialog(
                     text = when (installerState) {
                         is LocalInstallerState.Success -> if (isTermux) "Termux-compatible shell, coreutils & toolchain are now active." else "Ubuntu ARM64 container, bash, glibc & AGY tools are ready."
                         is LocalInstallerState.Error -> "Failed to configure local environment. You can retry below."
-                        is LocalInstallerState.Idle -> if (isTermux) "Select how you would like to download and install the Termux rootfs:" else "Select how you would like to set up the Ubuntu Linux container for AntiGem:"
+                        is LocalInstallerState.Idle -> if (isTermux) "Select how you would like to download and install the Termux rootfs:" else "Select how you would like to set up the Ubuntu Linux container for Aura AI:"
                         else -> "Downloading and unpacking native Linux toolchain inside your app sandbox."
                     },
                     fontSize = 12.5.sp,
@@ -317,7 +317,7 @@ fun LocalToolsInstallDialog(
                                         )
                                         Spacer(modifier = Modifier.height(3.dp))
                                         Text(
-                                            text = "AntiGem runs a full Ubuntu Linux environment inside a user-space PRoot container on 64-bit ARM. No device root required.",
+                                            text = "Aura AI runs a full Ubuntu Linux environment inside a user-space PRoot container on 64-bit ARM. No device root required.",
                                             fontSize = 11.5.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -369,7 +369,7 @@ fun LocalToolsInstallDialog(
                                         }
                                         Text(
                                             text = if (isTermux) {
-                                                "Auto-downloads verified AntiGem rootfs (~350MB) with preconfigured tools and environment"
+                                                "Auto-downloads verified Aura AI rootfs (~350MB) with preconfigured tools and environment"
                                             } else {
                                                 "Downloads official minimal Ubuntu ARM64 container rootfs with glibc, bash, and development tools"
                                             },
@@ -945,7 +945,7 @@ fun LocalToolsInstallDialog(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = when (selectedSourceType) {
-                                        0 -> if (isTermux) "Download & Install AntiGem (~350MB)" else "Download & Install Ubuntu Base"
+                                        0 -> if (isTermux) "Download & Install Aura AI (~350MB)" else "Download & Install Ubuntu Base"
                                         1 -> "Download Base Termux (~33MB)"
                                         else -> if (selectedFileUri != null) "Install Local ZIP" else "Choose ZIP"
                                     },

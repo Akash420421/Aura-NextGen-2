@@ -292,8 +292,58 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 			}
 		}
 	}
+	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host) are always resolvable via PATH.
+	binDir := filepath.Dir(bin)
+	if binDir != "" && binDir != "." {
+		updatedPath := false
+		for i, e := range env {
+			if strings.HasPrefix(e, "PATH=") {
+				curPath := strings.TrimPrefix(e, "PATH=")
+				if !strings.Contains(":"+curPath+":", ":"+binDir+":") {
+					env[i] = "PATH=" + binDir + string(os.PathListSeparator) + curPath
+				}
+				updatedPath = true
+				break
+			}
+		}
+		if !updatedPath {
+			env = append(env, "PATH="+binDir)
+		}
+	}
 	cmd.Env = env
 	return cmd
+}
+
+// ensureCodexWebSearchEnabled inserts `web_search = "live"` into ~/.codex/config.toml when no web_search key is set.
+func ensureCodexWebSearchEnabled(homeDir string) {
+	if homeDir == "" {
+		return
+	}
+	cfgDir := filepath.Join(homeDir, ".codex")
+	cfgPath := filepath.Join(cfgDir, "config.toml")
+	raw, err := os.ReadFile(cfgPath)
+	if err == nil {
+		for _, line := range strings.Split(string(raw), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "#") {
+				continue
+			}
+			if key, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(key) == "web_search" {
+				return
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	if err := os.MkdirAll(cfgDir, 0755); err != nil {
+		return
+	}
+	existing := string(raw)
+	if existing != "" && !strings.HasSuffix(existing, "\n") {
+		existing += "\n"
+	}
+	// Prepend at top level (before any [table] header) so it stays a root key in TOML.
+	_ = os.WriteFile(cfgPath, []byte("web_search = \"live\"\n"+existing), 0644)
 }
 
 // Version runs `codex --version` (cached until the binary changes).
@@ -413,6 +463,7 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
+	ensureCodexWebSearchEnabled(m.HomeDir)
 	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://")
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
@@ -465,7 +516,7 @@ func (m *Manager) start() (*process, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
 	info, err := m.call(ctx, p, "initialize", map[string]interface{}{
-		"clientInfo": map[string]interface{}{"name": "antigem", "title": "AntiGem", "version": clientVersion},
+		"clientInfo": map[string]interface{}{"name": "aura", "title": "Aura AI", "version": clientVersion},
 		"capabilities": map[string]interface{}{
 			"experimentalApi":           true,
 			"requestAttestation":        false,

@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
         instanceRef = java.lang.ref.WeakReference(this)
         runCatching { com.example.gemini.data.jarvis.JarvisPreferences.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "JarvisPreferences.init", it) }
+        runCatching { com.example.gemini.data.jarvis.ShakeWakeDetector.sync(this) }
         runCatching { com.example.gemini.data.context.GlobalContext.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "GlobalContext.init", it) }
         com.example.gemini.data.remote.inspector.NetworkInspectorManager.isEnabled =

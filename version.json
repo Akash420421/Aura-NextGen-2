@@ -1,13 +1,14 @@
 {
-  "version_code": 262,
-  "version_name": "2.4.22",
+  "version_code": 263,
+  "version_name": "2.4.23",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.22 — OpenCode/Codex/ChatGPT Login & UI Fixes, Mic Sensitivity Slider + Dynamic Mode, Browser DRM/Camera & WhatsApp Web Linking",
-    "Fixed OpenCode glibc DNS (EAI_AGAIN) via package-ID path patching, resolv.conf sync, and TLS certs; fixed Codex install fallback to official static ARM64 binary + loopback proxy",
-    "Redesigned OpenCode & Codex/ChatGPT UI, added in-app OAuth auto-return, fixed non-Gemini Add-to-Chat model filtering, and removed truncated 4th @swarm home chip",
-    "Added Voice Mic Sensitivity slider + Dynamic Auto-Sensitivity toggle in Voice Settings and Voice quick modal, restoring responsive indoor speech detection",
-    "Added In-Built Browser camera/mic & Widevine DRM permissions (Google selfie + Spotify Web), Add Shortcut modal guard, Spotify Ad vs track check, and WhatsApp 8-box linking code entry; preserved Shorts & Reels swiping untouched"
+    "Aura AI v2.4.23 — New Aura Icon & Notification Branding, Claude-Style White UI, Runtime Fixes, Faithful Voice Relay, Smart Speech Screen Verify & Lightpanda Plan-First Browser",
+    "Applied custom Aura 'A' orbital app logo across launcher adaptive/legacy icons, splash wordmark ('AURA AI'), notification small icons, and de-branded remaining AntiGem labels cleanly",
+    "Fixed apt-get/pkg exit 100 pathing across bundled binaries and libraries, Codex companion executable extraction (codex-code-mode-host) + web_search access, and Antigravity account switching Connecting... hang",
+    "Upgraded Voice <-> Chat relay to report exact structured agent responses (questions, options, blockers, next steps) through a serialized queue, plus silent fresh screen verification on speech start",
+    "Added Plan-First Browser Orchestration (execute_browser_plan) and optional on-demand Lightpanda headless MCP engine (/lightpanda) while preserving all existing Shorts & Reels scroll logic untouched",
+    "Redesigned Chat Home, + sheet (3 cards + Expert/Intelligent/Fast Agent Preference with mid-chat context handover), Sidebar Accounts pill, and categorized Settings (Account/App/Aura, Capabilities, Connectors, Speech & Dictation with shake-to-wake)"
   ],
   "is_critical": false
 }

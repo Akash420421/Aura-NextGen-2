@@ -65,9 +65,9 @@ import kotlinx.coroutines.launch
 enum class CodexSettingsPage(val title: String, val subtitle: String) {
     ACCOUNT("Account", "Sign in with ChatGPT, or sign out"),
     USAGE("Usage limits", "How much of your plan's limits is used, and when they reset"),
-    PERMISSIONS("Permissions", "What Codex asks before acting in new chats"),
-    MCP("MCP servers", "Tools Codex can call: presets and your own servers"),
-    SERVER("Server & install", "Install, update and restart Codex")
+    PERMISSIONS("Permissions", "What Intelligent mode asks before acting in new chats"),
+    MCP("MCP servers", "Tools Intelligent mode can call: presets and your own servers"),
+    SERVER("Check updates", "Version, updates and restart")
 }
 
 /** Settings → Codex: one row per page, each with its current state. */
@@ -93,9 +93,6 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                 row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
                     if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: "Signed in" else state.label,
                     if (ready) CodexAccent else MaterialTheme.colorScheme.error),
-                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" })
-            ),
-            listOf(
                 row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
                 row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" })
             ),
@@ -342,15 +339,10 @@ fun CodexSettingsScreen(
                     .joinToString(" · ").ifBlank { state.label },
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
             )
-            status?.binary?.let {
-                Spacer(Modifier.height(4.dp))
-                Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-            }
             if (state == CodexState.NOT_INSTALLED) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    if (status?.termux_package == true) "Codex is not installed on this phone. Install it here (the Termux package: pkg install codex)."
-                    else "Codex is not installed on the server. Install it here: the app downloads OpenAI's official Linux build into ~/.local/bin.",
+                    "Engine is not installed yet. Tap below to download and configure automatically.",
                     fontSize = 12.5.sp, lineHeight = 17.sp
                 )
             }
@@ -374,7 +366,7 @@ fun CodexSettingsScreen(
                             backend.restartServer { err ->
                                 restarting = false
                                 com.example.gemini.ui.components.AppToastHelper.showToast(
-                                    err?.let { "Restart failed: $it" } ?: "Codex restarted",
+                                    err?.let { "Restart failed: $it" } ?: "Intelligent engine restarted",
                                     if (err == null) com.example.gemini.ui.components.ChatToastType.SUCCESS else com.example.gemini.ui.components.ChatToastType.ERROR
                                 )
                             }
@@ -407,7 +399,7 @@ fun CodexSettingsScreen(
                 )
             }
             Text(
-                "Restarting ends replies that are running. Codex keeps its chats and sign-in in ~/.codex on the server.",
+                "Restarting ends replies currently running; chat history and sign-in stay saved.",
                 fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 8.dp)
             )
             status?.error?.takeIf { state != CodexState.READY }?.let {

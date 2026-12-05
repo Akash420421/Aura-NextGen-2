@@ -92,7 +92,7 @@ object AppNavigationRouter {
             normalized.contains("browser extension") ||
             normalized.contains("extensions")
         ) {
-            return NavTarget.Settings("WEBVIEW_EXTENSIONS", "Custom AntiGem Plugins")
+            return NavTarget.Settings("WEBVIEW_EXTENSIONS", "Custom Plugins")
         }
         if (normalized.contains("skills") ||
             normalized.contains("google plugin") ||

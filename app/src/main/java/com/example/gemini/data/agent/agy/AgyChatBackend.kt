@@ -298,7 +298,7 @@ class AgyChatBackend(
         }
     }
 
-    private suspend fun clearAccountCachesForSwitch(hubUrl: String) {
+    private suspend fun clearAccountCachesForSwitch(hubUrl: String, clearCsrf: Boolean = true) {
         resetQuotaState()
         _availableModels.value = emptyList()
         _enabledModels.value = emptyList()
@@ -309,7 +309,10 @@ class AgyChatBackend(
         _conversations.value = emptyList()
         _pendingLoginUrl.value = null
         com.example.gemini.data.remote.AgyHubClient.updateModelRegistry(emptyList())
-        com.example.gemini.data.remote.core.AgyCsrfManager.instance.clearToken(hubUrl)
+        if (clearCsrf) {
+            com.example.gemini.data.remote.core.AgyCsrfManager.instance.clearToken(hubUrl)
+            agyBridgeService.recomputeSystemConnectionState()
+        }
         com.example.gemini.ui.chat.ChatFeedCache.clear()
         com.example.gemini.ui.chat.ConversationScrollCache.clearAll()
         com.example.gemini.data.website.WebsiteDiscoverySession.clear()
@@ -339,7 +342,7 @@ class AgyChatBackend(
             (prevKey.isNotBlank() && newKey.isNotBlank() && newKey != prevKey)
 
         if (accountSwitched) {
-            clearAccountCachesForSwitch(hubUrl)
+            clearAccountCachesForSwitch(hubUrl, clearCsrf = false)
             withContext(Dispatchers.Main) { startNewChat() }
         }
 
@@ -428,6 +431,9 @@ class AgyChatBackend(
                     }
                 }
                 delay(400L)
+                if (com.example.gemini.data.remote.core.AgyCsrfManager.instance.token.isBlank()) {
+                    agyBridgeService.fetchServerStatus()?.let { st -> agyBridgeService.updateHubStatus(st) }
+                }
                 var freshAuth = agyHubClient.fetchDetailedAuthInfo(hubUrl).getOrNull()
                 if (expectedEmail.isNotBlank() && freshAuth?.email?.equals(expectedEmail, ignoreCase = true) == false) {
                     delay(600L)
@@ -549,6 +555,7 @@ class AgyChatBackend(
                 )
                 agyBridgeService.updateAuthState(isAuth = false, isChecking = false)
                 runCatching { agyBridgeService.restartAgyHub() }
+                agyBridgeService.fetchServerStatus()?.let { st -> agyBridgeService.updateHubStatus(st) }
                 return
             }
 

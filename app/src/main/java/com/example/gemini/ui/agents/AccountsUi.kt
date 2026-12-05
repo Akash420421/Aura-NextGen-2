@@ -62,6 +62,7 @@ import coil.request.ImageRequest
 import com.example.gemini.data.agent.claude.ClaudeCliStatus
 import com.example.gemini.data.remote.AgyHubClient
 import com.example.gemini.domain.model.AgentKind
+import com.example.gemini.ui.components.AppIconImage
 import com.example.gemini.ui.components.accent
 import com.example.gemini.ui.components.label
 import com.example.gemini.ui.drawer.parseProfileAvatarModel
@@ -158,45 +159,43 @@ fun AccountsButton(
     codex: AgentStatusEntry? = null,
     codexEmail: String? = null
 ) {
-    val agyAccountsState by com.example.gemini.data.remote.AgyAccounts.state.collectAsState()
-    val effectiveAgy = remember(agyAuth, agyAccountsState) { resolveEffectiveAgyIdentity(agyAuth, agyAccountsState) }
     val entries = listOfNotNull(agy, claude, openCode, codex)
     val needsSignIn = entries.any { it.isSignedOut }
-    val single = entries.singleOrNull()
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         color = Color.White,
         shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0x14000000)),
+        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
         modifier = modifier
     ) {
-        Row(Modifier.padding(start = 5.dp, end = 10.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy((-7).dp)) {
-                agy?.let { AccountAvatar(AgentKind.AGY, it, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl) }
-                claude?.let { AccountAvatar(AgentKind.CLAUDE, it, claudeStatus?.auth?.email?.firstOrNull()) }
-                openCode?.let { AccountAvatar(AgentKind.OPENCODE, it, null) }
-                codex?.let { AccountAvatar(AgentKind.CODEX, it, codexEmail?.firstOrNull()) }
+        Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                AppIconImage(
+                    contentDescription = "Aura AI",
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(CircleShape)
+                )
+                if (needsSignIn) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(Color(0xFFDC2626))
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
             }
-            Spacer(Modifier.width(7.dp))
-            val text = when {
-                needsSignIn -> "Sign in"
-                single?.agent == AgentKind.AGY && (single.isReady || (agyAccountsState?.current?.signedIn == true && effectiveAgy.displayName.isNotBlank())) ->
-                    effectiveAgy.displayName.ifBlank { "Account" }
-                single?.agent == AgentKind.CLAUDE && single.isReady -> claudeStatus?.auth?.email?.substringBefore('@') ?: "Account"
-                single?.agent == AgentKind.OPENCODE && single.isReady -> "OpenCode"
-                single?.agent == AgentKind.CODEX && single.isReady -> codexEmail?.substringBefore('@') ?: "Codex"
-                single != null -> single.label
-                else -> "Accounts"
-            }
+            Spacer(Modifier.width(8.dp))
             Text(
-                text,
-                fontSize = 12.sp,
+                text = "Accounts",
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (needsSignIn) (entries.first { it.isSignedOut }.agent.accent()) else MaterialTheme.colorScheme.onSurface,
+                color = Color(0xFF171717),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.widthIn(max = 104.dp)
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -241,34 +240,56 @@ fun AccountsDialog(
     Dialog(onDismissRequest = onDismiss) {
         Card(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            colors = CardDefaults.cardColors(containerColor = Color.White),
             elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accounts", fontSize = 18.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("Accounts & Intelligence", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF171717), modifier = Modifier.weight(1f))
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Outlined.Close, "Close", tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                        Icon(Icons.Outlined.Close, "Close", tint = Color(0xFF737373))
                     }
                 }
                 Text(
-                    "Each agent signs in on its own.",
+                    "Manage signed-in profiles for each tier.",
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                    color = Color(0xFF737373)
                 )
                 Spacer(Modifier.height(14.dp))
+
+                // User profile banner at top when signed in
+                if (agy != null && (agy.isReady || agyAccountsState?.current?.signedIn == true) && effectiveAgy.email.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color(0xFFF7F7F5),
+                        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            AccountAvatar(AgentKind.AGY, agy, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 44.dp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(effectiveAgy.displayName.ifBlank { "Aura Account" }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(effectiveAgy.email, fontSize = 12.sp, color = Color(0xFF737373), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                }
+
+                // Bottom 3 Tier Cards: Expert | Intelligent | Fast
+                Text("Intelligence Tiers", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373))
+                Spacer(Modifier.height(8.dp))
 
                 agy?.let { entry ->
                     val showAccountIdentity = entry.isReady || (agyAccountsState?.current?.signedIn == true && effectiveAgy.email.isNotBlank())
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.AGY, entry, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 44.dp) },
-                        title = if (showAccountIdentity) effectiveAgy.displayName.ifBlank { AgentKind.AGY.label() } else AgentKind.AGY.label(),
+                        avatar = { AccountAvatar(AgentKind.AGY, entry, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 40.dp) },
+                        title = "Expert",
                         subtitle = if (showAccountIdentity) effectiveAgy.email.ifBlank { entry.detail } else entry.detail,
-                        facts = if (entry.isReady) listOfNotNull(
-                            agyAuth.userTier.ifBlank { agyAuth.planName }.ifBlank { null }
-                        ) else emptyList()
+                        facts = emptyList()
                     ) {
                         when {
                             entry.isReady -> {
@@ -281,12 +302,12 @@ fun AccountsDialog(
                                 }
                             }
                             entry.pending && entry.action != null -> {
-                                entry.action.let { SectionButton(it.label, primary = AgentKind.AGY.accent()) { it.onClick() } }
+                                entry.action.let { SectionButton(it.label, primary = Color(0xFF171717)) { it.onClick() } }
                                 SectionButton("Cancel") { onAgyCancelSignIn() }
                             }
                             else -> {
                                 entry.action?.let {
-                                    SectionButton(it.label, primary = AgentKind.AGY.accent()) {
+                                    SectionButton(it.label, primary = Color(0xFF171717)) {
                                         it.onClick()
                                         onDismiss()
                                     }
@@ -307,50 +328,48 @@ fun AccountsDialog(
                     )
                 }
 
-                if (agy != null && claude != null) Spacer(Modifier.height(12.dp))
+                codex?.let { entry ->
+                    if (agy != null) Spacer(Modifier.height(10.dp))
+                    CodexAccountSection(entry, codexEmail, codexFacts, onCodexSignOut, onCodexSettings, onDismiss)
+                }
+
+                openCode?.let { entry ->
+                    if (agy != null || codex != null) Spacer(Modifier.height(10.dp))
+                    OpenCodeAccountSection(entry, openCodeFacts, onOpenCodeSettings, onOpenCodeProviders ?: onOpenCodeSettings, onDismiss)
+                }
 
                 claude?.let { entry ->
+                    if (agy != null || codex != null || openCode != null) Spacer(Modifier.height(10.dp))
                     val auth = claudeStatus?.auth
                     AccountSection(
                         entry = entry,
-                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 44.dp) },
-                        title = AgentKind.CLAUDE.label(),
+                        avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 40.dp) },
+                        title = "Deep Mode",
                         subtitle = if (entry.isReady) auth?.email else entry.detail,
                         facts = if (entry.isReady) listOfNotNull(
                             auth?.subscriptionType?.let { claudePlanLabel(it) },
-                            auth?.authMethod?.let { claudeAuthMethodLabel(it) },
-                            claudeStatus?.version?.substringBefore(" ")?.let { "CLI $it" }
-                        ) else listOfNotNull(claudeStatus?.version?.substringBefore(" ")?.let { "CLI $it" })
+                            auth?.authMethod?.let { claudeAuthMethodLabel(it) }
+                        ) else emptyList()
                     ) {
                         if (entry.isReady) {
-                            SectionButton("Claude settings", Icons.Outlined.Settings) {
+                            SectionButton("Manage", Icons.Outlined.Settings) {
                                 onClaudeSettings()
                                 onDismiss()
                             }
                             SectionButton("Sign out", Icons.AutoMirrored.Outlined.Logout, danger = true) { onClaudeSignOut() }
                         } else {
                             entry.action?.let {
-                                SectionButton(it.label, primary = AgentKind.CLAUDE.accent()) {
+                                SectionButton(it.label, primary = Color(0xFF171717)) {
                                     it.onClick()
                                     onDismiss()
                                 }
                             }
-                            if (!entry.pending) SectionButton("Claude settings", Icons.Outlined.Settings) {
+                            if (!entry.pending) SectionButton("Manage", Icons.Outlined.Settings) {
                                 onClaudeSettings()
                                 onDismiss()
                             }
                         }
                     }
-                }
-
-                openCode?.let { entry ->
-                    if (agy != null || claude != null) Spacer(Modifier.height(12.dp))
-                    OpenCodeAccountSection(entry, openCodeFacts, onOpenCodeSettings, onOpenCodeProviders ?: onOpenCodeSettings, onDismiss)
-                }
-
-                codex?.let { entry ->
-                    if (agy != null || claude != null || openCode != null) Spacer(Modifier.height(12.dp))
-                    CodexAccountSection(entry, codexEmail, codexFacts, onCodexSignOut, onCodexSettings, onDismiss)
                 }
             }
         }
@@ -368,10 +387,10 @@ private fun CodexAccountSection(
 ) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 44.dp) },
-        title = "Codex · ChatGPT",
-        subtitle = if (entry.isReady) email ?: "Signed in with ChatGPT" else entry.detail,
-        facts = facts
+        avatar = { AccountAvatar(AgentKind.CODEX, entry, email?.firstOrNull(), size = 40.dp) },
+        title = "Intelligent",
+        subtitle = if (entry.isReady) email ?: "Connected & ready" else entry.detail,
+        facts = emptyList()
     ) {
         if (entry.isReady) {
             SectionButton("Account & usage", Icons.Outlined.Settings) {
@@ -381,12 +400,12 @@ private fun CodexAccountSection(
             SectionButton("Sign out", Icons.AutoMirrored.Outlined.Logout, danger = true) { onSignOut() }
         } else {
             entry.action?.let {
-                SectionButton(it.label, primary = AgentKind.CODEX.accent()) {
+                SectionButton(it.label, primary = Color(0xFF171717)) {
                     it.onClick()
                     onDismiss()
                 }
             }
-            if (!entry.pending) SectionButton("Install & ChatGPT login", Icons.Outlined.Settings) {
+            if (!entry.pending) SectionButton("Manage", Icons.Outlined.Settings) {
                 onSettings()
                 onDismiss()
             }
@@ -404,23 +423,23 @@ private fun OpenCodeAccountSection(
 ) {
     AccountSection(
         entry = entry,
-        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 44.dp) },
-        title = AgentKind.OPENCODE.label(),
-        subtitle = if (entry.isReady) "Connect ChatGPT / OpenAI, GitHub Copilot, API keys & free models." else entry.detail,
-        facts = facts
+        avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 40.dp) },
+        title = "Fast",
+        subtitle = if (entry.isReady) "Free & fast cloud/API providers ready" else "Fast Free Account",
+        facts = emptyList()
     ) {
         if (!entry.isReady) entry.action?.let {
-            SectionButton(it.label, primary = AgentKind.OPENCODE.accent()) {
+            SectionButton(it.label, primary = Color(0xFF171717)) {
                 it.onClick()
                 onDismiss()
             }
         } else {
-            SectionButton("Providers & ChatGPT", primary = AgentKind.OPENCODE.accent()) {
+            SectionButton("Providers & Keys", primary = Color(0xFF171717)) {
                 onProviders()
                 onDismiss()
             }
         }
-        SectionButton("Settings", Icons.Outlined.Settings) {
+        SectionButton("Manage", Icons.Outlined.Settings) {
             onSettings()
             onDismiss()
         }
@@ -446,8 +465,8 @@ private fun AccountSection(
     val accent = entry.agent.accent()
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = accent.copy(alpha = 0.05f),
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.22f)),
+        color = Color(0xFFF7F7F5),
+        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp)) {

@@ -137,7 +137,7 @@ object LocalEnvironmentManager {
             val builder = NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                 .setContentTitle(title)
                 .setContentText(content)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_aura_notification)
                 .setOngoing(ongoing)
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -2047,27 +2047,147 @@ object LocalEnvironmentManager {
                 if (!nssFiles.exists()) Os.symlink("libnss_files.so.2", nssFiles.absolutePath)
             }.onFailure { Log.w(TAG, "Glibc lib symlink setup: ${it.message}") }
 
-            // Patch hardcoded /data/data/com.termux/files/{usr,home} in bundled glibc .so files for non-Termux packages.
+            patchTermuxPrefixPaths(context, prefixDir, homeDir, glibcLib)
+        }
+        ensureTermuxAptConfig(prefixDir, etcDir, homeDir)
+    }
+
+    @Volatile
+    private var lastAptReadyPrefix: String = ""
+
+    /**
+     * Ensures apt / dpkg directories, dynamic aura-apt.conf, and fixed-length com.termux path patches
+     * across apt/dpkg binaries & libraries exist so `pkg` / `apt-get` works in any package ID (not only com.termux).
+     */
+    fun ensureTermuxAptAndPrefixPaths(context: Context, force: Boolean = false) {
+        val prefixDir = getPrefixDir(context)
+        val homeDir = getHomeDir(context)
+        val etcDir = getEtcDir(context)
+        val key = "${context.packageName}:${prefixDir.absolutePath}"
+        if (!force && lastAptReadyPrefix == key && File(etcDir, "apt/aura-apt.conf").exists()) {
+            return
+        }
+        patchTermuxPrefixPaths(context, prefixDir, homeDir, File(prefixDir, "glibc/lib"))
+        ensureTermuxAptConfig(prefixDir, etcDir, homeDir)
+        lastAptReadyPrefix = key
+    }
+
+    private fun patchTermuxPrefixPaths(
+        context: Context,
+        prefixDir: File,
+        homeDir: File,
+        glibcLib: File
+    ) {
+        val oldUsr = "/data/data/com.termux/files/usr"
+        val oldHome = "/data/data/com.termux/files/home"
+        val filesNorm = context.filesDir.absolutePath.trimEnd('/').let {
+            if (it.startsWith("/data/user/0/")) "/data/data/" + it.removePrefix("/data/user/0/") else it
+        }
+        val uZeros = oldUsr.length - filesNorm.length - 2
+        val hZeros = oldHome.length - filesNorm.length - 2
+        if (!filesNorm.startsWith("/data/data/") || filesNorm == "/data/data/com.termux/files" || uZeros < 0 || hZeros < 0) {
+            return
+        }
+        val usrAliasName = "u" + "0".repeat(uZeros)
+        val homeAliasName = "h" + "0".repeat(hZeros)
+        ensureSymlinkTarget(File(context.filesDir, usrAliasName), prefixDir.absolutePath)
+        ensureSymlinkTarget(File(context.filesDir, homeAliasName), homeDir.absolutePath)
+        val replacements = listOf(
+            oldUsr.toByteArray(Charsets.US_ASCII) to "$filesNorm/$usrAliasName".toByteArray(Charsets.US_ASCII),
+            oldHome.toByteArray(Charsets.US_ASCII) to "$filesNorm/$homeAliasName".toByteArray(Charsets.US_ASCII)
+        )
+
+        if (glibcLib.exists()) {
+            glibcLib.listFiles()?.filter { it.isFile && it.name.contains(".so") }?.forEach { libFile ->
+                patchFixedLengthBytes(libFile, replacements)
+            }
+        }
+        val binDir = File(prefixDir, "bin")
+        if (binDir.exists()) {
+            val aptBins = setOf(
+                "apt", "apt-get", "apt-cache", "apt-config", "apt-key", "apt-mark",
+                "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "dpkg-split", "dpkg-trigger"
+            )
+            binDir.listFiles()?.filter { it.isFile && it.name in aptBins }?.forEach { f ->
+                patchFixedLengthBytes(f, replacements)
+            }
+        }
+        val libDir = File(prefixDir, "lib")
+        if (libDir.exists()) {
+            libDir.listFiles()?.filter { f ->
+                f.isFile && f.name.contains(".so") && (f.name.startsWith("libapt") || f.name.startsWith("libdpkg"))
+            }?.forEach { libFile ->
+                patchFixedLengthBytes(libFile, replacements)
+            }
+        }
+        val methodsDir = File(prefixDir, "lib/apt/methods")
+        if (methodsDir.exists()) {
+            methodsDir.listFiles()?.filter { it.isFile }?.forEach { f ->
+                patchFixedLengthBytes(f, replacements)
+            }
+        }
+    }
+
+    private fun ensureTermuxAptConfig(prefixDir: File, etcDir: File, homeDir: File) {
+        runCatching {
+            val aptEtc = File(etcDir, "apt").apply { mkdirs() }
+            File(aptEtc, "apt.conf.d").mkdirs()
+            File(aptEtc, "sources.list.d").mkdirs()
+            File(aptEtc, "preferences.d").mkdirs()
+            File(prefixDir, "var/lib/apt/lists/partial").mkdirs()
+            File(prefixDir, "var/cache/apt/archives/partial").mkdirs()
+            File(prefixDir, "var/log/apt").mkdirs()
+            val dpkgDir = File(prefixDir, "var/lib/dpkg").apply { mkdirs() }
+            listOf("info", "updates", "alternatives", "parts", "triggers").forEach {
+                File(dpkgDir, it).mkdirs()
+            }
+            val statusFile = File(dpkgDir, "status")
+            if (!statusFile.exists()) statusFile.createNewFile()
+            val availFile = File(dpkgDir, "available")
+            if (!availFile.exists()) availFile.createNewFile()
+
+            val prefixPath = prefixDir.absolutePath
+            val homePath = homeDir.absolutePath
             val oldUsr = "/data/data/com.termux/files/usr"
             val oldHome = "/data/data/com.termux/files/home"
-            val filesNorm = context.filesDir.absolutePath.trimEnd('/').let {
-                if (it.startsWith("/data/user/0/")) "/data/data/" + it.removePrefix("/data/user/0/") else it
-            }
-            val uZeros = oldUsr.length - filesNorm.length - 2
-            val hZeros = oldHome.length - filesNorm.length - 2
-            if (filesNorm.startsWith("/data/data/") && filesNorm != "/data/data/com.termux/files" && uZeros >= 0 && hZeros >= 0) {
-                val usrAliasName = "u" + "0".repeat(uZeros)
-                val homeAliasName = "h" + "0".repeat(hZeros)
-                ensureSymlinkTarget(File(context.filesDir, usrAliasName), prefixDir.absolutePath)
-                ensureSymlinkTarget(File(context.filesDir, homeAliasName), homeDir.absolutePath)
-                val replacements = listOf(
-                    oldUsr.toByteArray(Charsets.US_ASCII) to "$filesNorm/$usrAliasName".toByteArray(Charsets.US_ASCII),
-                    oldHome.toByteArray(Charsets.US_ASCII) to "$filesNorm/$homeAliasName".toByteArray(Charsets.US_ASCII)
-                )
-                glibcLib.listFiles()?.filter { it.name.contains(".so") }?.forEach { libFile ->
-                    patchFixedLengthBytes(libFile, replacements)
+            if (prefixPath != oldUsr) {
+                val textTargets = buildList {
+                    add(File(prefixDir, "bin/pkg"))
+                    add(File(aptEtc, "sources.list"))
+                    File(aptEtc, "sources.list.d").listFiles()?.filter { it.isFile }?.let { addAll(it) }
+                    File(aptEtc, "apt.conf.d").listFiles()?.filter { it.isFile }?.let { addAll(it) }
+                }
+                for (f in textTargets) {
+                    if (!f.exists() || !f.isFile) continue
+                    val raw = runCatching { f.readText() }.getOrNull() ?: continue
+                    if (raw.contains(oldUsr) || raw.contains(oldHome)) {
+                        f.writeText(raw.replace(oldUsr, prefixPath).replace(oldHome, homePath))
+                    }
                 }
             }
+
+            val confBody = buildString {
+                appendLine("Dir \"${prefixPath}/\";")
+                appendLine("Dir::State \"${prefixPath}/var/lib/apt/\";")
+                appendLine("Dir::State::status \"${prefixPath}/var/lib/dpkg/status\";")
+                appendLine("Dir::Cache \"${prefixPath}/var/cache/apt/\";")
+                appendLine("Dir::Etc \"${prefixPath}/etc/apt/\";")
+                appendLine("Dir::Etc::main \"${prefixPath}/etc/apt/apt.conf\";")
+                appendLine("Dir::Etc::parts \"${prefixPath}/etc/apt/apt.conf.d/\";")
+                appendLine("Dir::Etc::sourcelist \"${prefixPath}/etc/apt/sources.list\";")
+                appendLine("Dir::Etc::sourceparts \"${prefixPath}/etc/apt/sources.list.d/\";")
+                appendLine("Dir::Log \"${prefixPath}/var/log/apt/\";")
+                appendLine("Dir::Bin::dpkg \"${prefixPath}/bin/dpkg\";")
+                appendLine("Dir::Bin::Methods \"${prefixPath}/lib/apt/methods/\";")
+                appendLine("DPkg::Options:: \"--admindir=${prefixPath}/var/lib/dpkg\";")
+            }
+            File(aptEtc, "aura-apt.conf").writeText(confBody)
+            val mainAptConf = File(aptEtc, "apt.conf")
+            if (!mainAptConf.exists() || (prefixPath != oldUsr && mainAptConf.readText().contains(oldUsr))) {
+                mainAptConf.writeText(confBody)
+            }
+        }.onFailure {
+            Log.w(TAG, "ensureTermuxAptConfig warning: ${it.message}")
         }
     }
 
@@ -2587,6 +2707,7 @@ All files created here persist inside the application.
 
         var resolvedWorkingDir = workingDir
         if (context != null) {
+            ensureTermuxAptAndPrefixPaths(context)
             val prefix = getPrefixDir(context)
             val bin = getBinDir(context)
             val lib = getLibDir(context)
@@ -2595,6 +2716,8 @@ All files created here persist inside the application.
 
             env["PREFIX"] = prefix.absolutePath
             env["HOME"] = home.absolutePath
+            env["APT_CONFIG"] = "${prefix.absolutePath}/etc/apt/aura-apt.conf"
+            env["DPKG_ADMINDIR"] = "${prefix.absolutePath}/var/lib/dpkg"
             env["PATH"] = "${home.absolutePath}/.local/bin:${bin.absolutePath}:${bin.absolutePath}/applets:/system/bin:/system/xbin"
             env["TMPDIR"] = tmp.absolutePath
             env["TERM"] = "xterm-256color"
@@ -2754,6 +2877,7 @@ All files created here persist inside the application.
         onLogLine: (String) -> Unit
     ): LocalCommandResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
+        ensureTermuxAptAndPrefixPaths(context)
         val binDir = getBinDir(context)
         val prefixDir = getPrefixDir(context)
         val homeDir = getHomeDir(context)
@@ -2790,6 +2914,8 @@ All files created here persist inside the application.
         val env = pb.environment()
         env["PREFIX"] = prefixDir.absolutePath
         env["HOME"] = homeDir.absolutePath
+        env["APT_CONFIG"] = "${prefixDir.absolutePath}/etc/apt/aura-apt.conf"
+        env["DPKG_ADMINDIR"] = "${prefixDir.absolutePath}/var/lib/dpkg"
         env["TMPDIR"] = tmpDir.absolutePath
         env["PATH"] = "${homeDir.absolutePath}/.local/bin:${binDir.absolutePath}:${prefixDir.absolutePath}/bin:/system/bin:/system/xbin"
         env["LD_LIBRARY_PATH"] = getRuntimeLibraryPath(context)
@@ -2837,6 +2963,7 @@ All files created here persist inside the application.
         onLogLine: (String) -> Unit
     ): LocalCommandResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
+        ensureTermuxAptAndPrefixPaths(context)
         val binDir = getBinDir(context)
         val prefixDir = getPrefixDir(context)
         val homeDir = getHomeDir(context)
@@ -2854,6 +2981,8 @@ All files created here persist inside the application.
         val env = pb.environment()
         env["PREFIX"] = prefixDir.absolutePath
         env["HOME"] = homeDir.absolutePath
+        env["APT_CONFIG"] = "${prefixDir.absolutePath}/etc/apt/aura-apt.conf"
+        env["DPKG_ADMINDIR"] = "${prefixDir.absolutePath}/var/lib/dpkg"
         env["TMPDIR"] = tmpDir.absolutePath
         env["PATH"] = "${homeDir.absolutePath}/.local/bin:${binDir.absolutePath}:${prefixDir.absolutePath}/bin:/system/bin:/system/xbin"
         env["LD_LIBRARY_PATH"] = getRuntimeLibraryPath(context)

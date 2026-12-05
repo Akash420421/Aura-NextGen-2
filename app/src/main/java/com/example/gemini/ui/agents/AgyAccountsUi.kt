@@ -278,7 +278,7 @@ private fun AgyAccountsPanel(
             }
             else -> {
                 Text(
-                    "Keep multiple Google accounts saved and switch between them. Antigravity uses the new one right away.",
+                    "Keep multiple Google accounts saved and switch between them. Aura AI uses the new one right away.",
                     fontSize = 12.sp,
                     color = subtle
                 )

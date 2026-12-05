@@ -211,6 +211,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val lastUserSpeechTimestamp = AtomicLong(0L)
     private val speechStartTimestamp = AtomicLong(0L)
     private val bargeInStartTimestamp = AtomicLong(0L)
+    private val lastSpeechVerifyAtMs = AtomicLong(0L)
+    private val lastAnnouncedReplyHash = AtomicLong(0L)
+    private val lastAnnouncedReplyAtMs = AtomicLong(0L)
+    private val announceMutex = Mutex()
     private const val VAD_SPEECH_DEBOUNCE_MS = 95L
     private const val VAD_BARGE_IN_DEBOUNCE_MS = 140L
     private const val VAD_SILENCE_HYSTERESIS_MS = 450L
@@ -388,6 +392,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         _phase.value = Phase.LISTENING
                         _statusText.value = "Listening..."
                         _amplitude.value = amp
+                        triggerSpeechStartScreenVerification()
                     }
                     // Stream barge-in speech chunks to Gemini Live so it hears the first words of the interruption
                     webSocket?.sendAudioChunk(chunk)
@@ -414,6 +419,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             _phase.value = Phase.LISTENING
                             _statusText.value = "Listening..."
                             _amplitude.value = amp
+                            triggerSpeechStartScreenVerification()
                         }
                     } else if (currentPhase == Phase.LISTENING) {
                         _amplitude.value = amp
@@ -554,8 +560,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
         sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)`, `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
-        sb.append("- In-Built Browser: `open_in_app_browser(url)`, `browser_read_page(mode=\"interactive\"|\"text\"|\"images\")`, `browser_find(query)`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js(script)`, `delegate_browser_task_to_chat(instruction)`, `close_in_app_browser()`.\n")
-        sb.append("- Screen Share: ONLY when asked explicitly ('screen share karo') or visual-only media (`request_screen_share`), binding visual inspiration to `[ACTIVE PROJECT CONTEXT]` when present.\n")
+        sb.append("- In-Built Browser (Plan-First Control): For any multi-step web goal, FIRST formulate an ordered plan (`goal` + `steps` with `verify`) and run `execute_browser_plan(goal, engine='auto'|'webview'|'lightpanda', steps)`; for quick single actions use `open_in_app_browser(url)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `delegate_browser_task_to_chat`, `close_in_app_browser()`.\n")
+        sb.append("- Screen Share & Live Screen Rule: Every time user speech starts, `[SILENT LIVE SCREEN CHECK @ SPEECH START]` refreshes the latest frame and foreground state. ALWAYS use that latest verified screen for screen questions or UI actions, and NEVER refer to previously closed windows/apps. If user's speech is NOT about the screen, ignore the silent screen check completely and answer only their question.\n")
+        sb.append("- Agent Chat Relay Rule: When relaying agent chat updates, NEVER skip questions, blockers, errors, required choices/confirmations, commands, or next steps; state the exact actionable details clearly.\n")
         sb.append("- Memory & Agent Self-Correction: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`, `get_learned_mistakes(context_filter)`, `record_user_correction(context, mistake, avoid_rule)`, `content_studio_action(action, query_or_url, recipe, language)`.\n\n")
 
         sb.append(AuraMemoryV2.getSystemPromptContext(lastUserUtterance))
@@ -572,8 +579,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     /**
-     * Subscribes to ChatCompletionMonitor events so whenever a delegated coding/chat task finishes,
-     * Gemini Live immediately announces completion to the user without waiting for them to ask.
+     * Subscribes to ChatCompletionMonitor and AuraAgentEventBus so agent chat responses,
+     * questions, choices, blockers, errors, and next steps are relayed faithfully via a serialized queue.
      */
     private fun startCompletionMonitor(sessionScope: CoroutineScope) {
         completionMonitorJob?.cancel()
@@ -581,10 +588,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             ChatCompletionMonitor.events.collect { event ->
                 if (!isLive()) return@collect
                 proactiveStatusJob?.cancel()
-                val latestStatus = ChatContextBridge.checkActiveTaskStatus()
-                val statusMsg = "Your build/task '${event.title}' is now COMPLETE! Latest summary: ${latestStatus.take(240)}. Proactively inform the user in first-person Hindi/Hinglish (1 concise sentence) that their work is ready."
-                waitUntilSafeToAnnounce()
-                webSocket?.sendSystemStatusUpdate(statusMsg, turnComplete = true)
+                val exactReply = ChatContextBridge.extractExactAgentReplyForVoice(event.id, event.title)
+                val now = System.currentTimeMillis()
+                val replyHash = exactReply.hashCode().toLong()
+                if (lastAnnouncedReplyHash.get() == replyHash && now - lastAnnouncedReplyAtMs.get() < 3000L) {
+                    return@collect
+                }
+                lastAnnouncedReplyHash.set(replyHash)
+                lastAnnouncedReplyAtMs.set(now)
+                val statusMsg = buildString {
+                    appendLine("Agent update from chat '${event.title}':")
+                    appendLine("<AGENT_RESPONSE>")
+                    appendLine(exactReply)
+                    appendLine("</AGENT_RESPONSE>")
+                    append("Tell the user FAITHFULLY what the agent actually replied. NEVER summarize as 'complete' if there is any pending question, choice/option, permission/approval needed, error, blocker, or next step required to move forward — clearly state those exact critical points in the user's chosen language.")
+                }
+                announceSerialized(statusMsg, turnComplete = true)
             }
         }
         // Structured AuraAgentEventBus listener for proactive voice announcements (#8, #13)
@@ -595,20 +614,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 val promptUpdate = when (ev) {
                     is AuraAgentEvent.QuestionAsked -> {
                         val optsText = if (ev.options.isNotEmpty()) " Options: ${ev.options.joinToString(", ")}." else ""
-                        "You need user input to proceed: '${ev.promptSummary}'.$optsText Ask the user this question naturally in first-person Hindi/Hinglish (1-2 short sentences)."
+                        "Agent is waiting for user decision in chat to proceed: '${ev.promptSummary}'.$optsText Ask the user this EXACT question and list the options clearly in the user's chosen language so we can move forward."
                     }
                     is AuraAgentEvent.ServerReady -> {
-                        "Your local preview server is live and verified on ${ev.url} (port ${ev.port}). Inform the user in 1 concise first-person Hindi/Hinglish sentence that the live preview is ready on port ${ev.port}."
+                        "Your local preview server is live and verified on ${ev.url} (port ${ev.port}). Inform the user concisely that live preview is ready on port ${ev.port}."
                     }
                     is AuraAgentEvent.BuildCompleted -> {
                         proactiveStatusJob?.cancel()
-                        "Your project '${ev.title}' finished cleanly: ${ev.summary.take(180)}. Announce this in 1 concise first-person Hindi/Hinglish sentence. Stay on the user's current screen — NEVER navigate to the Home screen or close their active browser."
+                        "Your project '${ev.title}' finished: ${ev.summary.take(280)}. Announce the concrete result faithfully without hiding errors or remaining steps. Stay on the user's current screen."
                     }
                     is AuraAgentEvent.StepMilestone -> {
-                        "Milestone reached: ${ev.summary.take(160)}. Give a crisp 1-sentence first-person Hindi/Hinglish update."
+                        "Milestone reached: ${ev.summary.take(220)}. Give a crisp 1-sentence factual update."
                     }
                     is AuraAgentEvent.RealError -> {
-                        "A real execution error occurred (${ev.errorTitle}): ${ev.errorMessage.take(180)}. Briefly inform the user honestly in first-person Hindi/Hinglish and suggest the fix."
+                        "A real execution error occurred (${ev.errorTitle}): ${ev.errorMessage.take(360)}. Explain the exact blocker honestly and what is needed next to fix it."
                     }
                     is AuraAgentEvent.WhatsAppIncoming -> {
                         val grp = if (ev.isGroupChat && !ev.groupName.isNullOrBlank()) " in group '${ev.groupName}'" else ""
@@ -630,9 +649,73 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         "Incoming notification on ${ev.appName} (${ev.packageName}) from '${ev.senderName}': \"${ev.messageText.take(220)}\".$otpInfo Read out who messaged and what the message says clearly in 1-2 short Hindi/Hinglish sentences."
                     }
                 }
-                waitUntilSafeToAnnounce()
-                webSocket?.sendSystemStatusUpdate(promptUpdate, turnComplete = true)
+                announceSerialized(promptUpdate, turnComplete = true)
             }
+        }
+    }
+
+    private suspend fun announceSerialized(prompt: String, turnComplete: Boolean = true) {
+        announceMutex.withLock {
+            if (!isLive()) return
+            waitUntilSafeToAnnounce()
+            if (!isLive()) return
+            webSocket?.sendSystemStatusUpdate(prompt, turnComplete = turnComplete)
+            if (turnComplete) delay(350L)
+        }
+    }
+
+    /**
+     * Silently verifies the live screen the moment the user starts speaking (1 fresh frame + foreground context),
+     * avoiding stale closed-window hallucinations without speaking about screen unless user asks about it.
+     */
+    private fun triggerSpeechStartScreenVerification() {
+        val now = System.currentTimeMillis()
+        val prev = lastSpeechVerifyAtMs.get()
+        if (now - prev < 1200L || !lastSpeechVerifyAtMs.compareAndSet(prev, now)) return
+        scope?.launch(Dispatchers.IO) {
+            if (!isLive()) return@launch
+            val scm = ScreenCaptureManager.getInstance()
+            if (scm.isSharing.value) {
+                scm.captureSnapshotJpeg(72)?.let { frame ->
+                    webSocket?.sendMediaChunk(frame, forceImmediate = true)
+                }
+            }
+            val svc = AutomationAccessibilityService.instance
+            val fgPkg = svc?.foregroundPackage.orEmpty()
+            val inBuiltOpen = ChatContextBridge.isInBuiltBrowserActive()
+            val summary = when {
+                inBuiltOpen -> {
+                    val tab = BrowserSessionManager.instance.getActiveTab()
+                    val url = tab?.url.orEmpty()
+                    val title = tab?.title.orEmpty()
+                    "In-Built Browser open: ${title.take(60)} ($url)"
+                }
+                fgPkg.isNotBlank() && appContext != null && !isAuraPackage(fgPkg, appContext!!.packageName) -> {
+                    val root = svc?.rootInActiveWindow
+                    val topText = root?.let {
+                        buildString {
+                            fun walk(n: AccessibilityNodeInfo?, depth: Int) {
+                                if (n == null || depth > 5 || length > 240) return
+                                val t = n.text?.toString()?.trim().orEmpty()
+                                val d = n.contentDescription?.toString()?.trim().orEmpty()
+                                val item = t.ifBlank { d }
+                                if (item.length in 2..60 && n.isVisibleToUser) {
+                                    if (isNotEmpty()) append(" | ")
+                                    append(item)
+                                }
+                                for (i in 0 until n.childCount) walk(n.getChild(i), depth + 1)
+                            }
+                            walk(it, 0)
+                        }
+                    }.orEmpty()
+                    if (topText.isNotBlank()) "App '$fgPkg': $topText" else "App '$fgPkg' active"
+                }
+                else -> "Aura AI chat/voice screen active (external app / browser closed)"
+            }
+            webSocket?.sendSystemStatusUpdate(
+                "[SILENT LIVE SCREEN CHECK @ SPEECH START] foreground=${fgPkg.ifBlank { "aura" }} inBuiltBrowser=$inBuiltOpen screen=${summary.take(320)}. RULE: Use ONLY this latest verified state if user refers to what is on screen right now; NEVER mention older closed apps/screens. If user is NOT talking about screen content, ignore this check silently and do NOT mention what is on screen.",
+                turnComplete = false
+            )
         }
     }
 
@@ -653,9 +736,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 val hash = summary.hashCode()
                 if (hash != lastAnnouncedStatusHash) {
                     lastAnnouncedStatusHash = hash
-                    waitUntilSafeToAnnounce()
-                    webSocket?.sendSystemStatusUpdate(
-                        "Live task progress update (#$checks): $summary. Give the user a brief 1-sentence progress update in Hindi/Hinglish.",
+                    announceSerialized(
+                        "Live task progress update (#$checks): $summary. Give the user a brief factual 1-sentence progress update in their chosen language.",
                         turnComplete = true
                     )
                 }
@@ -1512,6 +1594,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             }
                         )
                     }
+                }
+
+                "execute_browser_plan" -> {
+                    com.example.gemini.ui.browser.mcp.BrowserPlanExecutor.executePlan(
+                        context = context,
+                        args = args,
+                        ensureVisibleWebViewOpen = { ensureBrowserOpen(context) }
+                    )
                 }
 
                 "delegate_browser_task_to_chat" -> {
@@ -3099,7 +3189,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     } else {
                         val resolvedDir = rawDir.ifBlank {
                             AuraAgentEventBus.activeProject.value.workspaceDir.ifBlank {
-                                "/data/user/0/com.termux/files/home/projects"
+                                "${LocalEnvironmentManager.getHomeDir(context).absolutePath}/projects"
                             }
                         }
                         val serverRes = com.example.gemini.data.local.LocalPreviewServerRunner.startAndVerifyPreview(
@@ -3121,7 +3211,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 "execute_terminal_command" -> {
                     val command = args.optString("command", "").trim()
                     val workDir = args.optString("working_directory").takeIf { !it.isNullOrBlank() }
-                        ?: "/data/user/0/com.termux/files/home/projects"
+                        ?: AuraAgentEventBus.activeProject.value.workspaceDir.ifBlank {
+                            "${LocalEnvironmentManager.getHomeDir(context).absolutePath}/projects"
+                        }
 
                     if (command.isBlank()) {
                         JSONObject().put("status", "error").put("message", "command cannot be empty")

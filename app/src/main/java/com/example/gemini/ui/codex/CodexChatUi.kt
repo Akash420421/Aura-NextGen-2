@@ -228,15 +228,6 @@ fun CodexControlsStrip(
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val modelLabel = models.firstOrNull { it.id == selectedModelId }?.displayName?.ifBlank { null }
-                ?: selectedModelId.ifBlank { "Pick model" }
-            ControlChip(
-                text = modelLabel,
-                icon = Icons.Outlined.Extension,
-                color = CodexAccent,
-                highlighted = models.isNotEmpty(),
-                onClick = onSelectModel
-            )
             if (plan && lastPlan != null && !running) ControlChip(
                 text = "Implement plan",
                 icon = Icons.Outlined.PlayArrow,
@@ -257,13 +248,6 @@ fun CodexControlsStrip(
                 color = CodexAccent,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
-            )
-            ControlChip(
-                text = codexModeLabel(mode),
-                icon = codexModeIcon(mode),
-                highlighted = mode == CodexPreferences.MODE_FULL,
-                color = if (mode == CodexPreferences.MODE_FULL) codexModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                onClick = { modeSheet = true }
             )
         }
     }

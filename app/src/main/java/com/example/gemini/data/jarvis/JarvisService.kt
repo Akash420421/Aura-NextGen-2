@@ -64,6 +64,7 @@ class JarvisService : Service() {
         else startForeground(NOTIF_ID, n)
         acquireWakeLock()
         startMediaSession()
+        ShakeWakeDetector.sync(this)
         job?.cancel()
         job = scope.launch {
             combine(JarvisController.phase, JarvisController.heard, JarvisTasks.tasks) { p, h, t -> Triple(p, h, t) }.collect { (p, h, tasks) ->
@@ -156,8 +157,8 @@ class JarvisService : Service() {
             PendingIntent.getService(this, code, Intent(this, JarvisService::class.java).setAction(a), flags)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), flags)
         val b = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_jarvis_mic)
-            .setContentTitle("Jarvis")
+            .setSmallIcon(R.drawable.ic_aura_notification)
+            .setContentTitle("Aura Voice")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -175,6 +176,7 @@ class JarvisService : Service() {
         runCatching { session?.isActive = false; session?.release() }
         session = null
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        ShakeWakeDetector.stop()
         super.onDestroy()
     }
 

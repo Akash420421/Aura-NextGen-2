@@ -1537,6 +1537,55 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 26d. execute_browser_plan (Plan-First Browser Control + Lightpanda headless MCP)
+            put(JSONObject().apply {
+                put("name", "execute_browser_plan")
+                put("description", "Plan-First Browser Automation: For any multi-step browser goal, FIRST design a clear ordered step-by-step plan and pass it here so each step executes sequentially and is verified before proceeding. Supports visible WebView ('webview'), fast headless Lightpanda ('lightpanda' for scraping/search/links), or 'auto'.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("goal", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Overall goal of the browser plan.")
+                        })
+                        put("engine", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply { put("auto"); put("webview"); put("lightpanda") })
+                            put("description", "Execution engine: 'auto' (default), 'webview' (visible in-app browser), or 'lightpanda' (fast headless MCP browser).")
+                        })
+                        put("steps", JSONArray().let {
+                            JSONObject().apply {
+                                put("type", "ARRAY")
+                                put("description", "Ordered plan steps to execute and verify in sequence.")
+                                put("items", JSONObject().apply {
+                                    put("type", "OBJECT")
+                                    put("properties", JSONObject().apply {
+                                        put("action", JSONObject().apply {
+                                            put("type", "STRING")
+                                            put("description", "Step action: 'open_url', 'search', 'read_page', 'get_text', 'links', 'find', 'click', 'type', 'scroll', 'eval_js', or 'wait'.")
+                                        })
+                                        put("target", JSONObject().apply {
+                                            put("type", "STRING")
+                                            put("description", "Target element ref/label/CSS selector, search text, or URL.")
+                                        })
+                                        put("value", JSONObject().apply {
+                                            put("type", "STRING")
+                                            put("description", "Input value, URL, query, scroll direction, JS snippet, or wait duration ms.")
+                                        })
+                                        put("verify", JSONObject().apply {
+                                            put("type", "STRING")
+                                            put("description", "Optional expected text/keyword on the page after this step to verify success.")
+                                        })
+                                    })
+                                    put("required", JSONArray().apply { put("action") })
+                                })
+                            }
+                        })
+                    })
+                    put("required", JSONArray().apply { put("goal"); put("steps") })
+                })
+            })
+
             // Canonical open_in_app_browser is declared above (#26); aliases open_inbuilt_browser/open_url route identically without schema bloat.
 
             // 27. close_in_app_browser

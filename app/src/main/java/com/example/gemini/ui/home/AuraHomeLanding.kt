@@ -25,9 +25,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
@@ -108,7 +110,9 @@ fun AuraChatWelcome(
         modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
         contentAlignment = Alignment.Center
     ) {
-        val showSuggestions = maxHeight >= 260.dp
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val imeOpen = WindowInsets.ime.getBottom(density) > 0
+        val showSuggestions = !imeOpen && maxHeight >= 340.dp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -124,14 +128,6 @@ fun AuraChatWelcome(
                 fontSize = 28.sp,
                 lineHeight = 36.sp,
                 fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "Ask a question, brainstorm ideas, or start coding",
-                color = if (isDark) Color(0xFF9E9EA4) else AuraMuted,
-                fontSize = 16.sp,
-                lineHeight = 22.sp,
                 textAlign = TextAlign.Center
             )
 

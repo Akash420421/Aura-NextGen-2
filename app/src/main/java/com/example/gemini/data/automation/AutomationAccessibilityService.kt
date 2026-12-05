@@ -151,7 +151,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 val launchIntent = Intent(targetIntent).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
                 val pi = PendingIntent.getActivity(app, notifId, launchIntent, flags)
                 val notif = NotificationCompat.Builder(app, WATCHDOG_CHANNEL_ID)
-                    .setSmallIcon(R.drawable.ic_jarvis_mic)
+                    .setSmallIcon(R.drawable.ic_aura_notification)
                     .setContentTitle(title)
                     .setContentText(message)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(message))

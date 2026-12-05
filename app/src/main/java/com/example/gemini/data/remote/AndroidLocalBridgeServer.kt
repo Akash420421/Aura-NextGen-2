@@ -27,6 +27,7 @@ class AndroidLocalBridgeServer private constructor() {
 
     enum class McpEndpoint(val serverName: String) {
         BROWSER("browser_mcp"),
+        LIGHTPANDA("lightpanda_mcp"),
         TERMINAL("terminal_mcp"),
         GOOGLE_FLOW("google_flow_mcp"),
         EXTENSION_DEVELOPER("custom_plugin_developer_mcp"),
@@ -41,6 +42,7 @@ class AndroidLocalBridgeServer private constructor() {
         /** The plugin developer MCP's preset name; older installs added it as [LEGACY_DEVELOPER_MCP_NAME] (same URL, still works). */
         const val DEVELOPER_MCP_NAME = "custom_plugin_developer_mcp"
         const val LEGACY_DEVELOPER_MCP_NAME = "webview_extension_developer_mcp"
+        const val LIGHTPANDA_MCP_NAME = "lightpanda_mcp"
         const val ANDROID_AUTOMATION_MCP_NAME = "android_automation_mcp"
         const val NOTES_MCP_NAME = "notes_mcp"
         const val JARVIS_MCP_NAME = "jarvis_mcp"
@@ -256,6 +258,7 @@ class AndroidLocalBridgeServer private constructor() {
             runBlocking {
                 when {
                     path == "/browser" -> handleMcpHttp(McpEndpoint.BROWSER, method, body, out)
+                    path == "/lightpanda" -> handleMcpHttp(McpEndpoint.LIGHTPANDA, method, body, out)
                     path == "/terminal" -> handleMcpHttp(McpEndpoint.TERMINAL, method, body, out)
                     path == "/extension_developer" -> handleMcpHttp(McpEndpoint.EXTENSION_DEVELOPER, method, body, out)
                     path == "/google_flow" -> handleMcpHttp(McpEndpoint.GOOGLE_FLOW, method, body, out)
@@ -449,6 +452,7 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.THEME) put("instructions", com.example.gemini.theme.ThemeMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LIVE_DATA) put("instructions", com.example.gemini.data.web.LiveDataMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.BROWSER) put("instructions", com.example.gemini.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.LIGHTPANDA) put("instructions", com.example.gemini.ui.browser.mcp.LightpandaManager.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
                     put("capabilities", JSONObject().apply {
                         put("tools", JSONObject())
@@ -482,7 +486,14 @@ class AndroidLocalBridgeServer private constructor() {
                     })
                 } else {
                     val args = params.optJSONObject("arguments") ?: JSONObject()
-                    res.put("result", executeMcpToolCall(toolName, args))
+                    res.put(
+                        "result",
+                        if (endpoint == McpEndpoint.LIGHTPANDA) {
+                            com.example.gemini.ui.browser.mcp.LightpandaManager.call(appContext!!, toolName, args)
+                        } else {
+                            executeMcpToolCall(toolName, args)
+                        }
+                    )
                 }
             }
             else -> {
@@ -503,6 +514,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.THEME) return com.example.gemini.theme.ThemeMcp.tools()
         if (endpoint == McpEndpoint.LIVE_DATA) return com.example.gemini.data.web.LiveDataMcp.tools()
         if (endpoint == McpEndpoint.BROWSER) return com.example.gemini.ui.browser.mcp.BrowserMcp.tools()
+        if (endpoint == McpEndpoint.LIGHTPANDA) return com.example.gemini.ui.browser.mcp.LightpandaManager.tools(appContext!!)
         val tools = JSONArray()
         val terminalEnabled = endpoint == McpEndpoint.TERMINAL
         val flowEnabled = endpoint == McpEndpoint.GOOGLE_FLOW

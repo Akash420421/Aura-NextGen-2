@@ -1918,7 +1918,7 @@ fun ChatScreen(
                             val activeTitle = currentConv?.title?.takeIf {
                                 it.isNotBlank() && it != "New Chat" && it != "Conversation"
                             }
-                            listTitle ?: activeTitle ?: currentConv?.title?.takeIf { it.isNotBlank() } ?: "Antigravity Chat"
+                            listTitle ?: activeTitle ?: currentConv?.title?.takeIf { it.isNotBlank() } ?: "New Chat"
                         }
 
                         val isChatStarted = messages.isNotEmpty()
@@ -2429,51 +2429,11 @@ fun ChatScreen(
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
                                 (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY)
                             if (isAuraHome && !needsAgentSetup) {
-                                val welcomeAgentHeader: (@Composable () -> Unit)? = when {
-                                    isOpenCodeChat || isCodexChat -> {
-                                        {
-                                            val kind = if (isOpenCodeChat) com.example.gemini.domain.model.AgentKind.OPENCODE else com.example.gemini.domain.model.AgentKind.CODEX
-                                            val accent = if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else com.example.gemini.ui.components.CodexAccent
-                                            val modelText = currentModel.displayName.takeIf { it.isNotBlank() && it != "Choose model" && it != "No models" }
-                                                ?: if (isOpenCodeChat && openCodeModelCount == 0) "Connect ChatGPT / API" else "Pick model"
-                                            Surface(
-                                                onClick = {
-                                                    if (isOpenCodeChat && openCodeModelCount == 0) {
-                                                        openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS
-                                                        showSettingsDialog = true
-                                                    } else {
-                                                        showModelSelector = true
-                                                    }
-                                                },
-                                                shape = RoundedCornerShape(20.dp),
-                                                color = accent.copy(alpha = 0.08f),
-                                                border = BorderStroke(1.dp, accent.copy(alpha = 0.25f))
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    com.example.gemini.ui.agents.AgentMark(kind, size = 18.dp)
-                                                    Spacer(Modifier.width(7.dp))
-                                                    Text(
-                                                        text = "${if (isOpenCodeChat) "OpenCode" else "Codex · ChatGPT"} · $modelText",
-                                                        fontSize = 12.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = accent,
-                                                        maxLines = 1,
-                                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                    else -> null
-                                }
                                 com.example.gemini.ui.home.AuraChatWelcome(
                                     onPromptSelected = { prompt ->
                                         inputState.setTextAndPlaceCursorAtEnd(prompt)
                                     },
-                                    agentHeader = welcomeAgentHeader
+                                    agentHeader = null
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -3257,7 +3217,7 @@ fun ChatScreen(
                 // Question panel is anchored cleanly at Alignment.BottomCenter of the screen container below.
 
                 // Claude Code chat: status notice (the empty chat shows the full prompt instead) and chat controls
-                if (isClaudeChat) {
+                if (isClaudeChat && !auraHomeVoice) {
                     androidx.compose.animation.AnimatedVisibility(
                         visible = claudeStartup != null,
                         enter = expandVertically() + fadeIn(),
@@ -3276,7 +3236,7 @@ fun ChatScreen(
                     }
                     com.example.gemini.ui.claude.ClaudeControlsStrip(claudeBackend, viewModel.claudePrefs)
                 }
-                if (isOpenCodeChat) {
+                if (isOpenCodeChat && !auraHomeVoice) {
                     com.example.gemini.ui.opencode.OpenCodeControlsStrip(
                         backend = openCodeBackend,
                         onSelectModel = { showModelSelector = true },
@@ -3286,7 +3246,7 @@ fun ChatScreen(
                         }
                     )
                 }
-                if (isCodexChat) {
+                if (isCodexChat && !auraHomeVoice) {
                     com.example.gemini.ui.codex.CodexControlsStrip(
                         backend = codexBackend,
                         onSelectModel = { showModelSelector = true }
@@ -3294,7 +3254,7 @@ fun ChatScreen(
                 }
 
                 // Jarvis chat: cute floating robot badge for mission & tasks dialog
-                if (jarvisEnabled && currentConv != null && (isJarvisTextChat || jarvisConversations.any { it.id == currentConv?.id })) {
+                if (jarvisEnabled && !auraHomeVoice && currentConv != null && (isJarvisTextChat || jarvisConversations.any { it.id == currentConv?.id })) {
                     val jarvisToolsMissing = remember(messages) {
                         messages.lastOrNull { it.role == com.example.gemini.domain.model.MessageRole.ASSISTANT }?.content
                             ?.contains(com.example.gemini.data.jarvis.JarvisSkill.MCP_MISSING) == true
@@ -3310,7 +3270,7 @@ fun ChatScreen(
 
 
                 // an Antigravity cloud chat: its project, web preview, run a command, the chat on the web
-                if (isAgyChat && currentConv?.isCloud == true) {
+                if (isAgyChat && !auraHomeVoice && currentConv?.isCloud == true) {
                     com.example.gemini.ui.cloud.CloudChatStrip(
                         projectName = cloudProjects.firstOrNull { it.id == currentConv?.cloudProjectId }?.name,
                         onProject = { showCloudProjects = true },
@@ -4367,7 +4327,8 @@ fun ChatScreen(
             onPickFile = { filePickerLauncher.launch("*/*") },
             onPickFromFiles = { showAttachFromFiles = true },
             onDismiss = { showAttachmentSelector = false },
-            agentKind = currentConv?.agent ?: newChatAgent
+            agentKind = currentConv?.agent ?: newChatAgent,
+            onSelectAgentTier = { targetAgent -> viewModel.switchAgentPreference(targetAgent) }
         )
     }
 
