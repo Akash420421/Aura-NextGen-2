@@ -83,7 +83,7 @@ import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.ui.agents.AgentMark
 import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.claude.ControlChip
-import com.example.gemini.ui.claude.QuotaGreen
+import com.example.gemini.theme.QuotaGreen
 import com.example.gemini.ui.components.DirectApiAccent
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow

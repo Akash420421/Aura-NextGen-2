@@ -2053,6 +2053,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("current_state", capRes.currentStateSummary)
                     } else if (!openOnly && !draftOnly) {
                         // High-risk confirmation gate: read back recipient + message unless confirmed in speech
+                        val lastSpokenLower = lastUserUtterance.lowercase(Locale.ROOT)
+                        val explicitWhatsAppSpeech = WhatsAppCrossAppGuard.hasExplicitWhatsAppIntent(lastUserUtterance)
                         val userAlreadyConfirmed = (argConfirmed && (
                             explicitWhatsAppSpeech && (
                                 lastSpokenLower.contains("confirm") ||

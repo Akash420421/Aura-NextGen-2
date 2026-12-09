@@ -58,7 +58,7 @@ object BrowserControlOrchestrator {
 
         val reuseId = if (!resetSession) {
             activeConversationId?.takeIf { id ->
-                vm.allConversations.value.any { it.id == id && !it.isArchived }
+                vm.allConversations.value.any { it.id == id && !it.archived }
             }
         } else null
 
