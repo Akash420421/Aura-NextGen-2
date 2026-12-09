@@ -95,12 +95,6 @@ object VoiceConfig {
         "ji", "uh huh", "uh-huh", "mm-hmm"
     )
 
-    // --- Optional Speaker Verification Gate ---
-    const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
-    const val SPEAKER_MIN_SEGMENT_MS = 400L
-    const val SPEAKER_ENROLL_REQUIRED_PHRASES = 5
-    const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
-
     // --- Notification Pipeline ---
     const val NOTIF_BATCH_DEBOUNCE_MS = 1500L
     const val NOTIF_BATCH_MAX_WAIT_MS = 4000L

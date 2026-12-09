@@ -641,7 +641,6 @@ class VoiceSessionController(
             return
         }
         for (vadEvent in vadDecision.events) {
-        for (vadEvent in vadDecision.events) {
             when (vadEvent) {
                 is VadGateEvent.SpeechStarted -> {
                     bargeInTurnAwaitingTranscript = false
