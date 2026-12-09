@@ -1,12 +1,12 @@
 {
-  "version_code": 264,
-  "version_name": "2.4.24",
+  "version_code": 265,
+  "version_name": "2.4.25",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.24 — Floating Clean Browser Window, Voice-Chat Browser Control, Phase B UI/UX & Rebrand",
-    "Added clean draggable/resizable Floating Browser Window (Minimize/Fullscreen/Close) with zero-reload WebView handoff and AGY/Chat browser_window auto-reveal",
-    "Added dual-mode Voice-Chat Browser Control orchestrator with live deduplicated progress, CAPTCHA/submit confirmation narration, and chat composer bottom overlap fix",
-    "Completed Phase B: API Key 346+ catalog, Section C UI/UX & Settings backstack, full AntiGem->Aura AI de-branding (~/.auraai migration), Ad-Reel detector fix, confirmed skill/Docs installer, and Voice/SpeakerGate/WhatsApp guard fixes"
+    "Aura AI v2.4.25 — Part 7 Offline Vosk 128-d Owner Voice Match, Soft-Speech Continuous Streaming & Noise/Chatter Filtering",
+    "Bundled offline Vosk ASR (model-en-us) and 128-d x-vector speaker model (model-spk) with VoskModelManager & OwnerVoiceManager (Strict 0.62 / Balanced 0.70 / Relaxed 0.78)",
+    "Added 'Hey Google'-style 3-phrase Owner Voice Enrollment, Live Recognition Test banner, 120s active owner lease, early 320ms tool gate, and offline Vosk wake-word standby",
+    "Enabled Gemini Live server neural VAD continuous streaming + NonSpeechAcousticFilter for whisper/soft speech pickup, eliminating Thinking... deadlocks while ignoring coughs, screams, fillers & bystander chatter, and removed VoiceDbg overlay"
   ],
   "is_critical": false
 }

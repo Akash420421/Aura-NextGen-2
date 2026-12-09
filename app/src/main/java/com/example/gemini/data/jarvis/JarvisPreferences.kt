@@ -267,6 +267,18 @@ object JarvisPreferences {
     /** A small card shows what Jarvis is doing while it works. */
     val showActivity = pref("show_activity", true)
 
+    // ---- Part 7 Vosk 128-d Owner Voice Match & soft-speech controls
+    /** Serialized JSON array of 128-d x-vector float arrays (up to 3 enrollment samples). */
+    val ownerVoiceSamplesJson = pref("owner_voice_samples_json", "")
+    /** Cosine distance threshold: Strict = 0.62, Balanced = 0.70, Relaxed = 0.78. */
+    val ownerVoiceThreshold = pref("owner_voice_threshold", 0.70f)
+    /** Preset id: "strict", "balanced", "relaxed". */
+    val ownerVoiceSensitivityPreset = pref("owner_voice_sensitivity_preset", "balanced")
+    /** Boosts soft / whisper-quiet close-mic speech while keeping non-speech noise suppressed. */
+    val softSpeechBoostEnabled = pref("soft_speech_boost_enabled", true)
+    /** Uses offline Vosk SpeechService + SpeakerModel for wake phrase standby when enabled. */
+    val voskWakeWordEnabled = pref("vosk_wake_word_enabled", false)
+
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
     val handsFree = pref("hands_free", false)

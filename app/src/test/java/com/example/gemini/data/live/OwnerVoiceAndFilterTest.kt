@@ -1,0 +1,264 @@
+package com.example.gemini.data.live
+
+import com.example.gemini.data.prompt.AuraVoicePromptProfile
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.sqrt
+import kotlin.math.sin
+import kotlin.random.Random
+
+class OwnerVoiceAndFilterTest {
+
+    private fun pcmFromSamples(samples: FloatArray): ByteArray {
+        val out = ByteArray(samples.size * 2)
+        for (i in samples.indices) {
+            val s = (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+            out[i * 2] = (s.toInt() and 0xFF).toByte()
+            out[i * 2 + 1] = ((s.toInt() shr 8) and 0xFF).toByte()
+        }
+        return out
+    }
+
+    private fun softHarmonicSpeechFrame(amp: Float = 0.0020f, frameIdx: Int = 0): ByteArray {
+        val sr = VoiceConfig.MIC_SAMPLE_RATE.toDouble()
+        val samples = FloatArray(VoiceConfig.SAMPLES_PER_FRAME) { n ->
+            val t = (frameIdx * VoiceConfig.SAMPLES_PER_FRAME + n) / sr
+            val s = 0.50 * sin(2.0 * PI * 150.0 * t) +
+                0.32 * sin(2.0 * PI * 480.0 * t) +
+                0.18 * sin(2.0 * PI * 1150.0 * t)
+            (s.toFloat() * amp)
+        }
+        return pcmFromSamples(samples)
+    }
+
+    private fun unvoicedCoughBurstFrame(amp: Float = 0.28f, seed: Int = 11): ByteArray {
+        val rng = Random(seed)
+        val samples = FloatArray(VoiceConfig.SAMPLES_PER_FRAME) { n ->
+            val hiss = sin(2.0 * PI * 5200.0 * n / VoiceConfig.MIC_SAMPLE_RATE).toFloat() * 0.55f
+            val white = (rng.nextFloat() * 2f - 1f) * 0.65f
+            (hiss + white) * amp
+        }
+        return pcmFromSamples(samples)
+    }
+
+    private fun clippedScreamFrame(): ByteArray {
+        val samples = FloatArray(VoiceConfig.SAMPLES_PER_FRAME) { n ->
+            val raw = if (n % 6 < 3) 1.0f else -1.0f
+            raw
+        }
+        return pcmFromSamples(samples)
+    }
+
+    @Test
+    fun `owner x-vector preset thresholds strictly differentiate owner, borderline, and stranger`() {
+        val ownerSample1 = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 0) 1f else 0f })
+        val ownerSample2 = OwnerVoiceManager.normalizeVector(FloatArray(128) {
+            when (it) {
+                0 -> 0.96f
+                1 -> 0.25f
+                else -> 0f
+            }
+        })
+        val centroid = OwnerVoiceManager.averageVectors(listOf(ownerSample1, ownerSample2))!!
+
+        // Near owner distance (~0.10): passes Strict, Balanced, Relaxed
+        val probeOwner = OwnerVoiceManager.normalizeVector(FloatArray(128) {
+            when (it) {
+                0 -> 0.92f
+                1 -> 0.35f
+                else -> 0f
+            }
+        })
+        val strictOk = OwnerVoiceManager.verifySpeakerVector(probeOwner, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.STRICT_THRESHOLD)
+        assertTrue("True owner should pass strict preset (dist=${strictOk.distance})", strictOk.isMatch)
+
+        // Borderline shifted tone (~0.66 distance): rejected on Strict (0.62), passes Balanced (0.70)
+        // cosSim ~ 0.34 -> cosDist ~ 0.66
+        val probeBorderline = OwnerVoiceManager.normalizeVector(FloatArray(128) {
+            when (it) {
+                0 -> 0.22f
+                1 -> 0.34f
+                2 -> 0.91f
+                else -> 0f
+            }
+        })
+        val strictReject = OwnerVoiceManager.verifySpeakerVector(probeBorderline, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.STRICT_THRESHOLD)
+        val balancedAccept = OwnerVoiceManager.verifySpeakerVector(probeBorderline, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.DEFAULT_THRESHOLD)
+        assertFalse("Borderline shifted sample (dist=${strictReject.distance}) should reject under Strict", strictReject.isMatch)
+        assertTrue("Borderline sample (dist=${balancedAccept.distance}) should pass under Balanced", balancedAccept.isMatch)
+
+        // Stranger (~0.98 distance): fails all presets
+        val probeStranger = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 9) 1f else 0f })
+        assertFalse(OwnerVoiceManager.verifySpeakerVector(probeStranger, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.RELAXED_THRESHOLD).isMatch)
+    }
+
+    @Test
+    fun `owner sample serialization round-trips multi-sample vectors accurately`() {
+        val v1 = OwnerVoiceManager.normalizeVector(FloatArray(16) { (it + 1).toFloat() })
+        val v2 = OwnerVoiceManager.normalizeVector(FloatArray(16) { (16 - it).toFloat() })
+        val json = OwnerVoiceManager.serializeSamples(listOf(v1, v2))
+        val parsed = OwnerVoiceManager.deserializeSamples(json)
+        assertEquals(2, parsed.size)
+        assertEquals(16, parsed[0].size)
+        assertEquals(0f, OwnerVoiceManager.cosineDistance(v1, parsed[0]), 0.001f)
+        assertEquals(0f, OwnerVoiceManager.cosineDistance(v2, parsed[1]), 0.001f)
+    }
+
+    @Test
+    fun `acoustic filter captures very soft speech with gain boost while dropping cough and scream clipping`() {
+        val filter = NonSpeechAcousticFilter()
+
+        // ~ -58 dB soft close-mic harmonic speech must pass and receive non-clipping soft boost
+        val softFrame = softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 3)
+        val softRes = filter.analyzeFrame(softFrame, softBoostEnabled = true)
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SPEECH_CANDIDATE, softRes.verdict)
+        assertTrue("Soft speech rmsDb should pass above -62dB floor (was ${softRes.rmsDb})", softRes.rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB)
+        // Boosted buffer should have higher RMS than raw softFrame
+        val rawRms = softRes.rms
+        var boostedSumSq = 0.0
+        for (i in 0 until softRes.processedPcm.size / 2) {
+            val lo = softRes.processedPcm[i * 2].toInt() and 0xFF
+            val hi = softRes.processedPcm[i * 2 + 1].toInt()
+            val s = ((hi shl 8) or lo).toShort() / 32768f
+            boostedSumSq += s * s
+        }
+        val boostedRms = sqrt(boostedSumSq / (softRes.processedPcm.size / 2)).toFloat()
+        assertTrue("Expected boosted RMS > raw RMS ($boostedRms > $rawRms)", boostedRms > rawRms)
+
+        // Unvoiced cough / high-freq impulse -> COUGH_OR_TRANSIENT
+        val coughRes = filter.analyzeFrame(unvoicedCoughBurstFrame(), softBoostEnabled = true)
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT, coughRes.verdict)
+
+        // Extreme clipped scream -> SHOUT_OR_CLIPPING
+        val screamRes = filter.analyzeFrame(clippedScreamFrame(), softBoostEnabled = true)
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SHOUT_OR_CLIPPING, screamRes.verdict)
+    }
+
+    @Test
+    fun `continuous mode streams soft speech without manual lock, blocks coughs, and enforces 120s owner lease`() {
+        VoiceDiagnostics.debugEnabled = false
+        val ownerEmb = FloatArray(128) { if (it == 0) 1f else 0f }
+        val strangerEmb = FloatArray(128) { if (it == 5) 1f else 0f }
+        var currentIsOwner = false
+
+        val voskLikeExtractor = object : SpeakerEmbeddingExtractor {
+            override val usesCosineDistanceThreshold: Boolean = true
+            override fun extractEmbedding(pcm16k: ByteArray): FloatArray =
+                if (currentIsOwner) ownerEmb else strangerEmb
+        }
+
+        val gate = DefaultSpeakerGate(
+            extractor = voskLikeExtractor,
+            enabledProvider = { true },
+            profileLoader = { ownerEmb },
+            samplesLoader = { listOf(ownerEmb) },
+            thresholdProvider = { OwnerVoiceManager.DEFAULT_THRESHOLD },
+            softSpeechBoostProvider = { true }
+        )
+
+        var now = 10_000L
+        val controller = VoiceSessionController(
+            speakerGate = gate,
+            clockMs = { now },
+            softSpeechBoostProvider = { true }
+        )
+
+        val ws = object : VoiceAudioTransport {
+            var starts = 0
+            var ends = 0
+            val chunks = mutableListOf<ByteArray>()
+            override fun isSessionReady(): Boolean = true
+            override fun isManualActivityControl(): Boolean = false
+            override fun sendActivityStart() { starts++ }
+            override fun sendActivityEnd() { ends++ }
+            override fun sendAudioChunk(pcm16k: ByteArray) { chunks.add(pcm16k) }
+            override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
+        }
+        controller.startSessionForTest(ws)
+
+        // 1. Coughs & screams never stream anything
+        repeat(10) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(unvoicedCoughBurstFrame(), 0.7f, AudioFrequencyData()))
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(clippedScreamFrame(), 0.9f, AudioFrequencyData()))
+        }
+        assertEquals(0, ws.chunks.size)
+
+        // 2. Non-owner soft speech (~500ms) -> rejected after 320ms early check, zero bytes streamed
+        currentIsOwner = false
+        repeat(25) { idx ->
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.004f, frameIdx = idx), 0.3f, AudioFrequencyData()))
+        }
+        assertEquals("Stranger voice must never stream to Gemini", 0, ws.chunks.size)
+        assertTrue(controller.wasLastTurnRejectedBySpeakerGate())
+
+        // Silence gap resets turn cleanly
+        repeat(24) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
+        }
+
+        // 3. Soft owner speech (~440ms, amp=0.0024 -> ~ -55dB): verifies owner cleanly, grants 120s lease, flushes audio, NEVER calls manual activityStart/End
+        currentIsOwner = true
+        repeat(22) { idx ->
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0024f, frameIdx = idx), 0.25f, AudioFrequencyData()))
+        }
+        assertFalse(controller.wasLastTurnRejectedBySpeakerGate())
+        assertTrue("Verified soft owner speech should stream frames", ws.chunks.isNotEmpty())
+        assertEquals("Continuous server-VAD mode must not call manual activityStart", 0, ws.starts)
+        assertEquals("Continuous server-VAD mode must not call manual activityEnd", 0, ws.ends)
+
+        // 4. Within 120s lease (e.g. +20s later), owner whisper resumes instantaneously on frame 1!
+        val chunksBeforeLeaseTurn = ws.chunks.size
+        now += 20_000L
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 99), 0.2f, AudioFrequencyData()))
+        assertTrue("Active 120s owner lease should stream immediately", ws.chunks.size > chunksBeforeLeaseTurn)
+    }
+
+    @Test
+    fun `vosk wake word engine enforces phrase confidence and owner x-vector lock`() {
+        val owner = OwnerVoiceManager.normalizeVector(FloatArray(16) { if (it == 0) 1f else 0f })
+        val stranger = OwnerVoiceManager.normalizeVector(FloatArray(16) { if (it == 4) 1f else 0f })
+        val phrases = VoskWakeWordEngine.buildWakePhraseList("hey aura, hey jarvis")
+
+        // Unknown / noise JSON ignored
+        val unk = VoskWakeWordEngine.evaluateHypothesis("""{"text":"[unk]"}""", phrases, true, listOf(owner), owner)
+        assertTrue(unk is VoskWakeWordEngine.WakeDecision.Ignored)
+
+        // Low confidence ignored
+        val lowConfJson = """{"text":"hey aura","result":[{"word":"hey","conf":0.40},{"word":"aura","conf":0.50}],"spk":[${owner.joinToString(",")}]}"""
+        val lowConf = VoskWakeWordEngine.evaluateHypothesis(lowConfJson, phrases, true, listOf(owner), owner)
+        assertTrue(lowConf is VoskWakeWordEngine.WakeDecision.Ignored)
+
+        // Stranger saying "hey aura" loudly -> rejected by x-vector lock
+        val strangerJson = """{"text":"hey aura","result":[{"word":"hey","conf":0.95},{"word":"aura","conf":0.92}],"spk":[${stranger.joinToString(",")}]}"""
+        val strangerRes = VoskWakeWordEngine.evaluateHypothesis(strangerJson, phrases, true, listOf(owner), owner)
+        assertTrue(strangerRes is VoskWakeWordEngine.WakeDecision.Ignored)
+
+        // Owner saying "hey aura" -> triggered!
+        val ownerJson = """{"text":"hey aura","result":[{"word":"hey","conf":0.95},{"word":"aura","conf":0.93}],"spk":[${owner.joinToString(",")}]}"""
+        val ownerRes = VoskWakeWordEngine.evaluateHypothesis(ownerJson, phrases, true, listOf(owner), owner)
+        assertTrue(ownerRes is VoskWakeWordEngine.WakeDecision.Triggered)
+    }
+
+    @Test
+    fun `normalizer and prompt reject cough fillers and enforce non-conversational silence`() {
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("[cough]"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("[throat clearing]"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("umm"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("uhh"))
+        assertFalse(HindiAsrNormalizer.isNoiseOrForeignHallucination("hey aura volume kam karo"))
+
+        val prompt = AuraVoicePromptProfile.compileRealtimePrompt(enforceMalePersona = true)
+        assertNotNull(prompt)
+        assertTrue(prompt.contains("coughing"))
+        assertTrue(prompt.contains("100% SILENT"))
+    }
+}

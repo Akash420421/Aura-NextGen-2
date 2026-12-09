@@ -1994,7 +1994,7 @@ object JarvisController {
     private fun normalize(s: String) = s.lowercase().replace(Regex("[^\\p{L}0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
 
     private fun wakePhrases(): List<String> =
-        JarvisPreferences.wakePhrase.value.split(',', '|').map { normalize(it) }.filter { it.isNotBlank() }.ifEmpty { listOf("hey jarvis") }
+        JarvisPreferences.wakePhrase.value.split(',', '|').map { normalize(it) }.filter { it.isNotBlank() }.ifEmpty { listOf("hey aura", "hey jarvis") }
 
     /** The phrase with the usual mishearings of its name ("hey jervis"). */
     private fun variants(phrase: String): List<String> {
@@ -2051,6 +2051,32 @@ object JarvisController {
         wakeRunning = true
         wakeHit = false
         wakeText = ""
+
+        // Prefer Part 7 offline Vosk SpeechService + SpeakerModel when unpacked (supports owner gating & low CPU)
+        if ((JarvisPreferences.voskWakeWordEnabled.value || JarvisPreferences.respondOnlyToMyVoice.value) &&
+            com.example.gemini.data.live.VoskModelManager.model != null
+        ) {
+            val ok = com.example.gemini.data.live.VoskWakeWordEngine.start(
+                context = app,
+                scope = scope,
+                onWake = { matchedPhrase ->
+                    wakeRunning = false
+                    stopWake()
+                    scope.launch {
+                        inConversation = true
+                        expectingReply = false
+                        cue(1)
+                        startListening(origin = Origin.WAKE)
+                    }
+                },
+                onError = { err ->
+                    showNotice("Vosk wake: $err")
+                    wakeRunning = false
+                }
+            )
+            if (ok) return
+        }
+
         val regex = wakeRegex()
         val onText = { t: String ->
             if (wakeHit || regex.containsMatchIn(t)) {
@@ -2070,6 +2096,7 @@ object JarvisController {
     private fun stopWake() {
         if (!wakeRunning) return
         wakeRunning = false
+        runCatching { com.example.gemini.data.live.VoskWakeWordEngine.stop() }
         runCatching { wakeStt.cancelTranscriptionSession() }
     }
 

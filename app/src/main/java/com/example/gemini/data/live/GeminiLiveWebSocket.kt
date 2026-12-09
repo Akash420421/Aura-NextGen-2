@@ -71,7 +71,7 @@ class GeminiLiveWebSocket(
     var promptProvider: (() -> String)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
-    fun isManualActivityControlActive(): Boolean = (setupCompatTier == 0)
+    fun isManualActivityControlActive(): Boolean = false
 
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
@@ -253,15 +253,19 @@ class GeminiLiveWebSocket(
                 if (tier == 0) {
                     put("realtime_input_config", JSONObject().apply {
                         put("automatic_activity_detection", JSONObject().apply {
-                            // LocalVadGate drives turn boundaries directly via activityStart / activityEnd
-                            put("disabled", true)
+                            // Part 7 continuous neural VAD: captures soft/gentle speech reliably without Thinking deadlocks
+                            put("disabled", false)
+                            put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
+                            put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
+                            put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
+                            put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
                         })
                     })
                 } else if (tier == 1) {
                     put("realtime_input_config", JSONObject().apply {
                         put("automatic_activity_detection", JSONObject().apply {
                             put("disabled", false)
-                            put("start_of_speech_sensitivity", "START_SENSITIVITY_LOW")
+                            put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
                             put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
                             put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
                             put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
@@ -2663,7 +2667,7 @@ class GeminiLiveWebSocket(
     }
 
     fun sendActivityStart() {
-        if (!isConnected.get() || !isSetupComplete.get() || setupCompatTier != 0) return
+        if (!isConnected.get() || !isSetupComplete.get() || !isManualActivityControlActive()) return
         try {
             webSocket?.send("""{"realtimeInput":{"activityStart":{}}}""")
             VoiceDiagnostics.logVoice('D', "ws_send activityStart")
@@ -2673,7 +2677,7 @@ class GeminiLiveWebSocket(
     }
 
     fun sendActivityEnd() {
-        if (!isConnected.get() || !isSetupComplete.get() || setupCompatTier != 0) return
+        if (!isConnected.get() || !isSetupComplete.get() || !isManualActivityControlActive()) return
         try {
             webSocket?.send("""{"realtimeInput":{"activityEnd":{}}}""")
             VoiceDiagnostics.logVoice('D', "ws_send activityEnd")

@@ -28,7 +28,19 @@ interface SpeakerGate {
 }
 
 interface SpeakerEmbeddingExtractor {
+    val usesCosineDistanceThreshold: Boolean
+        get() = false
     fun extractEmbedding(pcm16k: ByteArray): FloatArray?
+}
+
+/**
+ * Runtime Vosk 128-d Kaldi x-vector extractor backed by `VoskModelManager` & `OwnerVoiceManager`.
+ */
+class VoskSpeakerEmbeddingExtractor : SpeakerEmbeddingExtractor {
+    override val usesCosineDistanceThreshold: Boolean = true
+
+    override fun extractEmbedding(pcm16k: ByteArray): FloatArray? =
+        OwnerVoiceManager.extractSpeakerVector(pcm16k)
 }
 
 /**
@@ -110,17 +122,22 @@ class DefaultSpeakerGate(
     private val extractor: SpeakerEmbeddingExtractor = LightweightVoiceprintExtractor(),
     @Volatile var enabledProvider: () -> Boolean = { false },
     @Volatile var profileLoader: () -> FloatArray? = { null },
-    @Volatile var profileSaver: (FloatArray?) -> Unit = {}
+    @Volatile var profileSaver: (FloatArray?) -> Unit = {},
+    @Volatile var samplesLoader: () -> List<FloatArray> = { emptyList() },
+    @Volatile var samplesSaver: (List<FloatArray>) -> Unit = {},
+    @Volatile var thresholdProvider: () -> Float = { OwnerVoiceManager.DEFAULT_THRESHOLD },
+    @Volatile var softSpeechBoostProvider: () -> Boolean = { true }
 ) : SpeakerGate {
 
     private var cachedEmbedding: FloatArray? = null
+    private var cachedSamples: List<FloatArray>? = null
     private var enrolledCount: Int = 0
 
     override val isEnabled: Boolean
         get() = enabledProvider()
 
     override val isEnrolled: Boolean
-        get() = getOrLoadProfile() != null
+        get() = getOrLoadSamples().isNotEmpty() || getOrLoadProfile() != null
 
     private fun getOrLoadProfile(): FloatArray? {
         cachedEmbedding?.let { return it }
@@ -131,8 +148,28 @@ class DefaultSpeakerGate(
         return loaded
     }
 
+    private fun getOrLoadSamples(): List<FloatArray> {
+        cachedSamples?.let { if (it.isNotEmpty()) return it }
+        val loaded = samplesLoader()
+        if (loaded.isNotEmpty()) {
+            cachedSamples = loaded
+        }
+        return loaded
+    }
+
     override fun enrollSample(pcm16kSegment: ByteArray): Boolean {
         val emb = extractor.extractEmbedding(pcm16kSegment) ?: return false
+        if (extractor.usesCosineDistanceThreshold) {
+            val nextSamples = (getOrLoadSamples() + emb).takeLast(OwnerVoiceManager.REQUIRED_ENROLL_SAMPLES)
+            val centroid = OwnerVoiceManager.averageVectors(nextSamples) ?: emb
+            cachedSamples = nextSamples
+            cachedEmbedding = centroid
+            enrolledCount = nextSamples.size
+            samplesSaver(nextSamples)
+            profileSaver(centroid)
+            VoiceDiagnostics.logVoice('I', "speaker_gate vosk enrolled sampleCount=$enrolledCount")
+            return true
+        }
         val current = getOrLoadProfile()
         val updated = if (current == null || current.size != emb.size) {
             emb
@@ -157,7 +194,9 @@ class DefaultSpeakerGate(
 
     override fun clearEnrollment() {
         cachedEmbedding = null
+        cachedSamples = null
         enrolledCount = 0
+        samplesSaver(emptyList())
         profileSaver(null)
     }
 
@@ -165,15 +204,22 @@ class DefaultSpeakerGate(
         if (!isEnabled) {
             return SpeakerDecision(allowed = true, similarity = null, reason = "speaker_gate_off")
         }
+        val samples = getOrLoadSamples()
         val enrolled = getOrLoadProfile()
-        if (enrolled == null) {
+        if (samples.isEmpty() && enrolled == null) {
             return SpeakerDecision(allowed = true, similarity = null, reason = "not_enrolled_passthrough")
         }
 
+        val minSegMs = if (extractor.usesCosineDistanceThreshold) {
+            VoiceConfig.OWNER_EARLY_VERIFY_MS
+        } else {
+            VoiceConfig.SPEAKER_MIN_SEGMENT_MS
+        }
         val durationMs = ((pcm16kSegment.size / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
-        // Short utterances (< 400ms) fall back to VAD + proximity RMS so quick commands aren't dropped
-        if (durationMs < VoiceConfig.SPEAKER_MIN_SEGMENT_MS) {
-            val proximityOk = rmsDb >= noiseFloorDb + VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
+        // Very brief segments fall back cleanly when loud enough relative to room floor
+        if (durationMs < minSegMs) {
+            val requiredMargin = if (softSpeechBoostProvider()) 5.0f else VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
+            val proximityOk = rmsDb >= noiseFloorDb + requiredMargin
             return SpeakerDecision(
                 allowed = proximityOk,
                 similarity = null,
@@ -181,16 +227,37 @@ class DefaultSpeakerGate(
             )
         }
 
-        // Low-SNR safety fallback so whispering close isn't arbitrarily corrupted by noisy background
+        // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes
+        val minSnrDb = if (softSpeechBoostProvider() && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) 2.2f else 4.5f
         val snrDb = rmsDb - noiseFloorDb
-        if (snrDb < 4.5f) {
+        if (snrDb < minSnrDb && rmsDb < -52.0f) {
             return SpeakerDecision(allowed = false, similarity = 0f, reason = "low_snr_distant_voice")
         }
 
         val probe = extractor.extractEmbedding(pcm16kSegment)
             ?: return SpeakerDecision(allowed = true, similarity = null, reason = "embedding_unavailable_fallback")
 
-        val sim = cosineSimilarity(enrolled, probe)
+        if (extractor.usesCosineDistanceThreshold) {
+            val matchedSamples = samples.filter { it.size == probe.size }
+            val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
+            if (matchedSamples.isEmpty() && matchedCentroid == null) {
+                return SpeakerDecision(allowed = true, similarity = null, reason = "embedding_dim_mismatch_fallback")
+            }
+            val result = OwnerVoiceManager.verifySpeakerVector(
+                probeVector = probe,
+                sampleVectors = matchedSamples,
+                centroidVector = matchedCentroid,
+                threshold = thresholdProvider()
+            )
+            return SpeakerDecision(
+                allowed = result.isMatch,
+                similarity = result.similarityPercent / 100f,
+                reason = if (result.isMatch) "speaker_matched" else "speaker_mismatch"
+            )
+        }
+
+        val centroid = enrolled ?: samples.first()
+        val sim = cosineSimilarity(centroid, probe)
         val pass = sim >= VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
         return SpeakerDecision(
             allowed = pass,

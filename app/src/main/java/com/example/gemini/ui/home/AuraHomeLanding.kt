@@ -303,8 +303,6 @@ fun AuraVoiceWelcome(
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
-    val dbgSnapshot by VoiceDiagnostics.snapshot.collectAsState()
-    val showDbgOverlay by JarvisPreferences.showVoiceDebugOverlay.state.collectAsState()
 
     val greetingName = resolveVoiceDisplayName(userName)
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -369,24 +367,6 @@ fun AuraVoiceWelcome(
                             fontSize = 11.5.sp,
                             color = Color(0xFF7A4100),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-                if (BuildConfig.DEBUG && showDbgOverlay && livePhase != com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE) {
-                    Spacer(Modifier.height(6.dp))
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = Color(0x14000000)
-                    ) {
-                        val vadFmt = String.format(Locale.US, "%.2f", dbgSnapshot.vadProb)
-                        val floorFmt = String.format(Locale.US, "%.0f", dbgSnapshot.noiseFloorDb)
-                        Text(
-                            text = "${dbgSnapshot.state} · VAD $vadFmt · Floor ${floorFmt}dB · FalseBI ${dbgSnapshot.falseBargeIns}",
-                            fontSize = 10.5.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            color = headingColor.copy(alpha = 0.72f),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                 }

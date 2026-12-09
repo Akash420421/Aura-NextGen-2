@@ -87,18 +87,30 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     val spokenSentence: StateFlow<String> = _spokenSentence.asStateFlow()
 
     private val speakerGate = DefaultSpeakerGate(
+        extractor = VoskSpeakerEmbeddingExtractor(),
         enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value },
-        profileLoader = { DefaultSpeakerGate.deserializeEmbedding(JarvisPreferences.enrolledVoiceEmbedding.value) },
+        profileLoader = { OwnerVoiceManager.loadCentroidVector() },
         profileSaver = { emb ->
             JarvisPreferences.enrolledVoiceEmbedding.set(
-                emb?.let { DefaultSpeakerGate.serializeEmbedding(it) }.orEmpty()
+                emb?.let { OwnerVoiceManager.serializeVector(it) }.orEmpty()
             )
-        }
+        },
+        samplesLoader = { OwnerVoiceManager.loadSampleVectors() },
+        samplesSaver = { samples ->
+            if (samples.isEmpty()) {
+                JarvisPreferences.ownerVoiceSamplesJson.set("")
+            } else {
+                JarvisPreferences.ownerVoiceSamplesJson.set(OwnerVoiceManager.serializeSamples(samples))
+            }
+        },
+        thresholdProvider = { OwnerVoiceManager.currentThreshold() },
+        softSpeechBoostProvider = { JarvisPreferences.softSpeechBoostEnabled.value }
     )
 
     private val sessionController = VoiceSessionController(
         speakerGate = speakerGate,
         offerResumeProvider = { JarvisPreferences.offerResumeAfterInterrupt.value },
+        softSpeechBoostProvider = { JarvisPreferences.softSpeechBoostEnabled.value },
         vadSettingsProvider = {
             JarvisPreferences.micSensitivityLevel.value to
                 VoiceConfig.NoiseFilterStrength.fromId(JarvisPreferences.noiseFilterStrength.value)
@@ -258,12 +270,109 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val lastAnnouncedReplyAtMs = AtomicLong(0L)
 
     fun enrollVoiceSample(pcm16kSegment: ByteArray): Boolean = speakerGate.enrollSample(pcm16kSegment)
-    fun isVoiceEnrolled(): Boolean = speakerGate.isEnrolled
+    fun isVoiceEnrolled(): Boolean = speakerGate.isEnrolled || OwnerVoiceManager.hasEnrolledProfile()
     fun clearVoiceEnrollment() {
         speakerGate.clearEnrollment()
+        OwnerVoiceManager.clearProfile()
     }
     fun refreshVadSettings() {
         sessionController.syncPreferencesIntoGate()
+    }
+
+    /**
+     * Captures a PCM16k voice sample with hardware AEC/NS/AGC until `stopFlag.get()` becomes true
+     * or `maxDurationMs` elapses (minimum 0.4s clear speech). Used by the 3-phrase Compose trainer
+     * and the live Owner Match Tester.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
+    suspend fun recordVoiceMatchAudio(
+        context: Context,
+        stopFlag: java.util.concurrent.atomic.AtomicBoolean,
+        maxDurationMs: Long = 3500L,
+        onAmplitude: (Float) -> Unit = {}
+    ): ByteArray? = withContext(Dispatchers.IO) {
+        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+            context,
+            android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!granted || isLive()) return@withContext null
+
+        VoskWakeWordEngine.pauseForLiveSession()
+        val sampleRate = VoiceConfig.MIC_SAMPLE_RATE
+        val minBuf = android.media.AudioRecord.getMinBufferSize(
+            sampleRate,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minBuf <= 0) {
+            VoskWakeWordEngine.resumeAfterLiveSession()
+            return@withContext null
+        }
+
+        val record = android.media.AudioRecord(
+            android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            sampleRate,
+            android.media.AudioFormat.CHANNEL_IN_MONO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT,
+            maxOf(minBuf * 2, sampleRate * 2)
+        )
+        if (record.state != android.media.AudioRecord.STATE_INITIALIZED) {
+            runCatching { record.release() }
+            VoskWakeWordEngine.resumeAfterLiveSession()
+            return@withContext null
+        }
+
+        val aec = runCatching {
+            if (android.media.audiofx.AcousticEchoCanceler.isAvailable()) {
+                android.media.audiofx.AcousticEchoCanceler.create(record.audioSessionId)?.apply { enabled = true }
+            } else null
+        }.getOrNull()
+        val ns = runCatching {
+            if (android.media.audiofx.NoiseSuppressor.isAvailable()) {
+                android.media.audiofx.NoiseSuppressor.create(record.audioSessionId)?.apply { enabled = true }
+            } else null
+        }.getOrNull()
+        val agc = runCatching {
+            if (android.media.audiofx.AutomaticGainControl.isAvailable()) {
+                android.media.audiofx.AutomaticGainControl.create(record.audioSessionId)?.apply { enabled = true }
+            } else null
+        }.getOrNull()
+
+        val baos = java.io.ByteArrayOutputStream()
+        val chunk = ByteArray(VoiceConfig.FRAME_BYTES)
+        val startedAt = System.currentTimeMillis()
+        return@withContext try {
+            record.startRecording()
+            while (!stopFlag.get() && (System.currentTimeMillis() - startedAt) < maxDurationMs) {
+                val read = record.read(chunk, 0, chunk.size)
+                if (read > 0) {
+                    baos.write(chunk, 0, read)
+                    var sumSq = 0.0
+                    val samples = read / 2
+                    for (i in 0 until samples) {
+                        val lo = chunk[i * 2].toInt() and 0xFF
+                        val hi = chunk[i * 2 + 1].toInt()
+                        val v = ((hi shl 8) or lo).toShort() / 32768f
+                        sumSq += v * v
+                    }
+                    val amp = kotlin.math.sqrt(sumSq / samples.coerceAtLeast(1)).toFloat()
+                    onAmplitude((amp * 4.5f).coerceIn(0f, 1f))
+                }
+            }
+            onAmplitude(0f)
+            baos.toByteArray()
+        } catch (e: Exception) {
+            Log.e(TAG, "recordVoiceMatchAudio failed: ${e.message}", e)
+            null
+        } finally {
+            onAmplitude(0f)
+            runCatching { aec?.release() }
+            runCatching { ns?.release() }
+            runCatching { agc?.release() }
+            runCatching { record.stop() }
+            runCatching { record.release() }
+            VoskWakeWordEngine.resumeAfterLiveSession()
+        }
     }
 
     @android.annotation.SuppressLint("MissingPermission")
@@ -388,6 +497,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun startSession(context: Context) {
         if (isLive()) return
+        VoskWakeWordEngine.pauseForLiveSession()
         appContext = context.applicationContext
         AuraMemoryV2.init(context)
         phoneControlManager = PhoneControlManager(context.applicationContext)
@@ -527,6 +637,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         _statusText.value = "Tap to Start"
         _spokenSentence.value = ""
         ChatContextBridge.endVoiceSessionConversation()
+        VoskWakeWordEngine.resumeAfterLiveSession()
     }
 
     fun sendScreenFrame(jpegBytes: ByteArray) {
@@ -972,6 +1083,32 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
         if (calls.isEmpty()) return
         fastPathDebounceJob?.cancel()
+
+        if (!sessionController.isOwnerVerificationPending()) {
+            if (sessionController.wasLastTurnRejectedBySpeakerGate()) {
+                Log.w(TAG, "Blocked tool call batch (${calls.map { it.name }}): non-owner speaker rejected.")
+                return
+            }
+            dispatchVerifiedToolCallBatch(calls)
+            return
+        }
+
+        // Part 7 safeguard: wait up to 420ms if early 320ms x-vector verification is still running
+        scope?.launch(Dispatchers.IO) {
+            var waitedMs = 0L
+            while (sessionController.isOwnerVerificationPending() && waitedMs < 420L) {
+                delay(35L)
+                waitedMs += 35L
+            }
+            if (sessionController.wasLastTurnRejectedBySpeakerGate()) {
+                Log.w(TAG, "Blocked tool call batch (${calls.map { it.name }}): non-owner speaker rejected.")
+                return@launch
+            }
+            dispatchVerifiedToolCallBatch(calls)
+        }
+    }
+
+    private fun dispatchVerifiedToolCallBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
         anyToolCalledInCurrentTurn = true
         val allFast = calls.all { it.name in FAST_DEVICE_TOOLS }
         val statusMsg = if (calls.size > 1) "Working (${calls.size} steps)..." else "Executing ${calls.first().name}..."

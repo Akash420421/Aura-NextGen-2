@@ -240,9 +240,14 @@ object HindiAsrNormalizer {
         return text
     }
 
+    private val MEANINGLESS_NON_CONVERSATIONAL_SOLO = setOf(
+        "um", "umm", "ummm", "uh", "uhh", "uhhh", "er", "err", "ah", "ahh", "ahhh",
+        "sh", "shh", "shhh", "hm", "hmm", "hmmm", "mm", "mmm", "tsk", "cough", "ahem"
+    )
+
     /**
-     * Returns true when a transcript chunk is clearly ambient noise or a spurious foreign-language
-     * ASR hallucination (e.g., Spanish/Portuguese/Cyrillic/Whisper subtitle filler generated from background audio).
+     * Returns true when a transcript chunk is clearly ambient noise, a meaningless cough/filler sound,
+     * or a spurious foreign-language ASR hallucination.
      */
     fun isNoiseOrForeignHallucination(
         text: String,
@@ -255,6 +260,8 @@ object HindiAsrNormalizer {
         if (NON_SPEECH_BRACKETED_REGEX.matches(trimmed)) return true
 
         val lower = trimmed.lowercase(Locale.ROOT)
+        val alphaOnly = lower.replace(Regex("[^\\p{L}]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (alphaOnly in MEANINGLESS_NON_CONVERSATIONAL_SOLO) return true
         val langLower = activeLanguageTag.trim().lowercase(Locale.ROOT)
         val allowSpanishOrPortuguese = langLower.startsWith("es") || langLower.startsWith("pt")
         val allowItalian = langLower.startsWith("it")

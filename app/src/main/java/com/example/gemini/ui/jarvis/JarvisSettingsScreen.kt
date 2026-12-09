@@ -358,10 +358,15 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     if (hotword == "phrase") {
                         val phrase by P.wakePhrase.state.collectAsState()
                         JField("Wake phrase(s), comma separated", phrase) { P.wakePhrase.set(it.lowercase()) }
+                        val voskWake by P.voskWakeWordEnabled.state.collectAsState()
+                        JSwitch(
+                            "Offline Vosk Owner Wake Standby",
+                            "Uses bundled offline Vosk + 128-d Owner Voice Match so only your voice activates Aura.",
+                            voskWake
+                        ) { P.voskWakeWordEnabled.set(it) }
                         val match by P.wakeMatch.state.collectAsState()
                         JChips(listOf("phrase" to "Whole phrase", "name" to "The name alone"), match) { P.wakeMatch.set(it) }
-                        JHint("“Hey Jarvis, open my project” starts right away. Common mishearings of “Jarvis” count too. The wake phrase needs " +
-                            "hands-free mode and keeps the device recognizer busy, which uses battery.")
+                        JHint("“Hey Aura, open my project” or “Hey Jarvis” starts right away. Train your voice in Settings -> Voice & Mic for owner-only wakeup.")
                     }
                     val hands by P.handsFree.state.collectAsState()
                     JSwitch(

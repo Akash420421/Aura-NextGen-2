@@ -66,6 +66,7 @@ class VoiceSessionController(
     private val pendingSpeechTracker: PendingSpeechTracker = PendingSpeechTracker(),
     private val clockMs: () -> Long = { System.currentTimeMillis() },
     private val offerResumeProvider: () -> Boolean = { VoiceConfig.OFFER_RESUME_AFTER_INTERRUPT },
+    private val softSpeechBoostProvider: () -> Boolean = { true },
     private val vadSettingsProvider: () -> Pair<Float, VoiceConfig.NoiseFilterStrength> = {
         0.72f to VoiceConfig.NoiseFilterStrength.NORMAL
     }
@@ -135,7 +136,9 @@ class VoiceSessionController(
         REJECTED
     }
 
-    // Owned exclusively by actor thread:
+    private val acousticFilter = NonSpeechAcousticFilter()
+
+    // Continuous streaming & Part 7 120s owner lease state (owned exclusively by actor thread):
     private var currentState: VoiceState = VoiceState.IDLE
     private var prePendingState: VoiceState = VoiceState.SPEAKING
     private var isConnecting: Boolean = false
@@ -147,6 +150,13 @@ class VoiceSessionController(
     private val pendingSpeakerFrames = mutableListOf<ByteArray>()
     private var pendingSpeakerRmsSumDb: Double = 0.0
     private var pendingSpeakerFrameCount: Int = 0
+    private var ownerVerifiedLeaseExpiresAtMs: Long = 0L
+    private var continuousTurnRejected: Boolean = false
+    private var continuousTurnVerified: Boolean = false
+    private var continuousStreamedAnySpeech: Boolean = false
+    private var continuousSilenceRunFrames: Int = 0
+    private val continuousPreRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
+    private var lastModelAudioEnqueueMs: Long = 0L
 
     private var transport: VoiceAudioTransport? = null
     private var uiCallbacks: VoiceUiCallbacks? = null
@@ -228,6 +238,9 @@ class VoiceSessionController(
     }
 
     fun wasLastTurnRejectedBySpeakerGate(): Boolean = speakerTurnRejected
+    fun isOwnerVerificationPending(): Boolean =
+        (speakerGate.isEnabled && speakerGate.isEnrolled) &&
+            speakerPreStreamState == SpeakerPreStreamState.VERIFYING
 
     fun clearQueuedNotifications() {
         notificationQueue.clear()
@@ -265,6 +278,11 @@ class VoiceSessionController(
         pendingSpeakerFrames.clear()
         pendingSpeakerRmsSumDb = 0.0
         pendingSpeakerFrameCount = 0
+        continuousTurnRejected = false
+        continuousTurnVerified = false
+        continuousStreamedAnySpeech = false
+        continuousSilenceRunFrames = 0
+        continuousPreRollRing.clear()
     }
 
     private fun concatByteChunks(chunks: List<ByteArray>): ByteArray {
@@ -355,6 +373,9 @@ class VoiceSessionController(
         notificationQueue.clear()
         directiveQueue.clear()
         localVadGate.reset()
+        acousticFilter.reset()
+        ownerVerifiedLeaseExpiresAtMs = 0L
+        lastModelAudioEnqueueMs = 0L
         bargeInPolicy.reset()
         pendingSpeechTracker.clearRemainder()
         pendingSpeechTracker.markTurnFinishedWithoutInterrupt()
@@ -411,6 +432,9 @@ class VoiceSessionController(
 
         localVadGate.forceCloseOpenTurn()
         localVadGate.reset()
+        acousticFilter.reset()
+        ownerVerifiedLeaseExpiresAtMs = 0L
+        lastModelAudioEnqueueMs = 0L
         bargeInPolicy.reset()
         resetSpeakerPreStream()
         pendingSpeechTracker.clearRemainder()
@@ -531,17 +555,48 @@ class VoiceSessionController(
             currentState == VoiceState.NOTIFICATION_READOUT ||
             currentState == VoiceState.SPEAKING_BARGE_IN_PENDING)
 
+        val softBoost = softSpeechBoostProvider()
+        val manualControl = (transport?.isManualActivityControl() == true)
+        val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost)
+
+        // Suppress sudden non-conversational cough bursts & extreme clipping screams early
+        if (acoustic != null &&
+            (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT ||
+                acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SHOUT_OR_CLIPPING)
+        ) {
+            if (!assistantTalking && speakerPreStreamState == SpeakerPreStreamState.VERIFYING) {
+                pendingSpeakerFrames.clear()
+                pendingSpeakerFrameCount = 0
+                pendingSpeakerRmsSumDb = 0.0
+                speakerPreStreamState = SpeakerPreStreamState.IDLE
+            }
+            uiCallbacks?.onAmplitudeChanged(0f)
+            return
+        }
+
+        // Prevent speaker feedback self-interruption during 150ms loudspeaker AEDP decay window
+        if (assistantTalking && !manualControl) {
+            val isHeadset = lastRouteInfo?.isHeadsetConnected == true
+            val withinAedp = !isHeadset && (clockMs() - lastModelAudioEnqueueMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
+            if (withinAedp && currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
+                acoustic != null && acoustic.harmonicVoicingRatio < 0.52f
+            ) {
+                return
+            }
+        }
+
         val vadDecision = localVadGate.processFrame(
-            pcm16kFrame = event.pcm16k,
-            length = event.pcm16k.size,
+            pcm16kFrame = acoustic?.processedPcm ?: event.pcm16k,
+            length = (acoustic?.processedPcm ?: event.pcm16k).size,
             isAssistantSpeaking = assistantTalking,
             stateLabel = currentState.name
         )
 
         if (assistantTalking) {
+            val frameForBarge = acoustic?.processedPcm ?: event.pcm16k
             val action = bargeInPolicy.evaluateFrameWhileSpeaking(
                 inPendingState = (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING),
-                frame = event.pcm16k,
+                frame = frameForBarge,
                 decision = vadDecision,
                 nowMs = clockMs()
             )
@@ -561,6 +616,7 @@ class VoiceSessionController(
                     transitionTo(resumeState, "barge_in_rejected_${action.reason}")
                 }
                 is BargeInAction.ConfirmInterrupt -> {
+                    ownerVerifiedLeaseExpiresAtMs = clockMs() + VoiceConfig.OWNER_SESSION_LEASE_MS
                     confirmClassCBargeIn(action)
                 }
                 is BargeInAction.PauseForBackchannel -> {
@@ -574,6 +630,17 @@ class VoiceSessionController(
         // Not assistant speaking: LISTENING / USER_SPEAKING / PROCESSING
         val ws = transport ?: return
         val speakerLockActive = speakerGate.isEnabled && speakerGate.isEnrolled
+        if (!ws.isManualActivityControl()) {
+            handleContinuousMicFrame(
+                ws = ws,
+                rawFrame = event.pcm16k,
+                amplitude = event.amplitude,
+                acoustic = acoustic ?: acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost),
+                speakerLockActive = speakerLockActive
+            )
+            return
+        }
+        for (vadEvent in vadDecision.events) {
         for (vadEvent in vadDecision.events) {
             when (vadEvent) {
                 is VadGateEvent.SpeechStarted -> {
@@ -775,6 +842,7 @@ class VoiceSessionController(
         if (speakerTurnRejected) return
 
         val player = audioPlayer ?: return
+        lastModelAudioEnqueueMs = clockMs()
         if (currentState != VoiceState.SPEAKING &&
             currentState != VoiceState.NOTIFICATION_READOUT &&
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
@@ -962,6 +1030,137 @@ class VoiceSessionController(
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
             transitionTo(VoiceState.NOTIFICATION_READOUT, "dispatch_notification_${nextNotif.id}")
             ws.sendExactDirective(nextNotif.promptForModel, turnComplete = true)
+        }
+    }
+
+    /**
+     * Part 7 continuous neural VAD streaming loop:
+     * - Streams quiet/normal speech without `-48dB` local blocking or `Thinking...` freezes.
+     * - Enforces early `320ms` 128-d x-vector owner check + `120s` session lease when Owner Lock is ON.
+     * - Feeds crisp trailing silence (`~900ms`) so Gemini Server VAD responds fast, then recovers quickly.
+     */
+    private fun handleContinuousMicFrame(
+        ws: VoiceAudioTransport,
+        rawFrame: ByteArray,
+        amplitude: Float,
+        acoustic: NonSpeechAcousticFilter.FrameAnalysis,
+        speakerLockActive: Boolean
+    ) {
+        if (continuousPreRollRing.size >= VoiceConfig.PRE_ROLL_FRAMES) {
+            continuousPreRollRing.removeFirst()
+        }
+        continuousPreRollRing.addLast(acoustic.processedPcm.copyOf())
+
+        if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT) {
+            continuousSilenceRunFrames++
+            uiCallbacks?.onAmplitudeChanged(0f)
+
+            // Forward up to ~900ms trailing room silence after valid speech so server VAD closes cleanly
+            if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 46) {
+                ws.sendAudioChunk(rawFrame)
+                if (continuousSilenceRunFrames == 26 && currentState == VoiceState.USER_SPEAKING) {
+                    transitionTo(VoiceState.PROCESSING, "continuous_turn_pause")
+                }
+            } else if (continuousSilenceRunFrames > 46 && continuousStreamedAnySpeech) {
+                continuousStreamedAnySpeech = false
+                continuousTurnVerified = false
+                continuousTurnRejected = false
+                if (currentState == VoiceState.USER_SPEAKING) {
+                    transitionTo(VoiceState.LISTENING, "continuous_idle_silence")
+                }
+            } else if (continuousSilenceRunFrames >= 20) {
+                // Reset unverified/rejected short segment cleanly after 400ms quiet room gap
+                if (speakerPreStreamState != SpeakerPreStreamState.IDLE) {
+                    pendingSpeakerFrames.clear()
+                    pendingSpeakerFrameCount = 0
+                    pendingSpeakerRmsSumDb = 0.0
+                    speakerPreStreamState = SpeakerPreStreamState.IDLE
+                }
+                continuousTurnRejected = false
+            }
+            return
+        }
+
+        // Speech candidate detected (quiet, normal, or loud harmonic voice)
+        continuousSilenceRunFrames = 0
+        if (continuousTurnRejected) {
+            uiCallbacks?.onAmplitudeChanged(0f)
+            return
+        }
+
+        val now = clockMs()
+        val hasValidLease = now < ownerVerifiedLeaseExpiresAtMs
+        if (!speakerLockActive || hasValidLease || continuousTurnVerified) {
+            if (!continuousStreamedAnySpeech) {
+                speakerTurnRejected = false
+                bargeInTurnAwaitingTranscript = false
+                spokenSentenceBuf.clear()
+                uiCallbacks?.onSpokenSentenceUpdated("")
+                uiCallbacks?.onUserTurnStarted()
+                if (currentState != VoiceState.USER_SPEAKING) {
+                    transitionTo(VoiceState.USER_SPEAKING, "continuous_speech_started")
+                }
+                for (pre in continuousPreRollRing) {
+                    ws.sendAudioChunk(pre)
+                }
+                continuousPreRollRing.clear()
+            } else {
+                ws.sendAudioChunk(acoustic.processedPcm)
+            }
+            continuousStreamedAnySpeech = true
+            uiCallbacks?.onAmplitudeChanged(amplitude.coerceAtLeast(0.18f))
+            return
+        }
+
+        // Owner lock enabled and lease not yet verified: buffer ~320ms cleanly then verify 128-d x-vector
+        if (speakerPreStreamState != SpeakerPreStreamState.VERIFYING) {
+            speakerPreStreamState = SpeakerPreStreamState.VERIFYING
+            pendingSpeakerPreRoll = continuousPreRollRing.toList()
+            pendingSpeakerFrames.clear()
+            pendingSpeakerRmsSumDb = 0.0
+            pendingSpeakerFrameCount = 0
+        }
+        pendingSpeakerFrames.add(acoustic.processedPcm.copyOf())
+        pendingSpeakerRmsSumDb += acoustic.rmsDb.toDouble()
+        pendingSpeakerFrameCount++
+        uiCallbacks?.onAmplitudeChanged(amplitude * 0.45f)
+
+        val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
+        if (bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
+            val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+            val dec = speakerGate.allow(
+                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                rmsDb = avgDb,
+                noiseFloorDb = localVadGate.noiseFloorDb
+            )
+            if (dec.allowed) {
+                ownerVerifiedLeaseExpiresAtMs = now + VoiceConfig.OWNER_SESSION_LEASE_MS
+                continuousTurnVerified = true
+                continuousTurnRejected = false
+                speakerTurnRejected = false
+                speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                spokenSentenceBuf.clear()
+                uiCallbacks?.onSpokenSentenceUpdated("")
+                uiCallbacks?.onUserTurnStarted()
+                transitionTo(VoiceState.USER_SPEAKING, "continuous_owner_verified")
+                for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
+                for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
+                pendingSpeakerPreRoll = emptyList()
+                pendingSpeakerFrames.clear()
+                continuousStreamedAnySpeech = true
+                uiCallbacks?.onAmplitudeChanged(amplitude.coerceAtLeast(0.20f))
+            } else {
+                continuousTurnRejected = true
+                speakerTurnRejected = true
+                speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                pendingSpeakerPreRoll = emptyList()
+                pendingSpeakerFrames.clear()
+                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_CONTINUOUS", dec.reason)
+                uiCallbacks?.onAmplitudeChanged(0f)
+                if (currentState != VoiceState.LISTENING) {
+                    transitionTo(VoiceState.LISTENING, "continuous_non_owner_rejected")
+                }
+            }
         }
     }
 

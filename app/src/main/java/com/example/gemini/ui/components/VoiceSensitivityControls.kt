@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -25,22 +25,17 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.gemini.BuildConfig
 import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.live.AuraLiveVoiceManager
+import com.example.gemini.data.live.OwnerVoiceManager
 import com.example.gemini.data.live.VoiceConfig
-import com.example.gemini.data.live.VoiceSensitivityGate
-import kotlinx.coroutines.launch
 
 /**
  * Reusable Voice & Mic Sensitivity controls shared across Settings -> Jarvis -> Live API,
@@ -48,91 +43,39 @@ import kotlinx.coroutines.launch
  */
 @Composable
 fun MicSensitivityControls(modifier: Modifier = Modifier) {
-    val context = LocalContext.current
-    val uiScope = rememberCoroutineScope()
-
-    val dynamicOn by JarvisPreferences.micDynamicSensitivity.state.collectAsState()
-    val sensitivity by JarvisPreferences.micSensitivityLevel.state.collectAsState()
+    val softBoost by JarvisPreferences.softSpeechBoostEnabled.state.collectAsState()
     val noiseFilterId by JarvisPreferences.noiseFilterStrength.state.collectAsState()
     val respondOnlyToMe by JarvisPreferences.respondOnlyToMyVoice.state.collectAsState()
+    val ownerSamplesJson by JarvisPreferences.ownerVoiceSamplesJson.state.collectAsState()
     val enrolledEmb by JarvisPreferences.enrolledVoiceEmbedding.state.collectAsState()
+    val ownerThreshold by JarvisPreferences.ownerVoiceThreshold.state.collectAsState()
+    val voskWakeOn by JarvisPreferences.voskWakeWordEnabled.state.collectAsState()
     val readPrivateNotifs by JarvisPreferences.readPrivateNotifications.state.collectAsState()
     val offerResume by JarvisPreferences.offerResumeAfterInterrupt.state.collectAsState()
     val autoSkipAds by JarvisPreferences.autoSkipAdReels.state.collectAsState()
     val excludedApps by JarvisPreferences.excludedNotificationApps.state.collectAsState()
-    val debugOverlay by JarvisPreferences.showVoiceDebugOverlay.state.collectAsState()
 
-    var enrollStatusMsg by remember { mutableStateOf("") }
-    var isRecordingSample by remember { mutableStateOf(false) }
+    var showEnrollmentDialog by remember { mutableStateOf(false) }
+    val isEnrolled = remember(ownerSamplesJson, enrolledEmb) { OwnerVoiceManager.hasEnrolledProfile() }
+    val sampleCount = remember(ownerSamplesJson, enrolledEmb) { OwnerVoiceManager.enrolledSampleCount() }
+    val activePreset = OwnerVoiceManager.SensitivityPreset.fromThreshold(ownerThreshold)
+
+    if (showEnrollmentDialog) {
+        VoiceEnrollmentDialog(onDismiss = { showEnrollmentDialog = false })
+    }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("Dynamic sensitivity (Auto)", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    "Khud room noise ke hisab se sensitivity adjust karta rahega aur door ke shor ko filter karega.",
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
-                )
+        VoiceToggleRow(
+            title = "Soft & Quiet Speech Pickup",
+            subtitle = "Dheemi awaaz bhi bina chillaye turant sunta hai, aur khansi, chillahat ya bekar shor ignore karta hai.",
+            checked = softBoost,
+            onCheckedChange = {
+                JarvisPreferences.softSpeechBoostEnabled.set(it)
+                AuraLiveVoiceManager.refreshVadSettings()
             }
-            Switch(
-                checked = dynamicOn,
-                onCheckedChange = {
-                    JarvisPreferences.micDynamicSensitivity.set(it)
-                    AuraLiveVoiceManager.refreshVadSettings()
-                }
-            )
-        }
+        )
 
         Spacer(Modifier.height(10.dp))
-
-        // Fixed horizontal wrapping: weight(1f) on label + single-line ellipsized badge on right
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                if (dynamicOn) "Voice pickup (Auto bias)" else "Mic sensitivity (Manual)",
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f).padding(end = 8.dp)
-            )
-            Text(
-                VoiceSensitivityGate.labelFor(sensitivity, dynamicOn),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                softWrap = false,
-                overflow = TextOverflow.Ellipsis,
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-        Slider(
-            value = sensitivity.coerceIn(0f, 1f),
-            onValueChange = {
-                JarvisPreferences.micSensitivityLevel.set(it.coerceIn(0f, 1f))
-                AuraLiveVoiceManager.refreshVadSettings()
-            },
-            valueRange = 0f..1f,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Text(
-            if (dynamicOn) "Badhao to halki aawaz bhi turant sunega; kam karo to sirf tez/paas ki aawaz par respond karega."
-            else "Manual mode: sensitivity directly tumhare slider par fixed rahegi.",
-            fontSize = 11.sp,
-            lineHeight = 15.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-        )
-
-        Spacer(Modifier.height(12.dp))
 
         // Noise Filter Strength: Normal / Strong
         Row(
@@ -181,63 +124,98 @@ fun MicSensitivityControls(modifier: Modifier = Modifier) {
 
         Spacer(Modifier.height(10.dp))
 
-        // Respond only to my voice + quick sample enrollment
+        // Part 7 Owner Voice Match (128-d Biometrics + Strict / Balanced / Relaxed + 3-Step Setup)
         VoiceToggleRow(
-            title = "Respond only to my voice",
-            subtitle = if (enrolledEmb.isNotBlank()) "Voiceprint enrolled — rejects other voices nearby."
-            else "Default OFF. Enroll a short voice sample so Aura prioritizes your voice.",
+            title = "Respond only to my voice (Voice Match)",
+            subtitle = if (isEnrolled) {
+                "Enrolled ($sampleCount/3 samples) · Mode: ${activePreset.label} — rejects other speakers."
+            } else {
+                "Teach Aura your voice in 3 quick phrases so only you can activate or command it."
+            },
             checked = respondOnlyToMe,
-            onCheckedChange = { JarvisPreferences.respondOnlyToMyVoice.set(it) }
+            onCheckedChange = { enabled ->
+                if (enabled && !isEnrolled) {
+                    showEnrollmentDialog = true
+                } else {
+                    JarvisPreferences.respondOnlyToMyVoice.set(enabled)
+                }
+            }
         )
 
-        if (respondOnlyToMe || enrolledEmb.isNotBlank()) {
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    enabled = !isRecordingSample,
-                    onClick = {
-                        isRecordingSample = true
-                        enrollStatusMsg = "Speak normally for 2 seconds..."
-                        uiScope.launch {
-                            val (_, msg) = AuraLiveVoiceManager.captureAndEnrollVoiceSample(context)
-                            enrollStatusMsg = msg
-                            isRecordingSample = false
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OwnerVoiceManager.SensitivityPreset.entries.forEach { preset ->
+                val selected = preset == activePreset
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.25f)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            JarvisPreferences.ownerVoiceThreshold.set(preset.threshold)
+                            JarvisPreferences.ownerVoiceSensitivityPreset.set(preset.id)
                         }
-                    },
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
-                        if (isRecordingSample) "Listening (2s)..." else "Record Voice Sample",
+                        text = preset.label,
                         fontSize = 11.5.sp,
-                        maxLines = 1
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
                 }
-                if (enrolledEmb.isNotBlank()) {
-                    OutlinedButton(
-                        enabled = !isRecordingSample,
-                        onClick = {
-                            AuraLiveVoiceManager.clearVoiceEnrollment()
-                            enrollStatusMsg = "Voice sample cleared."
-                        },
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text("Clear", fontSize = 11.5.sp, maxLines = 1)
-                    }
-                }
-            }
-            if (enrollStatusMsg.isNotBlank()) {
-                Text(
-                    text = enrollStatusMsg,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
             }
         }
+
+        Spacer(Modifier.height(6.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = { showEnrollmentDialog = true },
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    if (isEnrolled) "Train / Test Voice Match" else "Setup Voice Match (3 Steps)",
+                    fontSize = 11.5.sp,
+                    maxLines = 1
+                )
+            }
+            if (isEnrolled) {
+                OutlinedButton(
+                    onClick = { AuraLiveVoiceManager.clearVoiceEnrollment() },
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text("Reset", fontSize = 11.5.sp, maxLines = 1)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        VoiceToggleRow(
+            title = "Offline Vosk wake standby",
+            subtitle = "Uses offline Vosk + Owner Voice Match when Wake Phrase trigger is enabled.",
+            checked = voskWakeOn,
+            onCheckedChange = { JarvisPreferences.voskWakeWordEnabled.set(it) }
+        )
 
         Spacer(Modifier.height(8.dp))
 
@@ -276,16 +254,6 @@ fun MicSensitivityControls(modifier: Modifier = Modifier) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
-
-        if (BuildConfig.DEBUG) {
-            Spacer(Modifier.height(8.dp))
-            VoiceToggleRow(
-                title = "Show VoiceDbg live overlay",
-                subtitle = "Shows live VoiceState, VAD probability, noise floor & false barge-in count.",
-                checked = debugOverlay,
-                onCheckedChange = { JarvisPreferences.showVoiceDebugOverlay.set(it) }
-            )
-        }
     }
 }
 

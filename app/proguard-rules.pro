@@ -89,3 +89,10 @@
 }
 # WorkManager's Room database is created by reflection; R8 full mode strips its no-arg constructor.
 -keep class * extends androidx.room.RoomDatabase { <init>(); }
+
+# Offline Vosk & JNA native bridges (128-d Owner Voice Match & Wake Standby)
+-keep class org.vosk.** { *; }
+-keep class com.sun.jna.** { *; }
+-keepclassmembers class * extends com.sun.jna.** { *; }
+-keep class net.java.dev.jna.** { *; }
+-dontwarn java.awt.**

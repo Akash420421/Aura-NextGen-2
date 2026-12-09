@@ -258,6 +258,10 @@ dependencies {
   implementation(libs.wire.runtime)
   implementation(libs.wire.grpc.client)
 
+  // Offline Vosk speech & 128-d x-vector speaker verification (Part 7 parity)
+  implementation("net.java.dev.jna:jna:5.13.0@aar")
+  implementation("com.alphacephei:vosk-android:0.3.75@aar")
+
   // Navigation
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)

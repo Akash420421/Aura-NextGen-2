@@ -1,14 +1,12 @@
 {
-  "version_code": 263,
-  "version_name": "2.4.23",
+  "version_code": 265,
+  "version_name": "2.4.25",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.23 — New Aura Icon & Notification Branding, Claude-Style White UI, Runtime Fixes, Faithful Voice Relay, Smart Speech Screen Verify & Lightpanda Plan-First Browser",
-    "Applied custom Aura 'A' orbital app logo across launcher adaptive/legacy icons, splash wordmark ('AURA AI'), notification small icons, and de-branded remaining AntiGem labels cleanly",
-    "Fixed apt-get/pkg exit 100 pathing across bundled binaries and libraries, Codex companion executable extraction (codex-code-mode-host) + web_search access, and Antigravity account switching Connecting... hang",
-    "Upgraded Voice <-> Chat relay to report exact structured agent responses (questions, options, blockers, next steps) through a serialized queue, plus silent fresh screen verification on speech start",
-    "Added Plan-First Browser Orchestration (execute_browser_plan) and optional on-demand Lightpanda headless MCP engine (/lightpanda) while preserving all existing Shorts & Reels scroll logic untouched",
-    "Redesigned Chat Home, + sheet (3 cards + Expert/Intelligent/Fast Agent Preference with mid-chat context handover), Sidebar Accounts pill, and categorized Settings (Account/App/Aura, Capabilities, Connectors, Speech & Dictation with shake-to-wake)"
+    "Aura AI v2.4.25 — Part 7 Offline Vosk 128-d Owner Voice Match, Soft-Speech Continuous Streaming & Noise/Chatter Filtering",
+    "Bundled offline Vosk ASR (model-en-us) and 128-d x-vector speaker model (model-spk) with VoskModelManager & OwnerVoiceManager (Strict 0.62 / Balanced 0.70 / Relaxed 0.78)",
+    "Added 'Hey Google'-style 3-phrase Owner Voice Enrollment, Live Recognition Test banner, 120s active owner lease, early 320ms tool gate, and offline Vosk wake-word standby",
+    "Enabled Gemini Live server neural VAD continuous streaming + NonSpeechAcousticFilter for whisper/soft speech pickup, eliminating Thinking... deadlocks while ignoring coughs, screams, fillers & bystander chatter, and removed VoiceDbg overlay"
   ],
   "is_critical": false
 }

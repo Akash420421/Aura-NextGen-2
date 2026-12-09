@@ -65,6 +65,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory {
             .onFailure { CrashLogger.recordNonFatal(this, "AuraContactsManager.init", it) }
         runCatching { com.example.gemini.data.jarvis.JarvisPreferences.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "JarvisPreferences.init", it) }
+        runCatching { com.example.gemini.data.live.VoskModelManager.init(this) }
+            .onFailure { CrashLogger.recordNonFatal(this, "VoskModelManager.init", it) }
         runCatching { com.example.gemini.data.memory.AuraMemoryV2.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AuraMemoryV2.init", it) }
         runCatching { com.example.gemini.data.memory.AgentMemory.init(this) }

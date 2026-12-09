@@ -60,12 +60,22 @@ object VoiceConfig {
     const val MAX_NOISE_FLOOR_DB = -22.0f
     const val NOISE_FLOOR_EMA_ALPHA = 0.04f
     const val MIN_ABSOLUTE_SPEECH_RMS_DB = -48.0f
+    const val SOFT_SPEECH_ABS_FLOOR_DB = -62.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
     const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L
 
-    // --- Server Fallback Activity Detection Timing (Compat Tier >= 1) ---
+    // --- Server Activity Detection Timing (Part 7 Continuous Neural VAD) ---
     const val SERVER_VAD_PREFIX_PADDING_MS = 300
-    const val SERVER_VAD_SILENCE_DURATION_MS = 900
+    const val SERVER_VAD_SILENCE_DURATION_MS = 750
+    const val LOUDSPEAKER_AEDP_MS = 150L
+
+    // --- Optional Speaker Verification Gate & Session Lease ---
+    const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
+    const val SPEAKER_MIN_SEGMENT_MS = 400L
+    const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (Part 7 EARLY_VERIFICATION_FRAMES parity)
+    const val OWNER_SESSION_LEASE_MS = 120_000L // 2-minute active conversation lease once owner verified
+    const val SPEAKER_ENROLL_REQUIRED_PHRASES = 3
+    const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
 
     // --- Barge-In & Sentence Resume ---
     const val BARGE_IN_DUCK_GAIN = 0.30f
@@ -110,7 +120,7 @@ object VoiceConfig {
 
     // --- State Machine Watchdog Timeouts (Fallback safely to LISTENING) ---
     const val STATE_TIMEOUT_USER_SPEAKING_MS = 25_000L
-    const val STATE_TIMEOUT_PROCESSING_MS = 18_000L
+    const val STATE_TIMEOUT_PROCESSING_MS = 6_500L
     const val STATE_TIMEOUT_SPEAKING_MS = 120_000L
     const val STATE_TIMEOUT_BARGE_IN_PENDING_MS = 500L
     const val STATE_TIMEOUT_NOTIFICATION_READOUT_MS = 45_000L
