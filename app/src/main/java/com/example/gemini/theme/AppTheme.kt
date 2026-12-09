@@ -323,7 +323,7 @@ object BuiltInThemes {
         id = if (dark) ANTIGEM_DARK else LIGHT_DEFAULT,
         name = if (dark) "Amber Night" else "Porcelain",
         dark = dark, builtIn = true,
-        about = if (dark) "AntiGem's original warm dark look with the amber accent" else "AntiGem's original clean light look with the amber accent",
+        about = if (dark) "Aura AI's original warm dark look with the amber accent" else "Aura AI's original clean light look with the amber accent",
         colors = buildMap {
             put("primary", 0xFF1A1A1A); put("secondary", 0xFF3F3F46); put("on_primary", 0xFFFFFFFF)
             if (dark) {
@@ -444,7 +444,7 @@ object BuiltInThemes {
                 0xFF0D0E12, 0xFF0D0E12, 0xFF16181D, 0xFF1F2229, 0xFFECEDF0, 0xFF9297A3,
                 0xFF8B9CFF, 0xFF6E7FF3, 0xFFC4A1FF, 0xFF4ADE80, 0xFFF5B454, 0xFFF87171, 0xFF60A5FA,
                 0xFF111318, listOf(0xFFC4A1FF, 0xFF7DD3FC, 0xFF9FE2B0, 0xFFF9B98A, 0xFF5E6573, 0xFF8BB4FF, 0xFFF5D08A, 0xFFB8BDC8)),
-            seeded("graphite", "Graphite", "Warm charcoal with a glowing amber accent: AntiGem's look, refined", true,
+            seeded("graphite", "Graphite", "Warm charcoal with a glowing amber accent: Aura AI's look, refined", true,
                 0xFF121212, 0xFF121212, 0xFF1B1B1C, 0xFF262628, 0xFFEDEBE8, 0xFFA29E98,
                 0xFFF0A04B, 0xFFD9822B, 0xFFB794F4, 0xFF5BD18A, 0xFFF4C152, 0xFFEF6B6B, 0xFF6CB4F2,
                 0xFF161616, listOf(0xFFC678DD, 0xFFE5C07B, 0xFF98C379, 0xFFD19A66, 0xFF6B717D, 0xFF61AFEF, 0xFFE5C07B, 0xFFABB2BF)),

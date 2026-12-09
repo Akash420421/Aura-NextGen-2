@@ -50,7 +50,7 @@ class UpdateCheckWorker(context: Context, params: WorkerParameters) : CoroutineW
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL_ID, "App Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Notifies when a new AntiGem version is available"
+                description = "Notifies when a new Aura AI version is available"
             }
             context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
         }

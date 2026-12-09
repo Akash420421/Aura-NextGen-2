@@ -55,6 +55,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     val selected by backend.selectedModelId.collectAsState()
     val refreshing by backend.isRefreshingModels.collectAsState()
     val error by backend.modelsError.collectAsState()
+    val zeroModelProviders by backend.connectedProvidersWithZeroModels.collectAsState()
     var query by remember { mutableStateOf("") }
     LaunchedEffect(Unit) { backend.refreshModels() }
 
@@ -83,6 +84,29 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 Spacer(Modifier.height(8.dp))
             }
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
+            if (zeroModelProviders.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = com.example.gemini.theme.AppColors.warning.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, com.example.gemini.theme.AppColors.warning.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "Connected (${zeroModelProviders.joinToString()}) returned 0 models",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f)
+                        )
+                        androidx.compose.material3.TextButton(
+                            onClick = { backend.restartServer { backend.refreshModels() } }
+                        ) { Text("Retry sync", fontSize = 11.5.sp) }
+                    }
+                }
+            }
             val shown = models.filter {
                 query.isBlank() || it.displayName.contains(query, true) || it.id.contains(query, true) || it.description.contains(query, true)
             }

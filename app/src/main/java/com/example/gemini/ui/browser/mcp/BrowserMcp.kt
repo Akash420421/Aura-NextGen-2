@@ -8,8 +8,10 @@ import android.util.Base64
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
+import com.example.gemini.data.live.ChatContextBridge
 import com.example.gemini.ui.browser.BrowserSessionManager
 import com.example.gemini.ui.browser.BrowserTabSession
+import com.example.gemini.ui.browser.FloatingBrowserState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -59,6 +61,8 @@ object BrowserMcp {
         "the user may have unlocked it: check browser_list_tabs (lockedByAgent), read the page again and lock it again. " +
         "If a page opens an alert/confirm/prompt, " +
         "answer it with browser_handle_dialog. Pass action_summary (a few words) on actions so the user can follow what you do. " +
+        "To make the live tab visibly appear on the user's phone screen (e.g. so they can view results or fill a CAPTCHA), ALWAYS call " +
+        "`browser_window(action='open_floating')` or `browser_window(action='open_fullscreen')` (or pass display='floating'|'fullscreen' to browser_open_url / browser_switch_tab). " +
         "Omit tab_id to use the active tab; browser_list_tabs lists all tabs."
 
     private const val AGENT_VERSION = 11
@@ -131,9 +135,22 @@ object BrowserMcp {
             "new_tab" to prop("boolean", "Open in a new tab (default false)"),
             "mode" to prop("string", "View mode for the tab: mobile or desktop (wide desktop layout)", listOf("mobile", "desktop")),
             "desktop_mode" to prop("boolean", "Same as mode=desktop when true, mode=mobile when false"),
+            "display" to prop("string", "On-screen window visibility: floating (small window over chat), fullscreen, or background", listOf("floating", "fullscreen", "background")),
             summaryProp,
         ))
-        put(tool("browser_switch_tab", "Show this tab in the browser (make it the active tab).", listOf("tab_id"), "tab_id" to prop("string", "Tab to activate")))
+        put(tool("browser_switch_tab", "Show this tab in the browser (make it the active tab) and optionally surface it in floating or fullscreen UI.",
+            listOf("tab_id"),
+            "tab_id" to prop("string", "Tab to activate"),
+            "display" to prop("string", "On-screen window visibility: floating, fullscreen, or background", listOf("floating", "fullscreen", "background")),
+        ))
+        put(tool("browser_window",
+            "Show, resize/minimize, or switch the visible UI of the in-app browser on the user's screen (without reloading or losing form state). " +
+                "Call this whenever the user asks to open/see the browser or needs to fill a CAPTCHA/login.",
+            listOf("action"),
+            "action" to prop("string", "Window action: open_floating (small popup over chat), open_fullscreen, minimize, close, or status",
+                listOf("open_floating", "open_fullscreen", "minimize", "close", "status")),
+            tabId,
+        ))
         put(tool("browser_close_tab", "Close a tab.", listOf("tab_id"), "tab_id" to prop("string", "Tab to close")))
         put(tool("browser_set_view_mode",
             "Switch a tab between mobile and desktop view (desktop user agent and wide layout). Reloads the page.",
@@ -302,16 +319,48 @@ object BrowserMcp {
             val pageTab = if (name in pageTools) tab(context, args).also {
                 BrowserAgentLock.begin(it)
                 lockedTab = it
+                if (name in setOf("browser_computer", "browser_form_input", "browser_upload_file")) {
+                    revealBrowserUiIfAppropriate(args.optString("display", ""), it.id, true)
+                }
                 if (BrowserAgentLock.takeUserUnlocked(it.id)) out.text("Note: the user unlocked this tab and may have used it, so earlier refs and screenshots can be out of date: " +
                     "read the page again before relying on them. If your task is not finished, lock it again with browser_lock.")
             } else null
             when (name) {
                 "browser_list_tabs" -> out.text(withContext(Dispatchers.Main) { manager.listTabsJson() }.toString(2))
-                "browser_open_url" -> openUrl(context, args, out)
+                "browser_window" -> {
+                    val requestedAction = args.optString("action", "status")
+                    val reqTabId = args.optString("tab_id").trim().ifBlank { null }
+                    if (reqTabId != null) {
+                        val exists = withContext(Dispatchers.Main) { manager.switchTab(reqTabId) }
+                        if (!exists) throw ToolError(noTab(reqTabId))
+                    }
+                    val targetTab = withContext(Dispatchers.Main) { manager.getTab(reqTabId) ?: manager.getActiveTab() }
+                    val msg = FloatingBrowserState.applyWindowAction(
+                        action = requestedAction,
+                        tabId = targetTab?.id,
+                        currentViewMode = ChatContextBridge.currentViewMode,
+                        onEnterFullscreen = { ChatContextBridge.requestViewMode("BROWSER") },
+                        onLeaveFullscreenToChat = {
+                            val targetMode = ChatContextBridge.previousNonBrowserMode.takeIf { it != "BROWSER" } ?: "CHAT"
+                            ChatContextBridge.requestViewMode(targetMode)
+                        }
+                    )
+                    out.text(msg)
+                }
+                "browser_open_url" -> {
+                    openUrl(context, args, out)
+                    val activeId = withContext(Dispatchers.Main) {
+                        args.optString("tab_id").trim().ifBlank { null } ?: manager.getActiveTab()?.id
+                    }
+                    if (!activeId.isNullOrBlank()) {
+                        revealBrowserUiIfAppropriate(args.optString("display", ""), activeId, true)
+                    }
+                }
                 "browser_switch_tab" -> {
                     val id = args.optString("tab_id")
                     if (!withContext(Dispatchers.Main) { manager.switchTab(id) }) throw ToolError(noTab(id))
-                    out.text("Switched to tab $id")
+                    revealBrowserUiIfAppropriate(args.optString("display", ""), id, true)
+                    out.text("Switched to tab $id (${FloatingBrowserState.state.value.mode.name})")
                 }
                 "browser_close_tab" -> {
                     val id = args.optString("tab_id")
@@ -527,6 +576,20 @@ object BrowserMcp {
     }
 
     // ======================= navigation & tabs =======================
+
+    private fun revealBrowserUiIfAppropriate(displayArg: String, tabId: String, isInteraction: Boolean) {
+        FloatingBrowserState.maybeRevealForAgentAction(
+            displayArg = displayArg,
+            tabId = tabId,
+            currentViewMode = ChatContextBridge.currentViewMode,
+            isBrowserInteractionTool = isInteraction,
+            onEnterFullscreen = { ChatContextBridge.requestViewMode("BROWSER") },
+            onLeaveFullscreenToChat = {
+                val fallback = ChatContextBridge.previousNonBrowserMode.takeIf { it != "BROWSER" } ?: "CHAT"
+                ChatContextBridge.requestViewMode(fallback)
+            }
+        )
+    }
 
     private suspend fun openUrl(context: Context, args: JSONObject, out: Out) {
         val url = args.optString("url").trim()

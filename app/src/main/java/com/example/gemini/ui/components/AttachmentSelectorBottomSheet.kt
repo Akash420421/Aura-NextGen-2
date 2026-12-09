@@ -1,8 +1,10 @@
 package com.example.gemini.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.WorkspacePremium
@@ -158,18 +161,20 @@ fun AttachmentSelectorBottomSheet(
                     )
                 }
 
-                // Agent Preference Selector Row ("Expert | Intelligent | Fast") + Model Sync
+                // Agent Preference Selector Row ("Expert | Intelligent | Aura Free Models | API Key") + Model Sync
                 val tierTitle = when (agentKind) {
                     com.example.gemini.domain.model.AgentKind.AGY -> "Expert"
                     com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
-                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Fast"
-                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Expert"
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free Models"
+                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep Mode"
+                    com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
                 }
                 val tierSubtitle = when (agentKind) {
                     com.example.gemini.domain.model.AgentKind.AGY -> "Deep reasoning & autonomous coding"
                     com.example.gemini.domain.model.AgentKind.CODEX -> "Precision logic & verification"
-                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Instant everyday assistance"
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Free cloud & everyday coding"
                     com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep architectural reasoning"
+                    com.example.gemini.domain.model.AgentKind.API_KEY -> "Direct OpenAI, Anthropic, Grok & Gemini keys"
                 }
                 var isTierExpanded by remember { mutableStateOf(false) }
 
@@ -202,6 +207,7 @@ fun AttachmentSelectorBottomSheet(
                                     imageVector = when (agentKind) {
                                         com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
                                         com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
+                                        com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
                                         else -> Icons.Outlined.WorkspacePremium
                                     },
                                     contentDescription = null,
@@ -212,10 +218,13 @@ fun AttachmentSelectorBottomSheet(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Agent Preference · $tierTitle",
+                                    text = "Preference · $tierTitle",
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF171717)
+                                    color = Color(0xFF171717),
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = tierSubtitle,
@@ -251,7 +260,8 @@ fun AttachmentSelectorBottomSheet(
                                 val tiers = listOf(
                                     Triple(com.example.gemini.domain.model.AgentKind.AGY, "Expert", "Deep reasoning & full autonomy"),
                                     Triple(com.example.gemini.domain.model.AgentKind.CODEX, "Intelligent", "Precision coding & structured analysis"),
-                                    Triple(com.example.gemini.domain.model.AgentKind.OPENCODE, "Fast", "Lightweight instant everyday help")
+                                    Triple(com.example.gemini.domain.model.AgentKind.OPENCODE, "Aura Free Models", "Free cloud & everyday coding"),
+                                    Triple(com.example.gemini.domain.model.AgentKind.API_KEY, "API Key", "Direct keys for OpenAI, Grok, Claude & Gemini")
                                 )
                                 tiers.forEach { (kind, name, desc) ->
                                     val selected = kind == agentKind
@@ -315,7 +325,7 @@ fun AttachmentSelectorBottomSheet(
                 }
 
                 if (geminiModels.isNotEmpty()) {
-                    var isModelExpanded by remember { mutableStateOf(false) }
+                    var isModelExpanded by remember(agentKind) { mutableStateOf(false) }
                     val currentModel = geminiModels.find { it.id == selectedModelId }
                         ?: geminiModels.firstOrNull()
 
@@ -418,8 +428,8 @@ fun AttachmentSelectorBottomSheet(
                             // Expanded list of other available models (Scrollable ~140dp max height)
                             AnimatedVisibility(
                                 visible = isModelExpanded && geminiModels.size > 1,
-                                enter = fadeIn(),
-                                exit = fadeOut()
+                                enter = expandVertically() + fadeIn(),
+                                exit = shrinkVertically() + fadeOut()
                             ) {
                                 Column(
                                     modifier = Modifier

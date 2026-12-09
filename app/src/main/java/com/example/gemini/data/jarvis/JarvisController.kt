@@ -178,6 +178,11 @@ object JarvisController {
         ).also { it.start() }
     }
 
+    /** Backend of the Jarvis chat (API Key). */
+    val jarvisDirectApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend by lazy {
+        com.example.gemini.data.agent.apikey.DirectApiChatBackend(app, scope, ChatSessionStore(), vm.directApiPrefs).also { it.start() }
+    }
+
     /** Jarvis cannot work as set up (no agent picked, the agent is off, the model is gone): said and shown as is. */
     class JarvisSetupException(message: String) : Exception(message)
 
@@ -428,6 +433,8 @@ object JarvisController {
             jarvisOpenCode.isCurrentChatActivelyRunning.value
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) {
             jarvisCodex.isCurrentChatActivelyRunning.value
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
+            jarvisDirectApi.isStreaming.value
         } else {
             System.currentTimeMillis() < agyBusyUntil ||
                 vm.agyBackend.conversations.value.any { it.id == id && it.isRunning }
@@ -465,6 +472,7 @@ object JarvisController {
             AgentKind.CLAUDE.name -> jarvisClaude.messages.value
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
+            AgentKind.API_KEY.name -> jarvisDirectApi.messages.value
             else -> return null
         }
         val call = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }
@@ -509,6 +517,8 @@ object JarvisController {
             jarvisOpenCode.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) {
             jarvisCodex.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
+            jarvisDirectApi.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else {
             runCatching { readChat(id).lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content }.getOrNull()
         }
@@ -562,6 +572,7 @@ object JarvisController {
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
+        AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
 
@@ -1372,6 +1383,7 @@ object JarvisController {
             AgentKind.CLAUDE.name -> jarvisClaude.messages.value
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
+            AgentKind.API_KEY.name -> jarvisDirectApi.messages.value
             else -> runCatching { readChat(id) }.getOrNull() ?: return null
         }
         return msgs.lastOrNull { it.role == MessageRole.ASSISTANT }?.toolCalls?.lastOrNull { it.status == "RUNNING" }
@@ -1568,6 +1580,7 @@ object JarvisController {
                 AgentKind.AGY -> sendAgy(prompt)
                 AgentKind.OPENCODE -> sendOpenCode(prompt)
                 AgentKind.CODEX -> sendCodex(prompt)
+                AgentKind.API_KEY -> sendDirectApi(prompt)
             }
         } catch (e: Exception) {
             // the saved Jarvis chat was deleted: start a new one and send this message there (once)
@@ -1701,6 +1714,32 @@ object JarvisController {
         b.sendMessage(prompt)
     }
 
+    private suspend fun sendDirectApi(prompt: String) {
+        val b = jarvisDirectApi
+        if (!vm.directApiPrefs.hasAnyConfiguredKey()) {
+            throw JarvisSetupException("No API key is configured. Add one in Settings → API Keys.")
+        }
+        val wanted = JarvisPreferences.modelId.value
+        var id = JarvisPreferences.currentChatId.value
+        if (id.isBlank() || JarvisPreferences.currentChatAgent.value != AgentKind.API_KEY.name) {
+            b.startNewChat()
+            id = b.currentConversation.value?.id ?: error("Could not create the Jarvis chat")
+            JarvisPreferences.currentChatId.set(id)
+            JarvisPreferences.currentChatAgent.set(AgentKind.API_KEY.name)
+            JarvisPreferences.addChatId(id)
+            if (wanted.isNotBlank()) b.selectModel(wanted)
+            scope.launch {
+                delay(1500)
+                b.renameConversation(id, "Jarvis · " + java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
+                vm.directApiBackend.retryConnections()
+            }
+        } else if (b.currentConversation.value?.id != id) {
+            b.selectConversation(id)
+            delay(200)
+        }
+        b.sendMessage(prompt)
+    }
+
     private suspend fun sendAgy(prompt: String) {
         var id = JarvisPreferences.currentChatId.value
         val model = JarvisPreferences.modelId.value.ifBlank { vm.agyBackend.selectedModelId.value }
@@ -1776,6 +1815,14 @@ object JarvisController {
                 JarvisTasks.codexBackendOf(id) != null -> JarvisTasks.codexBackendOf(id)!!.selectModel(modelId)
                 else -> vm.codexBackend.switchModelOf(id, modelId).getOrThrow()
             }
+            AgentKind.API_KEY -> when {
+                id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name -> jarvisDirectApi.selectModel(modelId)
+                vm.currentConversation.value?.id == id -> vm.directApiBackend.selectModel(modelId)
+                else -> {
+                    jarvisDirectApi.selectConversation(id)
+                    jarvisDirectApi.selectModel(modelId)
+                }
+            }
         }
     }
 
@@ -1798,6 +1845,14 @@ object JarvisController {
             AgentKind.AGY -> hub.cancelCascadeInvocation(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.OPENCODE -> vm.openCodeBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.CODEX -> vm.codexBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            AgentKind.API_KEY -> {
+                if (id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
+                    jarvisDirectApi.stopStreaming()
+                } else {
+                    vm.directApiBackend.stopStreaming()
+                }
+                "Stopped."
+            }
         }
     }
 
@@ -1814,6 +1869,7 @@ object JarvisController {
                 AgentKind.CLAUDE -> vm.claudeBackend.loadMessages(id)
                 AgentKind.OPENCODE -> vm.openCodeBackend.loadMessages(id)
                 AgentKind.CODEX -> vm.codexBackend.loadMessages(id)
+                AgentKind.API_KEY -> vm.directApiBackend.loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
                     com.example.gemini.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, id)
@@ -1822,7 +1878,7 @@ object JarvisController {
         }.getOrDefault(emptyList())
         knownAgentOf(id)?.let { return load(it) }
         // in no list yet (just created, list not refreshed): try every agent instead of guessing one
-        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
+        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.API_KEY, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
         return emptyList()
     }
 
@@ -1834,7 +1890,8 @@ object JarvisController {
             JarvisTasks.codexBackendOf(id)?.messages?.value,
             JarvisDriver.claudeOf(id)?.messages?.value,
             JarvisDriver.openCodeOf(id)?.messages?.value,
-            JarvisDriver.codexOf(id)?.messages?.value
+            JarvisDriver.codexOf(id)?.messages?.value,
+            JarvisDriver.directApiOf(id)?.messages?.value
         ).firstOrNull { !it.isNullOrEmpty() }
 
     /** The agent chat [id] runs on, when the app knows it for sure. */
@@ -2183,7 +2240,7 @@ object JarvisController {
             JarvisPreferences.currentChatAgent.value == AgentKind.OPENCODE.name && jarvisId.isNotBlank() -> add(openCodePerms(jarvisOpenCode, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name && jarvisId.isNotBlank() -> add(codexPerms(jarvisCodex, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name || jarvisId.isBlank() -> add(claudePerms(jarvisClaude, "jarvis"))
-            else -> add(agyOffscreenPerms(jarvisId, "jarvis"))
+            JarvisPreferences.currentChatAgent.value == AgentKind.AGY.name -> add(agyOffscreenPerms(jarvisId, "jarvis"))
         }
         add(claudePerms(opsClaude, "ops"))
         val onScreen = vm.currentConversation.value
@@ -2199,6 +2256,7 @@ object JarvisController {
             AgentKind.CLAUDE -> claudePerms(vm.claudeBackend, "screen")
             AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackend, "screen")
             AgentKind.CODEX -> codexPerms(vm.codexBackend, "screen")
+            AgentKind.API_KEY -> emptyList()
             else -> agyPerms()
         }
         // the chat on screen counts as a task's (or a Jarvis text chat's) when it is one

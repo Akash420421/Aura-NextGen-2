@@ -35,7 +35,8 @@ class AndroidLocalBridgeServer private constructor() {
         NOTES("notes_mcp"),
         JARVIS("jarvis_mcp"),
         THEME("theme_mcp"),
-        LIVE_DATA("live_data_mcp")
+        LIVE_DATA("live_data_mcp"),
+        AURA_CONTROL("aura_control_mcp")
     }
 
     companion object {
@@ -48,6 +49,7 @@ class AndroidLocalBridgeServer private constructor() {
         const val JARVIS_MCP_NAME = "jarvis_mcp"
         const val THEME_MCP_NAME = "theme_mcp"
         const val LIVE_DATA_MCP_NAME = "live_data_mcp"
+        const val AURA_CONTROL_MCP_NAME = "aura_control_mcp"
         fun isDeveloperMcpName(name: String) = name == DEVELOPER_MCP_NAME || name == LEGACY_DEVELOPER_MCP_NAME
         private const val TAG = "AndroidBridgeServer"
         private const val MAX_HEADER_BYTES = 64 * 1024
@@ -267,6 +269,7 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/jarvis" -> handleMcpHttp(McpEndpoint.JARVIS, method, body, out, headers["mcp-session-id"])
                     path == "/theme" -> handleMcpHttp(McpEndpoint.THEME, method, body, out)
                     path == "/live_data" -> handleMcpHttp(McpEndpoint.LIVE_DATA, method, body, out)
+                    path == "/aura_control" -> handleMcpHttp(McpEndpoint.AURA_CONTROL, method, body, out)
                     path == "/api/health" -> {
                         val res = JSONObject().apply {
                             put("status", "ok")
@@ -295,7 +298,7 @@ class AndroidLocalBridgeServer private constructor() {
             if (out != null && req != null && !out.used) {
                 runCatching {
                     val path = req.rawPath.substringBefore("?")
-                    if (path == "/browser" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/theme" || path == "/live_data") {
+                    if (path == "/browser" || path == "/lightpanda" || path == "/terminal" || path == "/google_flow" || path == "/extension_developer" || path == "/android" || path == "/notes" || path == "/jarvis" || path == "/theme" || path == "/live_data" || path == "/aura_control") {
                         val id = runCatching { JSONObject(req.body).opt("id") }.getOrNull()
                         sendResponse(out, 200, "application/json", jsonRpcError(id, -32603, "Internal error: ${t.message ?: t.javaClass.simpleName}").toString())
                     } else {
@@ -331,8 +334,12 @@ class AndroidLocalBridgeServer private constructor() {
     }
 
     private suspend fun handleMcpHttp(endpoint: McpEndpoint, method: String, body: String, out: OutputStream, session: String? = null) {
+        if (method == "DELETE") {
+            sendResponse(out, 204, "application/json", "")
+            return
+        }
         if (method != "POST") {
-            sendResponse(out, 405, "application/json", jsonRpcError(null, -32600, "Use POST for MCP requests").toString(), allow = "POST, OPTIONS")
+            sendResponse(out, 405, "application/json", jsonRpcError(null, -32600, "Use POST for MCP requests").toString(), allow = "POST, DELETE, OPTIONS")
             return
         }
         val trimmed = body.trim()
@@ -365,7 +372,8 @@ class AndroidLocalBridgeServer private constructor() {
                 // a new connection of Jarvis' endpoint gets its session id with the initialize answer
                 val newSession = if (endpoint == McpEndpoint.JARVIS && req.optString("method") == "initialize") java.util.UUID.randomUUID().toString() else null
                 val result = runMcpRequest(withJarvisSession(req, endpoint, session), endpoint).toString()
-                sendResponse(out, 200, "application/json", result, extraHeaders = newSession?.let { mapOf("Mcp-Session-Id" to it) }.orEmpty())
+                val sessionHeader = (newSession ?: session)?.takeIf { it.isNotBlank() }?.let { mapOf("Mcp-Session-Id" to it) }.orEmpty()
+                sendResponse(out, 200, "application/json", result, extraHeaders = sessionHeader)
             }
         }
     }
@@ -401,6 +409,7 @@ class AndroidLocalBridgeServer private constructor() {
         val statusText = when (statusCode) {
             200 -> "OK"
             202 -> "Accepted"
+            204 -> "No Content"
             400 -> "Bad Request"
             401 -> "Unauthorized"
             404 -> "Not Found"
@@ -451,6 +460,7 @@ class AndroidLocalBridgeServer private constructor() {
                     if (endpoint == McpEndpoint.JARVIS) put("instructions", com.example.gemini.data.jarvis.JarvisMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.THEME) put("instructions", com.example.gemini.theme.ThemeMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LIVE_DATA) put("instructions", com.example.gemini.data.web.LiveDataMcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.AURA_CONTROL) put("instructions", com.example.gemini.data.skills.AuraControlMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.BROWSER) put("instructions", com.example.gemini.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LIGHTPANDA) put("instructions", com.example.gemini.ui.browser.mcp.LightpandaManager.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
@@ -513,6 +523,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (endpoint == McpEndpoint.JARVIS) return com.example.gemini.data.jarvis.JarvisMcp.tools()
         if (endpoint == McpEndpoint.THEME) return com.example.gemini.theme.ThemeMcp.tools()
         if (endpoint == McpEndpoint.LIVE_DATA) return com.example.gemini.data.web.LiveDataMcp.tools()
+        if (endpoint == McpEndpoint.AURA_CONTROL) return com.example.gemini.data.skills.AuraControlMcp.tools()
         if (endpoint == McpEndpoint.BROWSER) return com.example.gemini.ui.browser.mcp.BrowserMcp.tools()
         if (endpoint == McpEndpoint.LIGHTPANDA) return com.example.gemini.ui.browser.mcp.LightpandaManager.tools(appContext!!)
         val tools = JSONArray()
@@ -625,6 +636,7 @@ class AndroidLocalBridgeServer private constructor() {
         if (toolName.startsWith("jarvis_")) return com.example.gemini.data.jarvis.JarvisMcp.call(appContext!!, toolName, args)
         if (toolName.startsWith("theme_")) return com.example.gemini.theme.ThemeMcp.call(toolName, args)
         if (toolName.startsWith("live_")) return com.example.gemini.data.web.LiveDataMcp.call(toolName, args)
+        if (toolName.startsWith("aura_")) return com.example.gemini.data.skills.AuraControlMcp.call(appContext, toolName, args)
         if (toolName.startsWith("browser_")) return com.example.gemini.ui.browser.mcp.BrowserMcp.call(appContext!!, toolName, args)
 
         if (toolName.startsWith("flow_")) {

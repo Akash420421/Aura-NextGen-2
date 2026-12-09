@@ -72,7 +72,7 @@ object MultiAgentSwarmRoles {
 
     private val roleByHandle: Map<String, AgentRoleSpec> = roles.associateBy { it.handle.lowercase() }
     private val MENTION_REGEX = Regex("(?<=^|\\s)@(swarm|team|planner|researcher|coder|reviewer|tester)(?=\\s|$|[,!?:;](?:\\s|$))", RegexOption.IGNORE_CASE)
-    private val EXPANSION_BLOCK = Regex("<antigem-expansion command=\"[^\"]*\">[\\s\\S]*?</antigem-expansion>")
+    private val EXPANSION_BLOCK = Regex("<(?:aura-expansion|antigem-expansion) command=\"[^\"]*\">[\\s\\S]*?</(?:aura-expansion|antigem-expansion)>")
 
     fun suggestions(query: String): List<AgentRoleSpec> {
         val q = query.trim().lowercase()
@@ -86,16 +86,16 @@ object MultiAgentSwarmRoles {
 
     fun findRole(handle: String): AgentRoleSpec? = roleByHandle[handle.trim().removePrefix("@").lowercase()]
 
-    private val EXPANSION_COMMAND_BLOCK = Regex("<antigem-expansion command=\"([^\"]*)\">[\\s\\S]*?</antigem-expansion>")
+    private val EXPANSION_COMMAND_BLOCK = Regex("<(?:aura-expansion|antigem-expansion) command=\"([^\"]*)\">[\\s\\S]*?</(?:aura-expansion|antigem-expansion)>")
 
     fun collapseRoleMentions(text: String): String =
-        if (!text.contains("<antigem-expansion ")) text
+        if (!text.contains("<aura-expansion ") && !text.contains("<antigem-expansion ")) text
         else EXPANSION_COMMAND_BLOCK.replace(text) { it.groupValues[1] }
 
     /**
      * Expands `@swarm` / `@planner` / `@coder` / `@reviewer` / `@researcher` / `@tester` mentions
-     * into collapsible `<antigem-expansion command="@handle">...</antigem-expansion>` directives,
-     * leaving any text already inside an `<antigem-expansion>` block untouched.
+     * into collapsible `<aura-expansion command="@handle">...</aura-expansion>` directives,
+     * leaving any text already inside an expansion block untouched.
      */
     fun expandRoleMentions(text: String): String {
         if (!text.contains('@')) return text
@@ -111,9 +111,9 @@ object MultiAgentSwarmRoles {
             val handle = m.groupValues[1].lowercase()
             val spec = roleByHandle[handle] ?: continue
             out.append(text, last, m.range.first)
-            out.append("<antigem-expansion command=\"@${spec.handle}\">\n")
+            out.append("<${PromptExpansionCodec.TAG} command=\"@${spec.handle}\">\n")
             out.append(spec.directive)
-            out.append("\n</antigem-expansion>")
+            out.append("\n</${PromptExpansionCodec.TAG}>")
             last = m.range.last + 1
         }
         if (last == 0) return text

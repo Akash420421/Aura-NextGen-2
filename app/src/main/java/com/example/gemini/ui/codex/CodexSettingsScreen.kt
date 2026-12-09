@@ -78,11 +78,13 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
     val account by backend.account.collectAsState()
     val limits by backend.rateLimits.collectAsState()
     val mode by backend.prefs.permissionMode.collectAsState()
+    val cachedMcp by backend.mcpServers.collectAsState()
     var mcp by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
         backend.refreshStatus()
         backend.mcpServerNames().onSuccess { mcp = it.size }
     }
+    val mcpCount = mcp ?: cachedMcp.size.takeIf { it > 0 }
     fun row(page: CodexSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
         com.example.gemini.ui.settings.SettingsRowItem(icon, CodexAccent, page.title, value, valueColor) { onOpen(page) }
     val ready = state == CodexState.READY
@@ -94,7 +96,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                     if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: "Signed in" else state.label,
                     if (ready) CodexAccent else MaterialTheme.colorScheme.error),
                 row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
-                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" })
+                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcpCount?.takeIf { it > 0 }?.let { "$it servers" })
             ),
             listOf(
                 row(CodexSettingsPage.SERVER, Icons.Outlined.Dns,

@@ -923,7 +923,9 @@ func (h *Handler) getSavedProjectsPath() string {
 	if err != nil {
 		home = h.Cfg.HomeDir
 	}
-	return filepath.Join(home, ".antigem", "projects.json")
+	target := filepath.Join(home, ".auraai", "projects.json")
+	config.MigrateLegacyFile(target, filepath.Join(home, ".antigem", "projects.json"))
+	return target
 }
 
 func (h *Handler) loadSavedProjects() []models.ProjectSummary {
@@ -951,7 +953,7 @@ func (h *Handler) ProjectsHandler(w http.ResponseWriter, r *http.Request) {
 	seenPaths := make(map[string]bool)
 	var projects []models.ProjectSummary
 
-	// 1. Saved projects from ~/.antigem/projects.json
+	// 1. Saved projects from ~/.auraai/projects.json (auto-migrated from ~/.antigem/projects.json)
 	saved := h.loadSavedProjects()
 	for _, p := range saved {
 		clean := filepath.Clean(expandHome(p.Path))

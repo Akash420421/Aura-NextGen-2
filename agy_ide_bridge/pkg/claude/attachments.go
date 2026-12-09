@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gemini-server/pkg/config"
 )
 
 // Attachments of Claude chats are saved as files under one root (per chat folder) and the message tells Claude
@@ -20,7 +22,9 @@ const maxAttachmentBytes = 64 << 20
 var unsafeNameChars = regexp.MustCompile(`[^A-Za-z0-9._ -]+`)
 
 func (m *Manager) attachmentsRoot() string {
-	return filepath.Join(m.HomeDir, ".antigem", "claude-attachments")
+	dir := filepath.Join(m.HomeDir, ".auraai", "claude-attachments")
+	config.MigrateLegacyDir(dir, filepath.Join(m.HomeDir, ".antigem", "claude-attachments"))
+	return dir
 }
 
 // handleAttachments: POST saves one file for a chat; GET /attachments/raw?path= returns a saved file.

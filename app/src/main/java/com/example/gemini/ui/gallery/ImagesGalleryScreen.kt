@@ -119,6 +119,7 @@ fun ImagesGalleryScreen(
                 File(context.filesDir, "generated_images"),
                 File("/sdcard/Pictures/AURA_Vision"),
                 File("/sdcard/DCIM/AURA_AI_Chats"),
+                File("/sdcard/Download/Aura AI"),
                 File("/sdcard/Download/AntiGem"),
                 File(context.filesDir, "images"),
                 File(context.cacheDir, "images"),

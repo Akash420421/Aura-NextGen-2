@@ -74,6 +74,11 @@ private val AGENT_OPTIONS = listOf(
         AgentKind.CODEX,
         "Codex",
         "OpenAI's Codex CLI on this device: sign in with your ChatGPT account (or an API key)."
+    ),
+    AgentOption(
+        AgentKind.API_KEY,
+        "API Key",
+        "Connect directly using your own OpenAI, SuperGrok, Anthropic, OpenRouter, Gemini or custom API keys."
     )
 )
 

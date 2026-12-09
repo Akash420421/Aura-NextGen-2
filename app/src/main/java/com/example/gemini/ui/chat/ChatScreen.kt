@@ -54,6 +54,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.AnnotatedString
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
@@ -180,8 +181,9 @@ fun ChatScreen(
     val isClaudeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.CLAUDE
     val isOpenCodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.OPENCODE
     val isCodexChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.CODEX
+    val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -207,6 +209,11 @@ fun ChatScreen(
     var openCodexSettings by remember { mutableStateOf(false) }
     // the Codex page Settings opens on (Server & install for the Install button, Account for Sign in, MCP for /mcp)
     var codexSettingsPage by remember { mutableStateOf<com.example.gemini.ui.codex.CodexSettingsPage?>(null) }
+    val directApiBackend = viewModel.directApiBackend
+    val directApiConfigured by directApiBackend.prefs.configuredProviderIds.collectAsState()
+    val directApiProviders by directApiBackend.prefs.providers.collectAsState()
+    val directApiModelCount = directApiBackend.availableModels.collectAsState().value.size
+    var openApiKeySettings by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
@@ -395,6 +402,12 @@ fun ChatScreen(
     LaunchedEffect(Unit) {
         com.example.gemini.ui.opencode.OpenCodeUiEvents.openProviders.collect {
             openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS
+            showSettingsDialog = true
+        }
+    }
+    LaunchedEffect(Unit) {
+        com.example.gemini.ui.apikey.DirectApiUiEvents.openSettings.collect {
+            openApiKeySettings = true
             showSettingsDialog = true
         }
     }
@@ -707,7 +720,17 @@ fun ChatScreen(
             onRetry = { codexBackend.retryConnections() }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry)
+    val apiKeyEntry = if (com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents) {
+        com.example.gemini.ui.agents.apiKeyStatusEntry(
+            configuredCount = directApiConfigured.size,
+            modelCount = directApiModelCount,
+            onConfigure = {
+                openApiKeySettings = true
+                showSettingsDialog = true
+            }
+        )
+    } else null
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, apiKeyEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -895,7 +918,7 @@ fun ChatScreen(
 
     var allSlashCommands by remember { mutableStateOf(com.example.gemini.data.remote.SlashCommandsCache.getCachedSync()) }
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat) emptyList() else allSlashCommands
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
 
     LaunchedEffect(agyHubUrl, systemConnectionState) {
         if (systemConnectionState.isHubOnline) {
@@ -960,6 +983,7 @@ fun ChatScreen(
         showArtifactsDrawer = false
         openOpenCodeSettings = false
         openCodexSettings = false
+        openApiKeySettings = false
         claudeSettingsPage = null
         showNetworkInspectorDialog = false
     }
@@ -1064,7 +1088,7 @@ fun ChatScreen(
         ChatFeedCache.buildFeedItems(messages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
     }
     val feedItems = remember(rawFeedItems, expandedStepGroups, messages) {
-        StepGroups.apply(rawFeedItems, enabled = false, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
+        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
     }
 
     // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
@@ -1114,6 +1138,7 @@ fun ChatScreen(
     val density = LocalDensity.current
     val imeInsets = WindowInsets.imeAnimationTarget
     var isKeyboardAnimating by remember { mutableStateOf(false) }
+    var composerOverlayHeightPx by remember { mutableIntStateOf(0) }
 
     val focusCoordinator = com.example.gemini.ui.components.LocalAppFocusCoordinator.current
     val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -1177,6 +1202,19 @@ fun ChatScreen(
                     }
                 }
                 previousIme = currentIme
+            }
+    }
+
+    // Keep last assistant message lines & Copy row visible when multi-line composer expands vertically
+    LaunchedEffect(listState, density, hasFeedItems) {
+        var previousComposerPx = composerOverlayHeightPx
+        snapshotFlow { composerOverlayHeightPx }
+            .collect { currentHeightPx ->
+                val delta = currentHeightPx - previousComposerPx
+                if (delta > 0 && previousComposerPx > 0 && hasFeedItems && isAtBottom) {
+                    listState.scrollBy(delta.toFloat())
+                }
+                previousComposerPx = currentHeightPx
             }
     }
 
@@ -1676,7 +1714,8 @@ fun ChatScreen(
                         onClick = { showAccountsDialog = true },
                         openCode = openCodeEntry,
                         codex = codexEntry,
-                        codexEmail = codexAccount?.email
+                        codexEmail = codexAccount?.email,
+                        directApi = apiKeyEntry
                     )
                 },
                 claudeActions = remember(viewModel) {
@@ -1684,6 +1723,7 @@ fun ChatScreen(
                         loadMessages = { id ->
                             if (viewModel.openCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
                             else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
+                            else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
                         rename = { id, title -> viewModel.renameConversation(id, title) },
@@ -2378,7 +2418,11 @@ fun ChatScreen(
                                         .fillMaxWidth()
                                         .verticalScroll(emptyScrollState)
                                         .heightIn(min = minHeight)
-                                        .padding(horizontal = 24.dp, vertical = 24.dp),
+                                        .statusBarsPadding()
+                                        .imePadding()
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 24.dp)
+                                        .padding(top = 56.dp, bottom = 92.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.Center
                                 ) {
@@ -2427,7 +2471,8 @@ fun ChatScreen(
                         } else if (visibleMessages.isEmpty()) {
                             val needsAgentSetup = (isClaudeChat && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.READY) ||
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
-                                (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY)
+                                (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) ||
+                                (isApiKeyChat && directApiConfigured.isEmpty())
                             if (isAuraHome && !needsAgentSetup) {
                                 com.example.gemini.ui.home.AuraChatWelcome(
                                     onPromptSelected = { prompt ->
@@ -2445,7 +2490,11 @@ fun ChatScreen(
                                     .fillMaxWidth()
                                     .verticalScroll(emptyScrollState)
                                     .heightIn(min = minHeight)
-                                    .padding(horizontal = 24.dp, vertical = 24.dp),
+                                    .statusBarsPadding()
+                                    .imePadding()
+                                    .navigationBarsPadding()
+                                    .padding(horizontal = 24.dp)
+                                    .padding(top = 56.dp, bottom = 92.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.Center
                             ) {
@@ -2511,7 +2560,19 @@ fun ChatScreen(
                                         secondaryLabel = if (codexState == com.example.gemini.data.agent.codex.CodexState.CHECKING) null else "Server logs",
                                         onSecondary = { showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat) null else systemConnectionState.status) {
+                                } else if (isApiKeyChat && directApiConfigured.isEmpty()) {
+                                    com.example.gemini.ui.agents.AgentSetupPrompt(
+                                        agent = com.example.gemini.domain.model.AgentKind.API_KEY,
+                                        title = "Add an API key",
+                                        message = "Connect directly using your own OpenAI, SuperGrok (xAI), Anthropic, OpenRouter, Google Gemini, or custom API key.",
+                                        statusColor = apiKeyEntry?.color,
+                                        actionLabel = "Open API Key Settings",
+                                        onAction = {
+                                            openApiKeySettings = true
+                                            showSettingsDialog = true
+                                        }
+                                    )
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -2583,6 +2644,14 @@ fun ChatScreen(
                             )
                         }
 
+                        val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        val imeBottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+                        val dynamicComposerBottom = if (composerOverlayHeightPx > 0) {
+                            with(currentDensity) { composerOverlayHeightPx.toDp() } + 12.dp
+                        } else {
+                            navBottomPadding + 132.dp
+                        }
+
                         CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalDensity provides customDensity,
                             com.example.gemini.ui.components.LocalQuestionPanelActive provides true
@@ -2594,7 +2663,7 @@ fun ChatScreen(
                                     contentPadding = if (isAuraHome) {
                                         PaddingValues(
                                             top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp,
-                                            bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 132.dp + WindowInsets.ime.asPaddingValues().calculateBottomPadding()
+                                            bottom = maxOf(navBottomPadding + 132.dp, dynamicComposerBottom) + imeBottomPadding
                                         )
                                     } else {
                                         PaddingValues(top = 12.dp, bottom = 56.dp)
@@ -2762,35 +2831,134 @@ fun ChatScreen(
                                 }
                         }
                     }
+                }
 
+                // Floating "Scroll to latest message" button scoped strictly inside active Chat LazyColumn
+                val showScrollToBottom by remember(
+                    listState,
+                    isScreenVisible,
+                    auraHomeVoice,
+                    visibleMessages.size,
+                    feedItems.size,
+                    isDrawerOpen,
+                    showCustomizeScreen,
+                    showImagesGalleryScreen,
+                    pendingQuestion
+                ) {
+                    derivedStateOf {
+                        isScreenVisible &&
+                            !auraHomeVoice &&
+                            visibleMessages.isNotEmpty() &&
+                            feedItems.isNotEmpty() &&
+                            listState.canScrollForward &&
+                            !isAtBottom &&
+                            !isDrawerOpen &&
+                            !showCustomizeScreen &&
+                            !showImagesGalleryScreen &&
+                            pendingQuestion == null
+                    }
+                }
 
+                AnimatedVisibility(
+                    visible = showScrollToBottom,
+                    enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150)),
+                    exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150)),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(
+                            end = 16.dp,
+                            bottom = if (isAuraHome) {
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp
+                            } else {
+                                14.dp
+                            }
+                        )
+                ) {
+                    val isDark = isAppInDarkTheme()
+                    Surface(
+                        onClick = {
+                            scope.launch {
+                                try {
+                                    if (feedItems.isNotEmpty()) {
+                                        listState.animateScrollToItem(maxOf(0, feedItems.size - 1))
+                                    }
+                                } catch (e: Exception) {
+                                    Log.w("ChatScreen", "Scroll to bottom failed: ${e.message}")
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        color = if (isDark) Color(0xFF2A2A2C) else Color.White,
+                        shadowElevation = 4.dp,
+                        border = BorderStroke(1.dp, if (isDark) Color(0xFF3A3A3C) else Color(0xFFE5E7EB)),
+                        modifier = Modifier.size(38.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Scroll to latest message",
+                                tint = if (isDark) Color(0xFFD1D1D6) else Color(0xFF4A4A4E),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
 
+            val slashMentionOverlays = @Composable {
+                Box(modifier = Modifier.fillMaxWidth()) {
                     // Floating Slash Commands & Skills Autocomplete Suggestions
                     val slash = slashTrigger
                     val slashIndex = slash?.index ?: -1
                     val isSlashActive = slash != null
                     val slashQuery = slash?.query ?: ""
 
-                    // `/plu:` browses custom AntiGem plugins and their skills; custom commands join the normal list
-                    val customCommands = if (isSlashActive) com.example.gemini.data.remote.CustomSlashCommands.commands.toList() else emptyList()
-                    val installedPlugins = if (isSlashActive) com.example.gemini.ui.browser.BrowserExtensionManager.instance.extensions.toList() else emptyList()
+                    // `/plu:` browses custom Aura AI plugins and their skills; custom commands join the normal list
+                    val customCommands by remember(isSlashActive) {
+                        derivedStateOf {
+                            if (isSlashActive) com.example.gemini.data.remote.CustomSlashCommands.commands.toList() else emptyList()
+                        }
+                    }
+                    val installedPlugins by remember(isSlashActive) {
+                        derivedStateOf {
+                            if (isSlashActive) com.example.gemini.ui.browser.BrowserExtensionManager.instance.extensions.toList() else emptyList()
+                        }
+                    }
                     val slashSuggestions = remember(slashQuery, effectiveSlashCommands, isSlashActive, customCommands, installedPlugins) {
                         if (!isSlashActive) emptyList()
                         else if (slashQuery.startsWith("plu:", ignoreCase = true)) com.example.gemini.data.remote.PromptExpansion.pluginSuggestions(slashQuery.substring(4))
                         else {
                             (com.example.gemini.data.remote.PromptExpansion.baseSlashItems() + effectiveSlashCommands).filter { item ->
                                 slashQuery.isBlank() ||
-                                item.name.contains(slashQuery, ignoreCase = true) ||
-                                item.command.removePrefix("/").contains(slashQuery, ignoreCase = true) ||
-                                item.description.contains(slashQuery, ignoreCase = true)
+                                    item.name.contains(slashQuery, ignoreCase = true) ||
+                                    item.command.removePrefix("/").contains(slashQuery, ignoreCase = true) ||
+                                    item.description.contains(slashQuery, ignoreCase = true)
                             }
                         }
                     }
 
                     // a Claude command that needs no argument runs on tap (when nothing else is typed and no turn runs)
-                    val slashRunsOnTap: (com.example.gemini.data.remote.SlashCommandItem) -> Boolean = { item ->
-                        (isClaudeChat || (isCodexChat && item.type == "command")) && item.type != "app" && item.type != "plugin" && item.type != "custom" && item.argumentHint.isBlank() &&
-                            (slash == null || slash.nothingBefore) && !isActivelyRunning && attachments.isEmpty()
+                    val slashRunsOnTap = remember(
+                        isClaudeChat,
+                        isCodexChat,
+                        slash?.nothingBefore,
+                        isActivelyRunning,
+                        attachments.isEmpty()
+                    ) {
+                        { item: com.example.gemini.data.remote.SlashCommandItem ->
+                            (isClaudeChat || (isCodexChat && item.type == "command")) &&
+                                item.type != "app" &&
+                                item.type != "plugin" &&
+                                item.type != "custom" &&
+                                item.argumentHint.isBlank() &&
+                                (slash == null || slash.nothingBefore) &&
+                                !isActivelyRunning &&
+                                attachments.isEmpty()
+                        }
                     }
                     androidx.compose.animation.AnimatedVisibility(
                         visible = slashSuggestions.isNotEmpty(),
@@ -2954,82 +3122,7 @@ fun ChatScreen(
                         }
                     }
                 }
-
-                // Floating "Scroll to latest message" button scoped strictly inside active Chat LazyColumn
-                val showScrollToBottom by remember(
-                    listState,
-                    isScreenVisible,
-                    auraHomeVoice,
-                    visibleMessages.size,
-                    feedItems.size,
-                    isDrawerOpen,
-                    showCustomizeScreen,
-                    showImagesGalleryScreen,
-                    pendingQuestion
-                ) {
-                    derivedStateOf {
-                        isScreenVisible &&
-                            !auraHomeVoice &&
-                            visibleMessages.isNotEmpty() &&
-                            feedItems.isNotEmpty() &&
-                            listState.canScrollForward &&
-                            !isAtBottom &&
-                            !isDrawerOpen &&
-                            !showCustomizeScreen &&
-                            !showImagesGalleryScreen &&
-                            pendingQuestion == null
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = showScrollToBottom,
-                    enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150)),
-                    exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150)),
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(
-                            end = 16.dp,
-                            bottom = if (isAuraHome) {
-                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp
-                            } else {
-                                14.dp
-                            }
-                        )
-                ) {
-                    val isDark = isAppInDarkTheme()
-                    Surface(
-                        onClick = {
-                            scope.launch {
-                                try {
-                                    if (feedItems.isNotEmpty()) {
-                                        listState.animateScrollToItem(maxOf(0, feedItems.size - 1))
-                                    }
-                                } catch (e: Exception) {
-                                    Log.w("ChatScreen", "Scroll to bottom failed: ${e.message}")
-                                }
-                            }
-                        },
-                        shape = CircleShape,
-                        color = if (isDark) Color(0xFF2A2A2C) else Color.White,
-                        shadowElevation = 4.dp,
-                        border = BorderStroke(1.dp, if (isDark) Color(0xFF3A3A3C) else Color(0xFFE5E7EB)),
-                        modifier = Modifier.size(38.dp)
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.fillMaxSize()
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.KeyboardArrowDown,
-                                contentDescription = "Scroll to latest message",
-                                tint = if (isDark) Color(0xFFD1D1D6) else Color(0xFF4A4A4E),
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
             }
-        }
 
             val chatBottomSection = @Composable {
                 Column(
@@ -3250,6 +3343,16 @@ fun ChatScreen(
                     com.example.gemini.ui.codex.CodexControlsStrip(
                         backend = codexBackend,
                         onSelectModel = { showModelSelector = true }
+                    )
+                }
+                if (isApiKeyChat && !auraHomeVoice) {
+                    com.example.gemini.ui.apikey.ApiKeyControlsStrip(
+                        backend = directApiBackend,
+                        onSelectModel = { showModelSelector = true },
+                        onOpenSettings = {
+                            openApiKeySettings = true
+                            showSettingsDialog = true
+                        }
                     )
                 }
 
@@ -3514,8 +3617,8 @@ fun ChatScreen(
                         }
                     }
 
-                    // LAYER 3: Floating Bottom Input / Voice Control Overlay
-                    Box(
+                    // LAYER 3: Floating Bottom Input / Voice Control Overlay (+ `/` and `@` overlays above composer)
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .align(Alignment.BottomCenter)
@@ -3523,30 +3626,42 @@ fun ChatScreen(
                                 if (auraHomeVoice) Modifier else Modifier.windowInsetsPadding(WindowInsets.imeAnimationTarget)
                             )
                     ) {
-                        // Soft, semi-transparent gradient extending all the way to the bottom edge behind navigation bar
+                        if (!auraHomeVoice) {
+                            slashMentionOverlays()
+                        }
+
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .matchParentSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(
-                                            Color.Transparent,
-                                            MaterialTheme.colorScheme.background.copy(alpha = if (isAppDark) 0.35f else 0.40f),
-                                            MaterialTheme.colorScheme.background.copy(alpha = if (isAppDark) 0.70f else 0.75f)
+                                .onSizeChanged { size ->
+                                    if (!auraHomeVoice) composerOverlayHeightPx = size.height
+                                }
+                        ) {
+                            // Soft, semi-transparent gradient extending all the way to the bottom edge behind navigation bar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .matchParentSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                Color.Transparent,
+                                                MaterialTheme.colorScheme.background.copy(alpha = if (isAppDark) 0.35f else 0.40f),
+                                                MaterialTheme.colorScheme.background.copy(alpha = if (isAppDark) 0.70f else 0.75f)
+                                            )
                                         )
                                     )
-                                )
-                        )
+                            )
 
-                        // Floating bottom composer and buttons padded once above system navigation bar
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .navigationBarsPadding()
-                                .padding(bottom = if (auraHomeVoice) 0.dp else 6.dp)
-                        ) {
-                            chatBottomSection()
+                            // Floating bottom composer and buttons padded once above system navigation bar
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .navigationBarsPadding()
+                                    .padding(bottom = if (auraHomeVoice) 0.dp else 6.dp)
+                            ) {
+                                chatBottomSection()
+                            }
                         }
                     }
 
@@ -3576,7 +3691,14 @@ fun ChatScreen(
                             .navigationBarsPadding()
                             .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                     ) {
-                        chatFeedContent(Modifier.weight(1f).fillMaxWidth())
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                            chatFeedContent(Modifier.fillMaxSize())
+                            if (!auraHomeVoice) {
+                                Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                                    slashMentionOverlays()
+                                }
+                            }
+                        }
                         chatBottomSection()
                     }
                     AnimatedVisibility(
@@ -3675,6 +3797,11 @@ fun ChatScreen(
         com.example.gemini.ui.opencode.OpenCodeModelSheet(
             openCodeBackend,
             onOpenSettings = { openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
+        ) { showModelSelector = false }
+    } else if (showModelSelector && isApiKeyChat) {
+        com.example.gemini.ui.apikey.ApiKeyModelSheet(
+            directApiBackend,
+            onOpenSettings = { openApiKeySettings = true; showSettingsDialog = true }
         ) { showModelSelector = false }
     } else if (showModelSelector) {
         ModelSelectorBottomSheet(
@@ -3851,9 +3978,12 @@ fun ChatScreen(
             initialOpenCodePage = openCodeSettingsPage,
             codex = viewModel.codexBackend,
             initialCodexPage = codexSettingsPage,
+            directApi = viewModel.directApiBackend,
             initialSection = requestedSettingsSection
                 ?: if (openOpenCodeSettings) com.example.gemini.ui.settings.SettingsSection.OPENCODE
-                else if (openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX else null,
+                else if (openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
+                else if (openApiKeySettings) com.example.gemini.ui.settings.SettingsSection.API_KEY
+                else null,
             enabledAgents = enabledAgents,
             isApplyingAgents = isApplyingAgents,
             onApplyAgents = { viewModel.applyAgents(it) },
@@ -3871,6 +4001,7 @@ fun ChatScreen(
                 openCodeSettingsPage = null
                 openCodexSettings = false
                 codexSettingsPage = null
+                openApiKeySettings = false
             }
         )
     }
@@ -3943,6 +4074,18 @@ fun ChatScreen(
             onCodexSettings = {
                 scope.launch { drawerState.close() }
                 openCodexSettings = true
+                showSettingsDialog = true
+            },
+            directApi = apiKeyEntry,
+            directApiFacts = listOfNotNull(
+                directApiProviders.filter { it.id in directApiConfigured }.takeIf { it.isNotEmpty() }?.let { list ->
+                    if (list.size <= 2) list.joinToString(", ") { it.name } else "${list.size} providers"
+                },
+                directApiModelCount.takeIf { it > 0 }?.let { "$it models" }
+            ),
+            onDirectApiSettings = {
+                scope.launch { drawerState.close() }
+                openApiKeySettings = true
                 showSettingsDialog = true
             }
         )
@@ -4299,6 +4442,65 @@ fun ChatScreen(
             onDismiss = {
                 scope.launch {
                     viewModel.authPreferences.setHasSeenTerminalLauncherOnboarding(true)
+                }
+            }
+        )
+    }
+
+    val pendingAuraAction by com.example.gemini.data.skills.AuraSkillInstaller.pendingConfirmation.collectAsState()
+    pendingAuraAction?.let { req ->
+        AlertDialog(
+            onDismissRequest = {
+                com.example.gemini.data.skills.AuraSkillInstaller.resolveConfirmation(req.id, false)
+            },
+            title = {
+                Text(req.title, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(req.summary, fontSize = 13.5.sp)
+                    if (req.targetPaths.isNotEmpty()) {
+                        Text(
+                            req.targetPaths.joinToString("\n"),
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (req.preview.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                        ) {
+                            Text(
+                                req.preview,
+                                fontSize = 11.5.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 7,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth().padding(10.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        com.example.gemini.data.skills.AuraSkillInstaller.resolveConfirmation(req.id, true)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                ) {
+                    Text("Approve & Save")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        com.example.gemini.data.skills.AuraSkillInstaller.resolveConfirmation(req.id, false)
+                    }
+                ) {
+                    Text("Cancel")
                 }
             }
         )

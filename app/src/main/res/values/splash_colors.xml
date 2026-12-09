@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- Startup splash and window background: deep midnight navy matching the Aura launcher icon background -->
-    <color name="splash_bg">#FF030816</color>
-    <bool name="splash_light_bars">false</bool>
+    <!-- Cold-start splash surface matching Aura AI light onboarding surface (#FFFFFF) -->
+    <color name="splash_bg">#FFFFFFFF</color>
+    <bool name="splash_light_bars">true</bool>
 </resources>

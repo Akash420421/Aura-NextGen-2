@@ -996,6 +996,26 @@ class VisualTaskOrchestrator(
             initialTarget
         }
 
+        // Video 2/3 Fix: fallback matching for Instagram DM shared reel cards & play icons
+        if (groundedTarget == null && onInstagram && (
+                normalizedTarget.contains("reel") || normalizedTarget.contains("video") ||
+                    normalizedTarget.contains("play") || normalizedTarget.contains("chalao") ||
+                    normalizedTarget.contains("shared")
+                )
+        ) {
+            groundedTarget = elementsBefore.firstOrNull { el ->
+                val hay = "${el.primaryLabel} ${el.contentDescription} ${el.viewId}".lowercase(Locale.ROOT)
+                el.isClickable && (
+                    hay.contains("reel") || hay.contains("clip") ||
+                        hay.contains("video") || hay.contains("shared") ||
+                        hay.contains("thumbnail") || hay.contains("play")
+                    )
+            } ?: elementsBefore.firstOrNull { el ->
+                val v = el.viewId.lowercase(Locale.ROOT)
+                el.isClickable && (v.contains("message_content") || v.contains("media")) && el.bounds.height() > 140
+            }
+        }
+
         val isChrome = (rootBefore?.packageName?.toString() ?: "").contains("chrome", ignoreCase = true)
         val wantsChromeSettings = isChrome && targetName.contains("settings", ignoreCase = true)
         val wantsChromeIncognito = isChrome && Regex("\\b(incognito|inkinido|in cognito|cognition|private tab|private mode)\\b")
@@ -2092,6 +2112,24 @@ class VisualTaskOrchestrator(
             }
         }
 
+        var autoSkippedAdNote = ""
+        if (reelChanged && upward && com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value) {
+            val isSponsoredReel = AdReelDetector.isSponsoredOrAdReel(
+                elementsAfterReel.map { AdReelDetector.ReelNodeText(it.text, it.contentDescription, it.viewId) }
+            )
+            if (isSponsoredReel) {
+                val skipOk = service.performReelSwipeAndAwait(true, attempt = 1) ||
+                    service.performReelAccessibilityScroll(true)
+                if (skipOk) {
+                    delay(450L)
+                    val obs = observeMultiWindow(service)
+                    rootAfterReel = obs.first ?: rootAfterReel
+                    elementsAfterReel = obs.third
+                    autoSkippedAdNote = " (auto-skipped Sponsored reel)"
+                }
+            }
+        }
+
         PhoneControlKernel.ActionHistoryTracker.record(
             action = "swipe_reel_${if (upward) "up" else "down"}",
             target = pkg.ifBlank { "short_video" },
@@ -2102,7 +2140,7 @@ class VisualTaskOrchestrator(
         return@withContext TaskActionResult(
             success = reelChanged,
             message = if (reelChanged) {
-                "Swiped ${if (upward) "to next" else "to previous"} short video (verified)."
+                "Swiped ${if (upward) "to next" else "to previous"} short video (verified)$autoSkippedAdNote."
             } else {
                 "Short-video swipe did NOT advance the visible reel/short on screen."
             },

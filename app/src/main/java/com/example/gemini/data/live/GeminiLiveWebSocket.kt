@@ -67,9 +67,11 @@ class GeminiLiveWebSocket(
     private var sessionRenewalJob: Job? = null
     private var reconnectJob: Job? = null
     @Volatile private var setupCompatTier: Int = 0
+    @Volatile private var consecutiveReconnects: Int = 0
     var promptProvider: (() -> String)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
+    fun isManualActivityControlActive(): Boolean = (setupCompatTier == 0)
 
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
@@ -251,19 +253,22 @@ class GeminiLiveWebSocket(
                 if (tier == 0) {
                     put("realtime_input_config", JSONObject().apply {
                         put("automatic_activity_detection", JSONObject().apply {
-                            put("disabled", false)
-                            put(
-                                "start_of_speech_sensitivity",
-                                VoiceSensitivityGate.geminiStartSensitivity(
-                                    com.example.gemini.data.jarvis.JarvisPreferences.micSensitivityLevel.value,
-                                    com.example.gemini.data.jarvis.JarvisPreferences.micDynamicSensitivity.value
-                                )
-                            )
-                            put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
-                            put("prefix_padding_ms", 120)
-                            put("silence_duration_ms", 900)
+                            // LocalVadGate drives turn boundaries directly via activityStart / activityEnd
+                            put("disabled", true)
                         })
                     })
+                } else if (tier == 1) {
+                    put("realtime_input_config", JSONObject().apply {
+                        put("automatic_activity_detection", JSONObject().apply {
+                            put("disabled", false)
+                            put("start_of_speech_sensitivity", "START_SENSITIVITY_LOW")
+                            put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
+                            put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
+                            put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
+                        })
+                    })
+                }
+                if (tier <= 1) {
                     put("context_window_compression", JSONObject().apply {
                         put("trigger_tokens", 65536)
                         put("sliding_window", JSONObject().apply {
@@ -1065,6 +1070,18 @@ class GeminiLiveWebSocket(
                             put("type", "INTEGER")
                             put("description", "Optional normalized Y coordinate (0-1000).")
                         })
+                        put("expected_app", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected foreground app/package name (e.g. 'instagram', 'whatsapp', 'chrome'). Precheck fails safely if a different app is open.")
+                        })
+                        put("target", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional alias for target element label to verify before clicking.")
+                        })
+                        put("expected_result", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected UI text or state change to verify in postcheck.")
+                        })
                     })
                     put("required", JSONArray().put("target_name"))
                 })
@@ -1092,6 +1109,18 @@ class GeminiLiveWebSocket(
                         put("clear_existing", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "Whether to clear existing text before typing (default true).")
+                        })
+                        put("expected_app", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected foreground app/package name to verify before typing.")
+                        })
+                        put("target", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional target field alias for precheck verification.")
+                        })
+                        put("expected_result", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected text/state change after typing.")
                         })
                     })
                     put("required", JSONArray().put("text"))
@@ -1124,6 +1153,14 @@ class GeminiLiveWebSocket(
                         put("pager_behavior", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "True for Reels/Shorts ('next reel', 'agla video', 'previous short'). Ignored for horizontal 'left'/'right' card swipes.")
+                        })
+                        put("expected_app", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected foreground app/package name.")
+                        })
+                        put("expected_result", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected visible change after scrolling.")
                         })
                     })
                     put("required", JSONArray().put("direction"))
@@ -1303,6 +1340,10 @@ class GeminiLiveWebSocket(
                         put("desktop_mode", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "Optional desktop view toggle.")
+                        })
+                        put("window_mode", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Visible window mode: 'floating' (clean small popup window over chat/voice), 'fullscreen' (full browser screen), or 'auto'.")
                         })
                     })
                     put("required", JSONArray().put("url"))
@@ -1520,13 +1561,21 @@ class GeminiLiveWebSocket(
             // 26c. delegate_browser_task_to_chat
             put(JSONObject().apply {
                 put("name", "delegate_browser_task_to_chat")
-                put("description", "Delegates a complex multi-step In-Built Browser DOM task (e.g., liking multiple items, comparing prices, filling multi-field web forms, scraping filtered cards via Chat's full browser_mcp runner with browser_eval_js/browser_batch) WITHOUT creating Website Discovery chats or exiting In-Built Browser.")
+                put("description", "Routes a complex or high-accuracy multi-step browser task (e.g., DU SOL/portal login, math captcha + assignment navigation, bank form, exam/course MCQs, checkout) into the dedicated 'Browser Control' chat agent with DOM refs + verification and streams live updates back to Voice. Use window_mode='floating' so user sees both Chat and live Browser.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("instruction", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Clear instruction of what Chat's browser_mcp agent should perform on the active In-Built Browser tab.")
+                            put("description", "Complete instruction and any user credentials/details for the 'Browser Control' chat agent.")
+                        })
+                        put("window_mode", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Window layout: 'floating' (default clean small popup window), 'fullscreen', or 'background'.")
+                        })
+                        put("reset_session", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Start a fresh 'Browser Control' chat instead of continuing the active one (default false).")
                         })
                         put("keep_browser_open", JSONObject().apply {
                             put("type", "BOOLEAN")
@@ -1628,6 +1677,14 @@ class GeminiLiveWebSocket(
                         put("direction", JSONObject().apply {
                             put("type", "STRING")
                             put("description", "Direction to swipe: 'up' (default, moves to next reel) or 'down' (moves to previous reel).")
+                        })
+                        put("expected_app", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected foreground app (e.g. 'instagram', 'youtube').")
+                        })
+                        put("expected_result", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional expected post-swipe verification hint.")
                         })
                     })
                 })
@@ -1919,13 +1976,13 @@ class GeminiLiveWebSocket(
             // 39. navigate_app_screen
             put(JSONObject().apply {
                 put("name", "navigate_app_screen")
-                put("description", "Natively opens or closes ANY internal screen, side drawer, drawer tab, plugins page, modal, or settings section inside Aura AI without Android Accessibility clicks. ALWAYS call this when user asks to open Side Drawer, Pinned/Archive/Project drawer tab, Custom AntiGem Plugins, Skills & Plugins, MCP, Settings (or any subsection), Customize, Images Gallery, Projects picker, Themes, Accounts, Model selector, IDE, Terminal, Notes, Files, or to close Drawer/Settings overlays.")
+                put("description", "Natively opens or closes ANY internal screen, side drawer, drawer tab, plugins page, modal, or settings section inside Aura AI without Android Accessibility clicks. ALWAYS call this when user asks to open Side Drawer, Pinned/Archive/Project drawer tab, Custom Aura Plugins, Skills & Plugins, MCP, Settings (or any subsection), Customize, Images Gallery, Projects picker, Themes, Accounts, Model selector, IDE, Terminal, Notes, Files, or to close Drawer/Settings overlays.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("screen_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Internal screen/tab target name, e.g. 'Custom AntiGem Plugins', 'Skills & Plugins', 'MCP', 'Drawer', 'Drawer Pin Tab', 'Drawer Archive Tab', 'Drawer Project Tab', 'Close Drawer', 'Settings', 'Aura Voice Settings', 'Customize', 'Images Gallery', 'Projects', 'Themes', 'Accounts', 'Model Selector', 'IDE', 'Terminal', 'Notes', 'Files', 'Browser', 'Chat', 'Close Overlays'.")
+                            put("description", "Internal screen/tab target name, e.g. 'Custom Aura Plugins', 'Skills & Plugins', 'MCP', 'Drawer', 'Drawer Pin Tab', 'Drawer Archive Tab', 'Drawer Project Tab', 'Close Drawer', 'Settings', 'Aura Voice Settings', 'Customize', 'Images Gallery', 'Projects', 'Themes', 'Accounts', 'Model Selector', 'IDE', 'Terminal', 'Notes', 'Files', 'Browser', 'Chat', 'Close Overlays'.")
                         })
                     })
                     put("required", JSONArray().put("screen_name"))
@@ -2371,7 +2428,8 @@ class GeminiLiveWebSocket(
             }
 
             if (json.has("setupComplete")) {
-                Log.i(TAG, "Setup completed handshake received. Session LIVE!")
+                Log.i(TAG, "Setup completed handshake received (compatTier=$setupCompatTier). Session LIVE!")
+                consecutiveReconnects = 0
                 if (!isSetupComplete.getAndSet(true)) {
                     listener.onConnectionStateChanged("LIVE")
                     startSessionRenewal()
@@ -2380,6 +2438,7 @@ class GeminiLiveWebSocket(
             }
 
             if (!isSetupComplete.get() && (json.has("serverContent") || json.has("toolCall"))) {
+                consecutiveReconnects = 0
                 isSetupComplete.set(true)
                 listener.onConnectionStateChanged("LIVE")
                 startSessionRenewal()
@@ -2578,6 +2637,51 @@ class GeminiLiveWebSocket(
         }
     }
 
+    /**
+     * Sends an exact system directive turn without forcing single-sentence truncation
+     * (used by NotificationPipeline readouts and complete CA agent relays).
+     */
+    fun sendExactDirectiveUpdate(directiveText: String, turnComplete: Boolean = true) {
+        if (!isConnected.get() || !isSetupComplete.get() || directiveText.isBlank()) return
+        try {
+            val msg = JSONObject().apply {
+                put("client_content", JSONObject().apply {
+                    put("turns", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().apply {
+                            put("text", directiveText)
+                        }))
+                    }))
+                    put("turn_complete", turnComplete)
+                })
+            }
+            webSocket?.send(msg.toString())
+            VoiceDiagnostics.logVoice('I', "ws_send directive turnComplete=$turnComplete len=${directiveText.length}")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendExactDirectiveUpdate failed: ${e.message}", e)
+        }
+    }
+
+    fun sendActivityStart() {
+        if (!isConnected.get() || !isSetupComplete.get() || setupCompatTier != 0) return
+        try {
+            webSocket?.send("""{"realtimeInput":{"activityStart":{}}}""")
+            VoiceDiagnostics.logVoice('D', "ws_send activityStart")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendActivityStart failed: ${e.message}")
+        }
+    }
+
+    fun sendActivityEnd() {
+        if (!isConnected.get() || !isSetupComplete.get() || setupCompatTier != 0) return
+        try {
+            webSocket?.send("""{"realtimeInput":{"activityEnd":{}}}""")
+            VoiceDiagnostics.logVoice('D', "ws_send activityEnd")
+        } catch (e: Exception) {
+            Log.e(TAG, "sendActivityEnd failed: ${e.message}")
+        }
+    }
+
     fun sendAudioChunk(pcm16k: ByteArray) {
         if (!isConnected.get() || !isSetupComplete.get() || pcm16k.isEmpty()) return
 
@@ -2629,10 +2733,18 @@ class GeminiLiveWebSocket(
 
     private fun scheduleReconnect() {
         reconnectJob?.cancel()
+        val attempt = consecutiveReconnects
+        if (attempt >= VoiceConfig.SESSION_RECONNECT_MAX_ATTEMPTS) {
+            Log.e(TAG, "Max WebSocket reconnect attempts ($attempt) exhausted.")
+            listener.onError("Voice connection lost after multiple retries. Tap mic to reconnect.", isFatal = true, errorCode = "RECONNECT_EXHAUSTED")
+            return
+        }
+        consecutiveReconnects = attempt + 1
+        val backoffMs = minOf(8000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceAtMost(3)))
         reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
-            delay(500)
+            delay(backoffMs)
             if (!isManuallyStopped.get()) {
-                Log.d(TAG, "Attempting auto-reconnect...")
+                Log.d(TAG, "Attempting auto-reconnect (attempt=${attempt + 1}, backoff=${backoffMs}ms)...")
                 initiateConnection()
             }
         }

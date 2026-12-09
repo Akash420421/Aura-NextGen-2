@@ -112,6 +112,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
+        AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
 
@@ -134,7 +135,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                 JCard(cardBg, cardBorder, "") {
                     val enabledAgents by vm.enabledAgents.collectAsState()
                     JChips(
-                        listOf(AgentKind.CLAUDE.name to "Claude Code", AgentKind.AGY.name to "Antigravity", AgentKind.OPENCODE.name to "OpenCode", AgentKind.CODEX.name to "Codex"),
+                        listOf(
+                            AgentKind.CLAUDE.name to "Claude Code",
+                            AgentKind.AGY.name to "Antigravity",
+                            AgentKind.OPENCODE.name to "OpenCode",
+                            AgentKind.CODEX.name to "Codex",
+                            AgentKind.API_KEY.name to "API Key"
+                        ),
                         agentName
                     ) { P.agent.set(it); P.modelId.set("") }
                     if (agent == null) {
@@ -146,6 +153,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         AgentKind.CLAUDE -> vm.claudeBackend.availableModels
                         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels
                         AgentKind.CODEX -> vm.codexBackend.availableModels
+                        AgentKind.API_KEY -> vm.directApiBackend.availableModels
                         else -> vm.agyBackend.enabledModels
                     }).collectAsState()
                     val modelId by P.modelId.state.collectAsState()
@@ -177,7 +185,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     OutlinedTextField(
                         value = about, onValueChange = { P.aboutUser.set(it.take(2000)) },
                         label = { Text("About you and extra instructions") },
-                        placeholder = { Text("e.g. Call me Santosh. Reply in Hinglish. I mostly work on the antigem project.", fontSize = 12.sp) },
+                        placeholder = { Text("e.g. Call me Santosh. Reply in Hinglish. I mostly work on the Aura AI project.", fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8
                     )
                     JHint("Sent with the first message of every new Jarvis chat. When you change it (or the persona), the open chat is told with your next message. " +
@@ -225,59 +233,78 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             )
                         }
 
-                        // 1. the MCP server
-                        val claudeServers by vm.claudeConfig.mcpServers.collectAsState()
-                        val agyServers by vm.mcpServers.collectAsState()
-                        // OpenCode keeps the servers the app adds in the bridge's OpenCode config
-                        var openCodeServers by remember { mutableStateOf<Set<String>>(emptySet()) }
-                        val reloadOpenCodeMcp: () -> Unit = { scope.launch { vm.openCodeBackend.client.mcpServers().onSuccess { openCodeServers = it } } }
-                        // Codex keeps them in its own config.toml
-                        var codexServers by remember { mutableStateOf<Set<String>>(emptySet()) }
-                        val reloadCodexMcp: () -> Unit = { scope.launch { vm.codexBackend.mcpServerNames().onSuccess { codexServers = it } } }
-                        LaunchedEffect(agent) {
-                            when (agent) {
-                                AgentKind.CLAUDE -> vm.claudeConfig.loadMcp(null)
-                                AgentKind.OPENCODE -> reloadOpenCodeMcp()
-                                AgentKind.CODEX -> reloadCodexMcp()
-                                else -> vm.loadMcpServers()
+                        // 1. the MCP server (API Key mode runs in-app without external MCP servers)
+                        if (agent == AgentKind.API_KEY) {
+                            JStep(
+                                "1. Built-in tool bridge",
+                                "API Key chats run directly against your LLM provider with built-in local tool routing.",
+                                true,
+                                "Ready"
+                            ) {
+                                Toast.makeText(context, "API Key mode uses built-in Aura tools automatically.", Toast.LENGTH_SHORT).show()
                             }
-                        }
-                        val mcpState = when (agent) {
-                            AgentKind.CLAUDE -> claudeServers.firstOrNull { it.name == name }?.status
-                            AgentKind.OPENCODE, AgentKind.CODEX -> null
-                            else -> agyServers.firstOrNull { it.name == name }?.status
-                        }
-                        val mcpAdded = when (agent) {
-                            AgentKind.CLAUDE -> claudeServers.any { it.name == name }
-                            AgentKind.OPENCODE -> name in openCodeServers
-                            AgentKind.CODEX -> name in codexServers
-                            else -> agyServers.any { it.name == name }
-                        }
-                        JStep(
-                            "1. Add the Jarvis MCP server",
-                            if (mcpAdded) "Added" + (mcpState?.let { " · $it" } ?: "") else "Required: these are the tools Jarvis controls the app with.",
-                            mcpAdded, if (mcpAdded) "Refresh" else "Add"
-                        ) {
-                            if (agent == AgentKind.CODEX) {
-                                if (mcpAdded) reloadCodexMcp()
-                                else scope.launch {
-                                    vm.codexBackend.addRemoteMcp(name, url, headers)
-                                        .onSuccess { reloadCodexMcp(); Toast.makeText(context, "Added to Codex", Toast.LENGTH_SHORT).show() }
-                                        .onFailure { Toast.makeText(context, it.message ?: "Could not add it", Toast.LENGTH_LONG).show() }
+                        } else {
+                            val claudeServers by vm.claudeConfig.mcpServers.collectAsState()
+                            val agyServers by vm.mcpServers.collectAsState()
+                            // OpenCode keeps the servers the app adds in the bridge's OpenCode config
+                            var openCodeServers by remember { mutableStateOf<Set<String>>(emptySet()) }
+                            val reloadOpenCodeMcp: () -> Unit = { scope.launch { vm.openCodeBackend.client.mcpServers().onSuccess { openCodeServers = it } } }
+                            // Codex keeps them in its own config.toml
+                            var codexServers by remember { mutableStateOf<Set<String>>(emptySet()) }
+                            val reloadCodexMcp: () -> Unit = { scope.launch { vm.codexBackend.mcpServerNames().onSuccess { codexServers = it } } }
+                            LaunchedEffect(agent) {
+                                when (agent) {
+                                    AgentKind.CLAUDE -> vm.claudeConfig.loadMcp(null)
+                                    AgentKind.OPENCODE -> reloadOpenCodeMcp()
+                                    AgentKind.CODEX -> reloadCodexMcp()
+                                    AgentKind.AGY -> vm.loadMcpServers()
+                                    AgentKind.API_KEY -> Unit
                                 }
-                            } else if (agent == AgentKind.OPENCODE) {
-                                if (mcpAdded) reloadOpenCodeMcp()
-                                else scope.launch {
-                                    vm.openCodeBackend.client.addRemoteMcp(name, url, headers)
-                                        .onSuccess { reloadOpenCodeMcp(); Toast.makeText(context, "Added to OpenCode", Toast.LENGTH_SHORT).show() }
-                                        .onFailure { Toast.makeText(context, it.message ?: "Could not add it", Toast.LENGTH_LONG).show() }
+                            }
+                            val mcpState = when (agent) {
+                                AgentKind.CLAUDE -> claudeServers.firstOrNull { it.name == name }?.status
+                                AgentKind.AGY -> agyServers.firstOrNull { it.name == name }?.status
+                                AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.API_KEY -> null
+                            }
+                            val mcpAdded = when (agent) {
+                                AgentKind.CLAUDE -> claudeServers.any { it.name == name }
+                                AgentKind.OPENCODE -> name in openCodeServers
+                                AgentKind.CODEX -> name in codexServers
+                                AgentKind.AGY -> agyServers.any { it.name == name }
+                                AgentKind.API_KEY -> true
+                            }
+                            JStep(
+                                "1. Add the Jarvis MCP server",
+                                if (mcpAdded) "Added" + (mcpState?.let { " · $it" } ?: "") else "Required: these are the tools Jarvis controls the app with.",
+                                mcpAdded, if (mcpAdded) "Refresh" else "Add"
+                            ) {
+                                when (agent) {
+                                    AgentKind.CODEX -> {
+                                        if (mcpAdded) reloadCodexMcp()
+                                        else scope.launch {
+                                            vm.codexBackend.addRemoteMcp(name, url, headers)
+                                                .onSuccess { reloadCodexMcp(); Toast.makeText(context, "Added to Codex", Toast.LENGTH_SHORT).show() }
+                                                .onFailure { Toast.makeText(context, it.message ?: "Could not add it", Toast.LENGTH_LONG).show() }
+                                        }
+                                    }
+                                    AgentKind.OPENCODE -> {
+                                        if (mcpAdded) reloadOpenCodeMcp()
+                                        else scope.launch {
+                                            vm.openCodeBackend.client.addRemoteMcp(name, url, headers)
+                                                .onSuccess { reloadOpenCodeMcp(); Toast.makeText(context, "Added to OpenCode", Toast.LENGTH_SHORT).show() }
+                                                .onFailure { Toast.makeText(context, it.message ?: "Could not add it", Toast.LENGTH_LONG).show() }
+                                        }
+                                    }
+                                    AgentKind.CLAUDE -> {
+                                        if (mcpAdded) vm.claudeConfig.loadMcp(null)
+                                        else vm.claudeConfig.addMcp(ClaudeMcpAddRequest(name = name, transport = "http", url = url, headers = headers), null)
+                                    }
+                                    AgentKind.AGY -> {
+                                        if (mcpAdded) vm.loadMcpServers()
+                                        else vm.saveMcpServer(McpServerSpec(serverName = name, serverUrl = url, headers = headers))
+                                    }
+                                    AgentKind.API_KEY -> Unit
                                 }
-                            } else if (agent == AgentKind.CLAUDE) {
-                                if (mcpAdded) vm.claudeConfig.loadMcp(null)
-                                else vm.claudeConfig.addMcp(ClaudeMcpAddRequest(name = name, transport = "http", url = url, headers = headers), null)
-                            } else {
-                                if (mcpAdded) vm.loadMcpServers()
-                                else vm.saveMcpServer(McpServerSpec(serverName = name, serverUrl = url, headers = headers))
                             }
                         }
 
@@ -302,18 +329,20 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             hasMic, "Allow"
                         ) { micLauncher.launch(Manifest.permission.RECORD_AUDIO) }
 
-                        // 4. the optional skill
-                        var skillInstalled by remember(agent) { mutableStateOf<Boolean?>(null) }
-                        LaunchedEffect(agent) { skillInstalled = runCatching { JarvisSkill.isInstalled(agent) }.getOrDefault(false) }
-                        JStep(
-                            "Optional: install the Jarvis skill",
-                            when (skillInstalled) { true -> "Installed"; false -> "Not needed: the guide goes with the first message."; null -> "Checking…" },
-                            skillInstalled == true, if (skillInstalled == true) "Reinstall" else "Install"
-                        ) {
-                            scope.launch {
-                                JarvisSkill.install(agent)
-                                    .onSuccess { skillInstalled = true; Toast.makeText(context, "Installed $it", Toast.LENGTH_SHORT).show() }
-                                    .onFailure { Toast.makeText(context, it.message ?: "Install failed", Toast.LENGTH_LONG).show() }
+                        // 4. the optional skill (for CLI agents with filesystem skill directories)
+                        if (agent != AgentKind.API_KEY) {
+                            var skillInstalled by remember(agent) { mutableStateOf<Boolean?>(null) }
+                            LaunchedEffect(agent) { skillInstalled = runCatching { JarvisSkill.isInstalled(agent) }.getOrDefault(false) }
+                            JStep(
+                                "Optional: install the Jarvis skill",
+                                when (skillInstalled) { true -> "Installed"; false -> "Not needed: the guide goes with the first message."; null -> "Checking…" },
+                                skillInstalled == true, if (skillInstalled == true) "Reinstall" else "Install"
+                            ) {
+                                scope.launch {
+                                    JarvisSkill.install(agent)
+                                        .onSuccess { skillInstalled = true; Toast.makeText(context, "Installed $it", Toast.LENGTH_SHORT).show() }
+                                        .onFailure { Toast.makeText(context, it.message ?: "Install failed", Toast.LENGTH_LONG).show() }
+                                }
                             }
                         }
                         JHint("The first message of every Jarvis chat carries the whole guide and the list of its tools with their parameters, so the " +

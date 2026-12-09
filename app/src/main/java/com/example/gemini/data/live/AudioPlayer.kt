@@ -7,14 +7,16 @@ import android.util.Log
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 class AudioPlayer(
     private val onPlaybackStateChanged: (isPlaying: Boolean) -> Unit,
-    private val onPlaybackAmplitude: (amplitude: Float) -> Unit
+    private val onPlaybackAmplitude: (amplitude: Float) -> Unit,
+    private val onTurnPlaybackCompleted: (() -> Unit)? = null
 ) {
     companion object {
         private const val TAG = "AudioPlayer"
-        const val SAMPLE_RATE = 24000
+        const val SAMPLE_RATE = VoiceConfig.PLAYBACK_SAMPLE_RATE
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
     }
@@ -24,6 +26,11 @@ class AudioPlayer(
     private val audioQueue = LinkedBlockingQueue<ByteArray>()
     private val isRunning = AtomicBoolean(false)
     private val isPlayingState = AtomicBoolean(false)
+    private val isPaused = AtomicBoolean(false)
+    private val isTurnComplete = AtomicBoolean(false)
+    private val bytesPlayedInTurn = AtomicLong(0L)
+    @Volatile
+    private var currentGain: Float = VoiceConfig.FULL_PLAYBACK_GAIN
     private var playbackThread: Thread? = null
 
     init {
@@ -36,9 +43,9 @@ class AudioPlayer(
         // Guarantees zero buffer underruns across network jitter.
         val bufferSize = maxOf(minBufferSize * 8, 96000)
 
-        // USAGE_MEDIA ensures audio plays strictly through loudspeaker/headphones
+        // USAGE_VOICE_COMMUNICATION lets Android hardware AEC pair playback reference with VOICE_COMMUNICATION mic.
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_MEDIA)
+            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -55,13 +62,84 @@ class AudioPlayer(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
+        runCatching { track.setVolume(currentGain) }
         audioTrack = track
     }
 
-    private val isTurnComplete = AtomicBoolean(false)
-
     fun notifyTurnComplete() {
         isTurnComplete.set(true)
+    }
+
+    fun resetTurnProgress() {
+        bytesPlayedInTurn.set(0L)
+    }
+
+    fun getTurnPlaybackDurationMs(): Long {
+        // 24000 samples/s * 2 bytes/sample = 48 bytes per ms
+        return bytesPlayedInTurn.get() / 48L
+    }
+
+    fun setDuckGain(gain: Float) {
+        val clamped = gain.coerceIn(0.05f, 1.0f)
+        currentGain = clamped
+        synchronized(trackLock) {
+            runCatching {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.setVolume(clamped)
+                    }
+                }
+            }
+        }
+        VoiceDiagnostics.logPlayback(
+            if (clamped < 0.99f) "ducked" else "resumed",
+            "gain=$clamped"
+        )
+    }
+
+    fun duckForPossibleBargeIn() {
+        setDuckGain(VoiceConfig.BARGE_IN_DUCK_GAIN)
+    }
+
+    fun restoreFullVolume() {
+        if (isPaused.get()) {
+            resumePlayback()
+        }
+        setDuckGain(VoiceConfig.FULL_PLAYBACK_GAIN)
+    }
+
+    fun pausePlayback() {
+        if (isPaused.getAndSet(true)) return
+        synchronized(trackLock) {
+            runCatching {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED &&
+                        track.playState == AudioTrack.PLAYSTATE_PLAYING
+                    ) {
+                        track.pause()
+                    }
+                }
+            }
+        }
+        onPlaybackAmplitude(0f)
+        VoiceDiagnostics.logPlayback("paused", "queuedChunks=${audioQueue.size}")
+    }
+
+    fun resumePlayback() {
+        val wasPaused = isPaused.getAndSet(false)
+        if (!wasPaused) return
+        synchronized(trackLock) {
+            runCatching {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED &&
+                        track.playState != AudioTrack.PLAYSTATE_PLAYING
+                    ) {
+                        track.play()
+                    }
+                }
+            }
+        }
+        VoiceDiagnostics.logPlayback("resumed", "queuedChunks=${audioQueue.size}")
     }
 
     fun start() {
@@ -75,18 +153,27 @@ class AudioPlayer(
             var silenceCounter = 0
             while (isRunning.get()) {
                 try {
+                    if (isPaused.get()) {
+                        Thread.sleep(25)
+                        continue
+                    }
+
                     if (!isPlayingState.get()) {
                         val firstChunk = audioQueue.poll(30, TimeUnit.MILLISECONDS)
                         if (firstChunk != null && firstChunk.isNotEmpty()) {
                             isTurnComplete.set(false)
                             isPlayingState.set(true)
                             silenceCounter = 0
+                            VoiceDiagnostics.logPlayback("started", "bytes=${firstChunk.size}")
                             onPlaybackStateChanged(true)
 
                             synchronized(trackLock) {
                                 audioTrack?.let { track ->
-                                    if (track.state == AudioTrack.STATE_INITIALIZED && track.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                    if (track.state == AudioTrack.STATE_INITIALIZED &&
+                                        track.playState != AudioTrack.PLAYSTATE_PLAYING
+                                    ) {
                                         try {
+                                            track.setVolume(currentGain)
                                             track.play()
                                         } catch (e: Exception) {
                                             Log.e(TAG, "Error calling play(): ${e.message}")
@@ -97,7 +184,7 @@ class AudioPlayer(
 
                             writeToTrack(firstChunk)
                             val amplitude = AudioUtils.calculateRmsNormalized(firstChunk, firstChunk.size)
-                            onPlaybackAmplitude(amplitude)
+                            onPlaybackAmplitude(amplitude * currentGain)
                         }
                         continue
                     }
@@ -107,7 +194,7 @@ class AudioPlayer(
                     if (chunk != null && chunk.isNotEmpty()) {
                         silenceCounter = 0
                         val amplitude = AudioUtils.calculateRmsNormalized(chunk, chunk.size)
-                        onPlaybackAmplitude(amplitude)
+                        onPlaybackAmplitude(amplitude * currentGain)
                         writeToTrack(chunk)
                     } else {
                         silenceCounter++
@@ -118,11 +205,20 @@ class AudioPlayer(
 
                         if (shouldFinish && isPlayingState.get()) {
                             isPlayingState.set(false)
+                            currentGain = VoiceConfig.FULL_PLAYBACK_GAIN
+                            synchronized(trackLock) {
+                                runCatching { audioTrack?.setVolume(currentGain) }
+                            }
                             onPlaybackStateChanged(false)
                             onPlaybackAmplitude(0f)
+                            VoiceDiagnostics.logPlayback(
+                                "completed",
+                                "playedMs=${getTurnPlaybackDurationMs()}"
+                            )
+                            onTurnPlaybackCompleted?.invoke()
                         }
                     }
-                } catch (e: InterruptedException) {
+                } catch (_: InterruptedException) {
                     break
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in playback worker: ${e.message}")
@@ -143,11 +239,14 @@ class AudioPlayer(
     }
 
     /**
-     * Instantly flushes audio playback upon user barge-in / interruption.
+     * Instantly flushes audio playback upon confirmed user barge-in / interruption.
      */
     fun flush() {
+        val droppedChunks = audioQueue.size
         audioQueue.clear()
+        isPaused.set(false)
         isTurnComplete.set(true)
+        currentGain = VoiceConfig.FULL_PLAYBACK_GAIN
         synchronized(trackLock) {
             try {
                 audioTrack?.let {
@@ -155,13 +254,19 @@ class AudioPlayer(
                         try { it.pause() } catch (_: Exception) {}
                         try { it.flush() } catch (_: Exception) {}
                         try { it.stop() } catch (_: Exception) {}
+                        try { it.setVolume(VoiceConfig.FULL_PLAYBACK_GAIN) } catch (_: Exception) {}
                     }
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Error flushing AudioTrack: ${e.message}")
             }
         }
-        if (isPlayingState.getAndSet(false)) {
+        val wasPlaying = isPlayingState.getAndSet(false)
+        if (wasPlaying || droppedChunks > 0) {
+            VoiceDiagnostics.logPlayback(
+                "flushed",
+                "wasPlaying=$wasPlaying droppedChunks=$droppedChunks"
+            )
             onPlaybackStateChanged(false)
             onPlaybackAmplitude(0f)
         }
@@ -175,6 +280,7 @@ class AudioPlayer(
 
     fun release() {
         isRunning.set(false)
+        isPaused.set(false)
         playbackThread?.interrupt()
         playbackThread = null
         audioQueue.clear()
@@ -204,18 +310,27 @@ class AudioPlayer(
             }
             track?.let { t ->
                 if (t.state == AudioTrack.STATE_INITIALIZED && t.playState != AudioTrack.PLAYSTATE_PLAYING) {
-                    try { t.play() } catch (_: Exception) {}
+                    try {
+                        t.setVolume(currentGain)
+                        t.play()
+                    } catch (_: Exception) {}
                 }
                 val written = t.write(chunk, 0, chunk.size)
-                if (written < 0) {
+                if (written > 0) {
+                    bytesPlayedInTurn.addAndGet(written.toLong())
+                } else if (written < 0) {
                     Log.w(TAG, "AudioTrack write failed ($written). Reinitializing AudioTrack...")
                     try { t.release() } catch (_: Exception) {}
                     initAudioTrack()
                     audioTrack?.let { reloaded ->
                         try {
                             if (reloaded.state == AudioTrack.STATE_INITIALIZED) {
+                                reloaded.setVolume(currentGain)
                                 reloaded.play()
-                                reloaded.write(chunk, 0, chunk.size)
+                                val retryWritten = reloaded.write(chunk, 0, chunk.size)
+                                if (retryWritten > 0) {
+                                    bytesPlayedInTurn.addAndGet(retryWritten.toLong())
+                                }
                             }
                         } catch (e: Exception) {
                             Log.e(TAG, "Error playing recreated track: ${e.message}")

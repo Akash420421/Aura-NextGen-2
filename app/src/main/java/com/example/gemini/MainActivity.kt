@@ -6,6 +6,12 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.WindowInsets
@@ -17,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 import com.example.gemini.theme.GeminiTheme
@@ -35,6 +42,12 @@ enum class AppViewMode {
     FILES
 }
 
+private enum class OnboardingStep {
+    INTRO,
+    PERMISSIONS,
+    SETUP
+}
+
 class MainActivity : ComponentActivity() {
 
     companion object {
@@ -51,6 +64,7 @@ class MainActivity : ComponentActivity() {
     private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -128,6 +142,12 @@ class MainActivity : ComponentActivity() {
             }
             var currentViewMode by remember { mutableStateOf(initialViewMode) }
             var previousViewMode by remember { mutableStateOf(AppViewMode.CHAT) }
+
+            LaunchedEffect(currentViewMode) {
+                if (currentViewMode == AppViewMode.BROWSER) {
+                    com.example.gemini.ui.browser.FloatingBrowserState.onEnteredFullScreenBrowser()
+                }
+            }
 
             LaunchedEffect(requestedMode) {
                 requestedMode?.let { mode ->
@@ -223,12 +243,13 @@ class MainActivity : ComponentActivity() {
                 onDispose {}
             }
 
-            var showPermissionsDialog by remember {
+            var showIntroScreen by androidx.compose.runtime.saveable.rememberSaveable {
+                mutableStateOf(!chatViewModel.authPreferences.getIntroSeenSync())
+            }
+            var showPermissionsDialog by androidx.compose.runtime.saveable.rememberSaveable {
                 mutableStateOf(!com.example.gemini.ui.components.PermissionUtils.hasNotificationPermission(context))
             }
 
-            val isTermuxPackage =
-                remember { com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context) }
             var isInstalledState by remember {
                 mutableStateOf(
                     com.example.gemini.data.local.LocalEnvironmentManager.isInstalled(
@@ -242,38 +263,102 @@ class MainActivity : ComponentActivity() {
             val showFullScreenInstaller = !isInstalledState && !hasSkippedInstaller &&
                 !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode
 
+            val onboardingStep: OnboardingStep? = when {
+                showIntroScreen -> OnboardingStep.INTRO
+                showPermissionsDialog -> OnboardingStep.PERMISSIONS
+                showFullScreenInstaller -> OnboardingStep.SETUP
+                else -> null
+            }
+
             GeminiTheme(darkTheme = false) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (showPermissionsDialog) {
-                        com.example.gemini.ui.components.AppPermissionsDialog(
-                            onDismissOrCompleted = {
-                                showPermissionsDialog = false
-                                com.example.gemini.data.service.TermuxService.start(context)
-                                com.example.gemini.data.local.LocalServerManager.autoStartOnAppLaunch(context)
+                    if (onboardingStep != null) {
+                        val onboardingColors = com.example.gemini.theme.onboardingPalette(useDarkTheme)
+                        // Keep status & navigation bars transparent with dark icons throughout onboarding
+                        SideEffect {
+                            val window = (context as? android.app.Activity)?.window
+                            if (window != null && !view.isInEditMode) {
+                                window.statusBarColor = android.graphics.Color.TRANSPARENT
+                                window.navigationBarColor = android.graphics.Color.TRANSPARENT
+                                val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
+                                insetsController.isAppearanceLightStatusBars = !useDarkTheme
+                                insetsController.isAppearanceLightNavigationBars = !useDarkTheme
                             }
-                        )
-                    } else if (showFullScreenInstaller) {
-                        BackHandler {
-                            hasSkippedInstaller = true
                         }
-                        com.example.gemini.ui.settings.FullScreenLocalToolsInstaller(
-                            authPreferences = chatViewModel.authPreferences,
-                            onSkip = { hasSkippedInstaller = true },
-                            onComplete = {
-                                isInstalledState = true
-                                hasSkippedInstaller = true
-                                // before the first agent choice the server waits (the choice dialog starts it)
-                                if (com.example.gemini.data.local.LocalServerManager.hasServerScript(context)) {
-                                    com.example.gemini.data.local.LocalServerManager.startServer(
-                                        context,
-                                        forceRestart = false
-                                    )
+
+                        // Hoist backdrop state outside AnimatedContent so circles and dotted curves never jump on crossfade
+                        val backdropState = com.example.gemini.ui.components.rememberAuraBackdropState()
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(onboardingColors.surface)
+                        ) {
+                            com.example.gemini.ui.components.AuraBackdrop(
+                                state = backdropState,
+                                isDark = useDarkTheme
+                            )
+
+                            AnimatedContent(
+                                targetState = onboardingStep,
+                                transitionSpec = {
+                                    fadeIn(tween(durationMillis = 300)) togetherWith fadeOut(tween(durationMillis = 300))
+                                },
+                                label = "onboardingStepTransition"
+                            ) { step ->
+                                when (step) {
+                                    OnboardingStep.INTRO -> {
+                                        com.example.gemini.ui.onboarding.IntroSplashScreen(
+                                            showBackdrop = false,
+                                            isDark = useDarkTheme,
+                                            onFinished = {
+                                                chatViewModel.authPreferences.setIntroSeenSync(true)
+                                                showIntroScreen = false
+                                                showPermissionsDialog = true
+                                            }
+                                        )
+                                    }
+
+                                    OnboardingStep.PERMISSIONS -> {
+                                        com.example.gemini.ui.components.AppPermissionsDialog(
+                                            showBackdrop = false,
+                                            isDark = useDarkTheme,
+                                            onDismissOrCompleted = {
+                                                showPermissionsDialog = false
+                                                com.example.gemini.data.service.TermuxService.start(context)
+                                                com.example.gemini.data.local.LocalServerManager.autoStartOnAppLaunch(context)
+                                            }
+                                        )
+                                    }
+
+                                    OnboardingStep.SETUP -> {
+                                        BackHandler {
+                                            hasSkippedInstaller = true
+                                        }
+                                        com.example.gemini.ui.settings.FullScreenLocalToolsInstaller(
+                                            authPreferences = chatViewModel.authPreferences,
+                                            showBackdrop = false,
+                                            isDark = useDarkTheme,
+                                            onSkip = { hasSkippedInstaller = true },
+                                            onComplete = {
+                                                isInstalledState = true
+                                                hasSkippedInstaller = true
+                                                // before the first agent choice the server waits (the choice dialog starts it)
+                                                if (com.example.gemini.data.local.LocalServerManager.hasServerScript(context)) {
+                                                    com.example.gemini.data.local.LocalServerManager.startServer(
+                                                        context,
+                                                        forceRestart = false
+                                                    )
+                                                }
+                                            }
+                                        )
+                                    }
                                 }
                             }
-                        )
+                        }
                     } else {
                         var lastBackPressTime by remember { mutableStateOf(0L) }
                         BackHandler(enabled = currentViewMode == AppViewMode.CHAT) {
@@ -571,6 +656,15 @@ class MainActivity : ComponentActivity() {
 
                                 // Floating Video Player Overlay for active background/in-app playback controls
                                 com.example.gemini.ui.components.FloatingVideoPlayerOverlay()
+
+                                // Clean Floating "Small Window" Browser Overlay across Chat/Voice/other screens
+                                com.example.gemini.ui.browser.FloatingBrowserOverlay(
+                                    isFullBrowserVisible = currentViewMode == AppViewMode.BROWSER,
+                                    onExpandFullScreen = {
+                                        previousViewMode = currentViewMode
+                                        currentViewMode = AppViewMode.BROWSER
+                                    }
+                                )
 
                                 // Jarvis: voice orb (only when Jarvis is turned on in Settings)
                                 com.example.gemini.ui.jarvis.JarvisOverlay()

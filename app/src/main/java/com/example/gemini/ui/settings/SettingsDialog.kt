@@ -102,17 +102,18 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     CLAUDE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
     /** One Claude Code page (which one: the dialog's claudePage); not a page of its own for Jarvis. */
     CLAUDE_PAGE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
-    OPENCODE("Fast", "Providers, custom endpoints, MCP & approvals"),
+    OPENCODE("Aura Free Models", "Free models, providers, custom endpoints, MCP & approvals"),
     /** One OpenCode page (which one: the dialog's openCodePage). */
-    OPENCODE_PAGE("Fast", "Providers, endpoints, MCP & approvals"),
+    OPENCODE_PAGE("Aura Free Models", "Free models, providers, endpoints, MCP & approvals"),
     CODEX("Intelligent", "Account, permissions, MCP, server & install"),
     /** One Codex page (which one: the dialog's codexPage). */
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
+    API_KEY("API Key", "Direct OpenAI, SuperGrok, Anthropic, OpenRouter & custom endpoints"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, and optional fast headless engine"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
     VOICE_DICTATION("Speech & Dictation", "Voice preview, speed, language & shake-to-wake"),
     PRIVACY("Privacy", "Local-first data storage and telemetry controls"),
-    AGENTS("Intelligence Tiers", "Manage Expert, Intelligent & Fast tiers"),
+    AGENTS("Intelligence Tiers", "Manage Expert, Intelligent, Aura Free Models, Deep Mode & API Key"),
     GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
     AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
     AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
@@ -312,6 +313,7 @@ fun SettingsDialog(
     codex: com.example.gemini.data.agent.codex.CodexChatBackend? = null,
     /** Opens on this Codex page (e.g. Server & install from an Install button). */
     initialCodexPage: com.example.gemini.ui.codex.CodexSettingsPage? = null,
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
     /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */
     initialSection: SettingsSection? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
@@ -325,33 +327,42 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var currentSection by remember { mutableStateOf(initialSection ?: if (initialClaudePage != null && claude != null) SettingsSection.CLAUDE_PAGE else SettingsSection.MAIN) }
+    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, claude, openCode, codex) {
+        initialSection ?: when {
+            initialClaudePage != null && claude != null -> SettingsSection.CLAUDE_PAGE
+            initialOpenCodePage != null && openCode != null -> SettingsSection.OPENCODE_PAGE
+            initialCodexPage != null && codex != null -> SettingsSection.CODEX_PAGE
+            else -> SettingsSection.MAIN
+        }
+    }
+    val nav = remember { SettingsNavBackStack(initialTarget) }
+    val currentSection = nav.current
     var claudePage by remember { mutableStateOf(initialClaudePage ?: com.example.gemini.ui.claude.ClaudeSettingsPage.ACCOUNT) }
     var openCodePage by remember { mutableStateOf(initialOpenCodePage ?: com.example.gemini.ui.opencode.OpenCodeSettingsPage.SERVER) }
     LaunchedEffect(initialOpenCodePage) {
         if (initialOpenCodePage != null && openCode != null) {
             openCodePage = initialOpenCodePage
-            currentSection = SettingsSection.OPENCODE_PAGE
+            if (nav.current != SettingsSection.OPENCODE_PAGE) nav.push(SettingsSection.OPENCODE_PAGE)
         }
     }
     var codexPage by remember { mutableStateOf(initialCodexPage ?: com.example.gemini.ui.codex.CodexSettingsPage.ACCOUNT) }
     LaunchedEffect(initialCodexPage) {
         if (initialCodexPage != null && codex != null) {
             codexPage = initialCodexPage
-            currentSection = SettingsSection.CODEX_PAGE
+            if (nav.current != SettingsSection.CODEX_PAGE) nav.push(SettingsSection.CODEX_PAGE)
         }
     }
-    LaunchedEffect(initialSection) { if (initialSection != null) currentSection = initialSection }
+    LaunchedEffect(initialSection) {
+        if (initialSection != null && nav.current != initialSection) {
+            nav.push(initialSection)
+        }
+    }
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
 
-    // Intercept system Back button
+    // Intercept system Back button using explicit navigation backstack
     BackHandler(enabled = true) {
-        if (currentSection != SettingsSection.MAIN) {
-            currentSection = currentSection.parent
-        } else {
-            onDismiss()
-        }
+        nav.popOrDismiss(onDismiss)
     }
 
     DisposableEffect(Unit) {
@@ -387,7 +398,7 @@ fun SettingsDialog(
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
                     Column {
                         Text(
-                            text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "OpenCode · ${openCodePage.title}"
+                            text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
                                 else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
@@ -408,13 +419,7 @@ fun SettingsDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (currentSection != SettingsSection.MAIN) {
-                            currentSection = currentSection.parent
-                        } else {
-                            onDismiss()
-                        }
-                    }) {
+                    IconButton(onClick = { nav.popOrDismiss(onDismiss) }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -446,7 +451,7 @@ fun SettingsDialog(
             AnimatedContent(
                 targetState = currentSection,
                 transitionSpec = {
-                    if (targetState != initialState.parent) {
+                    if (nav.isForward) {
                         (slideInHorizontally { width -> width } + fadeIn(animationSpec = tween(220)))
                             .togetherWith(slideOutHorizontally { width -> -width / 4 } + fadeOut(animationSpec = tween(180)))
                     } else {
@@ -474,7 +479,8 @@ fun SettingsDialog(
                         claude = claude,
                         openCode = openCode,
                         codex = codex,
-                        onNavigate = { currentSection = it }
+                        directApi = directApi,
+                        onNavigate = { nav.push(it) }
                     )
 
                     SettingsSection.THEMES -> AppearanceSubScreen(
@@ -547,8 +553,8 @@ fun SettingsDialog(
                         installingCascadePluginId = installingCascadePluginId,
                         onSearchCascadePlugins = onSearchCascadePlugins,
                         onInstallCascadePlugin = onInstallCascadePlugin,
-                        onOpenRea = { currentSection = SettingsSection.REA },
-                        onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
+                        onOpenRea = { nav.push(SettingsSection.REA) },
+                        onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
                     )
 
                     SettingsSection.SKILLS_PLUGINS -> SkillsAndPluginsSubScreen(
@@ -658,22 +664,22 @@ fun SettingsDialog(
                         enabled = enabledAgents,
                         isApplying = isApplyingAgents,
                         onApply = onApplyAgents,
-                        onOpenGlobalContext = { currentSection = SettingsSection.GLOBAL_CONTEXT },
-                        onOpenAgentMemory = { currentSection = SettingsSection.AGENT_MEMORY }
+                        onOpenGlobalContext = { nav.push(SettingsSection.GLOBAL_CONTEXT) },
+                        onOpenAgentMemory = { nav.push(SettingsSection.AGENT_MEMORY) }
                     )
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
-                    SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { currentSection = SettingsSection.AGENT_HISTORY })
+                    SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { nav.push(SettingsSection.AGENT_HISTORY) })
                     SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
                     SettingsSection.JARVIS -> com.example.gemini.ui.jarvis.JarvisSettingsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpen = { page -> currentSection = SettingsSection.entries.first { it.jarvisPage == page } }
+                        onOpen = { page -> nav.push(SettingsSection.entries.first { it.jarvisPage == page }) }
                     )
                     SettingsSection.JARVIS_PERMISSIONS -> com.example.gemini.ui.permissions.SystemAuthorizationsScreen(
-                        onBack = { currentSection = SettingsSection.JARVIS }
+                        onBack = { nav.popOrDismiss(onDismiss) }
                     )
                     SettingsSection.JARVIS_CONTACTS -> com.example.gemini.ui.contacts.ContactsScreen(
-                        onBack = { currentSection = SettingsSection.JARVIS }
+                        onBack = { nav.popOrDismiss(onDismiss) }
                     )
                     SettingsSection.JARVIS_AGENT, SettingsSection.JARVIS_PERSONALITY, SettingsSection.JARVIS_SETUP,
                     SettingsSection.JARVIS_WAKE, SettingsSection.JARVIS_LISTEN, SettingsSection.JARVIS_VOICE,
@@ -690,7 +696,7 @@ fun SettingsDialog(
                         installedPlugins = installedPlugins,
                         commandAutoExecutionPolicy = commandAutoExecutionPolicy,
                         cardBg = cardBg,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { nav.push(it) }
                     )
                     SettingsSection.AGY_CLI -> Column(
                         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
@@ -707,45 +713,51 @@ fun SettingsDialog(
                     SettingsSection.CLAUDE -> if (claude != null) {
                         com.example.gemini.ui.claude.ClaudeSettingsGroup(claude, cardBg) { page ->
                             claudePage = page
-                            currentSection = SettingsSection.CLAUDE_PAGE
+                            nav.push(SettingsSection.CLAUDE_PAGE)
                         }
                     }
                     SettingsSection.OPENCODE -> if (openCode != null) {
                         com.example.gemini.ui.opencode.OpenCodeSettingsGroup(openCode, cardBg) { page ->
                             openCodePage = page
-                            currentSection = SettingsSection.OPENCODE_PAGE
+                            nav.push(SettingsSection.OPENCODE_PAGE)
                         }
                     }
                     SettingsSection.CODEX -> if (codex != null) {
                         com.example.gemini.ui.codex.CodexSettingsGroup(codex, cardBg) { page ->
                             codexPage = page
-                            currentSection = SettingsSection.CODEX_PAGE
+                            nav.push(SettingsSection.CODEX_PAGE)
                         }
+                    }
+                    SettingsSection.API_KEY -> if (directApi != null) {
+                        com.example.gemini.ui.apikey.ApiKeySettingsScreen(
+                            backend = directApi,
+                            onOpenClaudeCode = { nav.push(SettingsSection.CLAUDE) }
+                        )
                     }
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
                         com.example.gemini.ui.codex.CodexSettingsScreen(
                             codex, codexPage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
+                            onOpenRea = { nav.push(SettingsSection.REA) },
+                            onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
                         )
                     }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         com.example.gemini.ui.opencode.OpenCodeSettingsScreen(
                             openCode, openCodePage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
+                            onOpenRea = { nav.push(SettingsSection.REA) },
+                            onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
                         )
                     }
                     SettingsSection.CLAUDE_PAGE -> if (claude != null) {
                         com.example.gemini.ui.claude.ClaudeSettingsScreen(
                             claude, claudePage,
-                            onOpenRea = { currentSection = SettingsSection.REA },
-                            onOpenReaGroups = { currentSection = SettingsSection.REA_GROUPS }
-                        ) { currentSection = SettingsSection.CLAUDE }
+                            onOpenRea = { nav.push(SettingsSection.REA) },
+                            onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
+                        ) { nav.popOrDismiss(onDismiss) }
                     }
                     SettingsSection.UTILITIES -> UtilitiesSubScreen(
                         cardBg = cardBg,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { nav.push(it) }
                     )
                     SettingsSection.GITHUB -> GitHubScreen(
                         cardBg = cardBg,
@@ -762,11 +774,11 @@ fun SettingsDialog(
                     SettingsSection.ANDROID_AUTOMATION -> AndroidAutomationScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
+                        onOpenAdbConnect = { nav.push(SettingsSection.ADB_CONNECT) }
                     )
                     SettingsSection.TERMUX_SUPPORT -> TermuxSupportMenu(
                         cardBg = cardBg,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { nav.push(it) }
                     )
                     SettingsSection.TERMUX_API -> TermuxApiSubScreen(
                         cardBg = cardBg,
@@ -775,30 +787,30 @@ fun SettingsDialog(
                     SettingsSection.X11_DESKTOP -> X11DesktopScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT }
+                        onOpenAdbConnect = { nav.push(SettingsSection.ADB_CONNECT) }
                     )
                     SettingsSection.REA -> ReaScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenGroups = { currentSection = SettingsSection.REA_GROUPS },
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT },
-                        onOpenPlugins = { currentSection = SettingsSection.WEBVIEW_EXTENSIONS }
+                        onOpenGroups = { nav.push(SettingsSection.REA_GROUPS) },
+                        onOpenAdbConnect = { nav.push(SettingsSection.ADB_CONNECT) },
+                        onOpenPlugins = { nav.push(SettingsSection.WEBVIEW_EXTENSIONS) }
                     )
                     SettingsSection.ANDROID_DEV -> AndroidDevScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenAdbConnect = { currentSection = SettingsSection.ADB_CONNECT },
-                        onOpenPlugins = { currentSection = SettingsSection.WEBVIEW_EXTENSIONS }
+                        onOpenAdbConnect = { nav.push(SettingsSection.ADB_CONNECT) },
+                        onOpenPlugins = { nav.push(SettingsSection.WEBVIEW_EXTENSIONS) }
                     )
                     SettingsSection.REA_GROUPS -> ReaGroupsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenRea = { currentSection = SettingsSection.REA }
+                        onOpenRea = { nav.push(SettingsSection.REA) }
                     )
                     SettingsSection.ABOUT -> AboutSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenChangelog = { currentSection = SettingsSection.CHANGELOG }
+                        onOpenChangelog = { nav.push(SettingsSection.CHANGELOG) }
                     )
                     SettingsSection.CHANGELOG -> ChangelogScreen(
                         cardBg = cardBg,
@@ -811,12 +823,12 @@ fun SettingsDialog(
                     SettingsSection.CONNECTORS -> ConnectorsSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onNavigate = { currentSection = it }
+                        onNavigate = { nav.push(it) }
                     )
                     SettingsSection.VOICE_DICTATION -> VoiceAndDictationSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenFullVoiceSettings = { currentSection = SettingsSection.JARVIS }
+                        onOpenFullVoiceSettings = { nav.push(SettingsSection.JARVIS) }
                     )
                     SettingsSection.PRIVACY -> PrivacySubScreen(
                         cardBg = cardBg,
@@ -847,6 +859,7 @@ private fun MainSettingsMenu(
     claude: com.example.gemini.ui.claude.ClaudeSettingsDeps? = null,
     openCode: com.example.gemini.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: com.example.gemini.data.agent.codex.CodexChatBackend? = null,
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
     onNavigate: (SettingsSection) -> Unit
 ) {
@@ -856,6 +869,8 @@ private fun MainSettingsMenu(
     val openCodeState = openCode?.state?.collectAsState()?.value
     val codexOn = com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
     val codexState = codex?.state?.collectAsState()?.value
+    val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
+    val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
     val c = com.example.gemini.theme.AppColors
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
         SettingsRowItem(icon, tint, section.title, value, valueColor) { onNavigate(section) }
@@ -925,6 +940,13 @@ private fun MainSettingsMenu(
                     if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Bolt, com.example.gemini.ui.components.OpenCodeAccent, openCodeState?.label,
                         if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
                     if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
+                    if (directApi != null && directApiOn) row(
+                        SettingsSection.API_KEY,
+                        Icons.Outlined.VpnKey,
+                        com.example.gemini.ui.components.DirectApiAccent,
+                        if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
+                        if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
+                    ) else null,
                     row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
                         if (jarvisOn) QuotaGreen else null),
                     row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
@@ -1944,7 +1966,7 @@ private fun AppearanceSubScreen(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     com.example.gemini.ui.components.AppIconImage(
-                                        contentDescription = "AntiTerm",
+                                        contentDescription = "AuraTerm",
                                         modifier = Modifier.matchParentSize()
                                     )
                                 }
@@ -1953,13 +1975,13 @@ private fun AppearanceSubScreen(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "AntiTerm",
+                                        text = "AuraTerm",
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Modern AntiGem styled icon & name",
+                                        text = "Modern Aura AI styled icon & name",
                                         fontSize = 10.5.sp,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                                     )
@@ -2341,6 +2363,7 @@ private fun McpSubScreen(
             McpPreset("Jarvis", "Voice control of this app", Icons.Outlined.RecordVoiceOver, com.example.gemini.theme.AppColors.accentTeal, localSpec(bridge.JARVIS_MCP_NAME, "/jarvis")),
             McpPreset("Theme", "Create & switch app themes", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentAlt, localSpec(bridge.THEME_MCP_NAME, "/theme")),
             McpPreset("Live Data & APIs", "Weather, FX, Crypto, OSV, IFSC, Wiki", Icons.Outlined.Hub, GeminiBlue, localSpec(bridge.LIVE_DATA_MCP_NAME, "/live_data")),
+            McpPreset("Aura Skills & Docs", "Skills, slash commands, context & Docs", Icons.Outlined.EditNote, ClaudeTerracotta, localSpec(bridge.AURA_CONTROL_MCP_NAME, "/aura_control")),
             McpPreset("Stitch", "Google Stitch UI design · API key", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentPink,
                 com.example.gemini.domain.model.McpServerSpec(serverName = "stitch", serverUrl = "https://stitch.googleapis.com/mcp", headers = mapOf("X-Goog-Api-Key" to "")))
         )
@@ -4137,7 +4160,7 @@ private fun TerminalSubScreen(
                     )
 
                     Text(
-                        text = "AntiGem is wiping all local app data, rootfs, and settings.\n\nThe app will automatically close in $countdownSeconds seconds. Simply re-open AntiGem to start fresh.",
+                        text = "Aura AI is wiping all local app data, rootfs, and settings.\n\nThe app will automatically close in $countdownSeconds seconds. Simply re-open Aura AI to start fresh.",
                         fontSize = 13.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = androidx.compose.ui.text.style.TextAlign.Center,

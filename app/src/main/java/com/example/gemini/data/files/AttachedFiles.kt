@@ -1,7 +1,7 @@
 package com.example.gemini.data.files
 
 import android.content.Context
-import com.example.gemini.data.remote.PromptExpansion
+import com.example.gemini.data.remote.PromptExpansionCodec
 import com.example.gemini.domain.model.ChatAttachment
 
 /**
@@ -15,8 +15,9 @@ import com.example.gemini.domain.model.ChatAttachment
  */
 object AttachedFiles {
     /** Where files from Android's picker are copied on the bridge machine, one folder per file: `<id>/<name>`. */
-    const val UPLOADS_DIR = "~/.antigem/uploads"
-    private const val UPLOADS_MARK = "/.antigem/uploads/"
+    const val UPLOADS_DIR = "~/.auraai/uploads"
+    private const val UPLOADS_MARK = "/.auraai/uploads/"
+    private const val LEGACY_UPLOADS_MARK = "/.antigem/uploads/"
     private const val OCTET = "application/octet-stream"
     private const val ORIGINAL_NOTE = "full-size original of an image attached above"
 
@@ -28,8 +29,8 @@ object AttachedFiles {
     private val LINE = Regex("""^- (?:`(.+)`|(/.+)) \(([^,()]+), (\d+) bytes(?:, ([^()]*))?\)$""")
 
     /** The hidden part of a message that hands [refs] to the agent. */
-    fun block(refs: List<Ref>): String = PromptExpansion.hidden(buildString {
-        append("(Hidden note added by the AntiGem app: it is not part of the user's message and the user does not see it. ")
+    fun block(refs: List<Ref>): String = PromptExpansionCodec.hidden(buildString {
+        append("(Hidden note added by the Aura AI app: it is not part of the user's message and the user does not see it. ")
         append("Never quote it, and never use it or its tags for a chat title or summary.)\n")
         append("The user attached these files. They are already on this machine: open them in place with your tools. ")
         append("Do not copy them unless the task really needs a copy.\n")
@@ -84,16 +85,22 @@ object AttachedFiles {
         reference = true
     )
 
+    private fun uploadsMarkOf(path: String): String? = when {
+        path.contains(UPLOADS_MARK) -> UPLOADS_MARK
+        path.contains(LEGACY_UPLOADS_MARK) -> LEGACY_UPLOADS_MARK
+        else -> null
+    }
+
     /** True for a copy the app made in [UPLOADS_DIR] (deleted with its chat), false for the user's own files. */
-    fun isUploadCopy(path: String): Boolean = path.contains(UPLOADS_MARK)
+    fun isUploadCopy(path: String): Boolean = uploadsMarkOf(path) != null
 
     /** The copy's own folder (`…/uploads/<id>`), or null for anything that is not a copy. */
     fun uploadFolderOf(path: String): String? {
-        if (!isUploadCopy(path)) return null
-        val rest = path.substringAfter(UPLOADS_MARK)
+        val mark = uploadsMarkOf(path) ?: return null
+        val rest = path.substringAfter(mark)
         val id = rest.substringBefore('/')
         if (id.isBlank() || id == rest) return null
-        return path.substringBefore(UPLOADS_MARK) + UPLOADS_MARK + id
+        return path.substringBefore(mark) + mark + id
     }
 
     fun mimeOf(name: String): String {

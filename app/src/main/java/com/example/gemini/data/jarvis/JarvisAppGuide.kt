@@ -1,7 +1,7 @@
 package com.example.gemini.data.jarvis
 
 /**
- * What Jarvis knows about using AntiGem ("how do I add an MCP server", "where is the theme"), so it can guide the user by
+ * What Jarvis knows about using Aura AI ("how do I add an MCP server", "where is the theme"), so it can guide the user by
  * voice. The settings pages come from the app's own list, so their names are always the real ones.
  */
 object JarvisAppGuide {
@@ -16,8 +16,8 @@ object JarvisAppGuide {
 
     private val entries: List<Entry> by lazy {
         listOf(
-            Entry("overview", listOf("what is", "antigem", "app", "features", "can you", "overview"), """
-AntiGem runs two coding agents on the phone: Antigravity (agy, Google) and Claude Code (Anthropic's claude CLI), each in normal chats.
+            Entry("overview", listOf("what is", "aura", "aura ai", "antigem", "app", "features", "can you", "overview"), """
+Aura AI runs multiple coding agents on the phone: Antigravity (Expert), Codex (Intelligent), OpenCode (Aura Free Models), Claude Code (Deep Mode), and direct API Key models.
 It also has a Linux terminal, a code editor (IDE) with Git, an in-app browser, notes and to-dos, built-in MCP servers, and custom
 plugins. Screens: chat, ide, terminal, browser, notes (jarvis_open_screen). Settings: open the chat list (the side drawer of the
 chat screen) and tap Settings at its bottom left, or ask Jarvis to open a settings page (jarvis_open_settings).
@@ -47,7 +47,7 @@ Plugin Developer, Stitch, and Jarvis (this voice control). The Jarvis server mus
 Settings → Jarvis → Setup has a one-tap Add button.
 """.trim()),
             Entry("plugins", listOf("plugin", "extension", "skill", "install plugin", "/plu"), """
-Custom AntiGem plugins (Settings → Custom AntiGem Plugins) add MCP tools and skills. Install from a ZIP or a GitHub repository;
+Custom Aura plugins (Settings → Custom Plugins) add MCP tools and skills. Install from a ZIP or a GitHub repository;
 enable, disable, reload and update without restarting. In a chat, type /plu: to use a plugin or one of its skills.
 Your own slash commands that expand into full prompts are in Settings → Slash Commands.
 """.trim()),
@@ -81,7 +81,7 @@ Notes and to-do lists are on the notes screen and in the floating bubble. Agents
             Entry("appearance", listOf("theme", "dark", "light", "font", "size", "appearance", "look", "bubble", "switcher", "floating"), """
 Settings → Themes: the mode (Light, Dark or Auto), and a gallery to pick one light theme and one dark theme (light:
 Porcelain (default), Lavender, Sky (these three recommended), Sakura, Mint, Linen, Paper, Solarized Light; dark: Midnight Aurora (default),
-Obsidian, Graphite (these three recommended), Midnight, High Contrast, Amber Night (AntiGem's original dark look), Mocha, Neon City,
+Obsidian, Graphite (these three recommended), Midnight, High Contrast, Amber Night (Aura AI's original dark look), Mocha, Neon City,
 Aurora, Nord, Dracula, Velvet, Deep Ocean, Ember, Forest, Sunset, Solarized Dark, plus custom ones; the chat, the IDE editor, the terminal and the code blocks all follow it). Settings → Appearance: chat font size, grouping chats by workspace,
 the chat header icons, the floating switcher (always on: its layout, items and their order) and the separate terminal app icon.
 "Vibrate when a chat finishes" is in Settings → Agents.
@@ -95,7 +95,7 @@ Protection has an uninstall shield and a guard against Clear data. App updates a
             Entry("server_mode", listOf("server", "vps", "remote", "ssh server", "server mode"), """
 Server mode (Settings → Servers): the bridge, the Antigravity hub, Claude Code, projects and the shell run on your own Linux server,
 the phone only shows the UI. Turn on Remote server (SSH), enter the bridge and hub addresses, SSH host, user and key, Save, Reopen.
-The full guide is docs/remote-server.md in the AntiGem repository.
+The full guide is docs/remote-server.md in the Aura AI repository.
 """.trim()),
             Entry("jarvis", listOf("jarvis", "voice", "hands-free", "hands free", "wake", "trigger", "orb", "listen", "send", "quiet", "headset", "tile"), """
 Jarvis (Settings → Jarvis): talk to the app hands-free. Triggers: tap the orb, the notification's Talk button, the Quick Settings

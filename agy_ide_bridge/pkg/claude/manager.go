@@ -387,10 +387,15 @@ func (s *Session) spawnLocked() error {
 	if root := s.mgr.attachmentsRoot(); os.MkdirAll(root, 0o700) == nil {
 		args = append(args, "--add-dir", root)
 	}
-	// files the app copied from the phone for its chats (~/.antigem/uploads, where the Files screen's "~" points)
+	// files the app copied from the phone for its chats (~/.auraai/uploads, with ~/.antigem/uploads fallback)
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		if uploads := filepath.Join(home, ".antigem", "uploads"); os.MkdirAll(uploads, 0o700) == nil {
-			args = append(args, "--add-dir", uploads)
+		auraUploads := filepath.Join(home, ".auraai", "uploads")
+		legacyUploads := filepath.Join(home, ".antigem", "uploads")
+		if os.MkdirAll(auraUploads, 0o700) == nil {
+			args = append(args, "--add-dir", auraUploads)
+		}
+		if fi, err := os.Stat(legacyUploads); err == nil && fi.IsDir() {
+			args = append(args, "--add-dir", legacyUploads)
 		}
 	}
 

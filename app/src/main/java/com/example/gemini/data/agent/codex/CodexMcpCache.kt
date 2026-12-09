@@ -1,0 +1,83 @@
+package com.example.gemini.data.agent.codex
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+data class CodexMcpServer(
+    val name: String,
+    val config: JsonObject,
+    val status: String?,
+    val error: String?,
+    val toolCount: Int
+)
+
+/** Pure Kotlin MCP server snapshot codec and status merger used by [CodexChatBackend] and JVM tests. */
+object CodexMcpCache {
+    private val json = Json {
+        ignoreUnknownKeys = true
+        isLenient = true
+    }
+
+    fun decodeSnapshot(raw: String?): List<CodexMcpServer> = runCatching {
+        val text = raw?.takeIf { it.isNotBlank() } ?: return@runCatching emptyList()
+        val arr = json.parseToJsonElement(text) as? JsonArray ?: return@runCatching emptyList()
+        arr.mapNotNull { el ->
+            val o = el as? JsonObject ?: return@mapNotNull null
+            val name = (o["name"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            CodexMcpServer(
+                name = name,
+                config = o["config"] as? JsonObject ?: JsonObject(emptyMap()),
+                status = (o["status"] as? JsonPrimitive)?.contentOrNull,
+                error = (o["error"] as? JsonPrimitive)?.contentOrNull,
+                toolCount = (o["toolCount"] as? JsonPrimitive)?.let { it.intOrNull ?: it.longOrNull?.toInt() } ?: 0
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    fun encodeSnapshot(list: List<CodexMcpServer>): String =
+        JsonArray(list.map { s ->
+            buildJsonObject {
+                put("name", s.name)
+                put("config", s.config)
+                s.status?.let { put("status", it) }
+                s.error?.let { put("error", it) }
+                put("toolCount", s.toolCount)
+            }
+        }).toString()
+
+    fun mergeConfigWithPrevious(configObj: JsonObject, previous: List<CodexMcpServer>): List<CodexMcpServer> {
+        val previousByName = previous.associateBy { it.name }
+        return configObj.keys.sorted().map { name ->
+            val prev = previousByName[name]
+            CodexMcpServer(
+                name = name,
+                config = configObj[name] as? JsonObject ?: JsonObject(emptyMap()),
+                status = prev?.status,
+                error = prev?.error,
+                toolCount = prev?.toolCount ?: 0
+            )
+        }
+    }
+
+    fun mergeLiveStatus(baseList: List<CodexMcpServer>, liveData: List<JsonElement>): List<CodexMcpServer> {
+        val liveByName = liveData.mapNotNull { it as? JsonObject }
+            .associateBy { (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty() }
+        if (liveByName.isEmpty()) return baseList
+        return baseList.map { base ->
+            val st = liveByName[base.name] ?: return@map base
+            val toolsError = (st["toolsError"] as? JsonPrimitive)?.contentOrNull
+            val runtimeStatus = (st["runtimeStatus"] as? JsonPrimitive)?.contentOrNull
+                ?: if (toolsError == null) "connected" else "failed"
+            val toolCount = (st["tools"] as? JsonObject)?.size ?: base.toolCount
+            base.copy(status = runtimeStatus, error = toolsError, toolCount = toolCount)
+        }
+    }
+}

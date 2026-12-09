@@ -157,6 +157,7 @@ sealed class AuraAgentEvent {
         val senderName: String,
         val messageText: String,
         val otpCode: String? = null,
+        val item: NotificationItem? = null,
         override val timestamp: Long = System.currentTimeMillis()
     ) : AuraAgentEvent()
 }

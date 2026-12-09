@@ -11,6 +11,9 @@ import android.util.Log
 import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.live.AuraAgentEvent
 import com.example.gemini.data.live.AuraAgentEventBus
+import com.example.gemini.data.live.NotificationItem
+import com.example.gemini.data.live.NotificationPipeline
+import com.example.gemini.data.live.VoiceDiagnostics
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
@@ -189,30 +192,35 @@ class AuraNotificationListenerService : NotificationListenerService() {
 
         // Emit live voice read-aloud event ONLY for 1:1 DMs / SMS / Emails / OTPs (filter out Threads & group spam)
         if (shouldAnnounceGenericNotification(pkg, notification, extras, rawTitle, messageBody, isGroupConv)) {
-            val sender = rawTitle.trim().ifBlank { resolveAppFriendlyName(pkg) }
-            val text = messageBody.trim()
-            val combined = "$sender: $text"
-            val fp = "${pkg.lowercase(Locale.ROOT)}|${sender.lowercase(Locale.ROOT)}|${text.lowercase(Locale.ROOT)}"
-            val now = System.currentTimeMillis()
-            val prev = announcedFingerprints[fp]
-            if (prev != null && now - prev < ANNOUNCE_DEDUPE_MS) return
-            announcedFingerprints[fp] = now
-            if (announcedFingerprints.size > 60) {
-                val cutoff = now - ANNOUNCE_DEDUPE_MS * 2
-                val it = announcedFingerprints.entries.iterator()
-                while (it.hasNext()) {
-                    if (it.next().value < cutoff) it.remove()
-                }
-            }
-            val otp = AccessibilityGestureMath.extractOtpCode(combined)
+            val extractedItem = NotificationPipeline.extractNotificationItem(applicationContext, sbn)
+                ?: NotificationItem(
+                    key = sbn.key ?: "$pkg:$rawTitle:${sbn.postTime}",
+                    packageName = pkg,
+                    appName = resolveAppFriendlyName(pkg),
+                    sender = rawTitle.trim().ifBlank { resolveAppFriendlyName(pkg) },
+                    conversationTitle = conversationTitle?.trim(),
+                    title = rawTitle.trim(),
+                    text = messageBody.trim(),
+                    timestampMs = sbn.postTime,
+                    otpCode = AccessibilityGestureMath.extractOtpCode("$rawTitle: $messageBody"),
+                    category = notification.category,
+                    isOngoing = isOngoing,
+                    isGroupSummary = isGroupSummary,
+                    isGroupConversation = isGroupConv
+                )
+            VoiceDiagnostics.logNotificationEvent(
+                "received",
+                "svc key=${extractedItem.key} pkg=${extractedItem.packageName} sender=${extractedItem.resolvedSender()}"
+            )
             AuraAgentEventBus.emit(
                 AuraAgentEvent.IncomingMessageNotification(
-                    notificationKey = sbn.key,
-                    appName = resolveAppFriendlyName(pkg),
-                    packageName = pkg,
-                    senderName = sender,
-                    messageText = text.ifBlank { combined }.take(300),
-                    otpCode = otp
+                    notificationKey = extractedItem.key,
+                    appName = extractedItem.appName,
+                    packageName = extractedItem.packageName,
+                    senderName = extractedItem.resolvedSender(),
+                    messageText = extractedItem.resolvedBody().take(600),
+                    otpCode = extractedItem.otpCode,
+                    item = extractedItem
                 )
             )
         }

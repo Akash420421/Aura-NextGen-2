@@ -1523,14 +1523,21 @@ fun AgentErrorCard(
                 )
             }
 
-            // the fix, when the agent knows it (an account to reconnect)
+            // the fix, when the agent knows it (an account or provider key to update)
             if (error.action == com.example.gemini.ui.opencode.OpenCodeUiEvents.ACTION_PROVIDERS) {
                 Spacer(modifier = Modifier.height(8.dp))
                 androidx.compose.material3.OutlinedButton(
                     onClick = { com.example.gemini.ui.opencode.OpenCodeUiEvents.requestProviders() },
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)
-                ) { Text("Reconnect in Settings", fontSize = 12.5.sp) }
+                ) { Text("Open Providers & Keys", fontSize = 12.5.sp) }
+            } else if (error.action == com.example.gemini.ui.apikey.DirectApiUiEvents.ACTION_SETTINGS) {
+                Spacer(modifier = Modifier.height(8.dp))
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { com.example.gemini.ui.apikey.DirectApiUiEvents.requestSettings() },
+                    shape = RoundedCornerShape(10.dp),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                ) { Text("Open API Key Settings", fontSize = 12.5.sp) }
             }
 
             if (onRetry != null) {
@@ -1693,7 +1700,7 @@ fun MarkdownImageView(
                         .memoryCachePolicy(coil.request.CachePolicy.ENABLED)
                         .diskCachePolicy(coil.request.CachePolicy.ENABLED)
                         .crossfade(true)
-                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AntiGem/1.0")
+                        .setHeader("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 AuraAI/1.0")
                         .decoderFactory(SvgDecoder.Factory())
                         .listener(
                             onStart = { if (!isAlreadyCached) isImageLoading = true },

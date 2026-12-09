@@ -296,7 +296,7 @@ object GlobalContext {
     /** A section of the Jarvis guide (first message of a Jarvis chat): the built-in context and the user's Jarvis-enabled first-message entries. */
     fun jarvisGuideSection(): String? {
         val parts = mutableListOf<String>()
-        if (_builtInEnabled.value) parts += "## AntiGem app context (for you and every chat you start)\n" + builtInText("###")
+        if (_builtInEnabled.value) parts += "## Aura AI app context (for you and every chat you start)\n" + builtInText("###")
         val own = active().filter { it.forJarvis && !it.everyMessage }
         if (own.isNotEmpty()) parts += "## The user's own instructions\n$JARVIS_PRIORITY\n\n" + entriesBlock(own)
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
@@ -317,7 +317,7 @@ object GlobalContext {
     /** The context for a chat Jarvis starts for a task: the built-in context and the user's Jarvis-enabled entries. */
     fun taskBody(): String? {
         val parts = mutableListOf<String>()
-        if (_builtInEnabled.value) parts += "[AntiGem app context: from the app, not the user. Follow it for this whole chat.]\n\n" + builtInText()
+        if (_builtInEnabled.value) parts += "[Aura AI app context: from the app, not the user. Follow it for this whole chat.]\n\n" + builtInText()
         val own = active().filter { it.forJarvis }
         if (own.isNotEmpty()) parts += "## The user's own instructions\n" + entriesBlock(own)
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")

@@ -1,10 +1,12 @@
 package com.example.gemini.data.agent.codex
 
 import android.app.Application
+import android.content.Context
 import android.util.Log
 import com.example.gemini.data.agent.AgentChatBackend
 import com.example.gemini.data.agent.ChatSessionStore
 import com.example.gemini.data.agent.claude.isBridgeUnreachable
+import com.example.gemini.data.agent.opencode.OpenCodeJson
 import com.example.gemini.data.agent.opencode.a
 import com.example.gemini.data.agent.opencode.dbl
 import com.example.gemini.data.agent.opencode.long
@@ -32,6 +34,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -172,6 +175,18 @@ class CodexChatBackend(
     private val _cliJob = MutableStateFlow<CodexCliJob?>(null)
     /** The last install / update of Codex started from the app. */
     val cliJob: StateFlow<CodexCliJob?> = _cliJob.asStateFlow()
+
+    private val mcpCachePrefs by lazy {
+        application.applicationContext.getSharedPreferences("codex_mcp_cache", Context.MODE_PRIVATE)
+    }
+    private val _mcpServers = MutableStateFlow<List<McpServer>>(loadCachedMcpSnapshot())
+    /** Cached & live Codex MCP servers surviving screen navigation without flickering to 0. */
+    val mcpServers: StateFlow<List<McpServer>> = _mcpServers.asStateFlow()
+    private val _mcpLoading = MutableStateFlow(false)
+    val mcpLoading: StateFlow<Boolean> = _mcpLoading.asStateFlow()
+    private val _mcpError = MutableStateFlow<String?>(null)
+    val mcpError: StateFlow<String?> = _mcpError.asStateFlow()
+    private var mcpProbeJob: Job? = null
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
@@ -340,6 +355,9 @@ class CodexChatBackend(
                 _account.value = nextAccount
                 val needsAuth = o?.get("requiresOpenaiAuth")?.toString() == "true"
                 _state.value = if (acc == null && needsAuth) CodexState.SIGNED_OUT else CodexState.READY
+                if (_state.value == CodexState.READY && _mcpServers.value.isEmpty()) {
+                    refreshMcpServers(includeLiveProbe = false)
+                }
                 if (switchedAccount) {
                     _rateLimits.value = null
                     _availableModels.value = emptyList()
@@ -735,12 +753,24 @@ class CodexChatBackend(
                 localConversations[conv.id] = updated
                 publishConversations()
                 val mode = prefs.permissionMode.value
+                val webSearchEnabled = runCatching {
+                    com.example.gemini.data.preferences.AuthPreferences(application)
+                        .isWebSearchToolEnabled.first()
+                }.getOrDefault(true)
                 val r = client.rpc("thread/start", buildJsonObject {
                     workspacePath(updated)?.let { put("cwd", it) }
                     _selectedModelId.value.takeIf { it.isNotBlank() }?.let { put("model", it) }
                     put("approvalPolicy", CodexPreferences.approvalPolicy(mode))
                     put("sandbox", CodexPreferences.sandboxMode(mode))
                     put("serviceName", "Aura AI")
+                    if (mode != CodexPreferences.MODE_READ_ONLY) {
+                        put("config", buildJsonObject {
+                            put("web_search", if (webSearchEnabled) "live" else "disabled")
+                            put("sandbox_workspace_write", buildJsonObject {
+                                put("network_access", true)
+                            })
+                        })
+                    }
                 })
                 val tid = r.getOrNull().obj().o("thread").str("id")
                 if (tid == null) {
@@ -1125,29 +1155,86 @@ class CodexChatBackend(
     // ------------------------------------------------------------------ MCP servers (Codex's config.toml)
 
     /** One MCP server of Codex's config, with its live state (null until a chat connected it). */
-    data class McpServer(val name: String, val config: JsonObject, val status: String?, val error: String?, val toolCount: Int)
+    typealias McpServer = CodexMcpServer
 
-    /** The MCP servers in Codex's config (`mcp_servers`), with their state. */
-    suspend fun mcpList(): Result<List<McpServer>> = runCatching {
-        val cfg = client.rpc("config/read", buildJsonObject { put("includeLayers", false) }).getOrThrow().obj().o("config").o("mcp_servers")
-            ?: JsonObject(emptyMap())
-        val live = client.rpc("mcpServerStatus/list", buildJsonObject { put("detail", "toolsAndAuthOnly") }, timeoutMs = 60_000).getOrNull()
-            .obj().a("data").orEmpty().mapNotNull { it.obj() }.associateBy { it.str("name").orEmpty() }
-        cfg.keys.sorted().map { name ->
-            val st = live[name]
-            McpServer(
-                name = name,
-                config = cfg[name].obj() ?: JsonObject(emptyMap()),
-                status = st.str("runtimeStatus") ?: if (st != null && st.str("toolsError") == null) "connected" else if (st?.str("toolsError") != null) "failed" else null,
-                error = st.str("toolsError"),
-                toolCount = st.o("tools")?.size ?: 0
-            )
+    private fun loadCachedMcpSnapshot(): List<McpServer> =
+        CodexMcpCache.decodeSnapshot(
+            application.applicationContext
+                .getSharedPreferences("codex_mcp_cache", Context.MODE_PRIVATE)
+                .getString("servers_json", null)
+        )
+
+    private fun saveMcpSnapshot(list: List<McpServer>) {
+        runCatching {
+            mcpCachePrefs.edit().putString("servers_json", CodexMcpCache.encodeSnapshot(list)).apply()
         }
+    }
+
+    /**
+     * Non-blocking two-phase MCP refresh:
+     * 1) Instant `config/read` updates `_mcpServers` immediately preserving prior status (no `Servers (0)` flicker).
+     * 2) Background `mcpServerStatus/list` (15s timeout) merges live status & tool counts cleanly.
+     */
+    fun refreshMcpServers(includeLiveProbe: Boolean = true) {
+        mcpProbeJob?.cancel()
+        mcpProbeJob = backendScope.launch {
+            _mcpLoading.value = true
+            val cfgRes = client.rpc("config/read", buildJsonObject { put("includeLayers", false) })
+            val cfgObj = cfgRes.getOrNull()?.obj()?.o("config")?.o("mcp_servers")
+            if (cfgObj != null) {
+                val immediate = CodexMcpCache.mergeConfigWithPrevious(cfgObj, _mcpServers.value)
+                _mcpServers.value = immediate
+                _mcpError.value = null
+                saveMcpSnapshot(immediate)
+            } else {
+                cfgRes.exceptionOrNull()?.let { _mcpError.value = it.message }
+            }
+
+            if (includeLiveProbe && cfgObj != null) {
+                val live = client.rpc(
+                    "mcpServerStatus/list",
+                    buildJsonObject { put("detail", "toolsAndAuthOnly") },
+                    timeoutMs = 15_000
+                ).getOrNull().obj().a("data").orEmpty()
+                if (live.isNotEmpty()) {
+                    val updated = CodexMcpCache.mergeLiveStatus(_mcpServers.value, live)
+                    _mcpServers.value = updated
+                    saveMcpSnapshot(updated)
+                }
+            }
+            _mcpLoading.value = false
+        }
+    }
+
+    /** The MCP servers in Codex's config (`mcp_servers`), with their live state (15s timeout). */
+    suspend fun mcpList(): Result<List<McpServer>> = runCatching {
+        val cfg = client.rpc("config/read", buildJsonObject { put("includeLayers", false) })
+            .getOrThrow().obj().o("config").o("mcp_servers") ?: JsonObject(emptyMap())
+        val configOnly = CodexMcpCache.mergeConfigWithPrevious(cfg, _mcpServers.value)
+        _mcpServers.value = configOnly
+        _mcpError.value = null
+        saveMcpSnapshot(configOnly)
+
+        val live = client.rpc(
+            "mcpServerStatus/list",
+            buildJsonObject { put("detail", "toolsAndAuthOnly") },
+            timeoutMs = 15_000
+        ).getOrNull().obj().a("data").orEmpty()
+
+        val merged = CodexMcpCache.mergeLiveStatus(configOnly, live)
+        _mcpServers.value = merged
+        saveMcpSnapshot(merged)
+        merged
     }
 
     /** Names of the MCP servers in Codex's config. */
     suspend fun mcpServerNames(): Result<Set<String>> = runCatching {
-        client.rpc("config/read", buildJsonObject { put("includeLayers", false) }).getOrThrow().obj().o("config").o("mcp_servers")?.keys ?: emptySet()
+        val names = client.rpc("config/read", buildJsonObject { put("includeLayers", false) })
+            .getOrThrow().obj().o("config").o("mcp_servers")?.keys ?: emptySet()
+        if (names.isNotEmpty() && _mcpServers.value.isEmpty()) {
+            refreshMcpServers(includeLiveProbe = false)
+        }
+        names
     }
 
     private suspend fun writeMcp(name: String, value: JsonElement): Result<Unit> = runCatching {
@@ -1156,6 +1243,7 @@ class CodexChatBackend(
             put("reloadUserConfig", true)
         }).getOrThrow()
         client.rpc("config/mcpServer/reload")
+        refreshMcpServers(includeLiveProbe = true)
     }
 
     /** Adds (or replaces) a local MCP server (a command Codex starts) for every Codex chat. */

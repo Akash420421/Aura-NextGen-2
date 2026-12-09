@@ -179,6 +179,8 @@ class AutomationAccessibilityService : AccessibilityService() {
     @Volatile var autoSkipYouTubeAdsEnabled: Boolean = true
     @Volatile private var lastEventAdCheckAtMs = 0L
     @Volatile private var lastAdSkipClickAtMs = 0L
+    @Volatile private var lastEventReelAdCheckAtMs = 0L
+    @Volatile private var lastReelAdSkipAtMs = 0L
     private val adSkipScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile var lastEventAt = 0L
         private set
@@ -247,6 +249,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 event.className?.toString()?.let { foregroundClass = it }
                 AuraScreenObserver.processAccessibilityEvent(event)
                 maybeTriggerEventYouTubeAdSkip(event.packageName?.toString())
+                maybeTriggerEventReelAdSkip(event.packageName?.toString())
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
                 event.packageName?.toString()?.let {
@@ -255,6 +258,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 }
                 AuraScreenObserver.scheduleContentCheck(event.packageName?.toString())
                 maybeTriggerEventYouTubeAdSkip(event.packageName?.toString())
+                maybeTriggerEventReelAdSkip(event.packageName?.toString())
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
                 try {
@@ -980,6 +984,7 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     suspend fun performReelSwipeAndAwait(upward: Boolean = true, attempt: Int = 1): Boolean {
+        lastReelAdSkipAtMs = System.currentTimeMillis()
         val (gesture, durationMs) = buildReelSwipeMotion(upward, attempt)
         val completed = dispatchGestureAndAwait(gesture, durationMs)
         Log.i(TAG, "performReelSwipeAndAwait (upward=$upward, attempt=$attempt, ${durationMs}ms): completed=$completed")
@@ -2541,6 +2546,42 @@ class AutomationAccessibilityService : AccessibilityService() {
                 if (skipYouTubeAd()) {
                     lastAdSkipClickAtMs = System.currentTimeMillis()
                     Log.i(TAG, "Event-driven Auto Ad-Skip clicked Skip Ad in $eventPkg!")
+                }
+            }
+        }
+    }
+
+    private fun maybeTriggerEventReelAdSkip(eventPkg: String?) {
+        if (!com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value) return
+        if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(eventPkg)) return
+
+        val now = System.currentTimeMillis()
+        if (now - lastReelAdSkipAtMs < 2_200L || now - lastEventReelAdCheckAtMs < 550L) return
+        lastEventReelAdCheckAtMs = now
+
+        adSkipScope.launch {
+            runCatching {
+                val root = getActiveRootNode(forceRefresh = true) ?: return@runCatching
+                val activePkg = root.packageName?.toString()
+                if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(activePkg)) {
+                    return@runCatching
+                }
+                val a11yNodes = mutableListOf<AccessibilityNodeInfo>()
+                collectAllNodes(root, a11yNodes, maxNodes = 400)
+                val mapped = a11yNodes.map { n ->
+                    com.example.gemini.data.vision.AdReelDetector.ReelNodeText(
+                        text = n.text?.toString().orEmpty(),
+                        contentDescription = n.contentDescription?.toString().orEmpty(),
+                        viewId = n.viewIdResourceName.orEmpty()
+                    )
+                }
+                if (com.example.gemini.data.vision.AdReelDetector.isPassiveReelsSurface(activePkg, mapped) &&
+                    com.example.gemini.data.vision.AdReelDetector.isSponsoredOrAdReel(mapped)
+                ) {
+                    val skipped = performReelSwipeAndAwait(upward = true, attempt = 1)
+                    if (skipped) {
+                        Log.i(TAG, "Passive Ad-Reel Auto-Skip swiped sponsored reel in $activePkg")
+                    }
                 }
             }
         }

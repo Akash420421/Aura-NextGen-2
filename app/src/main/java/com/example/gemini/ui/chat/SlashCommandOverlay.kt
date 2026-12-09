@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
@@ -27,6 +28,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,6 +57,8 @@ private fun groupOf(type: String): SlashGroup = when (type) {
     else -> SlashGroup("Skills & plugins", Icons.Outlined.Extension, QuotaGreen)
 }
 
+private val SLASH_GROUP_ORDER = listOf("plugin", "custom", "app", "command")
+
 /**
  * The `/` command picker above the input: commands grouped by kind, each with its argument hint and description.
  * [runsOnTap] tells whether a tap runs the command right away (shown as "runs") or puts it in the input.
@@ -67,10 +71,11 @@ fun SlashCommandOverlay(
     onPick: (SlashCommandItem) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val order = listOf("plugin", "custom", "app", "command")
-    val grouped = items.groupBy { if (it.type in order) it.type else "skill" }
-        .toList()
-        .sortedBy { (type, _) -> order.indexOf(type).let { if (it < 0) order.size else it } }
+    val grouped = remember(items) {
+        items.groupBy { if (it.type in SLASH_GROUP_ORDER) it.type else "skill" }
+            .toList()
+            .sortedBy { (type, _) -> SLASH_GROUP_ORDER.indexOf(type).let { if (it < 0) SLASH_GROUP_ORDER.size else it } }
+    }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -102,7 +107,7 @@ fun SlashCommandOverlay(
                         Text("${list.size}", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
                     }
                 }
-                items(list, key = { "${it.type}_${it.command}" }) { item ->
+                itemsIndexed(list, key = { idx, it -> "${it.type}_${it.command}_${it.pluginName.orEmpty()}_$idx" }) { _, item ->
                     SlashRow(item, group, query, runsOnTap(item)) { onPick(item) }
                 }
             }
@@ -125,7 +130,7 @@ private fun SlashRow(item: SlashCommandItem, group: SlashGroup, query: String, r
             Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(group.color.copy(alpha = 0.13f)),
             contentAlignment = Alignment.Center
         ) {
-            // Custom AntiGem plugins carry their icon file in path
+            // Custom Aura AI plugins carry their icon file in path
             if (item.type == "plugin" && item.path.isNotBlank()) com.example.gemini.ui.settings.PluginIcon(item.path, 30.dp)
             else Icon(if (item.type == "skill" && item.pluginName == null) Icons.Outlined.AutoAwesome else group.icon, null, tint = group.color, modifier = Modifier.size(16.dp))
         }

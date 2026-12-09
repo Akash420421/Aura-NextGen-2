@@ -1,4 +1,4 @@
-// Package plugins manages custom AntiGem plugins (browser extensions with MCP tools and/or skills) on disk:
+// Package plugins manages custom Aura AI plugins (browser extensions with MCP tools and/or skills) on disk:
 // listing, installing from ZIPs or GitHub repositories, updating, removing and exporting them. The app's
 // Node extension host loads them; the app tells it to load or unload after each change made here.
 package plugins
@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gemini-server/pkg/config"
 )
 
 const (
@@ -77,17 +79,22 @@ func NewManager(home string) *Manager {
 	files := filepath.Dir(home)
 	if runtime.GOOS != "android" {
 		// On a server the home's parent is /home (not writable, shared by every user): keep the plugin
-		// folders and the extension host's storage in the user's own ~/.antigem instead.
-		files = filepath.Join(home, ".antigem")
+		// folders and the extension host's storage in the user's own ~/.auraai instead.
+		files = filepath.Join(home, ".auraai")
+		legacyBase := filepath.Join(home, ".antigem")
+		config.MigrateLegacyDir(filepath.Join(files, "browser-extensions"), filepath.Join(legacyBase, "browser-extensions"))
+		config.MigrateLegacyDir(filepath.Join(files, "extensions"), filepath.Join(legacyBase, "extensions"))
 	}
 	return &Manager{
 		home:     home,
 		stateDir: filepath.Join(files, "browser-extensions", ".antigem-state"),
 		roots: []root{
 			{filepath.Join(home, "extensions"), "installed"},
+			{filepath.Join(home, "projects", "Aura AI", "extensions"), "user_folder"},
 			{filepath.Join(home, "projects", "antiGem", "extensions"), "user_folder"},
 			{filepath.Join(files, "extensions"), "installed"},
 			{filepath.Join(files, "browser-extensions"), "bundled"},
+			{"/sdcard/Aura AI/extensions", "user_folder"},
 			{"/sdcard/antiGem/extensions", "user_folder"},
 		},
 		client: &http.Client{Timeout: 2 * time.Minute},

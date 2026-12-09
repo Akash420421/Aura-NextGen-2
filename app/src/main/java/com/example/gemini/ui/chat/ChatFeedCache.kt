@@ -99,17 +99,13 @@ object StepGroups {
 
     fun isStep(item: ChatFeedItem): Boolean {
         if (item !is ChatFeedItem.AssistantBlock) return false
-        return when (val block = item.block) {
-            is MarkdownBlock.AgentThought -> true
-            is MarkdownBlock.AgentTool -> {
-                val t = block.toolCall
-                t.status != "PENDING_APPROVAL" && t.status != "AWAITING_CHOICE" &&
-                    t.toolType != ToolType.ASK_CHOICE && t.toolType != ToolType.GENERATE_IMAGE &&
-                    t.toolType != ToolType.SYSTEM_NOTIFICATION && t.name != "system_notice" &&
-                    !t.output.startsWith("data:image/") && !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE))
-            }
-            else -> false
-        }
+        val block = item.block as? MarkdownBlock.AgentTool ?: return false
+        val t = block.toolCall
+        return t.toolType == ToolType.BASH &&
+            t.status != "PENDING_APPROVAL" &&
+            t.status != "AWAITING_CHOICE" &&
+            !t.output.startsWith("data:image/") &&
+            !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE))
     }
 
     fun isRunning(step: ChatFeedItem.AssistantBlock): Boolean = when (val block = step.block) {

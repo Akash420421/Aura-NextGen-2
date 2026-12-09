@@ -28,8 +28,10 @@ object ChatContextBridge {
     private const val MAX_MESSAGES_IN_CONTEXT = 16
 
     var viewModel: ChatViewModel? = null
-    @Volatile private var currentViewMode: String = "CHAT"
-    @Volatile private var previousNonBrowserMode: String = "CHAT"
+    @Volatile var currentViewMode: String = "CHAT"
+        private set
+    @Volatile var previousNonBrowserMode: String = "CHAT"
+        private set
 
     fun requestViewMode(mode: String) {
         val upper = mode.trim().uppercase(Locale.ROOT)
@@ -993,21 +995,27 @@ object ChatContextBridge {
                 )
             }
 
-            // 2. Dispatch the exact clean user prompt directly without clearing duplicate-guard timestamps
+            // 2. Dispatch clean prompt directly to the CA session; do not stall VA polling partial text
             vm.sendMessage(dispatchPrompt)
 
-            // Wait up to 6s for initial acknowledgment
+            // Brief pause only to catch immediate dispatch failures
             val waitStart = System.currentTimeMillis()
-            while (System.currentTimeMillis() - waitStart < 6000L) {
-                val currentMsgs = vm.messages.value
-                val lastMsg = currentMsgs.lastOrNull()
-                if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.content.isNotBlank() && currentMsgs.size > initialMsgCount) {
+            while (System.currentTimeMillis() - waitStart < 750L) {
+                val lastMsg = vm.messages.value.lastOrNull()
+                if (lastMsg != null &&
+                    lastMsg.role == MessageRole.ASSISTANT &&
+                    lastMsg.content.isNotBlank() &&
+                    vm.messages.value.size > initialMsgCount &&
+                    !vm.isStreaming.value
+                ) {
                     return@withContext lastMsg.content
                 }
-                delay(200L)
+                delay(150L)
             }
 
-            return@withContext "Kaam shuru kar diya hai. Jaise hi agla step ya sawaal aayega, main aapko turant update kar dunga."
+            val sid = conv?.id ?: "active"
+            val title = conv?.title?.ifBlank { "New Chat" } ?: "New Chat"
+            return@withContext "[DELEGATED_TO_CA_WAIT] sessionId=$sid chat='$title' — Task started in Chat Agent. Give ONLY 1 crisp acknowledgement sentence ('Chat mein start kar diya hai, result ya sawaal aane par bataunga') and wait for ChatCompletionMonitor."
         } catch (e: Exception) {
             clearPromptCache()
             Log.e(TAG, "Error starting new chat task: ${e.message}", e)
@@ -1115,91 +1123,20 @@ object ChatContextBridge {
      */
     suspend fun delegateBrowserTaskToChat(
         instruction: String,
-        keepBrowserOpen: Boolean = true
-    ): String = withContext(Dispatchers.Main) {
-        val vm = viewModel ?: return@withContext "Error: App chat is not connected."
-        val cleanInstruction = sanitizeTaskPrompt(instruction)
-        if (cleanInstruction.isBlank()) return@withContext "Error: Browser task instruction cannot be empty."
-        if (vm.isStreaming.value) {
-            return@withContext "Ek browser/chat task abhi actively chal raha hai. Kripya thoda wait karein."
+        keepBrowserOpen: Boolean = true,
+        windowMode: String? = null,
+        resetSession: Boolean = false
+    ): String {
+        val resolvedMode = when {
+            !windowMode.isNullOrBlank() -> windowMode
+            keepBrowserOpen -> "floating"
+            else -> "background"
         }
-
-        val wasInBrowser = isInBuiltBrowserActive()
-        val activeTab = com.example.gemini.ui.browser.BrowserSessionManager.instance.getActiveTab()
-        val tabId = activeTab?.id ?: "active"
-        val tabUrl = activeTab?.url?.takeIf { it.isNotBlank() } ?: "about:blank"
-        val tabTitle = activeTab?.title?.takeIf { it.isNotBlank() } ?: "Current Tab"
-        val allTabsSummary = com.example.gemini.ui.browser.BrowserSessionManager.instance.tabs.take(5).joinToString("; ") { t ->
-            "${t.id.take(8)}: '${t.title.take(30)}' (${t.url.take(60)})"
-        }
-
-        val taskPrompt = buildString {
-            append("[BROWSER TASK — USE BUILT-IN BROWSER MCP ONLY]\n")
-            append("Active Tab ID: $tabId | Title: \"$tabTitle\" | URL: $tabUrl\n")
-            if (allTabsSummary.isNotBlank()) {
-                append("Open Tabs: $allTabsSummary\n")
-            }
-            append("Rules:\n")
-            append("1. Execute ONLY inside Aura's In-Built Browser using `browser_mcp` tools (`browser_eval_js`, `browser_read_page`, `browser_find`, `browser_computer`, `browser_batch`). DO NOT open external Chrome/system browser apps and DO NOT start `[WEBSITE DISCOVERY MODE]`.\n")
-            append("2. Prefer `browser_eval_js` for resilient DOM interactions (like/wishlist heart icons, playback state, CSS selector queries, or reading clean prices/results).\n")
-            append("3. Verify the DOM/page state changed after acting and report concisely.\n\n")
-            append("User Task: $cleanInstruction")
-        }
-
-        try {
-            val cleanTitle = com.example.gemini.data.website.WebsiteDiscoverySession
-                .extractCleanTitle("Browser: $cleanInstruction", 48)
-                .ifBlank { "Browser Task" }
-
-            isNewChatDraft = false
-            AuraAgentEventBus.resetQuestionDedupe()
-            vm.startNewChat()
-            if (!keepBrowserOpen || !wasInBrowser) {
-                requestViewMode("CHAT")
-                requestSwitchToChatTab.value = true
-            }
-            delay(250L)
-
-            val conv = vm.currentConversation.value
-            if (conv != null) {
-                explicitlySelectedChatId = conv.id
-                persistConversationMetadata(
-                    sessionId = conv.id,
-                    title = cleanTitle,
-                    projectName = null,
-                    projectPath = null,
-                    summary = cleanInstruction.take(180)
-                )
-            }
-
-            val initialMsgCount = vm.messages.value.size
-            vm.sendMessage(taskPrompt)
-            clearPromptCache()
-
-            val waitStart = System.currentTimeMillis()
-            while (System.currentTimeMillis() - waitStart < 8000L) {
-                val currentMsgs = vm.messages.value
-                val lastMsg = currentMsgs.lastOrNull()
-                if (lastMsg != null &&
-                    lastMsg.role == MessageRole.ASSISTANT &&
-                    lastMsg.content.isNotBlank() &&
-                    currentMsgs.size > initialMsgCount &&
-                    !vm.isStreaming.value
-                ) {
-                    return@withContext lastMsg.content
-                }
-                delay(200L)
-            }
-
-            val latestAssistant = vm.messages.value
-                .lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }
-                ?.content
-            return@withContext latestAssistant
-                ?: "In-Built Browser MCP task Chat runner ko bhej diya hai ('$cleanTitle'). Jaise hi complete hoga main bata dunga."
-        } catch (e: Exception) {
-            Log.e(TAG, "delegateBrowserTaskToChat failed: ${e.message}", e)
-            return@withContext "Error delegating browser task: ${e.message}"
-        }
+        return BrowserControlOrchestrator.delegateTask(
+            instruction = instruction,
+            windowMode = resolvedMode,
+            resetSession = resetSession
+        )
     }
 
     /**
@@ -1304,6 +1241,8 @@ object ChatContextBridge {
      * and returns to the previous Aura screen without triggering Android Recents or Accessibility Back.
      */
     fun closeInAppBrowser(): String {
+        BrowserControlOrchestrator.stop()
+        com.example.gemini.ui.browser.FloatingBrowserState.close()
         try {
             com.example.gemini.ui.browser.BrowserSessionManager.instance.closeActiveAndStopMedia()
         } catch (_: Exception) {}
@@ -1393,10 +1332,25 @@ object ChatContextBridge {
         if (instruction.isBlank()) return@withContext "Error: Instruction cannot be empty."
 
         try {
-            ensureConversationExists(vm)
+            // Route follow-ups back into the active delegated CA session instead of any stray active chat
+            val activeProjSessionId = AuraAgentEventBus.activeProject.value.sessionId.trim()
+            val recentRecordId = recentTaskRecords.lastOrNull()?.sessionId.orEmpty().trim()
+            val preferredSessionId = activeProjSessionId
+                .ifBlank { recentRecordId }
+                .ifBlank { explicitlySelectedChatId ?: "" }
+            if (preferredSessionId.isNotBlank() &&
+                preferredSessionId != "__NEW_CHAT_TASK__" &&
+                vm.currentConversation.value?.id != preferredSessionId
+            ) {
+                openChatById(preferredSessionId)
+                delay(200L)
+            } else {
+                ensureConversationExists(vm)
+            }
+            val targetConv = vm.currentConversation.value
             val updateMsg = instruction.trim()
             vm.sendMessage(updateMsg)
-            return@withContext "Update task chat mein bhej diya gaya hai: $instruction"
+            return@withContext "Update active chat '${targetConv?.title ?: "Project"}' (${targetConv?.id ?: "active"}) mein bhej diya gaya hai: $instruction"
         } catch (e: Exception) {
             Log.e(TAG, "Error sending task update: ${e.message}", e)
             return@withContext "Error: ${e.message}"
@@ -1645,6 +1599,45 @@ object ChatContextBridge {
             if (latestAssistant != null && latestAssistant.content.isNotBlank()) {
                 parts += "AGENT MESSAGE:\n" + formatMessageForExactVoiceRelay(latestAssistant, isRunning = vm.isStreaming.value)
             }
+        } else if (!conversationId.isNullOrBlank()) {
+            // Load background CA session response from the real active agent backend (with Room fallback)
+            val bgMsgs = withContext(Dispatchers.IO) {
+                runCatching {
+                    val controllerMsgs = if (com.example.gemini.data.jarvis.JarvisController.isAttached) {
+                        com.example.gemini.data.jarvis.JarvisController.readChat(conversationId)
+                    } else {
+                        emptyList()
+                    }
+                    controllerMsgs.ifEmpty {
+                        com.example.gemini.data.database.ChatDatabase.getInstance(vm.getApplication())
+                            .getMessages(conversationId)
+                    }
+                }.getOrDefault(emptyList())
+            }
+            val latestBgAssistant = bgMsgs.lastOrNull { it.role == MessageRole.ASSISTANT }
+            latestBgAssistant?.toolCalls?.lastOrNull { tc ->
+                tc.questionnaire != null && (
+                    tc.status.contains("WAITING", ignoreCase = true) ||
+                        tc.status.contains("PENDING", ignoreCase = true) ||
+                        tc.status.contains("AWAITING", ignoreCase = true) ||
+                        tc.status.contains("CONFIRM", ignoreCase = true)
+                    )
+            }?.questionnaire?.let { q ->
+                    parts += "PENDING USER QUESTION / CHOICE (must be asked cleanly to user so chat can proceed):\n" +
+                        ChatQuestionnaireHelper.formatPendingQuestionnairePrompt(q)
+                }
+            val failedBgTool = latestBgAssistant?.toolCalls?.lastOrNull { tc ->
+                (tc.status.equals("ERROR", ignoreCase = true) || tc.status.equals("FAILED", ignoreCase = true)) &&
+                    tc.output.isNotBlank() &&
+                    !tc.output.contains("Stopped", ignoreCase = true) &&
+                    !tc.output.contains("cancel", ignoreCase = true)
+            }
+            if (failedBgTool != null) {
+                parts += "BLOCKER / ERROR in '${failedBgTool.name}': ${failedBgTool.output.take(400)}"
+            }
+            if (latestBgAssistant != null && latestBgAssistant.content.isNotBlank()) {
+                parts += "AGENT MESSAGE:\n" + formatMessageForExactVoiceRelay(latestBgAssistant, isRunning = false)
+            }
         }
         if (parts.isEmpty()) {
             val activeStatus = checkActiveTaskStatus()
@@ -1659,9 +1652,9 @@ object ChatContextBridge {
         val raw = msg.content.trim()
         if (raw.isEmpty()) return ""
         val lines = raw.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        if (raw.length <= 1400) return raw
+        if (raw.length <= 2400) return raw
 
-        // Preserve questions, options, numbered steps, commands, errors, and final conclusion cleanly
+        // Preserve questions, options, URLs/ports, file paths, commands, errors, and conclusion cleanly
         val criticalLines = lines.filter { line ->
             line.endsWith("?") ||
                 line.startsWith("-") ||
@@ -1673,20 +1666,25 @@ object ChatContextBridge {
                 line.contains("choose", ignoreCase = true) ||
                 line.contains("next", ignoreCase = true) ||
                 line.contains("http", ignoreCase = true) ||
+                line.contains("localhost", ignoreCase = true) ||
+                line.contains("127.0.0.1", ignoreCase = true) ||
+                line.contains(".kt", ignoreCase = true) ||
+                line.contains(".html", ignoreCase = true) ||
+                line.contains(".tsx", ignoreCase = true) ||
                 line.contains("permission", ignoreCase = true)
         }
         val sb = StringBuilder()
-        sb.append(raw.take(450))
+        sb.append(raw.take(650))
         if (criticalLines.isNotEmpty()) {
-            sb.append("\n...\nKey points / questions / steps:\n")
-            criticalLines.takeLast(10).forEach { sb.append("- ").append(it.take(180)).append("\n") }
+            sb.append("\n...\nKey points / questions / URLs / paths:\n")
+            criticalLines.takeLast(14).forEach { sb.append("- ").append(it.take(220)).append("\n") }
         }
-        val tail = raw.takeLast(450)
+        val tail = raw.takeLast(550)
         if (!sb.contains(tail.take(80))) {
             sb.append("\n...\nEnding:\n").append(tail)
         }
         if (isRunning) sb.append("\n(Agent still streaming)")
-        return sb.toString().trim().take(1800)
+        return sb.toString().trim().take(2400)
     }
 
     private fun updateStoreMessages(vm: ChatViewModel, list: List<ChatMessage>) {

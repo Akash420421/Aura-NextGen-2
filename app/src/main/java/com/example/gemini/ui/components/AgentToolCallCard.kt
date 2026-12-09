@@ -187,7 +187,8 @@ fun AgentToolCallCard(
         isSuccess && (isFind || isGrep) -> "Searched code"
         isSuccess && isGenImg -> "Generated image"
         isSuccess && isMcp -> "MCP tool"
-        isSuccess -> "Ran bash"
+        isSuccess && isBash -> "Executed in Termux"
+        isSuccess -> "Executed"
 
         isTerminated -> "Stopped:"
         isRejected -> "Rejected:"
@@ -368,7 +369,9 @@ fun AgentToolCallCard(
                     text = actionPrefix,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = actionColor
+                    color = actionColor,
+                    maxLines = 1,
+                    softWrap = false
                 )
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -558,14 +561,13 @@ fun AgentToolCallCard(
             exit = fadeOut() + shrinkVertically()
         ) {
             val isWebCard = isSearch || isReader
-            val useDarkTerminal = isBash && toolCall.output.isNotBlank()
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = if (useDarkTerminal) com.example.gemini.theme.AppColors.terminalBg else MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (useDarkTerminal) 0.2f else 0.35f)),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = if (isWebCard) 0.dp else 12.dp, top = 4.dp, bottom = 4.dp)
+                    .padding(horizontal = if (isWebCard) 0.dp else 12.dp, vertical = 4.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -593,11 +595,13 @@ fun AgentToolCallCard(
                         }
                         Text(
                             text = commandPrefix,
-                            fontFamily = if (useDarkTerminal || isMcp) FontFamily.Monospace else FontFamily.Default,
+                            fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isWebCard || !useDarkTerminal) 12.sp else 11.5.sp,
-                            color = if (useDarkTerminal) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                            modifier = Modifier.weight(1f)
+                            fontSize = if (isWebCard || !isBash) 12.sp else 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp)
                         )
 
                         if (toolCall.durationMs != null && toolCall.durationMs > 0) {
@@ -661,17 +665,6 @@ fun AgentToolCallCard(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else if (useDarkTerminal) {
-                        Text(
-                            text = toolCall.output,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = com.example.gemini.theme.AppColors.editorText,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        )
                     } else {
                         Text(
                             text = toolCall.output,
@@ -679,9 +672,7 @@ fun AgentToolCallCard(
                             fontSize = 11.sp,
                             lineHeight = 16.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
+                            modifier = Modifier.fillMaxWidth()
                         )
                     }
                 }

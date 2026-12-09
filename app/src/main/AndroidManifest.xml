@@ -82,7 +82,7 @@
             android:roundIcon="@mipmap/ic_launcher_round"
             android:taskAffinity="${applicationId}.main"
             android:launchMode="singleTask"
-            android:theme="@style/Theme.Gemini"
+            android:theme="@style/Theme.Aura.Starting"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="stateHidden|adjustResize">
             <intent-filter android:priority="1000">

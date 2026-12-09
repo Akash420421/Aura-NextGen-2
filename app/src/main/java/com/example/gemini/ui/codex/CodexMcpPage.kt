@@ -121,17 +121,15 @@ private fun stringsOf(o: kotlinx.serialization.json.JsonObject?, key: String): M
 fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenReaGroups: () -> Unit = {}) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    var servers by remember { mutableStateOf<List<CodexChatBackend.McpServer>>(emptyList()) }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val servers by backend.mcpServers.collectAsState()
+    val loading by backend.mcpLoading.collectAsState()
+    val error by backend.mcpError.collectAsState()
     var draft by remember { mutableStateOf<McpDraft?>(null) }
     var choosePlugin by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
 
-    suspend fun reload() {
-        loading = true
-        backend.mcpList().onSuccess { servers = it; error = null }.onFailure { error = it.message }
-        loading = false
+    fun reload() {
+        backend.refreshMcpServers(includeLiveProbe = true)
     }
     LaunchedEffect(Unit) { reload() }
 
@@ -152,6 +150,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
         CodexMcpPreset("Jarvis", "Voice control of this app", Icons.Outlined.RecordVoiceOver, com.example.gemini.theme.AppColors.accentTeal, local(bridge.JARVIS_MCP_NAME, "/jarvis")),
         CodexMcpPreset("Theme", "Create & switch app themes", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentAlt, local(bridge.THEME_MCP_NAME, "/theme")),
         CodexMcpPreset("Live Data & APIs", "Weather, FX, Crypto, OSV, IFSC, Wiki", Icons.Outlined.Hub, GeminiBlue, local(bridge.LIVE_DATA_MCP_NAME, "/live_data")),
+        CodexMcpPreset("Aura Skills & Docs", "Skills, slash commands, context & Docs", Icons.Outlined.EditNote, ClaudeTerracotta, local(bridge.AURA_CONTROL_MCP_NAME, "/aura_control")),
         CodexMcpPreset("Stitch", "Google Stitch UI design · API key", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
         CodexMcpPreset("Custom server", "Any remote (HTTP) or local (command) server", Icons.Outlined.Add, CodexAccent, McpDraft())
@@ -199,7 +198,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                     )
                 }
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
-                else IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+                else IconButton(onClick = { reload() }) { Icon(Icons.Outlined.Refresh, "Refresh") }
             }
             Spacer(Modifier.height(10.dp))
             Text("Quick presets", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
@@ -260,7 +259,11 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                             .plus(c.a("args").orEmpty().map { (it as? JsonPrimitive)?.content.orEmpty() }).joinToString(" ").ifBlank { null }
                         where?.let { Text(it, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         Text(label, fontSize = 11.sp, color = color)
-                        srv.error?.let { Text(it, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                        srv.error?.let { rawErr ->
+                            val cleanErr = com.example.gemini.domain.chat.ErrorMessageHumanizer.humanizeMcpError(rawErr).first
+                                .ifBlank { rawErr }
+                            Text(cleanErr, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     TextButton(onClick = {
                         draft = if (c.str("url") == null) McpDraft(

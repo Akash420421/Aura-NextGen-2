@@ -86,6 +86,22 @@ object JarvisPreferences {
     val customVoicePrompt = pref("custom_voice_prompt", "")
     /** Runtime Chrome Exam / Quiz Read-Only Lock ('click mat kar'): blocks all option/Next clicks while true. */
     val quizReadOnlyMode = pref("quiz_read_only_mode", false)
+    /** Local VAD noise gating preset: "normal" or "strong". */
+    val noiseFilterStrength = pref("noise_filter_strength", "normal")
+    /** Optional speaker verification gate ("Respond only to my voice", default OFF). */
+    val respondOnlyToMyVoice = pref("respond_only_to_my_voice", false)
+    /** Serialized normalized voiceprint embedding vector enrolled by user. */
+    val enrolledVoiceEmbedding = pref("enrolled_voice_embedding", "")
+    /** Lock-screen notification privacy toggle (default OFF: hides sensitive body/OTP while locked). */
+    val readPrivateNotifications = pref("read_private_notifications", false)
+    /** Offer "Pichhli baat poori karun?" after interrupting an informational/notification turn. */
+    val offerResumeAfterInterrupt = pref("offer_resume_after_interrupt", true)
+    /** Comma-separated package names excluded from notification readout. */
+    val excludedNotificationApps = pref("excluded_notification_apps", "")
+    /** Optional Reels accessibility helper: auto-swipe Sponsored / Ad reels. */
+    val autoSkipAdReels = pref("auto_skip_ad_reels", false)
+    /** Debug-build only live VAD/state pill visibility toggle. */
+    val showVoiceDebugOverlay = pref("show_voice_debug_overlay", true)
 
     // ---- voice output
     /** "deepgram" (Deepgram Aura TTS), "gemini" (Google Gemini Audio API), "android" (device TTS), "google_cloud" or "openai". */
@@ -231,8 +247,8 @@ object JarvisPreferences {
     val eventBatchMs = pref("event_batch_ms", 2000)
     /** The agent of the last Jarvis text chat the user opened (the next one starts with it); blank: Jarvis' agent. */
     val textChatAgent = pref("text_chat_agent", "")
-    /** Jarvis chats in the chat list's other tabs too: "none" (only under Jarvis), "text" (the user's Jarvis chats) or "all". */
-    val jarvisInAll = pref("jarvis_in_all", "all")
+    /** Jarvis chats in the chat list's other tabs too: "none" (hidden from main tabs), "text" (user Jarvis text chats) or "all". */
+    val jarvisInAll = pref("jarvis_in_all", "none")
     /** Quick switches shown in the Jarvis panel, in order (ids of [com.example.gemini.ui.jarvis.QuickSwitch]). */
     val quickPins = pref("quick_pins", "handsfree,voice,send,pause,answers,screen")
 

@@ -85,8 +85,9 @@ object AppNavigationRouter {
             return null
         }
 
-        // 1. Custom AntiGem Plugins vs Skills & Plugins vs MCP vs Slash Commands
-        if (normalized.contains("custom antigem plugin") ||
+        // 1. Custom Aura Plugins vs Skills & Plugins vs MCP vs Slash Commands
+        if (normalized.contains("custom aura plugin") ||
+            normalized.contains("custom antigem plugin") ||
             normalized.contains("custom plugin") ||
             normalized.contains("webview extension") ||
             normalized.contains("browser extension") ||

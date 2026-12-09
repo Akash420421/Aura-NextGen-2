@@ -58,8 +58,8 @@ func EnsureGlibcDNSAndPaths(prefix, homeDir string) {
 	}
 	resolvContent := []byte(b.String())
 
-	ensureFileIfMissingOrBroken(filepath.Join(etcDir, "resolv.conf"), resolvContent)
-	ensureFileIfMissingOrBroken(filepath.Join(glibcEtc, "resolv.conf"), resolvContent)
+	ensureResolvConfValid(filepath.Join(etcDir, "resolv.conf"), resolvContent)
+	ensureResolvConfValid(filepath.Join(glibcEtc, "resolv.conf"), resolvContent)
 	ensureFileIfMissingOrBroken(filepath.Join(glibcEtc, "nsswitch.conf"), []byte("hosts: files dns\nnetworks: files\nprotocols: files\nservices: files\n"))
 	ensureFileIfMissingOrBroken(filepath.Join(glibcEtc, "hosts"), []byte("127.0.0.1 localhost\n::1 localhost\n"))
 
@@ -142,6 +142,38 @@ func ResolveNameserverIPs(prefix string) []string {
 	addIP("8.8.4.4")
 	addIP("1.1.1.1")
 	return out
+}
+
+func ensureResolvConfValid(path string, content []byte) {
+	if fi, err := os.Stat(path); err == nil && fi.Size() > 0 {
+		existing, readErr := os.ReadFile(path)
+		if readErr == nil {
+			txt := string(existing)
+			// Refresh stale resolv.conf whenever it lacks reliable fallback resolvers or holds unroutable loopback-only entries
+			hasFallback := strings.Contains(txt, "8.8.8.8") || strings.Contains(txt, "1.1.1.1")
+			hasNonLoopback := false
+			for _, hostPort := range readNameservers(path) {
+				if host, _, splitErr := net.SplitHostPort(hostPort); splitErr == nil {
+					if ip := net.ParseIP(host); ip != nil && !ip.IsLoopback() {
+						hasNonLoopback = true
+						break
+					}
+				}
+			}
+			if hasFallback && hasNonLoopback {
+				return
+			}
+		}
+	}
+	if _, err := os.Lstat(path); err == nil {
+		_ = os.Remove(path)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, content, 0644); err == nil {
+		if err := os.Rename(tmp, path); err != nil {
+			_ = os.Remove(tmp)
+		}
+	}
 }
 
 func ensureFileIfMissingOrBroken(path string, content []byte) {

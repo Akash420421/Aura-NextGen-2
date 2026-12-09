@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.height
@@ -49,6 +50,12 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.text.style.TextOverflow
+import com.example.gemini.BuildConfig
+import com.example.gemini.R
+import com.example.gemini.data.jarvis.JarvisPreferences
+import com.example.gemini.data.live.VoiceDiagnostics
+import java.util.Locale
+import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
@@ -106,13 +113,20 @@ fun AuraChatWelcome(
     val savedName = remember(memories) { com.example.gemini.data.memory.AuraMemoryV2.getRememberedUserName() }
     val heading = remember(savedName) { resolveChatWelcomeHeading(savedName) }
 
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val imeOpen = WindowInsets.ime.getBottom(density) > 0
+
     BoxWithConstraints(
-        modifier = modifier.fillMaxSize().padding(horizontal = 24.dp),
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .imePadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 24.dp)
+            .padding(top = 56.dp, bottom = if (imeOpen) 84.dp else 96.dp),
         contentAlignment = Alignment.Center
     ) {
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val imeOpen = WindowInsets.ime.getBottom(density) > 0
-        val showSuggestions = !imeOpen && maxHeight >= 340.dp
+        val showSuggestions = !imeOpen && maxHeight >= 220.dp
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -288,6 +302,9 @@ fun AuraVoiceWelcome(
 ) {
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
+    val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
+    val dbgSnapshot by VoiceDiagnostics.snapshot.collectAsState()
+    val showDbgOverlay by JarvisPreferences.showVoiceDebugOverlay.state.collectAsState()
 
     val greetingName = resolveVoiceDisplayName(userName)
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -340,6 +357,39 @@ fun AuraVoiceWelcome(
                     minFontSizeSp = 12f,
                     fontWeight = FontWeight.Bold
                 )
+                if (aecUnavailableBanner) {
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFFFF4E5),
+                        border = BorderStroke(1.dp, Color(0xFFFFCC80))
+                    ) {
+                        Text(
+                            text = stringResource(R.string.voice_aec_headphones_hint),
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF7A4100),
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+                if (BuildConfig.DEBUG && showDbgOverlay && livePhase != com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE) {
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = Color(0x14000000)
+                    ) {
+                        val vadFmt = String.format(Locale.US, "%.2f", dbgSnapshot.vadProb)
+                        val floorFmt = String.format(Locale.US, "%.0f", dbgSnapshot.noiseFloorDb)
+                        Text(
+                            text = "${dbgSnapshot.state} · VAD $vadFmt · Floor ${floorFmt}dB · FalseBI ${dbgSnapshot.falseBargeIns}",
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            color = headingColor.copy(alpha = 0.72f),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             // Center: Voice Orb cleanly centered in remaining viewport weight(1f)

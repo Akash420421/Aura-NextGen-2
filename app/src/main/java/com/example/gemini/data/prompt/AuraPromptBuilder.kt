@@ -16,7 +16,8 @@ object AuraPromptBuilder {
         quizReadOnlyLocked: Boolean = false,
         appHintsBlock: String = "",
         intentsSummary: String = "",
-        learnedMistakesBlock: String = ""
+        learnedMistakesBlock: String = "",
+        currentDateTime: String = ""
     ): String = AuraVoicePromptProfile.compileRealtimePrompt(
         enforceMalePersona = enforceMalePersona,
         customUserPrompt = customUserPrompt,
@@ -24,7 +25,8 @@ object AuraPromptBuilder {
         quizReadOnlyLocked = quizReadOnlyLocked,
         appHintsBlock = appHintsBlock,
         intentsSummary = intentsSummary,
-        learnedMistakesBlock = learnedMistakesBlock
+        learnedMistakesBlock = learnedMistakesBlock,
+        currentDateTime = currentDateTime
     )
 
     /** The hidden kickoff prompt voice sends to chat. */

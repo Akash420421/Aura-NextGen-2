@@ -66,7 +66,13 @@ object ErrorMessageHumanizer {
         val isMcpRuntime = lower.contains("npx") ||
             lower.contains("mcp") && (lower.contains("enoent") || lower.contains("command not found") || lower.contains("spawn") || lower.contains("exited") || lower.contains("closed"))
 
-        val isAuth = errorCode == 401 || errorCode == 403 ||
+        val isInvalidCredentials = lower.contains("invalid credentials") ||
+            lower.contains("invalid_api_key") ||
+            lower.contains("invalid api key") ||
+            lower.contains("incorrect api key")
+
+        val isAuth = isInvalidCredentials ||
+            errorCode == 401 || errorCode == 403 ||
             lower.contains("authentication") ||
             lower.contains("unauthorized") ||
             lower.contains("unauthenticated") ||
@@ -84,6 +90,7 @@ object ErrorMessageHumanizer {
 
         val cleanTitle = when {
             isQuota -> "Usage Limit Reached"
+            isInvalidCredentials -> "Provider Key Rejected"
             isAuth -> "Sign-in Required"
             isMcpRuntime -> "Plugin Connection Issue"
             isNetwork -> "Connection Issue"
@@ -99,6 +106,7 @@ object ErrorMessageHumanizer {
             } else {
                 "This model is temporarily busy or out of quota. Wait a moment or switch to another model."
             }
+            isInvalidCredentials -> "Your credentials for this provider were rejected. Update or disconnect the key in OpenCode Providers & Keys settings."
             isAuth -> "Your session expired or needs sign-in. Reconnect your account in Settings."
             isMcpRuntime -> "Could not start this MCP tool server (missing runtime package or command). Check setup or disable it."
             isNetwork -> "Could not reach the server right now. Check your connection or retry in a moment."

@@ -72,8 +72,11 @@ object HindiAsrNormalizer {
     )
 
     private val NON_SPEECH_BRACKETED_REGEX = Regex(
-        """^[\[\(\*<]?\s*(?:music|applause|laughter|silence|noise|inaudible|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
+        """^[\[\(\*<]?\s*(?:nospeech|no[\s_-]*speech|music|applause|laughter|silence|noise|inaudible|background\s+noise|background\s+music|singing|cough|sigh|typing|static|hum|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
         RegexOption.IGNORE_CASE
+    )
+    private val SYSTEM_NOISE_TAG_REGEX = Regex(
+        """(?iu)</?\s*(?:nospeech|no_speech|silence|music|noise|inaudible|laughter|applause)\s*>|[\[\(]\s*(?:nospeech|no[\s_-]*speech|music|applause|silence|inaudible|noise)\s*[\]\)]"""
     )
     private val SPANISH_ACCENT_OR_FILLER_REGEX = Regex(
         """(?iu)(?:[ñ¿¡áéíóú]|(?<!\p{L})(?:gracias|subt[ií]tulos|suscr[ií]bete|bienvenidos|entonces|tambi[eé]n|buenos|buenas|siguiente|m[uú]sica|aplausos|hablamos)(?!\p{L}))"""
@@ -151,9 +154,23 @@ object HindiAsrNormalizer {
         """(?iu)\b((?:left|right|upar|neeche|card)\s+(?:to|tu|se|side|mein|par|pe)?\s*(?:left|right|card)?)\s*five\b"""
     )
 
+    /**
+     * Strips inline ASR noise/control tags such as `<nospeech></nospeech>`, `[music]`, `(silence)`.
+     */
+    fun stripSystemNoiseTags(input: String): String {
+        if (input.isBlank()) return ""
+        return SYSTEM_NOISE_TAG_REGEX.replace(input, " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    /**
+     * Normalizes Hindi/Hinglish transcripts conservatively using foreground screen context.
+     */
     fun normalize(input: String, hint: ScreenContextHint = ScreenContextHint()): String {
-        if (input.isBlank()) return input
-        var text = AuraBrandAliasNormalizer.normalize(input)
+        val cleaned = stripSystemNoiseTags(input)
+        if (cleaned.isBlank()) return ""
+        var text = AuraBrandAliasNormalizer.normalize(cleaned)
 
         if (text.any { it in '\u0900'..'\u097F' }) {
             val mappedDigits = StringBuilder(text.length)
@@ -171,7 +188,7 @@ object HindiAsrNormalizer {
         }
         text = SWIPE_FIVE_ASR_REGEX.replace(text) { "${it.groupValues[1].trim()} swipe" }
 
-        text = ANTIGEM_ALIAS_REGEX.replace(text, "AntiGem")
+        text = ANTIGEM_ALIAS_REGEX.replace(text, "Aura AI")
         text = INBUILT_BROWSER_REGEX.replace(text, "In-Built Browser")
         text = INCOGNITO_REGEX.replace(text, "Incognito")
         text = THREE_DOTS_REGEX.replace(text, "3 dots")
@@ -231,7 +248,8 @@ object HindiAsrNormalizer {
         text: String,
         activeLanguageTag: String = "auto"
     ): Boolean {
-        val trimmed = text.trim()
+        val stripped = stripSystemNoiseTags(text)
+        val trimmed = stripped.trim()
         if (trimmed.length < 2) return true
         if (!trimmed.any { it.isLetterOrDigit() }) return true
         if (NON_SPEECH_BRACKETED_REGEX.matches(trimmed)) return true

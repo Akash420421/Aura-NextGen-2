@@ -74,7 +74,7 @@ func (m *Manager) Context(req ContextRequest) ContextResult {
 	res := ContextResult{Listed: len(listed), More: len(ranked) - len(listed)}
 	root := m.root
 	var b strings.Builder
-	b.WriteString("[AntiGem agent memory: from the app, not written by the user. Shared by every agent and chat on this machine.]\n\n")
+	b.WriteString("[Aura AI agent memory: from the app, not written by the user. Shared by every agent and chat on this machine.]\n\n")
 	b.WriteString("## Agent memory\n")
 	if dir != "" {
 		fmt.Fprintf(&b, "Memories are Markdown files in %s/: global/ for every project, projects/%s/ for this one. ", root, dir)

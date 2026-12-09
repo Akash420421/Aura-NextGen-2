@@ -33,6 +33,7 @@ import (
 	"time"
 
 	"gemini-server/pkg/androiddns"
+	"gemini-server/pkg/config"
 )
 
 // startTimeout: how long a cold `opencode serve` may take to answer (it is a ~250 MB Bun binary; a phone is slow).
@@ -76,7 +77,11 @@ func NewManager(homeDir, workspaceDir, binPath string) *Manager {
 }
 
 // dataDir holds the bridge's OpenCode files (custom providers and the generated config).
-func (m *Manager) dataDir() string { return filepath.Join(m.HomeDir, ".antigem_bridge", "opencode") }
+func (m *Manager) dataDir() string {
+	dir := filepath.Join(m.HomeDir, ".auraai_bridge", "opencode")
+	config.MigrateLegacyDir(dir, filepath.Join(m.HomeDir, ".antigem_bridge", "opencode"))
+	return dir
+}
 
 func (m *Manager) configPath() string { return filepath.Join(m.dataDir(), "opencode.json") }
 

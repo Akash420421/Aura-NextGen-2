@@ -1,14 +1,12 @@
 {
-  "version_code": 263,
-  "version_name": "2.4.23",
+  "version_code": 264,
+  "version_name": "2.4.24",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.23 — New Aura Icon & Notification Branding, Claude-Style White UI, Runtime Fixes, Faithful Voice Relay, Smart Speech Screen Verify & Lightpanda Plan-First Browser",
-    "Applied custom Aura 'A' orbital app logo across launcher adaptive/legacy icons, splash wordmark ('AURA AI'), notification small icons, and de-branded remaining AntiGem labels cleanly",
-    "Fixed apt-get/pkg exit 100 pathing across bundled binaries and libraries, Codex companion executable extraction (codex-code-mode-host) + web_search access, and Antigravity account switching Connecting... hang",
-    "Upgraded Voice <-> Chat relay to report exact structured agent responses (questions, options, blockers, next steps) through a serialized queue, plus silent fresh screen verification on speech start",
-    "Added Plan-First Browser Orchestration (execute_browser_plan) and optional on-demand Lightpanda headless MCP engine (/lightpanda) while preserving all existing Shorts & Reels scroll logic untouched",
-    "Redesigned Chat Home, + sheet (3 cards + Expert/Intelligent/Fast Agent Preference with mid-chat context handover), Sidebar Accounts pill, and categorized Settings (Account/App/Aura, Capabilities, Connectors, Speech & Dictation with shake-to-wake)"
+    "Aura AI v2.4.24 — Floating Clean Browser Window, Voice-Chat Browser Control, Phase B UI/UX & Rebrand",
+    "Added clean draggable/resizable Floating Browser Window (Minimize/Fullscreen/Close) with zero-reload WebView handoff and AGY/Chat browser_window auto-reveal",
+    "Added dual-mode Voice-Chat Browser Control orchestrator with live deduplicated progress, CAPTCHA/submit confirmation narration, and chat composer bottom overlap fix",
+    "Completed Phase B: API Key 346+ catalog, Section C UI/UX & Settings backstack, full AntiGem->Aura AI de-branding (~/.auraai migration), Ad-Reel detector fix, confirmed skill/Docs installer, and Voice/SpeakerGate/WhatsApp guard fixes"
   ],
   "is_critical": false
 }

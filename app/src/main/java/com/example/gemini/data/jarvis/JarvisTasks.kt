@@ -95,6 +95,7 @@ object JarvisTasks {
     /** OpenCode task chats → their own backend (follows that chat's events), like the Claude ones. */
     private val openCodeBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.opencode.OpenCodeChatBackend>()
     private val codexBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.codex.CodexChatBackend>()
+    private val directApiBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.apikey.DirectApiChatBackend>()
     private val attachedAt = ConcurrentHashMap<String, Long>()
     private val progressSig = ConcurrentHashMap<String, String>()
     /** Approvals waiting in Antigravity chats that are not on screen (tasks and the Jarvis chat), from the hub. */
@@ -237,6 +238,25 @@ object JarvisTasks {
                 }
                 id
             }
+            AgentKind.API_KEY -> {
+                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
+                val b = newDirectApiBackend()
+                b.startNewChat()
+                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
+                projectPath?.let { b.setWorkspaceOfNewChat(it) }
+                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                b.sendMessage(prompt)
+                directApiBackends[id] = b
+                attachedAt[id] = System.currentTimeMillis()
+                scope.launch {
+                    delay(1500)
+                    runCatching { vm.directApiBackend.retryConnections() }
+                    if (!title.isNullOrBlank()) {
+                        runCatching { b.renameConversation(id, title.trim().take(60)) }
+                    }
+                }
+                id
+            }
             AgentKind.AGY -> {
                 val id = UUID.randomUUID().toString()
                 val chosen = modelId?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
@@ -301,6 +321,25 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
+            AgentKind.API_KEY -> {
+                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
+                val b = newDirectApiBackend()
+                b.startNewChat()
+                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
+                projectPath?.let { b.setWorkspaceOfNewChat(it) }
+                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                b.sendMessage(prompt)
+                directApiBackends[id] = b
+                attachedAt[id] = System.currentTimeMillis()
+                scope.launch {
+                    delay(1500)
+                    runCatching { vm.directApiBackend.retryConnections() }
+                    if (!title.isNullOrBlank()) {
+                        runCatching { b.renameConversation(id, title.trim().take(60)) }
+                    }
+                }
+                id
+            }
             AgentKind.AGY -> {
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(t.id))
                 hub.sendUserPrompt(t.id, outgoing, enum).getOrElse { return "Could not send: ${it.message}" }
@@ -323,6 +362,15 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
+            AgentKind.API_KEY -> {
+                if (vm.currentConversation.value?.id == t.id) {
+                    vm.directApiBackend.sendMessage(outgoing)
+                } else {
+                    val b = ensureDirectApiBackend(t.id)
+                    if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(200) }
+                    b.sendMessage(outgoing)
+                }
+            }
         }
         val now = System.currentTimeMillis()
         put(t.copy(state = State.STARTING, turnAt = now, updatedAt = now, progressAt = now, seenRunning = false,
@@ -341,6 +389,7 @@ object JarvisTasks {
             AgentKind.AGY -> hub.cancelCascadeInvocation(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.OPENCODE -> (openCodeBackends[t.id] ?: vm.openCodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
         return "Stopped."
@@ -376,6 +425,7 @@ object JarvisTasks {
             AgentKind.CLAUDE -> claudeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.OPENCODE -> openCodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.CODEX -> codexBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
+            AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
         val text = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content.orEmpty()
@@ -447,10 +497,20 @@ object JarvisTasks {
         newOpenCodeBackend().also { it.selectConversation(id) }
     }
 
+    private fun newDirectApiBackend() = com.example.gemini.data.agent.apikey.DirectApiChatBackend(
+        app, scope, ChatSessionStore(), vm.directApiPrefs
+    ).also { it.start() }
+
+    private fun ensureDirectApiBackend(id: String): com.example.gemini.data.agent.apikey.DirectApiChatBackend = directApiBackends.getOrPut(id) {
+        attachedAt[id] = System.currentTimeMillis()
+        newDirectApiBackend().also { it.selectConversation(id) }
+    }
+
     private fun release(id: String) {
         claudeBackends.remove(id)?.let { runCatching { it.detach() } }
         openCodeBackends.remove(id)?.let { runCatching { it.stop() } }
         codexBackends.remove(id)?.let { runCatching { it.stop() } }
+        directApiBackends.remove(id)?.let { runCatching { it.stop() } }
         attachedAt.remove(id)
         progressSig.remove(id)
         clearAgyPending(id)
@@ -466,6 +526,8 @@ object JarvisTasks {
         AgentKind.CODEX -> codexBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.codexBackend.isCurrentChatActivelyRunning.value) ||
             vm.codexBackend.conversations.value.any { it.id == t.id && it.isRunning }
+        AgentKind.API_KEY -> directApiBackends[t.id]?.isStreaming?.value == true ||
+            (vm.currentConversation.value?.id == t.id && vm.directApiBackend.isStreaming.value)
     }
 
     private fun agyBusy(id: String): Boolean {
@@ -508,6 +570,25 @@ object JarvisTasks {
                 val last = msgs.lastOrNull()
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
+            AgentKind.API_KEY -> {
+                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
+                val b = newDirectApiBackend()
+                b.startNewChat()
+                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
+                projectPath?.let { b.setWorkspaceOfNewChat(it) }
+                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
+                b.sendMessage(prompt)
+                directApiBackends[id] = b
+                attachedAt[id] = System.currentTimeMillis()
+                scope.launch {
+                    delay(1500)
+                    runCatching { vm.directApiBackend.retryConnections() }
+                    if (!title.isNullOrBlank()) {
+                        runCatching { b.renameConversation(id, title.trim().take(60)) }
+                    }
+                }
+                id
+            }
             AgentKind.AGY -> {
                 running = agyBusy(t.id)
                 val c = vm.agyBackend.conversations.value.find { it.id == t.id }
@@ -539,6 +620,15 @@ object JarvisTasks {
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "Codex failed" }
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
+            }
+            AgentKind.API_KEY -> {
+                val b = ensureDirectApiBackend(t.id)
+                running = b.isStreaming.value
+                val msgs = b.messages.value
+                val last = msgs.lastOrNull()
+                error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
+                    ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "API request failed" }
+                sig = "${msgs.size}:${last?.content?.length}"
             }
         }
         if (progressSig.put(t.id, sig) != sig) t = t.copy(progressAt = now)

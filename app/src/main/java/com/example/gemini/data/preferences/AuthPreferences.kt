@@ -78,6 +78,8 @@ class AuthPreferences(private val context: Context) {
         val AGY_BINARY_PATH = stringPreferencesKey("agy_binary_path")
         val CLAUDE_BINARY_PATH = stringPreferencesKey("claude_binary_path")
         val HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING = androidx.datastore.preferences.core.booleanPreferencesKey("has_seen_terminal_launcher_onboarding")
+        val INTRO_SEEN = androidx.datastore.preferences.core.booleanPreferencesKey("intro_seen")
+        private const val KEY_INTRO_SEEN = "intro_seen"
         val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
         val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
 
@@ -1089,6 +1091,17 @@ class AuthPreferences(private val context: Context) {
 
     fun saveCodexBinaryPath(path: String) {
         syncPrefs.edit().putString("codex_binary_path", path.trim().ifBlank { getDefaultCodexBinaryPath() }).apply()
+    }
+
+    fun getIntroSeenSync(): Boolean = syncPrefs.getBoolean(KEY_INTRO_SEEN, false)
+
+    fun setIntroSeenSync(seen: Boolean = true) {
+        syncPrefs.edit().putBoolean(KEY_INTRO_SEEN, seen).apply()
+    }
+
+    suspend fun setIntroSeen(seen: Boolean = true) {
+        setIntroSeenSync(seen)
+        context.dataStore.edit { it[INTRO_SEEN] = seen }
     }
 
     val hasSeenTerminalLauncherOnboarding: Flow<Boolean> = context.dataStore.data.map {

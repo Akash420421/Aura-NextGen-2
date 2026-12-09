@@ -388,6 +388,40 @@ fun UserMessageBubble(
         }
 
         val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
+        val audioAtts = remember(message.attachments) { message.attachments.filter { it.isAudio } }
+        val imageAtts = remember(message.attachments) {
+            message.attachments.filter {
+                // an image sent only by path (too big to shrink, TIFF, …) is a file card that opens it
+                !(it.reference && it.base64.isNullOrBlank()) && (
+                    it.isImage || it.name.endsWith(".jpg", true) || it.name.endsWith(".png", true) ||
+                        it.name.endsWith(".jpeg", true) || it.name.endsWith(".webp", true) ||
+                        it.name.endsWith(".gif", true) || it.mimeType?.startsWith("image/") == true
+                )
+            }
+        }
+        val docAtts = remember(message.attachments, imageAtts) {
+            message.attachments.filter { !it.isAudio && !imageAtts.contains(it) }
+        }
+        val displayContent = remember(message.content) { formatUserDisplayContent(message.content) }
+        val hasVisibleText = remember(displayContent, audioAtts) {
+            displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))
+        }
+        val hasBubbleBody = audioAtts.isNotEmpty() || docAtts.isNotEmpty() || message.viaVoice || hasVisibleText
+
+        // Detached image grid rendered cleanly above the gray text bubble without thick bubble padding
+        if (imageAtts.isNotEmpty()) {
+            Box(modifier = Modifier.widthIn(max = screenWidth * 0.72f)) {
+                UserMessageImagesGrid(
+                    attachments = imageAtts,
+                    onImageClick = { previewImageUrl = it }
+                )
+            }
+            if (hasBubbleBody) {
+                Spacer(modifier = Modifier.height(6.dp))
+            }
+        }
+
+        if (hasBubbleBody) {
         Box(
             modifier = Modifier
                 .widthIn(max = screenWidth * 0.80f)
@@ -399,40 +433,18 @@ fun UserMessageBubble(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // 1. Audio attachments player
-                val audioAtts = remember(message.attachments) { message.attachments.filter { it.isAudio } }
                 for (att in audioAtts) {
                     ChatAudioPlayer(attachment = att)
                 }
 
-                // 2. Image attachments preview
-                val imageAtts = remember(message.attachments) {
-                    message.attachments.filter {
-                        // an image sent only by path (too big to shrink, TIFF, …) is a file card that opens it
-                        !(it.reference && it.base64.isNullOrBlank()) && (
-                            it.isImage || it.name.endsWith(".jpg", true) || it.name.endsWith(".png", true) ||
-                                it.name.endsWith(".jpeg", true) || it.name.endsWith(".webp", true) ||
-                                it.name.endsWith(".gif", true) || it.mimeType?.startsWith("image/") == true
-                        )
-                    }
-                }
-                if (imageAtts.isNotEmpty()) {
-                    UserMessageImagesGrid(
-                        attachments = imageAtts,
-                        onImageClick = { previewImageUrl = it }
-                    )
-                }
-
-                // 3. Document / other attachments
-                val docAtts = remember(message.attachments, imageAtts) {
-                    message.attachments.filter { !it.isAudio && !imageAtts.contains(it) }
-                }
+                // 2. Document / other attachments
                 if (docAtts.isNotEmpty()) {
                     for (doc in docAtts) {
                         UserMessageDocumentItem(attachment = doc)
                     }
                 }
 
-                // a request said in an Antigravity voice call (the bubble shows what was said, not the call's prompt)
+                // a request said in an Aura voice call (the bubble shows what was said, not the call's prompt)
                 if (message.viaVoice) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
@@ -446,8 +458,7 @@ fun UserMessageBubble(
                     }
                 }
 
-                // 4. Text content (if not just placeholder "Voice note")
-                val displayContent = remember(message.content) { formatUserDisplayContent(message.content) }
+                // 3. Text content (if not just placeholder "Voice note")
                 val lineCount = remember(displayContent) { displayContent.lines().size }
                 // Keyed on the message so an edited/resent prompt always starts collapsed
                 var isTextExpanded by remember(message.id, displayContent) { mutableStateOf(false) }
@@ -470,7 +481,7 @@ fun UserMessageBubble(
                         }
                     }
                 }
-                if (displayContent.isNotBlank() && !(audioAtts.isNotEmpty() && (displayContent == "Voice note" || displayContent == "Voice message"))) {
+                if (hasVisibleText) {
                     Column {
                         SelectionContainer {
                             Text(
@@ -520,6 +531,7 @@ fun UserMessageBubble(
                     )
                 }
             }
+        }
         }
 
         // Action icons shown on tap/press below sent user message
@@ -958,7 +970,7 @@ fun ContextSummaryCheckpointBanner(
 }
 
 private fun formatUserDisplayContent(content: String): String {
-    return content.trim()
+    return com.example.gemini.data.remote.PromptExpansion.collapse(content).trim()
 }
 
 @Composable
@@ -968,7 +980,7 @@ private fun UserMessageImageItem(
     onImageClick: (String) -> Unit
 ) {
     val context = LocalContext.current
-    val rawUri = remember(attachment) {
+    val rawUri = remember(attachment.localUri, attachment.url, attachment.path) {
         val path = attachment.path
         when {
             !attachment.localUri.isNullOrBlank() -> attachment.localUri
@@ -980,6 +992,9 @@ private fun UserMessageImageItem(
         }
     }
     val memKey = remember(rawUri) { HubMediaResolver.normalizeKey(rawUri) }
+    val stableCacheKey = remember(attachment.id, attachment.name, attachment.size, attachment.base64, memKey) {
+        computeStableImageMemoryKey(attachment, memKey)
+    }
     var resolvedUri by remember(rawUri) {
         mutableStateOf(if (rawUri.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, rawUri) else "")
     }
@@ -1019,9 +1034,23 @@ private fun UserMessageImageItem(
         }
     }
 
+    val imageRequest = remember(context, coilData, stableCacheKey) {
+        coilData?.let { data ->
+            coil.request.ImageRequest.Builder(context)
+                .data(data)
+                .memoryCacheKey(stableCacheKey.ifBlank { null })
+                .crossfade(false)
+                .listener(
+                    onSuccess = { _, _ -> android.util.Log.d("AURA_MEDIA", "AsyncImage: Loaded successfully for ${attachment.name}") },
+                    onError = { _, res -> android.util.Log.e("AURA_MEDIA", "AsyncImage: Failed for ${attachment.name}: ${res.throwable.message}") }
+                )
+                .build()
+        }
+    }
+
     Box(
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
             .clickable {
                 when {
@@ -1031,23 +1060,27 @@ private fun UserMessageImageItem(
                 }
             }
     ) {
-        if (coilData != null) {
+        if (imageRequest != null) {
             AsyncImage(
-                model = coil.request.ImageRequest.Builder(context)
-                    .data(coilData)
-                    .memoryCacheKey(memKey.ifBlank { null })
-                    .crossfade(false)
-                    .listener(
-                        onSuccess = { _, _ -> android.util.Log.d("ANTI_MEDIA", "AsyncImage: Loaded successfully for ${attachment.name}") },
-                        onError = { _, res -> android.util.Log.e("ANTI_MEDIA", "AsyncImage: Failed for ${attachment.name}: ${res.throwable.message}") }
-                    )
-                    .build(),
+                model = imageRequest,
                 contentDescription = attachment.name,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
         }
     }
+}
+
+internal fun computeStableImageMemoryKey(
+    attachment: com.example.gemini.domain.model.ChatAttachment,
+    normalizedUriKey: String
+): String {
+    if (normalizedUriKey.isNotBlank()) return normalizedUriKey
+    val b64 = attachment.base64
+    if (!b64.isNullOrBlank()) {
+        return "att:b64:${attachment.name}:${b64.length}:${b64.take(24).hashCode()}"
+    }
+    return attachment.id.takeIf { it.isNotBlank() }?.let { "att:id:$it" } ?: attachment.name
 }
 
 @Composable
@@ -1058,26 +1091,31 @@ private fun UserMessageImagesGrid(
     if (attachments.isEmpty()) return
 
     if (attachments.size == 1) {
-        UserMessageImageItem(
-            attachment = attachments.first(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(180.dp),
-            onImageClick = onImageClick
-        )
+        val att = attachments.first()
+        key(att.id.ifBlank { att.path.ifBlank { att.name } }) {
+            UserMessageImageItem(
+                attachment = att,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(190.dp),
+                onImageClick = onImageClick
+            )
+        }
     } else if (attachments.size == 2) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             for (att in attachments) {
-                UserMessageImageItem(
-                    attachment = att,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(130.dp),
-                    onImageClick = onImageClick
-                )
+                key(att.id.ifBlank { att.path.ifBlank { att.name } }) {
+                    UserMessageImageItem(
+                        attachment = att,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(136.dp),
+                        onImageClick = onImageClick
+                    )
+                }
             }
         }
     } else {
@@ -1093,13 +1131,15 @@ private fun UserMessageImagesGrid(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     for (att in row) {
-                        UserMessageImageItem(
-                            attachment = att,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(110.dp),
-                            onImageClick = onImageClick
-                        )
+                        key(att.id.ifBlank { att.path.ifBlank { att.name } }) {
+                            UserMessageImageItem(
+                                attachment = att,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(114.dp),
+                                onImageClick = onImageClick
+                            )
+                        }
                     }
                     if (row.size == 1) {
                         Spacer(modifier = Modifier.weight(1f))

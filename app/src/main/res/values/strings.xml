@@ -1,6 +1,6 @@
 <resources>
     <string name="app_name">Aura AI</string>
-    <string name="anti_term_name">AntiTerm</string>
+    <string name="anti_term_name">Aura Terminal</string>
     <string name="termux_name">Termux</string>
     <string name="accessibility_service_name">Aura AI Automation</string>
     <string name="accessibility_service_description">Lets Aura AI read the screen, take screenshots, tap, swipe, type and control apps when you ask it to.</string>
@@ -13,4 +13,62 @@
     <string name="share_transcript">Share Transcript</string>
     <string name="reset_terminal">Reset Terminal</string>
     <string name="no_urls_found">No URLs found in transcript</string>
+
+    <!-- Onboarding: Intro screen -->
+    <string name="intro_welcome_eyebrow">Welcome to</string>
+    <string name="intro_brand_title">Aura AI</string>
+    <string name="intro_talkback_welcome">Welcome to Aura AI</string>
+
+    <!-- Onboarding: Permissions screen -->
+    <string name="perm_eyebrow">Welcome</string>
+    <string name="perm_title">Aura AI</string>
+    <string name="perm_subtitle">Allow a few things so Aura AI can run in the background and work with your files.</string>
+    <string name="perm_section_label">Permissions</string>
+    <string name="perm_counter_format">%1$d of 3 allowed</string>
+    <string name="perm_notifications_title">Notifications</string>
+    <string name="perm_notifications_desc">Keeps Aura running in the background</string>
+    <string name="perm_files_title">Files</string>
+    <string name="perm_files_desc">Open projects and files on your device</string>
+    <string name="perm_mic_title">Microphone</string>
+    <string name="perm_mic_desc">Dictate messages and voice notes</string>
+    <string name="perm_allow">Allow</string>
+    <string name="perm_continue">Continue</string>
+    <string name="perm_cd_allow_notifications">Allow notifications</string>
+    <string name="perm_cd_allow_files">Allow files</string>
+    <string name="perm_cd_allow_mic">Allow microphone</string>
+    <string name="perm_cd_notifications_allowed">Notifications allowed</string>
+    <string name="perm_cd_files_allowed">Files allowed</string>
+    <string name="perm_cd_mic_allowed">Microphone allowed</string>
+
+    <!-- Onboarding: Workspace setup screen -->
+    <string name="setup_eyebrow">One last step</string>
+    <string name="setup_title">Set up your workspace</string>
+    <string name="setup_subtitle">A one-time setup so Aura AI can run its tools and agents on your phone.</string>
+    <string name="setup_card_title">Complete setup</string>
+    <string name="setup_card_desc">Everything installed, checked and ready to use right away.</string>
+    <string name="setup_size_label">350 MB</string>
+    <string name="setup_cd_about_file">About this file</string>
+    <string name="setup_info_note">This environment file is completely safe. It runs only on your local device, and no data is ever processed on a server.</string>
+    <string name="setup_benefits_label">What you get</string>
+    <string name="setup_benefit_1_title">Ready in minutes</string>
+    <string name="setup_benefit_1_desc">One download, nothing else to set up</string>
+    <string name="setup_benefit_2_title">Safe and verified</string>
+    <string name="setup_benefit_2_desc">Checked before it\'s installed</string>
+    <string name="setup_benefit_3_title">Runs on your phone</string>
+    <string name="setup_benefit_3_desc">Your work stays on your device</string>
+    <string name="setup_install_button">Install</string>
+    <string name="setup_installing_label">Installing</string>
+    <string name="setup_ready_label">Ready</string>
+    <string name="setup_skip_for_now">Skip for now</string>
+    <string name="setup_state_expanded">Expanded</string>
+    <string name="setup_state_collapsed">Collapsed</string>
+
+    <!-- Live Voice Notifications & Interrupt Resume -->
+    <string name="notif_readout_single">%1$s par %2$s ka message: %3$s</string>
+    <string name="notif_readout_single_locked">%1$s par %2$s ka naya message aaya hai. Screen unlock karke poora padh sakta hoon.</string>
+    <string name="notif_readout_otp_suffix"> OTP code hai %1$s.</string>
+    <string name="notif_readout_truncated_suffix"> aur bhi hai, poora padhun?</string>
+    <string name="notif_readout_summary">%1$d naye notifications: %2$s. Padhun?</string>
+    <string name="voice_resume_offer">Pichhli baat poori karun?</string>
+    <string name="voice_aec_headphones_hint">Echo filtering unavailable on speaker — use headphones for best results.</string>
 </resources>

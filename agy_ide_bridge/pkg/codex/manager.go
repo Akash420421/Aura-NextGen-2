@@ -287,10 +287,10 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	if !hasProxy && androiddns.NeedsAndroidProxyForBinary(bin) {
 		if pURL := androiddns.LoopbackConnectProxyURL(); pURL != "" {
 			env = append(env, "HTTP_PROXY="+pURL, "HTTPS_PROXY="+pURL)
-			if !hasNoProxy {
-				env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
-			}
 		}
+	}
+	if !hasNoProxy {
+		env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
 	}
 	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host) are always resolvable via PATH.
 	binDir := filepath.Dir(bin)
@@ -314,36 +314,97 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	return cmd
 }
 
-// ensureCodexWebSearchEnabled inserts `web_search = "live"` into ~/.codex/config.toml when no web_search key is set.
+// ensureCodexWebSearchEnabled ensures `web_search = "live"` and `[sandbox_workspace_write] network_access = true`
+// in ~/.codex/config.toml, plus refreshes Android DNS resolver files.
 func ensureCodexWebSearchEnabled(homeDir string) {
+	ensureCodexDefaults("", homeDir)
+}
+
+func ensureCodexDefaults(prefix, homeDir string) {
+	if prefix != "" {
+		androiddns.EnsureGlibcDNSAndPaths(prefix, homeDir)
+	}
 	if homeDir == "" {
 		return
 	}
 	cfgDir := filepath.Join(homeDir, ".codex")
 	cfgPath := filepath.Join(cfgDir, "config.toml")
 	raw, err := os.ReadFile(cfgPath)
-	if err == nil {
-		for _, line := range strings.Split(string(raw), "\n") {
-			trimmed := strings.TrimSpace(line)
-			if strings.HasPrefix(trimmed, "#") {
-				continue
-			}
-			if key, _, ok := strings.Cut(trimmed, "="); ok && strings.TrimSpace(key) == "web_search" {
-				return
-			}
-		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	if err := os.MkdirAll(cfgDir, 0755); err != nil {
 		return
 	}
-	existing := string(raw)
-	if existing != "" && !strings.HasSuffix(existing, "\n") {
-		existing += "\n"
+
+	lines := []string{}
+	if len(raw) > 0 {
+		lines = strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n")
 	}
-	// Prepend at top level (before any [table] header) so it stays a root key in TOML.
-	_ = os.WriteFile(cfgPath, []byte("web_search = \"live\"\n"+existing), 0644)
+
+	hasWebSearch := false
+	inTopLevel := true
+	inSandboxWrite := false
+	hasSandboxWriteSection := false
+	hasSandboxNetwork := false
+	sandboxSectionEnd := -1
+
+	updatedLines := make([]string, 0, len(lines)+4)
+	for _, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			if inSandboxWrite {
+				sandboxSectionEnd = len(updatedLines)
+			}
+			inTopLevel = false
+			inSandboxWrite = strings.EqualFold(trimmed, "[sandbox_workspace_write]")
+			if inSandboxWrite {
+				hasSandboxWriteSection = true
+			}
+		} else if !strings.HasPrefix(trimmed, "#") {
+			if key, val, ok := strings.Cut(trimmed, "="); ok {
+				k := strings.TrimSpace(key)
+				v := strings.Trim(strings.TrimSpace(val), "\"'")
+				if inTopLevel && k == "web_search" {
+					hasWebSearch = true
+					if v == "disabled" || v == "cached" || v == "" {
+						line = "web_search = \"live\""
+					}
+				} else if inSandboxWrite && k == "network_access" {
+					hasSandboxNetwork = true
+					if v != "true" {
+						line = "network_access = true"
+					}
+				}
+			}
+		}
+		updatedLines = append(updatedLines, line)
+	}
+	if inSandboxWrite {
+		sandboxSectionEnd = len(updatedLines)
+	}
+
+	if !hasWebSearch {
+		updatedLines = append([]string{"web_search = \"live\""}, updatedLines...)
+		if sandboxSectionEnd >= 0 {
+			sandboxSectionEnd++
+		}
+	}
+
+	if hasSandboxWriteSection && !hasSandboxNetwork && sandboxSectionEnd >= 0 {
+		tail := append([]string{"network_access = true"}, updatedLines[sandboxSectionEnd:]...)
+		updatedLines = append(updatedLines[:sandboxSectionEnd], tail...)
+	} else if !hasSandboxWriteSection {
+		if len(updatedLines) > 0 && updatedLines[len(updatedLines)-1] != "" {
+			updatedLines = append(updatedLines, "")
+		}
+		updatedLines = append(updatedLines, "[sandbox_workspace_write]", "network_access = true")
+	}
+
+	out := strings.Join(updatedLines, "\n") + "\n"
+	if out != string(raw) {
+		_ = os.WriteFile(cfgPath, []byte(out), 0644)
+	}
 }
 
 // Version runs `codex --version` (cached until the binary changes).
@@ -463,7 +524,7 @@ func (m *Manager) start() (*process, error) {
 	if err != nil {
 		return nil, err
 	}
-	ensureCodexWebSearchEnabled(m.HomeDir)
+	ensureCodexDefaults(m.termuxPrefix(), m.HomeDir)
 	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://")
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
@@ -755,7 +816,7 @@ func threadIDOf(params json.RawMessage) string {
 
 func (m *Manager) onServerRequest(p *process, msg wireMessage, line []byte) {
 	if !appHandledRequests[msg.Method] {
-		_ = m.write(p, map[string]interface{}{"id": msg.ID, "error": map[string]interface{}{"code": -32601, "message": "not supported by AntiGem: " + msg.Method}})
+		_ = m.write(p, map[string]interface{}{"id": msg.ID, "error": map[string]interface{}{"code": -32601, "message": "not supported by Aura AI: " + msg.Method}})
 		return
 	}
 	tid := threadIDOf(msg.Params)

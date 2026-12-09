@@ -207,10 +207,10 @@ object X11DesktopManager {
 
     // ---------------- step 1: the Termux:X11 app ----------------
 
-    /** Downloads AntiGem's Termux:X11 build and opens the system installer. */
+    /** Downloads Aura AI's Termux:X11 build and opens the system installer. */
     fun installApp() = runTask(Task.APP) {
         val url = FORK_APK_URL
-        appendLog("Downloading AntiGem's Termux:X11 build…")
+        appendLog("Downloading Aura AI's Termux:X11 build…")
         appendLog(url)
         val dir = File(appContext.externalCacheDir ?: appContext.cacheDir, "x11").apply { mkdirs() }
         val apk = File(dir, "termux-x11.apk")
@@ -220,7 +220,7 @@ object X11DesktopManager {
         if (opened) {
             appendLog("Opened the installer. Confirm the install there.")
         } else {
-            report("Allow AntiGem to install apps (the settings page that just opened), then tap Install again.", isError = true)
+            report("Allow Aura AI to install apps (the settings page that just opened), then tap Install again.", isError = true)
         }
     }
 

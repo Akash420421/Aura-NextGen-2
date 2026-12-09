@@ -714,10 +714,13 @@ fun BrowserScreen(
             }
 
             // Persistent WebViews in fixed full-screen overlay architecture
+            val floatingBrowserState by FloatingBrowserState.state.collectAsState()
             tabs.forEach { tab ->
                 key(tab.id) {
                     val isActive = tab.id == activeTabId
-                    val tabOnScreen = isActive && isVisible && !isHomePage
+                    val hostedInFloating = FloatingBrowserState.isShowingTabInFloatingWindow(tab.id, activeTabId) &&
+                        floatingBrowserState.mode == FloatingBrowserState.Mode.FLOATING_EXPANDED
+                    val tabOnScreen = (isActive && isVisible && !isHomePage) || hostedInFloating
                     SideEffect {
                         tab.isOnScreen = tabOnScreen
                     }
@@ -730,58 +733,60 @@ fun BrowserScreen(
                             .fillMaxSize()
                             .padding(bottom = footerOverlapDp)
                             .graphicsLayer {
-                                alpha = if (isActive && !isHomePage) 1f else 0f
-                                translationX = if (isActive && !isHomePage) 0f else -20000f
+                                alpha = if (isActive && !isHomePage && !hostedInFloating) 1f else 0f
+                                translationX = if (isActive && !isHomePage && !hostedInFloating) 0f else -20000f
                             }
                     ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val wv = sessionManager.ensureWebViewAttached(ctx, tab, isDarkTheme)
-                                (wv.parent as? ViewGroup)?.removeView(wv)
-                                wv.layoutParams = ViewGroup.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                // a plain container (no swipe-to-refresh) the tab's WebView is moved into
-                                android.widget.FrameLayout(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
+                        if (!hostedInFloating) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    val wv = sessionManager.ensureWebViewAttached(ctx, tab, isDarkTheme)
+                                    (wv.parent as? ViewGroup)?.removeView(wv)
+                                    wv.layoutParams = ViewGroup.LayoutParams(
                                         ViewGroup.LayoutParams.MATCH_PARENT,
                                         ViewGroup.LayoutParams.MATCH_PARENT
                                     )
-                                    addView(wv)
-                                }
-                            },
-                            update = { container ->
-                                val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
-                                if (wv.parent != container) {
-                                    (wv.parent as? ViewGroup)?.removeView(wv)
+                                    // a plain container (no swipe-to-refresh) the tab's WebView is moved into
+                                    android.widget.FrameLayout(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        addView(wv)
+                                    }
+                                },
+                                update = { container ->
+                                    val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
+                                    if (wv.parent != container) {
+                                        (wv.parent as? ViewGroup)?.removeView(wv)
+                                        container.removeAllViews()
+                                        container.addView(wv)
+                                    }
+                                    tab.webView = wv
+                                    wv.setBackgroundColor(android.graphics.Color.WHITE)
+                                    @Suppress("DEPRECATION")
+                                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                                        wv.settings.isAlgorithmicDarkeningAllowed = false
+                                    } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                                        wv.settings.forceDark = WebSettings.FORCE_DARK_OFF
+                                    }
+
+                                    wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
+                                        tab.scrollY = scrollY
+                                    }
+
+                                    if (isActive && isVisible && !isHomePage) {
+                                        wv.onResume()
+                                    } else if (!tab.isBackgroundActive) {
+                                        wv.onPause()
+                                    }
+                                },
+                                onRelease = { container ->
                                     container.removeAllViews()
-                                    container.addView(wv)
-                                }
-                                tab.webView = wv
-                                wv.setBackgroundColor(android.graphics.Color.WHITE)
-                                @Suppress("DEPRECATION")
-                                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                                    wv.settings.isAlgorithmicDarkeningAllowed = false
-                                } else if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                                    wv.settings.forceDark = WebSettings.FORCE_DARK_OFF
-                                }
-
-                                wv.setOnScrollChangeListener { _, _, scrollY, _, _ ->
-                                    tab.scrollY = scrollY
-                                }
-
-                                if (isActive && isVisible && !isHomePage) {
-                                    wv.onResume()
-                                } else if (!tab.isBackgroundActive) {
-                                    wv.onPause()
-                                }
-                            },
-                            onRelease = { container ->
-                                container.removeAllViews()
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
 
                         // Browser MCP agent: cursor, clicks and a glowing frame drawn over the page
                         com.example.gemini.ui.browser.mcp.BrowserAgentOverlay(tab.id, topInset = if (tab.agentLocked) 62.dp else 10.dp)

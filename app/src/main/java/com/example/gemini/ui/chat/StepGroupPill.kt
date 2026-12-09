@@ -53,7 +53,7 @@ import com.example.gemini.ui.components.MarkdownBlock
 import kotlinx.coroutines.delay
 
 /**
- * Folded agent steps pill: "Working 12s · 5 tool calls · 2 running" / "Worked 40s · 5 tool calls · 1 thought".
+ * Minimal collapsible row (`> Execute`) for consecutive Bash/terminal steps, matching `> Thought process`.
  */
 @Composable
 fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
@@ -61,26 +61,6 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
     val accent = ClaudeTerracotta
     val danger = AppColors.danger
     val onSurface = MaterialTheme.colorScheme.onSurface
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val worked = !group.live && group.startedAt > 0 && group.endedAt > group.startedAt
-    val hasClock = group.live || worked
-    val counts = remember(summary, hasClock, accent, danger) {
-        buildAnnotatedString {
-            val parts = mutableListOf<Pair<String, Color?>>()
-            if (summary.tools > 0) parts += plural(summary.tools, "tool call", "tool calls") to null
-            if (summary.thoughts > 0) parts += plural(summary.thoughts, "thought", "thoughts") to null
-            if (summary.running > 0) parts += "${summary.running} running" to accent
-            else if (summary.thinking) parts += "thinking" to accent
-            if (summary.failed > 0) parts += "${summary.failed} failed" to danger
-            parts.forEachIndexed { i, (text, color) ->
-                if (i > 0 || hasClock) append(" · ")
-                if (color != null) withStyle(SpanStyle(color = color)) { append(text) } else append(text)
-            }
-        }
-    }
-    val titleStyle = remember(onSurface) {
-        TextStyle(fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = onSurface, fontFeatureSettings = "tnum")
-    }
 
     val rotation by animateFloatAsState(
         targetValue = if (group.expanded) 90f else 0f,
@@ -88,67 +68,57 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         label = "step_group_chevron"
     )
 
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = onSurface.copy(alpha = 0.04f),
-        border = BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)),
+    val label = remember(group.live, summary) {
+        buildAnnotatedString {
+            if (group.live) {
+                withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Medium)) {
+                    append("Executing...")
+                }
+            } else {
+                withStyle(SpanStyle(color = onSurface.copy(alpha = 0.65f), fontWeight = FontWeight.Medium)) {
+                    append("Execute")
+                }
+            }
+            withStyle(SpanStyle(color = onSurface.copy(alpha = 0.42f), fontWeight = FontWeight.Normal)) {
+                append(" · ${summary.tools}")
+            }
+            if (summary.failed > 0) {
+                withStyle(SpanStyle(color = danger, fontWeight = FontWeight.Medium)) {
+                    append(" · ${summary.failed} failed")
+                }
+            }
+        }
+    }
+
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 3.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .clickable(
-                    onClickLabel = if (group.expanded) "Hide steps" else "Show steps",
-                    role = Role.Button,
-                    onClick = onToggle
-                )
-                .semantics { stateDescription = if (group.expanded) "Expanded" else "Collapsed" }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(modifier = Modifier.size(14.dp), contentAlignment = Alignment.Center) {
-                when {
-                    group.live -> Icon(Icons.Default.Bolt, contentDescription = null, tint = accent, modifier = Modifier.size(14.dp))
-                    summary.failed > 0 -> Icon(Icons.Default.Warning, contentDescription = null, tint = danger, modifier = Modifier.size(14.dp))
-                    else -> Icon(Icons.Default.DoneAll, contentDescription = null, tint = muted, modifier = Modifier.size(14.dp))
-                }
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    when {
-                        group.live && group.startedAt > 0 -> WorkingClock(group.startedAt, titleStyle)
-                        group.live -> Text("Working", style = titleStyle, maxLines = 1)
-                        worked -> Text("Worked ${elapsed(group.endedAt - group.startedAt)}", style = titleStyle, maxLines = 1)
-                    }
-                    Text(
-                        text = counts,
-                        style = titleStyle,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
-                Text(
-                    text = summary.latest,
-                    fontSize = 11.sp,
-                    color = muted.copy(alpha = 0.8f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(6.dp))
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = muted.copy(alpha = 0.7f),
-                modifier = Modifier
-                    .size(18.dp)
-                    .rotate(rotation)
+            .padding(vertical = 1.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .clickable(
+                onClickLabel = if (group.expanded) "Hide commands" else "Show commands",
+                role = Role.Button,
+                onClick = onToggle
             )
-        }
+            .semantics { stateDescription = if (group.expanded) "Expanded" else "Collapsed" }
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = if (group.expanded) "Collapse" else "Expand",
+            tint = if (group.live) accent else onSurface.copy(alpha = 0.45f),
+            modifier = Modifier
+                .size(15.dp)
+                .rotate(rotation)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -229,7 +199,8 @@ private fun stepLabel(step: ChatFeedItem.AssistantBlock): String? = when (val bl
                 ToolType.READ_URL -> if (runningNow) "Fetching" else "Fetched"
                 ToolType.MATH -> if (runningNow) "Evaluating" else "Evaluated"
                 ToolType.MCP -> if (runningNow) "Running MCP" else "MCP"
-                else -> if (runningNow) "Running" else "Ran"
+                ToolType.BASH -> if (runningNow) "Executing" else "Executed"
+                else -> if (runningNow) "Running" else "Executed"
             }
         }
         val target = firstLine(t.command)

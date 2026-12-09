@@ -138,6 +138,10 @@ class OpenCodeChatBackend(
     /** Names of the built-in providers that have a saved key (OpenCode's own free models need none). */
     val connectedProviders: StateFlow<List<String>> = _connectedProviders.asStateFlow()
 
+    private val _connectedProvidersWithZeroModels = MutableStateFlow<Set<String>>(emptySet())
+    /** Connected providers that loaded zero models (e.g. due to offline/DNS sync failure). */
+    val connectedProvidersWithZeroModels: StateFlow<Set<String>> = _connectedProvidersWithZeroModels.asStateFlow()
+
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
 
@@ -319,10 +323,11 @@ class OpenCodeChatBackend(
         backendScope.launch {
             _isRefreshingModels.value = true
             try {
+                var connectedRows: List<JsonObject> = emptyList()
                 client.get("/integration").getOrNull().obj().a("data")?.let { list ->
-                    _connectedProviders.value = list.mapNotNull { it.obj() }
+                    connectedRows = list.mapNotNull { it.obj() }
                         .filter { it.a("connections").orEmpty().isNotEmpty() }
-                        .map { it.str("name") ?: it.str("id").orEmpty() }
+                    _connectedProviders.value = connectedRows.map { it.str("name") ?: it.str("id").orEmpty() }
                 }
                 val providerNames = client.get("/provider").getOrNull().obj().a("data").orEmpty()
                     .mapNotNull { p -> p.obj()?.let { OpenCodeProviderInfo(it.str("id") ?: return@mapNotNull null, it.str("name") ?: it.str("id")!!) } }
@@ -337,7 +342,10 @@ class OpenCodeChatBackend(
                             .map { m ->
                                 val provider = m.str("providerID").orEmpty()
                                 val id = "$provider/${m.str("id")}"
-                                val free = m.a("cost").orEmpty().firstOrNull().obj()?.let { c -> (c.dbl("input") ?: 1.0) == 0.0 && (c.dbl("output") ?: 1.0) == 0.0 } == true
+                                val costObj = m.o("cost") ?: m.a("cost")?.firstOrNull()?.obj()
+                                val hasExplicitZeroInput = (costObj?.get("input") as? JsonPrimitive) != null && costObj.dbl("input") == 0.0
+                                val hasExplicitZeroOutput = (costObj?.get("output") as? JsonPrimitive) != null && costObj.dbl("output") == 0.0
+                                val free = hasExplicitZeroInput && hasExplicitZeroOutput
                                 AiModel(
                                     id = id,
                                     displayName = m.str("name") ?: m.str("id").orEmpty(),
@@ -354,6 +362,12 @@ class OpenCodeChatBackend(
                             }
                             .sortedWith(compareBy({ !it.isDefault }, { it.baseName.lowercase() }, { it.displayName.lowercase() }))
                         _allModels.value = list
+                        val loadedProviders = list.map { providerOf(it.id).lowercase() }.toSet()
+                        _connectedProvidersWithZeroModels.value = connectedRows.mapNotNull { row ->
+                            val cid = row.str("id").orEmpty()
+                            val cname = row.str("name") ?: cid
+                            if (cid.isNotBlank() && cid.lowercase() !in loadedProviders) cname else null
+                        }.toSet()
                         defaultModelId = defaultId
                         publishModels()
                     }
@@ -879,6 +893,7 @@ class OpenCodeChatBackend(
     fun submitChoices(toolCall: ToolCall, responses: List<AskQuestionResponseItemDto>) {
         backendScope.launch(worker) {
             val form = transcript.pendingForms.values.firstOrNull { OpenCodeTranscript.formToolId(it.id) == toolCall.id } ?: return@launch
+            var validationError: String? = null
             val answer = buildJsonObject {
                 for (r in responses) {
                     if (r.skipped == true) continue
@@ -886,26 +901,24 @@ class OpenCodeChatBackend(
                     val field = form.fields.firstOrNull { it.str("key") == key } ?: continue
                     val picked = r.selectedOptionIds.orEmpty()
                     val write = r.writeInResponse?.trim().orEmpty()
-                    when (field.str("type")) {
-                        "multiselect" -> put(key, buildJsonArray {
-                            picked.forEach { add(JsonPrimitive(it)) }
-                            if (write.isNotBlank()) add(JsonPrimitive(write))
-                        })
-                        "boolean" -> picked.firstOrNull()?.let { put(key, it == "true") }
-                        "number", "integer" -> write.toDoubleOrNull()?.let { n ->
-                            if (field.str("type") == "integer") put(key, n.toLong()) else put(key, n)
-                        }
-                        else -> {
-                            val v = write.ifBlank { picked.joinToString(", ") }
-                            if (v.isNotBlank()) put(key, v)
-                        }
+                    val resolved = OpenCodeTranscript.resolveFormReplyValue(field, picked, write)
+                    if (resolved != null) {
+                        put(key, resolved)
+                    } else if (picked.isNotEmpty() || write.isNotBlank() || field.bool("required") == true) {
+                        validationError = "Please pick a valid option for '${r.question}'."
                     }
                 }
+            }
+            if (validationError != null && answer.isEmpty()) {
+                _toasts.tryEmit(validationError!!)
+                return@launch
             }
             transcript.removeForm(form.id)
             emitNow()
             client.post("/session/${form.sessionId}/form/${form.id}/reply", buildJsonObject { put("answer", answer) })
                 .onFailure { e ->
+                    transcript.addForm(form)
+                    emitNow()
                     _toasts.tryEmit("Could not send the answer: ${e.message}")
                     reload(form.sessionId)
                 }
@@ -1166,6 +1179,9 @@ class OpenCodeChatBackend(
                     rule("websearch", "ask"),
                     rule("external_directory", "ask"),
                     // files the app copied for the chat (OpenCode's `*` also matches across folders; last match wins)
+                    rule("external_directory", "allow", "*/.auraai/*"),
+                    rule("external_directory", "allow", "*/.auraai/uploads/*"),
+                    rule("external_directory", "allow", "*/.antigem/*"),
                     rule("external_directory", "allow", "*/.antigem/uploads/*")
                 ))
                 else -> null

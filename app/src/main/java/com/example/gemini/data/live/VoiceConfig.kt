@@ -1,0 +1,121 @@
+package com.example.gemini.data.live
+
+/**
+ * Single centralized configuration for Aura Live Voice Mode, local VAD,
+ * barge-in policy, notification readout, and verified UI actions.
+ * Tune thresholds and timings here without touching pipeline logic.
+ */
+object VoiceConfig {
+
+    enum class NoiseFilterStrength(
+        val id: String,
+        val displayName: String,
+        val idleProbBoost: Float,
+        val speakingProbBoost: Float,
+        val rmsMarginBonusDb: Float,
+        val startHoldBonusMs: Long
+    ) {
+        NORMAL(
+            id = "normal",
+            displayName = "Normal",
+            idleProbBoost = 0.0f,
+            speakingProbBoost = 0.0f,
+            rmsMarginBonusDb = 0.0f,
+            startHoldBonusMs = 0L
+        ),
+        STRONG(
+            id = "strong",
+            displayName = "Strong",
+            idleProbBoost = 0.12f,
+            speakingProbBoost = 0.07f,
+            rmsMarginBonusDb = 4.0f,
+            startHoldBonusMs = 90L
+        );
+
+        companion object {
+            fun fromId(raw: String?): NoiseFilterStrength =
+                entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: NORMAL
+        }
+    }
+
+    // --- Audio Capture & Playback Geometry ---
+    const val MIC_SAMPLE_RATE = 16_000
+    const val PLAYBACK_SAMPLE_RATE = 24_000
+    const val FRAME_DURATION_MS = 20
+    const val SAMPLES_PER_FRAME = 320 // 16kHz * 20ms
+    const val FRAME_BYTES = 640 // 320 samples * 2 bytes (PCM16 mono)
+    const val PRE_ROLL_MS = 300
+    const val PRE_ROLL_FRAMES = PRE_ROLL_MS / FRAME_DURATION_MS // 15 frames
+    const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
+
+    // --- Local VAD & Ambient Noise Gating ---
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.6f
+    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.85f
+    const val MIN_SPEECH_MS_TO_START_TURN = 250L
+    const val MIN_SPEECH_MS_TO_BARGE_IN = 400L
+    const val END_OF_SPEECH_SILENCE_MS = 900L
+    const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 6.0f
+    const val INITIAL_NOISE_FLOOR_DB = -52.0f
+    const val MIN_NOISE_FLOOR_DB = -72.0f
+    const val MAX_NOISE_FLOOR_DB = -22.0f
+    const val NOISE_FLOOR_EMA_ALPHA = 0.04f
+    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -48.0f
+    const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
+    const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L
+
+    // --- Server Fallback Activity Detection Timing (Compat Tier >= 1) ---
+    const val SERVER_VAD_PREFIX_PADDING_MS = 300
+    const val SERVER_VAD_SILENCE_DURATION_MS = 900
+
+    // --- Barge-In & Sentence Resume ---
+    const val BARGE_IN_DUCK_GAIN = 0.30f
+    const val FULL_PLAYBACK_GAIN = 1.0f
+    const val BARGE_IN_PENDING_TIMEOUT_MS = 500L
+    const val BARGE_IN_STOP_DEADLINE_MS = 300L
+    const val BACKCHANNEL_MAX_DURATION_MS = 1200L
+    const val OFFER_RESUME_AFTER_INTERRUPT = true
+    const val PLAYBACK_RESUME_TAIL_HOLD_MS = 180L
+
+    val BACKCHANNEL_PHRASES = setOf(
+        "hmm", "hm", "hmmm", "hmmmm", "mm", "mmm",
+        "haan", "han", "ha", "haa", "haah",
+        "ok", "okay", "k",
+        "theek hai", "thik hai", "theek", "thik",
+        "accha", "achha", "achchha", "acha",
+        "ji", "uh huh", "uh-huh", "mm-hmm"
+    )
+
+    // --- Optional Speaker Verification Gate ---
+    const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
+    const val SPEAKER_MIN_SEGMENT_MS = 400L
+    const val SPEAKER_ENROLL_REQUIRED_PHRASES = 5
+    const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
+
+    // --- Notification Pipeline ---
+    const val NOTIF_BATCH_DEBOUNCE_MS = 1500L
+    const val NOTIF_BATCH_MAX_WAIT_MS = 4000L
+    const val NOTIF_SUMMARY_THRESHOLD = 4
+    const val NOTIF_MAX_CHARS = 250
+    const val NOTIF_INTER_ITEM_PAUSE_MS = 500L
+    const val NOTIF_MAX_QUEUE_SIZE = 32
+
+    // --- Screen Verification & Action Execution ---
+    const val SCREEN_STABILITY_QUIET_MS = 300L
+    const val SCREEN_STABILITY_MAX_WAIT_MS = 2000L
+    const val ACTION_POSTCHECK_WAIT_MS = 2000L
+    const val ACTION_POSTCHECK_POLL_INTERVAL_MS = 120L
+    const val ACTION_MAX_RETRIES = 2
+    const val ACTION_MAX_VISIBLE_NODES = 300
+    const val ACTION_CONFIRMATION_TIMEOUT_MS = 25_000L
+
+    // --- State Machine Watchdog Timeouts (Fallback safely to LISTENING) ---
+    const val STATE_TIMEOUT_USER_SPEAKING_MS = 25_000L
+    const val STATE_TIMEOUT_PROCESSING_MS = 18_000L
+    const val STATE_TIMEOUT_SPEAKING_MS = 120_000L
+    const val STATE_TIMEOUT_BARGE_IN_PENDING_MS = 500L
+    const val STATE_TIMEOUT_NOTIFICATION_READOUT_MS = 45_000L
+
+    // --- WebSocket & Reconnect ---
+    const val SESSION_RECONNECT_MAX_ATTEMPTS = 5
+    const val SESSION_RECONNECT_BASE_DELAY_MS = 1000L
+}

@@ -574,6 +574,10 @@ class PhoneControlManager(private val context: Context) {
 
     fun setFlashlight(enabled: Boolean): String = setFlashlightDetailed(enabled).message
 
+    fun isTorchActive(): Boolean = isFlashlightOn
+
+    fun getCurrentBrightnessPercentPublic(): Int = readCurrentBrightnessPercent()
+
     fun performSystemActionDetailed(action: String): DeviceControlResult {
         val svc = AutomationAccessibilityService.instance
             ?: return DeviceControlResult(

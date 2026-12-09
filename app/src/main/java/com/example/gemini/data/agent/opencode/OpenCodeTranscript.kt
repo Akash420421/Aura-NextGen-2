@@ -539,6 +539,23 @@ class OpenCodeTranscript(var sessionId: String = "") {
             }
         }
         flush(trailing = true)
+        if (out.lastOrNull()?.role != MessageRole.ASSISTANT && pendingForms.isNotEmpty()) {
+            val formCalls = mutableListOf<ToolCall>()
+            val formMarkers = mutableListOf<String>()
+            appendPendingForms(formCalls, formMarkers)
+            if (formCalls.isNotEmpty()) {
+                out.add(
+                    ChatMessage(
+                        id = formCalls.first().id,
+                        conversationId = conversationId,
+                        role = MessageRole.ASSISTANT,
+                        content = formMarkers.joinToString("\n\n"),
+                        toolCalls = formCalls,
+                        isStreaming = isTurnActive
+                    )
+                )
+            }
+        }
         // the last assistant block streams while the turn runs
         if (isTurnActive) {
             val i = out.indexOfLast { it.role == MessageRole.ASSISTANT }
@@ -580,12 +597,16 @@ class OpenCodeTranscript(var sessionId: String = "") {
                 }
             }
             step.error?.let { e ->
+                val isCredFailure = step.errorAuth ||
+                    e.contains("invalid credentials", ignoreCase = true) ||
+                    e.contains("invalid api key", ignoreCase = true) ||
+                    e.contains("authentication", ignoreCase = true)
                 val err = buildJsonObject {
-                    put("title", step.errorTitle ?: "OpenCode error")
+                    put("title", step.errorTitle ?: if (isCredFailure) "Provider Key Rejected" else "OpenCode error")
                     put("userMessage", e)
                     put("shortError", e)
                     put("fullError", "")
-                    if (step.errorAuth) put("action", "opencode_providers")
+                    if (isCredFailure) put("action", "opencode_providers")
                 }
                 content.add("<!-- error -->\n${OpenCodeJson.encodeToString(JsonObject.serializer(), err)}\n<!-- /error -->")
             }
@@ -597,15 +618,9 @@ class OpenCodeTranscript(var sessionId: String = "") {
             )
             cost += step.cost
         }
-        // a question (form) is shown as a choice card at the end of the reply
-        for (f in pendingForms.values) {
-            val q = questionnaireOf(f) ?: continue
-            val id = formToolId(f.id)
-            tools.add(
-                ToolCall(id = id, name = "question", toolType = ToolType.ASK_CHOICE, command = f.title.ifBlank { "Question" },
-                    status = "AWAITING_CHOICE", interactionType = "opencode", questionnaire = q)
-            )
-            content.add("<!-- tool_call:$id -->")
+        // a question (form) is shown as a choice card at the end of the trailing reply
+        if (trailing && pendingForms.isNotEmpty()) {
+            appendPendingForms(tools, content)
         }
         val first = steps.first()
         val last = steps.last()
@@ -631,6 +646,25 @@ class OpenCodeTranscript(var sessionId: String = "") {
         )
     }
 
+    private fun appendPendingForms(tools: MutableList<ToolCall>, content: MutableList<String>) {
+        for (f in pendingForms.values) {
+            val q = questionnaireOf(f) ?: continue
+            val id = formToolId(f.id)
+            tools.add(
+                ToolCall(
+                    id = id,
+                    name = "question",
+                    toolType = ToolType.ASK_CHOICE,
+                    command = f.title.ifBlank { "Question" },
+                    status = "AWAITING_CHOICE",
+                    interactionType = "opencode",
+                    questionnaire = q
+                )
+            )
+            content.add("<!-- tool_call:$id -->")
+        }
+    }
+
     private fun toolCall(p: Part): ToolCall {
         val status = when {
             p.awaitingPermission && p.toolStatus == "RUNNING" -> "PENDING_APPROVAL"
@@ -654,6 +688,24 @@ class OpenCodeTranscript(var sessionId: String = "") {
         )
     }
 
+    private fun formOptions(field: JsonObject): List<ChoiceOption> {
+        val raw = field.a("options") ?: field.a("enum") ?: return emptyList()
+        return raw.mapNotNull { entry ->
+            when (entry) {
+                is JsonObject -> {
+                    val v = entry.str("value") ?: entry.str("id") ?: return@mapNotNull null
+                    val lbl = entry.str("label")?.takeIf { it.isNotBlank() } ?: v
+                    ChoiceOption(id = v, label = lbl, description = entry.str("description"))
+                }
+                is JsonPrimitive -> {
+                    val s = entry.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    ChoiceOption(id = s, label = s)
+                }
+                else -> null
+            }
+        }
+    }
+
     private fun questionnaireOf(f: Form): ChoiceQuestionnaire? {
         val questions = f.fields.mapNotNull { field ->
             if (field.bool("hidden") == true) return@mapNotNull null
@@ -663,16 +715,14 @@ class OpenCodeTranscript(var sessionId: String = "") {
             when (field.str("type")) {
                 "multiselect" -> {
                     val max = field.long("maxItems")
+                    val opts = formOptions(field)
                     ChoiceQuestion(
                         id = key,
                         prompt = prompt,
                         description = field.str("description")?.takeIf { it != prompt },
                         isMultiSelect = max == null || max > 1,
-                        options = field.a("options").orEmpty().mapNotNull { o ->
-                            val oo = o.obj() ?: return@mapNotNull null
-                            ChoiceOption(id = oo.str("value") ?: return@mapNotNull null, label = oo.str("label") ?: oo.str("value")!!, description = oo.str("description"))
-                        },
-                        allowCustomAnswer = field.bool("custom") != false
+                        options = opts,
+                        allowCustomAnswer = field.bool("custom") == true
                     )
                 }
                 "boolean" -> ChoiceQuestion(
@@ -680,7 +730,18 @@ class OpenCodeTranscript(var sessionId: String = "") {
                     options = listOf(ChoiceOption(id = "true", label = "Yes"), ChoiceOption(id = "false", label = "No")),
                     allowCustomAnswer = false
                 )
-                "string", "number", "integer" -> ChoiceQuestion(
+                "string", "select", "single", "radio", "choice" -> {
+                    val opts = formOptions(field)
+                    ChoiceQuestion(
+                        id = key,
+                        prompt = prompt,
+                        description = field.str("description")?.takeIf { it != prompt } ?: field.str("placeholder"),
+                        isMultiSelect = false,
+                        options = opts,
+                        allowCustomAnswer = if (opts.isNotEmpty()) field.bool("custom") == true else true
+                    )
+                }
+                "number", "integer" -> ChoiceQuestion(
                     id = key, prompt = prompt, description = field.str("description")?.takeIf { it != prompt } ?: field.str("placeholder"),
                     options = emptyList(), allowCustomAnswer = true
                 )
@@ -701,6 +762,68 @@ class OpenCodeTranscript(var sessionId: String = "") {
         fun safeId(raw: String): String = raw.replace(UNSAFE_ID, "_")
 
         fun formToolId(formId: String) = "form_" + safeId(formId)
+
+        /**
+         * Resolves a user selection/write-in into the canonical JSON answer value expected by
+         * OpenCode's form schema validator (`Lm(e, n)`):
+         * - Maps case-insensitive option labels or values back to the canonical `value` when options exist
+         * - Respects `!custom` for option-backed `string` and `multiselect` fields
+         */
+        fun resolveFormReplyValue(field: JsonObject, picked: List<String>, write: String): JsonElement? {
+            val rawOpts = field.a("options") ?: field.a("enum")
+            val optMap = buildList {
+                rawOpts.orEmpty().forEach { entry ->
+                    when (entry) {
+                        is JsonObject -> {
+                            val v = entry.str("value") ?: entry.str("id") ?: return@forEach
+                            val l = entry.str("label") ?: v
+                            add(v to l)
+                        }
+                        is JsonPrimitive -> entry.contentOrNull?.takeIf { it.isNotBlank() }?.let { s ->
+                            add(s to s)
+                        }
+                        else -> Unit
+                    }
+                }
+            }
+            val allowCustom = if (optMap.isNotEmpty()) field.bool("custom") == true else true
+
+            fun matchCanonicalOption(candidate: String): String? {
+                val c = candidate.trim()
+                if (c.isEmpty()) return null
+                optMap.firstOrNull { (v, _) -> v.equals(c, ignoreCase = true) }?.let { return it.first }
+                optMap.firstOrNull { (_, l) -> l.equals(c, ignoreCase = true) }?.let { return it.first }
+                return if (optMap.isEmpty() || allowCustom) c else null
+            }
+
+            return when (field.str("type")) {
+                "multiselect" -> {
+                    val items = buildList {
+                        picked.forEach { p -> matchCanonicalOption(p)?.let(::add) }
+                        if (write.isNotBlank()) matchCanonicalOption(write)?.let(::add)
+                    }.distinct()
+                    if (items.isEmpty()) null else JsonArray(items.map { JsonPrimitive(it) })
+                }
+                "boolean" -> {
+                    val raw = (picked.firstOrNull() ?: write).trim().lowercase()
+                    when (raw) {
+                        "true", "yes", "haan", "y" -> JsonPrimitive(true)
+                        "false", "no", "nahi", "n" -> JsonPrimitive(false)
+                        else -> null
+                    }
+                }
+                "number", "integer" -> {
+                    val raw = write.ifBlank { picked.firstOrNull().orEmpty() }.trim()
+                    val num = raw.toDoubleOrNull() ?: return null
+                    if (field.str("type") == "integer") JsonPrimitive(num.toLong()) else JsonPrimitive(num)
+                }
+                else -> {
+                    val candidate = picked.firstOrNull()?.takeIf { it.isNotBlank() } ?: write.trim()
+                    val resolved = matchCanonicalOption(candidate) ?: return null
+                    JsonPrimitive(resolved)
+                }
+            }
+        }
 
         fun modelRef(m: JsonObject?): String? {
             val id = m.str("id") ?: return null

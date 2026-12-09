@@ -131,6 +131,8 @@ private fun methodHint(m: OpenCodeAuth.Method, remote: Boolean): String = when {
 fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
     val scope = rememberCoroutineScope()
     val models by backend.availableModels.collectAsState()
+    val allModels by backend.allModels.collectAsState()
+    val zeroModelProviders by backend.connectedProvidersWithZeroModels.collectAsState()
     var integrations by remember { mutableStateOf<List<OpenCodeAuth.Integration>>(emptyList()) }
     var credentials by remember { mutableStateOf<List<OpenCodeAuth.Credential>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -173,8 +175,27 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
         }
         connected.forEach { integ ->
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            val loadedForInteg = allModels.count { backend.providerOf(it.id).equals(integ.id, ignoreCase = true) }
+            val hasZeroModels = integ.name in zeroModelProviders || loadedForInteg == 0
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(integ.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
+                Column(Modifier.weight(1f)) {
+                    Text(integ.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                    if (hasZeroModels && allModels.isNotEmpty()) {
+                        Text(
+                            "0 models loaded — network/DNS sync may need retry",
+                            fontSize = 11.sp,
+                            color = com.example.gemini.theme.AppColors.warning
+                        )
+                    }
+                }
+                if (hasZeroModels && allModels.isNotEmpty()) {
+                    TextButton(onClick = {
+                        backend.restartServer {
+                            backend.refreshModels()
+                            scope.launch { reload() }
+                        }
+                    }) { Text("Retry sync", fontSize = 11.5.sp) }
+                }
                 TextButton(onClick = { signingIn = integ }) { Text("Add account", fontSize = 12.sp) }
             }
             val creds = credentials.filter { it.integrationId == integ.id }

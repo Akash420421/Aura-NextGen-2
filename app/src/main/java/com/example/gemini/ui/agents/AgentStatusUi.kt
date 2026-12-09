@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Terminal
@@ -238,6 +239,30 @@ fun codexStatusEntry(
     }
 }
 
+fun apiKeyStatusEntry(
+    configuredCount: Int,
+    modelCount: Int,
+    onConfigure: () -> Unit
+): AgentStatusEntry = if (configuredCount > 0) {
+    AgentStatusEntry(
+        agent = AgentKind.API_KEY,
+        label = "Ready",
+        color = ClaudeStatus.READY.dotColor,
+        detail = "$configuredCount provider(s) · $modelCount models",
+        action = AgentStatusAction("Keys", onConfigure),
+        isReady = true
+    )
+} else {
+    AgentStatusEntry(
+        agent = AgentKind.API_KEY,
+        label = "Add key",
+        color = SystemStatus.UNAUTHENTICATED.dotColor,
+        detail = "Add an OpenAI, SuperGrok, Anthropic, OpenRouter, Gemini, or custom API key.",
+        action = AgentStatusAction("Add key", onConfigure),
+        isSignedOut = false
+    )
+}
+
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> "Pro"
     "max" -> "Max"
@@ -296,6 +321,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
                 AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
                 AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
+                AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
         if (statusColor != null) {
@@ -379,8 +405,9 @@ fun AgentStatusIndicator(
     val claude = entries.find { it.agent == AgentKind.CLAUDE }
     val openCode = entries.find { it.agent == AgentKind.OPENCODE }
     val codex = entries.find { it.agent == AgentKind.CODEX }
+    val apiKey = entries.find { it.agent == AgentKind.API_KEY }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, apiKey).map { it.color }
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center

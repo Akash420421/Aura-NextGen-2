@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"gemini-server/pkg/config"
 )
 
 // Editing an earlier prompt rewinds the chat in place, like the CLI's own rewind: the next process starts with
@@ -16,7 +18,9 @@ import (
 // bridge restarts) and history is cut at it.
 
 func (m *Manager) rewindsDir() string {
-	return filepath.Join(m.HomeDir, ".antigem", "claude-rewinds")
+	dir := filepath.Join(m.HomeDir, ".auraai", "claude-rewinds")
+	config.MigrateLegacyDir(dir, filepath.Join(m.HomeDir, ".antigem", "claude-rewinds"))
+	return dir
 }
 
 // rewindPoint returns the pending rewind of a session ("" = before the first prompt).

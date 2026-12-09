@@ -23,14 +23,14 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * jarvis_mcp: lets the model drive the AntiGem app directly (no tapping or scrolling): its voice, tasks it manages in their
+ * jarvis_mcp: lets the model drive the Aura AI app directly (no tapping or scrolling): its voice, tasks it manages in their
  * own chats, chats of both agents, models and chat settings, approvals, screens and settings pages, the IDE's projects and
  * files, app help and configuration, usage, and Jarvis' own memory. Served by AndroidLocalBridgeServer at /jarvis. All
  * state is read and changed through the app's own objects.
  */
 object JarvisMcp {
 
-    const val INSTRUCTIONS = "Jarvis controls the AntiGem app and leads teams of sub-agents. The first message of a Jarvis chat " +
+    const val INSTRUCTIONS = "Jarvis controls the Aura AI app and leads teams of sub-agents. The first message of a Jarvis chat " +
         "has the full guide and tool list; jarvis_help repeats it. Call these tools directly by name (no searching, no config reading). " +
         "In the voice chat everything the user should hear goes through jarvis_speak; in a Jarvis text chat you write normal replies. " +
         "Big jobs go to jarvis_task_start (its own watched chat, optionally a team); pass your manager_id. Never wait or poll for tasks: " +
@@ -196,7 +196,7 @@ object JarvisMcp {
             "Where the user is and what is going on: the screen, the IDE project and open files, the chat on screen, tasks, running chats, " +
                 "approvals waiting, and Jarvis' own mode. The context note of each message already has most of this."))
         put(tool("jarvis_app_guide",
-            "How to use AntiGem: where a setting is, how to add an MCP server, sign in, use the terminal, IDE, git, browser, notes, plugins, " +
+            "How to use Aura AI: where a setting is, how to add an MCP server, sign in, use the terminal, IDE, git, browser, notes, plugins, " +
                 "server mode, Jarvis' own features, troubleshooting. Give a topic or the user's words.",
             listOf("topic"), "topic" to prop("string", "A topic (overview, settings, agents, claude, antigravity, mcp, plugins, terminal, ide, browser, notes, appearance, backups, server_mode, jarvis, tasks, troubleshooting) or words")))
         put(tool("jarvis_get_config",
@@ -359,6 +359,16 @@ object JarvisMcp {
             "Save to the Jarvis memory note (preferences, names, what is in progress). Keep it short.",
             listOf("text"), "text" to prop("string", "Text to save"),
             "mode" to prop("string", "replace (default) or append", listOf("replace", "append"))))
+        // ---- shared skill, slash-command, global-context & document tools
+        val auraTools = com.example.gemini.data.skills.AuraControlMcp.tools()
+        for (i in 0 until auraTools.length()) {
+            val t = JSONObject(auraTools.getJSONObject(i).toString())
+            val n = t.getString("name")
+            if (n.startsWith("aura_")) {
+                t.put("name", "jarvis_" + n.removePrefix("aura_"))
+            }
+            put(t)
+        }
     }
 
     // ---------------- dispatcher
@@ -598,6 +608,15 @@ object JarvisMcp {
                     JarvisPreferences.memory.set(next.take(4000))
                     text("Saved.")
                 }
+                "jarvis_fetch_doc", "jarvis_skill_list", "jarvis_skill_install",
+                "jarvis_slash_list", "jarvis_slash_save", "jarvis_slash_delete",
+                "jarvis_context_list", "jarvis_context_save", "jarvis_context_delete" -> {
+                    com.example.gemini.data.skills.AuraControlMcp.call(
+                        context = context,
+                        name = "aura_" + name.removePrefix("jarvis_"),
+                        args = args
+                    )
+                }
                 else -> error("Unknown tool $name")
             }
         } catch (e: Exception) {
@@ -655,6 +674,10 @@ object JarvisMcp {
         "jarvis_github_create_repo" -> "Creating ${args.optString("name").take(30)} on GitHub"
         "jarvis_new_session" -> "Starting fresh"
         "jarvis_memory_read", "jarvis_memory_write" -> "Updating memory"
+        "jarvis_fetch_doc" -> "Reading document"
+        "jarvis_skill_list", "jarvis_slash_list", "jarvis_context_list" -> "Checking Aura setup"
+        "jarvis_skill_install", "jarvis_slash_save", "jarvis_slash_delete",
+        "jarvis_context_save", "jarvis_context_delete" -> "Requesting confirmation"
         else -> null
     }
 
@@ -782,6 +805,7 @@ object JarvisMcp {
         "agy", "antigravity" -> AgentKind.AGY
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
+        "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
 
@@ -805,11 +829,11 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
-        append("You are a sub-agent of Jarvis, the lead agent of the AntiGem app, which delegated this task to you. Work on it on your own until it is ")
+        append("You are a sub-agent of Jarvis, the lead agent of the Aura AI app, which delegated this task to you. Work on it on your own until it is ")
         append("completely done: do not stop halfway to ask for confirmation, and ask a question only when you are truly blocked (it reaches Jarvis). ")
         append("Verify your work (build, tests, or running it) where that makes sense. Finish with a short report: what you did, the files you changed, ")
         append("how you verified it, and anything left open, risky or needing a decision. ")
@@ -1298,6 +1322,7 @@ object JarvisMcp {
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
+        AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
 
@@ -1320,6 +1345,7 @@ object JarvisMcp {
             if (which == "all" || which == "agy") section("antigravity", AgentKind.AGY, vm.agyBackend.selectedModelId.value)
             if ((which == "all" || which == "opencode") && AgentKind.OPENCODE in vm.enabledAgents.value) section("opencode", AgentKind.OPENCODE, vm.openCodeBackend.selectedModelId.value)
             if ((which == "all" || which == "codex") && AgentKind.CODEX in vm.enabledAgents.value) section("codex", AgentKind.CODEX, vm.codexBackend.selectedModelId.value)
+            if ((which == "all" || which == "api_key" || which == "apikey") && AgentKind.API_KEY in vm.enabledAgents.value) section("api_key", AgentKind.API_KEY, vm.directApiBackend.selectedModelId.value)
             put("jarvis_chat_model", JarvisPreferences.modelId.value.ifBlank { "default" })
         })
     }
@@ -1349,6 +1375,7 @@ object JarvisMcp {
             if (kind == AgentKind.CLAUDE && JarvisPreferences.currentChatId.value.isNotBlank()) JarvisController.jarvisClaude.selectModel(m.id)
             if (kind == AgentKind.OPENCODE && JarvisPreferences.currentChatAgent.value == AgentKind.OPENCODE.name) JarvisController.jarvisOpenCode.selectModel(m.id)
             if (kind == AgentKind.CODEX && JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) JarvisController.jarvisCodex.selectModel(m.id)
+            if (kind == AgentKind.API_KEY && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) JarvisController.jarvisDirectApi.selectModel(m.id)
             return text("The Jarvis chat now uses ${m.displayName.ifBlank { m.id }}.")
         }
         val conv = vm.currentConversation.value ?: return error("No chat on screen. Pass id to change another chat.")
@@ -1418,10 +1445,10 @@ object JarvisMcp {
             bool("group_chats_by_workspace", "Group the chat list by project", false, { vm.groupChatsByWorkspace.value }, { vm.setGroupChatsByWorkspace(it) }),
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
-            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; else -> null }
+            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
-                    a == null -> "Use claude, agy, opencode or codex."
+                    a == null -> "Use claude, agy, opencode, codex or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."
                     else -> { vm.setNewChatAgent(a); null }
                 }
@@ -1541,7 +1568,7 @@ object JarvisMcp {
     /** Null when GitHub works here; otherwise why not, and what the user should do. */
     private suspend fun githubProblem(context: Context): String? {
         if (!com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context))
-            return "GitHub sign-in is only in the Termux build of AntiGem."
+            return "GitHub sign-in is only in the Termux build of Aura AI."
         val s = com.example.gemini.data.github.GitHubManager.statusNow(context)
         val where = if (com.example.gemini.data.github.GitHubManager.remote) "on the server" else "in the terminal"
         return when {
@@ -1554,7 +1581,7 @@ object JarvisMcp {
     }
 
     private suspend fun githubStatus(context: Context): JSONObject {
-        if (!com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)) return error("GitHub sign-in is only in the Termux build of AntiGem.")
+        if (!com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)) return error("GitHub sign-in is only in the Termux build of Aura AI.")
         val gh = com.example.gemini.data.github.GitHubManager
         val s = gh.statusNow(context)
         return json(JSONObject().apply {

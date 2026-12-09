@@ -5,14 +5,13 @@ import com.example.gemini.ui.browser.BrowserExtensionManager
 
 /**
  * Turns `/plu:<plugin>[:<skill>]` and custom slash commands into instructions for the model when a message is sent.
- * Each expansion is wrapped in an `<antigem-expansion command="…">` block; [collapse] puts the command back for
+ * Each expansion is wrapped in an `<aura-expansion command="…">` block (with read compat for `<antigem-expansion>`); [collapse] puts the command back for
  * display, so the chat shows what the user typed even after the history is reloaded from the backend.
  */
 object PromptExpansion {
-    private const val TAG = "antigem-expansion"
+    private const val TAG = PromptExpansionCodec.TAG
     // `/plu:<plugin>:` with no skill after the colon (left by the picker) counts as `/plu:<plugin>`
     private val TOKEN = Regex("(?<=^|\\s)/(plu:[A-Za-z0-9_-]+(?::[A-Za-z0-9._-]*)?|[A-Za-z0-9][A-Za-z0-9_-]{0,47})(?=\\s|$)")
-    private val BLOCK = Regex("<$TAG command=\"([^\"]*)\">[\\s\\S]*?</$TAG>")
 
     fun expand(text: String): String {
         val slashExpanded = if (!text.contains('/')) text else run {
@@ -58,31 +57,28 @@ object PromptExpansion {
         }.map { it.range }.toList()
     }
 
-    fun collapse(text: String): String =
-        if (!text.contains("<$TAG ")) text else BLOCK.replace(text) { unescape(it.groupValues[1]) }
+    /**
+     * Depth-aware collapse of `<aura-expansion>` and legacy `<antigem-expansion>` wrappers,
+     * plus cleanup of truncated/orphan closing tags from nested or server-cropped messages.
+     */
+    fun collapse(text: String): String = PromptExpansionCodec.collapse(text)
 
-    private val ATTACHED_FILES = Regex("<attached-files>[\\s\\S]*?</attached-files>")
+    /** Clean plaintext summary of a prompt with expansion wrappers and attached-file metadata removed. */
+    fun stripForSummary(text: String): String = PromptExpansionCodec.stripForSummary(text)
 
     /**
      * A chat title (or history preview) without the app's hidden blocks. A title made from a prompt (the bridge's
      * first-prompt title, an agent's own title, a cut-off preview) can still carry one, even cut off half-way.
      */
-    fun cleanTitle(title: String): String {
-        if (!title.contains("<$TAG") && !title.contains("<attached-files>")) return title
-        return collapse(title)
-            .replace(ATTACHED_FILES, "")
-            .substringBefore("<$TAG")
-            .substringBefore("<attached-files>")
-            .trim()
-    }
+    fun cleanTitle(title: String): String = PromptExpansionCodec.cleanTitle(title)
 
-    private fun block(command: String, body: String) = "<$TAG command=\"${escape(command)}\">\n$body\n</$TAG>"
+    private fun block(command: String, body: String) = PromptExpansionCodec.block(command, body)
 
     /** Instructions for the model that the chat never shows (the block collapses to nothing for display). */
-    fun hidden(body: String) = block("", body)
+    fun hidden(body: String) = PromptExpansionCodec.hidden(body)
 
     /** [body] goes to the model, the chat shows only [label] in its place (e.g. a one-line summary of Jarvis' events). */
-    fun labeled(label: String, body: String) = block(label, body.replace("</$TAG>", "</$TAG\u2060>"))
+    fun labeled(label: String, body: String) = PromptExpansionCodec.labeled(label, body)
 
     private fun enabledPlugin(id: String): BrowserExtension? =
         BrowserExtensionManager.instance.extensions.firstOrNull { it.isEnabled && it.id.equals(id, ignoreCase = true) }
@@ -96,19 +92,19 @@ object PromptExpansion {
         val skill = skillName?.let { name -> plugin.skills.firstOrNull { it.name == name } }
         if (skill != null) {
             val name = skill.name
-            lines += "The user wants you to use the custom AntiGem plugin \"${plugin.name}\" (id: ${plugin.id}) and its skill \"$name\"."
+            lines += "The user wants you to use the custom Aura plugin \"${plugin.name}\" (id: ${plugin.id}) and its skill \"$name\"."
             lines += "- Read the skill file fully before acting: ${skill.path}"
             skill.detailDir?.let { lines += "- Its detail files are in $it/ — open them only when the skill refers to them." }
             lines += "- If you cannot read that file but have the MCP server \"$server\", call its get_skill tool with name \"$name\" instead."
         } else {
-            lines += "The user wants you to use the custom AntiGem plugin \"${plugin.name}\" (id: ${plugin.id})" + (if (plugin.description.isNotBlank()) ": ${plugin.description}" else ".")
+            lines += "The user wants you to use the custom Aura plugin \"${plugin.name}\" (id: ${plugin.id})" + (if (plugin.description.isNotBlank()) ": ${plugin.description}" else ".")
             val skills = plugin.skills.map { it.name }
             val skillsDir = plugin.skills.firstOrNull()?.path?.substringBeforeLast('/')
             if (skillsDir != null) lines += "- Its skills (guides) are in $skillsDir/: ${skills.take(30).joinToString(", ")}${if (skills.size > 30) ", …" else ""}. Read the one that matches the task before acting."
         }
         // The skill text arrives either way; only the plugin's own tools need its MCP server
         lines += if (plugin.toolCount > 0) {
-            "- The plugin's own tools come from the MCP server \"$server\". Check whether the task depends on them. If it does and you don't have that server's tools, stop and ask the user to enable it in MCP settings → Custom AntiGem Plugin MCP. If it doesn't, do the task with the tools you already have."
+            "- The plugin's own tools come from the MCP server \"$server\". Check whether the task depends on them. If it does and you don't have that server's tools, stop and ask the user to enable it in MCP settings → Custom Plugin MCP. If it doesn't, do the task with the tools you already have."
         } else {
             "- This plugin has no tools of its own: follow its instructions with the tools you already have."
         }
@@ -116,7 +112,7 @@ object PromptExpansion {
         val others = BrowserExtensionManager.instance.extensions.filter { it.isEnabled && it.id != plugin.id && it.skills.isNotEmpty() }
         if (others.isNotEmpty()) {
             val listed = others.take(10).joinToString("; ") { other -> "${other.id} (${other.skills.first().path.substringBeforeLast('/')}/)" }
-            lines += "- If this plugin depends on another custom AntiGem plugin, also read that plugin's matching skill before using it. Other installed plugins with skills: $listed${if (others.size > 10) "; …" else ""}."
+            lines += "- If this plugin depends on another custom Aura plugin, also read that plugin's matching skill before using it. Other installed plugins with skills: $listed${if (others.size > 10) "; …" else ""}."
         }
         return lines.joinToString("\n")
     }
@@ -144,8 +140,5 @@ object PromptExpansion {
 
     /** The `/plu` entry point and the user's custom commands, shown in the normal `/` list. */
     fun baseSlashItems(): List<SlashCommandItem> =
-        listOf(SlashCommandItem("plu", "/plu:", "Use a custom AntiGem plugin and its skills", "plugin")) + CustomSlashCommands.slashItems()
-
-    private fun escape(value: String) = value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;")
-    private fun unescape(value: String) = value.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&amp;", "&")
+        listOf(SlashCommandItem("plu", "/plu:", "Use a custom Aura plugin and its skills", "plugin")) + CustomSlashCommands.slashItems()
 }

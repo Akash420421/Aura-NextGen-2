@@ -1,16 +1,16 @@
-// Package memory is AntiGem's agent memory: short Markdown memory files the agents read with their own file tools,
+// Package memory is Aura AI's agent memory: short Markdown memory files the agents read with their own file tools,
 // and a cleaned copy of every chat (the user's messages and the assistants' replies) for looking up earlier work.
 // Everything lives on the machine the agents run on, so it works the same with the bridge on the phone or on a server.
 // The app turns it on per agent and attaches the text from /api/memory/context to the first message of a chat; the
 // agents save memories by writing an ```antigem-memory block in their reply, which the app sends back with /sync.
 //
-//	~/.antigem/memory/                      readable by the agents (they never write here themselves)
+//	~/.auraai/memory/                       readable by the agents (they never write here themselves)
 //	  INDEX.md                              every memory, one line each
 //	  global/<name>.md                      memories for every project
 //	  projects/<name>-<hash8>/<name>.md     memories for one project
 //	  history/<name>-<hash8>/INDEX.md       that project's past chats, newest first
 //	  history/<name>-<hash8>/<date>_<chat>_<title>.md
-//	~/.antigem_bridge/memory/state.json     applied memory blocks (for undo) and chat → history file
+//	~/.auraai_bridge/memory/state.json      applied memory blocks (for undo) and chat → history file
 package memory
 
 import (
@@ -96,17 +96,21 @@ type state struct {
 
 // Manager serves /api/memory/.
 type Manager struct {
-	root      string // ~/.antigem/memory
-	statePath string // ~/.antigem_bridge/memory/state.json
+	root      string // ~/.auraai/memory
+	statePath string // ~/.auraai_bridge/memory/state.json
 
 	mu sync.Mutex
 	st *state
 }
 
 func NewManager(homeDir string) *Manager {
+	root := filepath.Join(homeDir, ".auraai", "memory")
+	statePath := filepath.Join(homeDir, ".auraai_bridge", "memory", "state.json")
+	config.MigrateLegacyDir(root, filepath.Join(homeDir, ".antigem", "memory"))
+	config.MigrateLegacyFile(statePath, filepath.Join(homeDir, ".antigem_bridge", "memory", "state.json"))
 	return &Manager{
-		root:      filepath.Join(homeDir, ".antigem", "memory"),
-		statePath: filepath.Join(homeDir, ".antigem_bridge", "memory", "state.json"),
+		root:      root,
+		statePath: statePath,
 	}
 }
 
@@ -462,7 +466,7 @@ func (m *Manager) restoreLocked(id string, prev *string) error {
 func (m *Manager) writeIndexLocked() {
 	all := m.allLocked()
 	var b strings.Builder
-	b.WriteString("# AntiGem agent memory\n\n")
+	b.WriteString("# Aura AI agent memory\n\n")
 	b.WriteString("Every memory, one line each: file · mode · description · last updated. Open a file to read it in full.\n")
 	if len(all) == 0 {
 		b.WriteString("\nNo memories saved yet.\n")

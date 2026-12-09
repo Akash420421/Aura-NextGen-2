@@ -1,0 +1,1076 @@
+package com.example.gemini.data.live
+
+import android.content.Context
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExecutorCoroutineDispatcher
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
+
+enum class VoiceState {
+    IDLE,
+    LISTENING,
+    USER_SPEAKING,
+    PROCESSING,
+    SPEAKING,
+    SPEAKING_BARGE_IN_PENDING,
+    NOTIFICATION_READOUT
+}
+
+interface VoiceAudioTransport {
+    fun isSessionReady(): Boolean
+    fun isManualActivityControl(): Boolean
+    fun sendActivityStart()
+    fun sendActivityEnd()
+    fun sendAudioChunk(pcm16k: ByteArray)
+    fun sendExactDirective(prompt: String, turnComplete: Boolean = true)
+}
+
+data class VoiceNotificationSpeechTask(
+    val id: String,
+    val summaryLabel: String,
+    val promptForModel: String,
+    val isSummaryPrompt: Boolean = false
+)
+
+data class VoiceUiCallbacks(
+    val onStateVisualChanged: (state: VoiceState, isMuted: Boolean, isConnecting: Boolean) -> Unit,
+    val onAmplitudeChanged: (Float) -> Unit,
+    val onSpokenSentenceUpdated: (String) -> Unit,
+    val onUserTurnStarted: () -> Unit,
+    val onBargeInConfirmed: () -> Unit,
+    val onMicPermissionOrHardwareError: (String) -> Unit,
+    val isKeyboardVisible: () -> Boolean = { false }
+)
+
+/**
+ * Single owner of the Aura Live audio session (Mic capture, Playback, Routing, AudioFocus,
+ * Local VAD gating, Class A/B/C barge-in, timeouts, and FIFO notification readout).
+ * All state transitions and audio mutations execute strictly sequentially on one dedicated thread.
+ */
+class VoiceSessionController(
+    private val localVadGate: LocalVadGate = LocalVadGate(),
+    private val speakerGate: SpeakerGate = DefaultSpeakerGate(),
+    private val bargeInPolicy: BargeInPolicy = BargeInPolicy(speakerGate),
+    private val pendingSpeechTracker: PendingSpeechTracker = PendingSpeechTracker(),
+    private val clockMs: () -> Long = { System.currentTimeMillis() },
+    private val offerResumeProvider: () -> Boolean = { VoiceConfig.OFFER_RESUME_AFTER_INTERRUPT },
+    private val vadSettingsProvider: () -> Pair<Float, VoiceConfig.NoiseFilterStrength> = {
+        0.72f to VoiceConfig.NoiseFilterStrength.NORMAL
+    }
+) {
+    sealed class VoiceEvent {
+        data class StartSession(
+            val context: Context,
+            val transport: VoiceAudioTransport,
+            val callbacks: VoiceUiCallbacks
+        ) : VoiceEvent()
+
+        data class StopSession(val reason: String) : VoiceEvent()
+        data object SocketConnecting : VoiceEvent()
+        data object SocketReady : VoiceEvent()
+        data class SocketDisconnected(val isFatal: Boolean) : VoiceEvent()
+        data class SetMuted(val muted: Boolean) : VoiceEvent()
+        data class MicFrameCaptured(
+            val pcm16k: ByteArray,
+            val amplitude: Float,
+            val freq: AudioFrequencyData
+        ) : VoiceEvent()
+
+        data class ModelAudioChunk(val pcm24k: ByteArray) : VoiceEvent()
+        data class ModelTextChunk(val text: String) : VoiceEvent()
+        data object ModelTurnComplete : VoiceEvent()
+        data object ServerInterrupted : VoiceEvent()
+        data class PlaybackStateChanged(val isPlaying: Boolean) : VoiceEvent()
+        data object PlaybackCompleted : VoiceEvent()
+        data class UserTranscript(val normalizedText: String, val rawText: String) : VoiceEvent()
+        data class AudioFocusChanged(val focusState: HeadsetAudioRouter.AudioFocusState) : VoiceEvent()
+        data class AudioRouteChanged(val routeInfo: HeadsetAudioRouter.AudioRouteInfo) : VoiceEvent()
+        data class AudioEffectsChanged(val report: AudioEffectsReport) : VoiceEvent()
+        data class ActionExecutionStateChanged(val running: Boolean, val actionName: String) : VoiceEvent()
+        data class FlushPlaybackForAction(val reason: String) : VoiceEvent()
+        data class EnqueueNotificationTask(val task: VoiceNotificationSpeechTask) : VoiceEvent()
+        data class EnqueueSerializedDirective(
+            val prompt: String,
+            val turnComplete: Boolean,
+            val isInformational: Boolean
+        ) : VoiceEvent()
+
+        data object PumpNotificationQueue : VoiceEvent()
+        data class StateTimeout(val expectedState: VoiceState, val generation: Long) : VoiceEvent()
+    }
+
+    private val _state = MutableStateFlow(VoiceState.IDLE)
+    val state: StateFlow<VoiceState> = _state.asStateFlow()
+
+    private val _isMuted = MutableStateFlow(false)
+    val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
+
+    private val _aecUnavailableBanner = MutableStateFlow(false)
+    val aecUnavailableBanner: StateFlow<Boolean> = _aecUnavailableBanner.asStateFlow()
+
+    private var actorDispatcher: ExecutorCoroutineDispatcher? = null
+    private var actorScope: CoroutineScope? = null
+    private var eventChannel: Channel<VoiceEvent>? = null
+    private var watchdogJob: Job? = null
+    private var notifPumpJob: Job? = null
+
+    private val stateGeneration = AtomicLong(0L)
+
+    private enum class SpeakerPreStreamState {
+        IDLE,
+        VERIFYING,
+        ALLOWED,
+        REJECTED
+    }
+
+    // Owned exclusively by actor thread:
+    private var currentState: VoiceState = VoiceState.IDLE
+    private var prePendingState: VoiceState = VoiceState.SPEAKING
+    private var isConnecting: Boolean = false
+    private var mutedByUser: Boolean = false
+    private var pausedByFocusLoss: Boolean = false
+    private var isActionRunning: Boolean = false
+    private var speakerPreStreamState: SpeakerPreStreamState = SpeakerPreStreamState.IDLE
+    private var pendingSpeakerPreRoll: List<ByteArray> = emptyList()
+    private val pendingSpeakerFrames = mutableListOf<ByteArray>()
+    private var pendingSpeakerRmsSumDb: Double = 0.0
+    private var pendingSpeakerFrameCount: Int = 0
+
+    private var transport: VoiceAudioTransport? = null
+    private var uiCallbacks: VoiceUiCallbacks? = null
+    private var audioRecorder: AudioRecorder? = null
+    private var audioPlayer: AudioPlayer? = null
+    private var headsetRouter: HeadsetAudioRouter? = null
+    private var lastEffectsReport: AudioEffectsReport? = null
+    private var lastRouteInfo: HeadsetAudioRouter.AudioRouteInfo? = null
+
+    private var currentTurnIsNotificationReadout: Boolean = false
+    private var bargeInTurnAwaitingTranscript: Boolean = false
+    private var bargeInInterruptTimeMs: Long = 0L
+    private var speakerTurnRejected: Boolean = false
+    private var pendingResumeOfferAwaitingReply: Boolean = false
+    private var pendingResumeAfterBackchannel: Boolean = false
+    private var lastTurnEndedAtMs: Long = 0L
+    private var sessionActive: Boolean = false
+
+    private val spokenSentenceBuf = StringBuilder()
+    private val notificationQueue = ArrayDeque<VoiceNotificationSpeechTask>()
+    private val directiveQueue = ArrayDeque<VoiceEvent.EnqueueSerializedDirective>()
+
+    fun ensureActorStarted() {
+        if (actorScope != null && eventChannel != null) return
+        val dispatcher = Executors.newSingleThreadExecutor { runnable ->
+            Thread(runnable, "VoiceSessionControllerActor").apply { isDaemon = true }
+        }.asCoroutineDispatcher()
+        val scope = CoroutineScope(dispatcher + SupervisorJob())
+        val channel = Channel<VoiceEvent>(Channel.UNLIMITED)
+        actorDispatcher = dispatcher
+        actorScope = scope
+        eventChannel = channel
+
+        scope.launch {
+            for (event in channel) {
+                if (!isActive) break
+                runCatching {
+                    handleEventOnActor(event)
+                }.onFailure { err ->
+                    VoiceDiagnostics.logVoice('E', "actor_event_error ${event::class.simpleName}: ${err.message}")
+                    if (sessionActive && currentState != VoiceState.LISTENING) {
+                        fallbackToListening("actor_exception_recovery")
+                    }
+                }
+            }
+        }
+    }
+
+    fun dispatch(event: VoiceEvent) {
+        ensureActorStarted()
+        eventChannel?.trySend(event)
+    }
+
+    fun startSession(
+        context: Context,
+        transport: VoiceAudioTransport,
+        callbacks: VoiceUiCallbacks
+    ) {
+        VoiceDiagnostics.resetSessionCounters()
+        syncPreferencesIntoGate()
+        ensureActorStarted()
+        dispatch(VoiceEvent.StartSession(context.applicationContext, transport, callbacks))
+    }
+
+    fun stopSession(reason: String = "user_requested") {
+        dispatch(VoiceEvent.StopSession(reason))
+    }
+
+    fun setMuted(muted: Boolean) {
+        dispatch(VoiceEvent.SetMuted(muted))
+    }
+
+    fun syncPreferencesIntoGate() {
+        runCatching {
+            val (sensitivity, strength) = vadSettingsProvider()
+            localVadGate.sensitivityLevel = sensitivity
+            localVadGate.noiseFilterStrength = strength
+        }
+    }
+
+    fun wasLastTurnRejectedBySpeakerGate(): Boolean = speakerTurnRejected
+
+    fun clearQueuedNotifications() {
+        notificationQueue.clear()
+        VoiceDiagnostics.updateNotificationQueueSize(0)
+    }
+
+    fun flushPlaybackForAction(reason: String) {
+        dispatch(VoiceEvent.FlushPlaybackForAction(reason))
+    }
+
+    internal fun startSessionForTest(
+        transport: VoiceAudioTransport,
+        callbacks: VoiceUiCallbacks? = null,
+        initialState: VoiceState = VoiceState.LISTENING
+    ) {
+        sessionActive = true
+        isConnecting = false
+        mutedByUser = false
+        pausedByFocusLoss = false
+        speakerTurnRejected = false
+        resetSpeakerPreStream()
+        this.transport = transport
+        this.uiCallbacks = callbacks
+        currentState = initialState
+        _state.value = initialState
+    }
+
+    internal fun driveEventForTest(event: VoiceEvent) {
+        handleEventOnActor(event)
+    }
+
+    private fun resetSpeakerPreStream() {
+        speakerPreStreamState = SpeakerPreStreamState.IDLE
+        pendingSpeakerPreRoll = emptyList()
+        pendingSpeakerFrames.clear()
+        pendingSpeakerRmsSumDb = 0.0
+        pendingSpeakerFrameCount = 0
+    }
+
+    private fun concatByteChunks(chunks: List<ByteArray>): ByteArray {
+        val total = chunks.sumOf { it.size }
+        val out = ByteArray(total)
+        var pos = 0
+        for (c in chunks) {
+            System.arraycopy(c, 0, out, pos, c.size)
+            pos += c.size
+        }
+        return out
+    }
+
+    private fun handleEventOnActor(event: VoiceEvent) {
+        when (event) {
+            is VoiceEvent.StartSession -> handleStartSession(event)
+            is VoiceEvent.StopSession -> handleStopSession(event.reason)
+            is VoiceEvent.SocketConnecting -> {
+                if (!sessionActive) return
+                isConnecting = true
+                notifyUi()
+            }
+            is VoiceEvent.SocketReady -> handleSocketReady()
+            is VoiceEvent.SocketDisconnected -> handleSocketDisconnected(event.isFatal)
+            is VoiceEvent.SetMuted -> handleSetMuted(event.muted)
+            is VoiceEvent.MicFrameCaptured -> handleMicFrame(event)
+            is VoiceEvent.ModelAudioChunk -> handleModelAudio(event.pcm24k)
+            is VoiceEvent.ModelTextChunk -> handleModelText(event.text)
+            is VoiceEvent.ModelTurnComplete -> handleModelTurnComplete()
+            is VoiceEvent.ServerInterrupted -> handleServerInterrupted()
+            is VoiceEvent.PlaybackStateChanged -> handlePlaybackStateChanged(event.isPlaying)
+            is VoiceEvent.PlaybackCompleted -> handlePlaybackCompleted()
+            is VoiceEvent.UserTranscript -> handleUserTranscript(event.normalizedText, event.rawText)
+            is VoiceEvent.AudioFocusChanged -> handleAudioFocusChanged(event.focusState)
+            is VoiceEvent.AudioRouteChanged -> {
+                lastRouteInfo = event.routeInfo
+                evaluateAecBanner()
+            }
+            is VoiceEvent.AudioEffectsChanged -> {
+                lastEffectsReport = event.report
+                evaluateAecBanner()
+            }
+            is VoiceEvent.ActionExecutionStateChanged -> {
+                isActionRunning = event.running
+                if (!event.running) {
+                    scheduleNotificationPump()
+                }
+            }
+            is VoiceEvent.FlushPlaybackForAction -> {
+                if (sessionActive) {
+                    audioPlayer?.flush()
+                    bargeInPolicy.reset()
+                    localVadGate.resetSpeakingCandidate()
+                    currentTurnIsNotificationReadout = false
+                    pendingSpeechTracker.clearRemainder()
+                    uiCallbacks?.onAmplitudeChanged(0f)
+                    if (currentState == VoiceState.SPEAKING ||
+                        currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
+                        currentState == VoiceState.NOTIFICATION_READOUT
+                    ) {
+                        transitionTo(VoiceState.LISTENING, "flushed_for_${event.reason}")
+                    }
+                }
+            }
+            is VoiceEvent.EnqueueNotificationTask -> handleEnqueueNotification(event.task)
+            is VoiceEvent.EnqueueSerializedDirective -> handleEnqueueDirective(event)
+            is VoiceEvent.PumpNotificationQueue -> tryDispatchNextQueuedOutput()
+            is VoiceEvent.StateTimeout -> handleStateTimeout(event.expectedState, event.generation)
+        }
+    }
+
+    private fun handleStartSession(event: VoiceEvent.StartSession) {
+        if (sessionActive) return
+        sessionActive = true
+        isConnecting = true
+        mutedByUser = false
+        pausedByFocusLoss = false
+        isActionRunning = false
+        _isMuted.value = false
+        _aecUnavailableBanner.value = false
+        currentTurnIsNotificationReadout = false
+        bargeInTurnAwaitingTranscript = false
+        speakerTurnRejected = false
+        resetSpeakerPreStream()
+        pendingResumeOfferAwaitingReply = false
+        pendingResumeAfterBackchannel = false
+        spokenSentenceBuf.clear()
+        notificationQueue.clear()
+        directiveQueue.clear()
+        localVadGate.reset()
+        bargeInPolicy.reset()
+        pendingSpeechTracker.clearRemainder()
+        pendingSpeechTracker.markTurnFinishedWithoutInterrupt()
+
+        transport = event.transport
+        uiCallbacks = event.callbacks
+
+        headsetRouter = HeadsetAudioRouter(
+            context = event.context,
+            onAudioFocusChange = { focus -> dispatch(VoiceEvent.AudioFocusChanged(focus)) },
+            onRouteChanged = { info -> dispatch(VoiceEvent.AudioRouteChanged(info)) }
+        ).apply { start() }
+
+        audioPlayer = AudioPlayer(
+            onPlaybackStateChanged = { playing -> dispatch(VoiceEvent.PlaybackStateChanged(playing)) },
+            onPlaybackAmplitude = { amp ->
+                if (currentState == VoiceState.SPEAKING ||
+                    currentState == VoiceState.NOTIFICATION_READOUT ||
+                    currentState == VoiceState.SPEAKING_BARGE_IN_PENDING
+                ) {
+                    uiCallbacks?.onAmplitudeChanged(amp)
+                }
+            },
+            onTurnPlaybackCompleted = { dispatch(VoiceEvent.PlaybackCompleted) }
+        ).apply { start() }
+
+        audioRecorder = AudioRecorder(
+            onAudioChunk = { chunk, amp, freq ->
+                if (chunk.isNotEmpty()) {
+                    dispatch(VoiceEvent.MicFrameCaptured(chunk, amp, freq))
+                }
+            },
+            onEffectsReported = { report ->
+                dispatch(VoiceEvent.AudioEffectsChanged(report))
+            }
+        )
+
+        VoiceDiagnostics.updateNotificationQueueSize(0)
+        transitionTo(VoiceState.IDLE, "session_starting")
+    }
+
+    private fun handleStopSession(reason: String) {
+        if (!sessionActive && currentState == VoiceState.IDLE) return
+        sessionActive = false
+        isConnecting = false
+        mutedByUser = false
+        pausedByFocusLoss = false
+        _isMuted.value = false
+        _aecUnavailableBanner.value = false
+        watchdogJob?.cancel()
+        watchdogJob = null
+        notifPumpJob?.cancel()
+        notifPumpJob = null
+
+        localVadGate.forceCloseOpenTurn()
+        localVadGate.reset()
+        bargeInPolicy.reset()
+        resetSpeakerPreStream()
+        pendingSpeechTracker.clearRemainder()
+        spokenSentenceBuf.clear()
+        notificationQueue.clear()
+        directiveQueue.clear()
+        VoiceDiagnostics.updateNotificationQueueSize(0)
+
+        runCatching { audioRecorder?.stop() }
+        audioRecorder = null
+        runCatching { audioPlayer?.release() }
+        audioPlayer = null
+        runCatching { headsetRouter?.release() }
+        headsetRouter = null
+
+        transport = null
+        transitionTo(VoiceState.IDLE, reason)
+        uiCallbacks?.onAmplitudeChanged(0f)
+        uiCallbacks?.onSpokenSentenceUpdated("")
+        uiCallbacks = null
+    }
+
+    private fun handleSocketReady() {
+        if (!sessionActive) return
+        isConnecting = false
+        val started = actorScope?.let { audioRecorder?.start(it) } ?: false
+        if (!started) {
+            VoiceDiagnostics.logVoice('E', "AudioRecorder failed to start (permission or mic locked)")
+            uiCallbacks?.onMicPermissionOrHardwareError("Microphone permission required or mic is busy.")
+            handleStopSession("mic_start_failed")
+            return
+        }
+        audioRecorder?.setMuted(mutedByUser || pausedByFocusLoss)
+        transitionTo(VoiceState.LISTENING, "websocket_live_ready")
+        scheduleNotificationPump()
+    }
+
+    private fun handleSocketDisconnected(isFatal: Boolean) {
+        if (!sessionActive) return
+        audioPlayer?.flush()
+        localVadGate.forceCloseOpenTurn()
+        bargeInPolicy.reset()
+        resetSpeakerPreStream()
+        currentTurnIsNotificationReadout = false
+        spokenSentenceBuf.clear()
+        if (isFatal) {
+            handleStopSession("fatal_socket_disconnect")
+        } else {
+            isConnecting = true
+            transitionTo(VoiceState.LISTENING, "socket_reconnecting_reset")
+        }
+    }
+
+    private fun handleSetMuted(muted: Boolean) {
+        if (!sessionActive) return
+        mutedByUser = muted
+        _isMuted.value = muted
+        audioRecorder?.setMuted(muted || pausedByFocusLoss)
+        if (muted) {
+            if (currentState == VoiceState.USER_SPEAKING) {
+                localVadGate.forceCloseOpenTurn()
+                transport?.sendActivityEnd()
+            }
+            audioPlayer?.flush()
+            bargeInPolicy.reset()
+            localVadGate.resetSpeakingCandidate()
+            uiCallbacks?.onAmplitudeChanged(0f)
+            if (currentState != VoiceState.LISTENING) {
+                transitionTo(VoiceState.LISTENING, "muted_by_user")
+            } else {
+                notifyUi()
+            }
+        } else {
+            notifyUi()
+            scheduleNotificationPump()
+        }
+    }
+
+    private fun handleAudioFocusChanged(focusState: HeadsetAudioRouter.AudioFocusState) {
+        if (!sessionActive) return
+        when (focusState) {
+            HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT,
+            HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT_CAN_DUCK -> {
+                pausedByFocusLoss = true
+                audioRecorder?.setMuted(true)
+                if (currentState == VoiceState.SPEAKING ||
+                    currentState == VoiceState.NOTIFICATION_READOUT ||
+                    currentState == VoiceState.SPEAKING_BARGE_IN_PENDING
+                ) {
+                    audioPlayer?.pausePlayback()
+                }
+                if (currentState == VoiceState.USER_SPEAKING) {
+                    localVadGate.forceCloseOpenTurn()
+                    transport?.sendActivityEnd()
+                    fallbackToListening("audio_focus_lost_transient")
+                }
+            }
+            HeadsetAudioRouter.AudioFocusState.LOST -> {
+                pausedByFocusLoss = true
+                audioRecorder?.setMuted(true)
+                audioPlayer?.flush()
+                fallbackToListening("audio_focus_lost")
+            }
+            HeadsetAudioRouter.AudioFocusState.GAINED -> {
+                pausedByFocusLoss = false
+                audioRecorder?.setMuted(mutedByUser)
+                audioPlayer?.resumePlayback()
+                scheduleNotificationPump()
+            }
+        }
+    }
+
+    private fun handleMicFrame(event: VoiceEvent.MicFrameCaptured) {
+        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
+        if (currentState == VoiceState.IDLE) return
+
+        val assistantTalking = (currentState == VoiceState.SPEAKING ||
+            currentState == VoiceState.NOTIFICATION_READOUT ||
+            currentState == VoiceState.SPEAKING_BARGE_IN_PENDING)
+
+        val vadDecision = localVadGate.processFrame(
+            pcm16kFrame = event.pcm16k,
+            length = event.pcm16k.size,
+            isAssistantSpeaking = assistantTalking,
+            stateLabel = currentState.name
+        )
+
+        if (assistantTalking) {
+            val action = bargeInPolicy.evaluateFrameWhileSpeaking(
+                inPendingState = (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING),
+                frame = event.pcm16k,
+                decision = vadDecision,
+                nowMs = clockMs()
+            )
+            when (action) {
+                is BargeInAction.Ignore -> Unit
+                is BargeInAction.EnterPendingAndDuck -> {
+                    prePendingState = currentState
+                    audioPlayer?.duckForPossibleBargeIn()
+                    VoiceDiagnostics.logBargeIn("pending", "CLASS_B", "candidate_speech_duck_30pct")
+                    transitionTo(VoiceState.SPEAKING_BARGE_IN_PENDING, "barge_in_class_b_pending")
+                }
+                is BargeInAction.RejectPendingAndResume -> {
+                    VoiceDiagnostics.logBargeIn("rejected", "CLASS_B", action.reason)
+                    localVadGate.resetSpeakingCandidate()
+                    audioPlayer?.restoreFullVolume()
+                    val resumeState = if (audioPlayer?.isPlaying() == true) prePendingState else VoiceState.LISTENING
+                    transitionTo(resumeState, "barge_in_rejected_${action.reason}")
+                }
+                is BargeInAction.ConfirmInterrupt -> {
+                    confirmClassCBargeIn(action)
+                }
+                is BargeInAction.PauseForBackchannel -> {
+                    audioPlayer?.restoreFullVolume()
+                    transitionTo(prePendingState, "backchannel_pause_resume")
+                }
+            }
+            return
+        }
+
+        // Not assistant speaking: LISTENING / USER_SPEAKING / PROCESSING
+        val ws = transport ?: return
+        val speakerLockActive = speakerGate.isEnabled && speakerGate.isEnrolled
+        for (vadEvent in vadDecision.events) {
+            when (vadEvent) {
+                is VadGateEvent.SpeechStarted -> {
+                    bargeInTurnAwaitingTranscript = false
+                    speakerTurnRejected = false
+                    spokenSentenceBuf.clear()
+                    uiCallbacks?.onSpokenSentenceUpdated("")
+                    if (!speakerLockActive) {
+                        resetSpeakerPreStream()
+                        speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                        uiCallbacks?.onUserTurnStarted()
+                        transitionTo(VoiceState.USER_SPEAKING, "local_vad_speech_started")
+                        ws.sendActivityStart()
+                        for (pre in vadEvent.preRollFrames) ws.sendAudioChunk(pre)
+                        for (on in vadEvent.onsetFrames) ws.sendAudioChunk(on)
+                    } else {
+                        // Buffer onset frames until SPEAKER_MIN_SEGMENT_MS accumulates before opening remote turn
+                        resetSpeakerPreStream()
+                        speakerPreStreamState = SpeakerPreStreamState.VERIFYING
+                        pendingSpeakerPreRoll = vadEvent.preRollFrames.map { it.copyOf() }
+                        for (on in vadEvent.onsetFrames) pendingSpeakerFrames.add(on.copyOf())
+                        pendingSpeakerRmsSumDb += vadEvent.rmsDb.toDouble()
+                        pendingSpeakerFrameCount = 1
+                        val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
+                        if (bufferedMs >= VoiceConfig.SPEAKER_MIN_SEGMENT_MS) {
+                            val dec = speakerGate.allow(
+                                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                                rmsDb = vadEvent.rmsDb,
+                                noiseFloorDb = localVadGate.noiseFloorDb
+                            )
+                            if (dec.allowed) {
+                                speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                                uiCallbacks?.onUserTurnStarted()
+                                transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
+                                ws.sendActivityStart()
+                                for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
+                                for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
+                                pendingSpeakerPreRoll = emptyList()
+                                pendingSpeakerFrames.clear()
+                            } else {
+                                speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                                speakerTurnRejected = true
+                                pendingSpeakerPreRoll = emptyList()
+                                pendingSpeakerFrames.clear()
+                                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
+                            }
+                        }
+                    }
+                }
+                is VadGateEvent.SpeechFrame -> {
+                    when {
+                        speakerPreStreamState == SpeakerPreStreamState.REJECTED -> {
+                            uiCallbacks?.onAmplitudeChanged(0f)
+                        }
+                        !speakerLockActive || speakerPreStreamState == SpeakerPreStreamState.ALLOWED -> {
+                            uiCallbacks?.onAmplitudeChanged(event.amplitude)
+                            ws.sendAudioChunk(vadEvent.pcm16kFrame)
+                        }
+                        else -> {
+                            pendingSpeakerFrames.add(vadEvent.pcm16kFrame.copyOf())
+                            pendingSpeakerRmsSumDb += vadEvent.rmsDb.toDouble()
+                            pendingSpeakerFrameCount++
+                            val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
+                            if (bufferedMs >= VoiceConfig.SPEAKER_MIN_SEGMENT_MS) {
+                                val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+                                val dec = speakerGate.allow(
+                                    pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                                    rmsDb = avgDb,
+                                    noiseFloorDb = localVadGate.noiseFloorDb
+                                )
+                                if (dec.allowed) {
+                                    speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                                    uiCallbacks?.onUserTurnStarted()
+                                    transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
+                                    uiCallbacks?.onAmplitudeChanged(event.amplitude)
+                                    ws.sendActivityStart()
+                                    for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
+                                    for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
+                                    pendingSpeakerPreRoll = emptyList()
+                                    pendingSpeakerFrames.clear()
+                                } else {
+                                    speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                                    speakerTurnRejected = true
+                                    pendingSpeakerPreRoll = emptyList()
+                                    pendingSpeakerFrames.clear()
+                                    VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
+                                    uiCallbacks?.onAmplitudeChanged(0f)
+                                    transitionTo(VoiceState.LISTENING, "speaker_gate_pre_stream_rejected")
+                                }
+                            }
+                        }
+                    }
+                }
+                is VadGateEvent.SpeechEnded -> {
+                    when (speakerPreStreamState) {
+                        SpeakerPreStreamState.REJECTED -> {
+                            resetSpeakerPreStream()
+                            uiCallbacks?.onAmplitudeChanged(0f)
+                            transitionTo(VoiceState.LISTENING, "speaker_gate_rejected")
+                        }
+                        SpeakerPreStreamState.VERIFYING -> {
+                            val spDecision = speakerGate.allow(
+                                pcm16kSegment = vadEvent.capturedPcm,
+                                rmsDb = vadEvent.avgRmsDb,
+                                noiseFloorDb = localVadGate.noiseFloorDb
+                            )
+                            val preRollCopy = pendingSpeakerPreRoll
+                            val bufferedCopy = pendingSpeakerFrames.toList()
+                            resetSpeakerPreStream()
+                            if (!spDecision.allowed) {
+                                speakerTurnRejected = true
+                                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", spDecision.reason)
+                                uiCallbacks?.onAmplitudeChanged(0f)
+                                transitionTo(VoiceState.LISTENING, "speaker_gate_rejected")
+                            } else {
+                                speakerTurnRejected = false
+                                uiCallbacks?.onUserTurnStarted()
+                                ws.sendActivityStart()
+                                for (pre in preRollCopy) ws.sendAudioChunk(pre)
+                                if (bufferedCopy.isNotEmpty()) {
+                                    for (buf in bufferedCopy) ws.sendAudioChunk(buf)
+                                } else {
+                                    ws.sendAudioChunk(vadEvent.capturedPcm)
+                                }
+                                if (ws.isManualActivityControl()) {
+                                    ws.sendActivityEnd()
+                                } else {
+                                    ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES * 8))
+                                }
+                                uiCallbacks?.onAmplitudeChanged(0f)
+                                transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
+                            }
+                        }
+                        else -> {
+                            resetSpeakerPreStream()
+                            if (ws.isManualActivityControl()) {
+                                ws.sendActivityEnd()
+                            } else {
+                                // Server fallback VAD needs short silence pad to close utterance promptly
+                                val pad = ByteArray(VoiceConfig.FRAME_BYTES * 8)
+                                ws.sendAudioChunk(pad)
+                            }
+                            speakerTurnRejected = false
+                            uiCallbacks?.onAmplitudeChanged(0f)
+                            transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun confirmClassCBargeIn(action: BargeInAction.ConfirmInterrupt) {
+        val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
+        audioPlayer?.flush()
+        pendingSpeechTracker.captureRemainderOnInterrupt(playedMs)
+        currentTurnIsNotificationReadout = false
+        bargeInTurnAwaitingTranscript = true
+        bargeInInterruptTimeMs = clockMs()
+
+        VoiceDiagnostics.logBargeIn("confirmed", "CLASS_C", action.reason)
+        spokenSentenceBuf.clear()
+        uiCallbacks?.onSpokenSentenceUpdated("")
+        uiCallbacks?.onBargeInConfirmed()
+        uiCallbacks?.onUserTurnStarted()
+
+        val seedFrames = localVadGate.promoteBargeInToActiveTurn(action.capturedFrames)
+        transitionTo(VoiceState.USER_SPEAKING, "class_c_barge_in_${action.reason}")
+        transport?.let { ws ->
+            ws.sendActivityStart()
+            for (frame in seedFrames) {
+                ws.sendAudioChunk(frame)
+            }
+        }
+    }
+
+    private fun handleServerInterrupted() {
+        // Ignore raw server-side interrupt signal while local barge-in policy already rejected noise;
+        // only honor true interruptions when playback isn't protected or if we already interrupted.
+        if (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
+            currentState == VoiceState.USER_SPEAKING
+        ) {
+            return
+        }
+        val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
+        audioPlayer?.flush()
+        pendingSpeechTracker.captureRemainderOnInterrupt(playedMs)
+        bargeInPolicy.reset()
+        localVadGate.resetSpeakingCandidate()
+        spokenSentenceBuf.clear()
+        uiCallbacks?.onSpokenSentenceUpdated("")
+        if (currentState != VoiceState.IDLE) {
+            transitionTo(VoiceState.LISTENING, "server_interrupted")
+        }
+    }
+
+    private fun handleModelAudio(pcm24k: ByteArray) {
+        if (!sessionActive || mutedByUser || pausedByFocusLoss) return
+        if (speakerTurnRejected) return
+
+        val player = audioPlayer ?: return
+        if (currentState != VoiceState.SPEAKING &&
+            currentState != VoiceState.NOTIFICATION_READOUT &&
+            currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
+        ) {
+            player.resetTurnProgress()
+            val isNotif = currentTurnIsNotificationReadout
+            pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
+            transitionTo(
+                if (isNotif) VoiceState.NOTIFICATION_READOUT else VoiceState.SPEAKING,
+                "model_audio_started"
+            )
+        }
+        pendingSpeechTracker.recordEnqueuedAudioBytes(pcm24k.size)
+        player.enqueueAudio(pcm24k)
+    }
+
+    private fun handleModelText(textChunk: String) {
+        if (!sessionActive || speakerTurnRejected) return
+        pendingSpeechTracker.appendModelTextChunk(textChunk)
+        spokenSentenceBuf.append(textChunk)
+        uiCallbacks?.onSpokenSentenceUpdated(spokenSentenceBuf.toString())
+    }
+
+    private fun handleModelTurnComplete() {
+        if (!sessionActive) return
+        audioPlayer?.notifyTurnComplete()
+        if (audioPlayer?.isPlaying() != true &&
+            (currentState == VoiceState.PROCESSING || currentState == VoiceState.IDLE)
+        ) {
+            finalizeCompletedAssistantTurn()
+        }
+    }
+
+    private fun handlePlaybackStateChanged(isPlaying: Boolean) {
+        if (!sessionActive) return
+        if (isPlaying && currentState != VoiceState.SPEAKING &&
+            currentState != VoiceState.NOTIFICATION_READOUT &&
+            currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
+        ) {
+            transitionTo(
+                if (currentTurnIsNotificationReadout) VoiceState.NOTIFICATION_READOUT else VoiceState.SPEAKING,
+                "playback_started"
+            )
+        } else if (!isPlaying &&
+            (currentState == VoiceState.SPEAKING || currentState == VoiceState.NOTIFICATION_READOUT)
+        ) {
+            uiCallbacks?.onAmplitudeChanged(0f)
+        }
+    }
+
+    private fun handlePlaybackCompleted() {
+        if (!sessionActive) return
+        finalizeCompletedAssistantTurn()
+    }
+
+    private fun finalizeCompletedAssistantTurn() {
+        if (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING) {
+            bargeInPolicy.reset()
+            audioPlayer?.restoreFullVolume()
+        }
+        lastTurnEndedAtMs = clockMs()
+        uiCallbacks?.onAmplitudeChanged(0f)
+
+        val finishedNotification = currentTurnIsNotificationReadout
+        currentTurnIsNotificationReadout = false
+
+        // If user just asked a backchannel interruption that paused us, or completed answering a barge-in:
+        if (!finishedNotification &&
+            offerResumeProvider() &&
+            pendingSpeechTracker.hasUnspokenRemainder() &&
+            !pendingSpeechTracker.offeredResumeForCurrentRemainder &&
+            pendingSpeechTracker.lastTurnWasInformationalOrNotification
+        ) {
+            if (pendingResumeAfterBackchannel) {
+                pendingResumeAfterBackchannel = false
+                val rem = pendingSpeechTracker.consumeRemainder()
+                if (!rem.isNullOrBlank()) {
+                    transitionTo(VoiceState.PROCESSING, "auto_resume_after_backchannel")
+                    transport?.sendExactDirective(
+                        "[RESUME_INTERRUPTED_SPEECH] Continue naturally from where you paused: $rem",
+                        turnComplete = true
+                    )
+                    return
+                }
+            } else {
+                pendingSpeechTracker.markResumeOffered()
+                pendingResumeOfferAwaitingReply = true
+                transitionTo(VoiceState.PROCESSING, "offer_resume_after_interrupt")
+                transport?.sendExactDirective(
+                    "[RESUME_OFFER] Briefly ask ONLY: 'Pichhli baat poori karun?' and wait for user reply.",
+                    turnComplete = true
+                )
+                return
+            }
+        }
+
+        pendingSpeechTracker.markTurnFinishedWithoutInterrupt()
+        transitionTo(VoiceState.LISTENING, "turn_playback_completed")
+        scheduleNotificationPump()
+    }
+
+    private fun handleUserTranscript(normalizedText: String, rawText: String) {
+        if (!sessionActive) return
+        VoiceDiagnostics.logTranscript("IN", normalizedText)
+        val lower = normalizedText.lowercase(Locale.ROOT).trim()
+
+        if (bargeInTurnAwaitingTranscript) {
+            bargeInTurnAwaitingTranscript = false
+            val elapsed = (clockMs() - bargeInInterruptTimeMs).coerceAtLeast(0L)
+            val cls = bargeInPolicy.classifyTranscriptOverlap(rawText, elapsed)
+            if (cls == BargeInClass.BACKCHANNEL && pendingSpeechTracker.hasUnspokenRemainder()) {
+                pendingResumeAfterBackchannel = true
+                VoiceDiagnostics.logBargeIn("rejected", "BACKCHANNEL", "phrase=$lower")
+            }
+        }
+
+        if (pendingResumeOfferAwaitingReply) {
+            pendingResumeOfferAwaitingReply = false
+            if (isAffirmativeReply(lower)) {
+                val rem = pendingSpeechTracker.consumeRemainder()
+                if (!rem.isNullOrBlank()) {
+                    transport?.sendExactDirective(
+                        "[RESUME_INTERRUPTED_SPEECH] Speak this remaining answer completely and naturally: $rem",
+                        turnComplete = true
+                    )
+                    return
+                }
+            } else {
+                pendingSpeechTracker.clearRemainder()
+            }
+        }
+    }
+
+    private fun handleEnqueueNotification(task: VoiceNotificationSpeechTask) {
+        if (!sessionActive) return
+        // Maintain FIFO bounded capacity
+        while (notificationQueue.size >= VoiceConfig.NOTIF_MAX_QUEUE_SIZE) {
+            notificationQueue.removeFirst()
+        }
+        notificationQueue.addLast(task)
+        VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
+        VoiceDiagnostics.logNotificationEvent("queued", "id=${task.id} queueSize=${notificationQueue.size}")
+        scheduleNotificationPump()
+    }
+
+    private fun handleEnqueueDirective(ev: VoiceEvent.EnqueueSerializedDirective) {
+        if (!sessionActive) return
+        directiveQueue.addLast(ev)
+        scheduleNotificationPump()
+    }
+
+    private fun scheduleNotificationPump() {
+        if (!sessionActive) return
+        notifPumpJob?.cancel()
+        notifPumpJob = actorScope?.launch {
+            delay(VoiceConfig.NOTIF_INTER_ITEM_PAUSE_MS)
+            eventChannel?.trySend(VoiceEvent.PumpNotificationQueue)
+        }
+    }
+
+    private fun tryDispatchNextQueuedOutput() {
+        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
+        if (currentState != VoiceState.LISTENING) return
+        if (isActionRunning) return
+        if (uiCallbacks?.isKeyboardVisible() == true) return
+        if (audioPlayer?.isPlaying() == true) return
+        val ws = transport ?: return
+        if (!ws.isSessionReady()) return
+
+        // Prioritize explicit system/CA directives first, then FIFO notifications one-by-one
+        if (directiveQueue.isNotEmpty()) {
+            val nextDir = directiveQueue.removeFirst()
+            currentTurnIsNotificationReadout = false
+            pendingSpeechTracker.startNewTurn(isInformationalOrNotification = nextDir.isInformational)
+            transitionTo(VoiceState.PROCESSING, "dispatch_serialized_directive")
+            ws.sendExactDirective(nextDir.prompt, turnComplete = nextDir.turnComplete)
+            return
+        }
+
+        if (notificationQueue.isNotEmpty()) {
+            val nextNotif = notificationQueue.removeFirst()
+            VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
+            VoiceDiagnostics.logNotificationEvent("spoken", "id=${nextNotif.id} label=${nextNotif.summaryLabel}")
+            currentTurnIsNotificationReadout = true
+            pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
+            transitionTo(VoiceState.NOTIFICATION_READOUT, "dispatch_notification_${nextNotif.id}")
+            ws.sendExactDirective(nextNotif.promptForModel, turnComplete = true)
+        }
+    }
+
+    private fun handleStateTimeout(expectedState: VoiceState, generation: Long) {
+        if (!sessionActive || generation != stateGeneration.get() || currentState != expectedState) return
+        when (expectedState) {
+            VoiceState.SPEAKING_BARGE_IN_PENDING -> {
+                VoiceDiagnostics.logBargeIn("rejected", "CLASS_B", "watchdog_timeout_500ms")
+                bargeInPolicy.reset()
+                localVadGate.resetSpeakingCandidate()
+                audioPlayer?.restoreFullVolume()
+                val target = if (audioPlayer?.isPlaying() == true) prePendingState else VoiceState.LISTENING
+                transitionTo(target, "barge_in_pending_timeout")
+            }
+            VoiceState.USER_SPEAKING -> {
+                localVadGate.forceCloseOpenTurn()
+                transport?.sendActivityEnd()
+                transitionTo(VoiceState.PROCESSING, "user_speaking_timeout")
+            }
+            VoiceState.PROCESSING,
+            VoiceState.SPEAKING,
+            VoiceState.NOTIFICATION_READOUT -> {
+                audioPlayer?.flush()
+                currentTurnIsNotificationReadout = false
+                bargeInPolicy.reset()
+                fallbackToListening("${expectedState.name}_timeout")
+            }
+            else -> Unit
+        }
+    }
+
+    private fun fallbackToListening(reason: String) {
+        if (!sessionActive) {
+            transitionTo(VoiceState.IDLE, reason)
+            return
+        }
+        transitionTo(VoiceState.LISTENING, reason)
+        scheduleNotificationPump()
+    }
+
+    private fun transitionTo(nextState: VoiceState, reason: String) {
+        val prev = currentState
+        currentState = nextState
+        _state.value = nextState
+        val gen = stateGeneration.incrementAndGet()
+        if (prev != nextState) {
+            VoiceDiagnostics.logStateChange(prev.name, nextState.name, reason)
+        }
+
+        watchdogJob?.cancel()
+        watchdogJob = when (nextState) {
+            VoiceState.SPEAKING_BARGE_IN_PENDING -> launchWatchdog(
+                VoiceConfig.STATE_TIMEOUT_BARGE_IN_PENDING_MS,
+                nextState,
+                gen
+            )
+            VoiceState.USER_SPEAKING -> launchWatchdog(
+                VoiceConfig.STATE_TIMEOUT_USER_SPEAKING_MS,
+                nextState,
+                gen
+            )
+            VoiceState.PROCESSING -> launchWatchdog(
+                VoiceConfig.STATE_TIMEOUT_PROCESSING_MS,
+                nextState,
+                gen
+            )
+            VoiceState.SPEAKING -> launchWatchdog(
+                VoiceConfig.STATE_TIMEOUT_SPEAKING_MS,
+                nextState,
+                gen
+            )
+            VoiceState.NOTIFICATION_READOUT -> launchWatchdog(
+                VoiceConfig.STATE_TIMEOUT_NOTIFICATION_READOUT_MS,
+                nextState,
+                gen
+            )
+            VoiceState.IDLE,
+            VoiceState.LISTENING -> null
+        }
+
+        notifyUi()
+    }
+
+    private fun launchWatchdog(timeoutMs: Long, expectedState: VoiceState, generation: Long): Job? =
+        actorScope?.launch {
+            delay(timeoutMs)
+            eventChannel?.trySend(VoiceEvent.StateTimeout(expectedState, generation))
+        }
+
+    private fun evaluateAecBanner() {
+        val effects = lastEffectsReport
+        val route = lastRouteInfo
+        val aecStr = effects?.summaryString() ?: "uninitialized"
+        val routeStr = route?.let { "${it.routeType.name}(${it.deviceName})" } ?: "unknown"
+        VoiceDiagnostics.updateRouteAndEffects(aecStr, routeStr)
+        val headset = route?.isHeadsetConnected == true
+        val showHint = sessionActive && !headset && effects != null && (!effects.aecAvailable || !effects.aecEnabled)
+        _aecUnavailableBanner.value = showHint
+    }
+
+    private fun notifyUi() {
+        uiCallbacks?.onStateVisualChanged(currentState, mutedByUser, isConnecting)
+    }
+
+    private fun isAffirmativeReply(lower: String): Boolean {
+        val tokens = lower.replace(Regex("[^\\p{L}\\s]"), " ").trim()
+        return tokens in setOf(
+            "haan", "han", "ha", "yes", "yeah", "yep", "ji", "ji haan",
+            "bolo", "batao", "padho", "sunao", "karo", "poori karo", "puri karo", "ok", "okay"
+        )
+    }
+}

@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"gemini-server/pkg/config"
 )
 
 const (
@@ -51,13 +53,15 @@ func BuildFramedHeader(token string) string {
 	return Prefix + token + Suffix
 }
 
-// getTokenFilePath returns ~/.antigem_bridge/csrf_token.txt
+// getTokenFilePath returns ~/.auraai_bridge/csrf_token.txt (migrating legacy ~/.antigem_bridge/csrf_token.txt)
 func getTokenFilePath() string {
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
 		home = "/data/data/com.termux/files/home"
 	}
-	return filepath.Join(home, ".antigem_bridge", "csrf_token.txt")
+	target := filepath.Join(home, ".auraai_bridge", "csrf_token.txt")
+	config.MigrateLegacyFile(target, filepath.Join(home, ".antigem_bridge", "csrf_token.txt"))
+	return target
 }
 
 // ResolveToken determines the active token from CLI argument, file, or new generation.
@@ -358,7 +362,7 @@ func AuthMiddleware(token string, next http.Handler) http.Handler {
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
-		w.Write([]byte(`{"error":"unauthorized","message":"Missing or invalid AntiGem security token header"}`))
+		w.Write([]byte(`{"error":"unauthorized","message":"Missing or invalid Aura AI security token header"}`))
 	})
 }
 
