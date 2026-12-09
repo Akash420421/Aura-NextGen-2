@@ -239,23 +239,9 @@ object JarvisTasks {
                 id
             }
             AgentKind.API_KEY -> {
-                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
-                val b = newDirectApiBackend()
-                b.startNewChat()
-                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
-                projectPath?.let { b.setWorkspaceOfNewChat(it) }
-                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                b.sendMessage(prompt)
-                directApiBackends[id] = b
-                attachedAt[id] = System.currentTimeMillis()
-                scope.launch {
-                    delay(1500)
-                    runCatching { vm.directApiBackend.retryConnections() }
-                    if (!title.isNullOrBlank()) {
-                        runCatching { b.renameConversation(id, title.trim().take(60)) }
-                    }
-                }
-                id
+                val b = directApiBackends[t.id] ?: vm.directApiBackend
+                if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
+                b.sendMessage(outgoing)
             }
             AgentKind.AGY -> {
                 val id = UUID.randomUUID().toString()
@@ -322,23 +308,9 @@ object JarvisTasks {
                 }
             }
             AgentKind.API_KEY -> {
-                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
-                val b = newDirectApiBackend()
-                b.startNewChat()
-                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
-                projectPath?.let { b.setWorkspaceOfNewChat(it) }
-                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                b.sendMessage(prompt)
-                directApiBackends[id] = b
-                attachedAt[id] = System.currentTimeMillis()
-                scope.launch {
-                    delay(1500)
-                    runCatching { vm.directApiBackend.retryConnections() }
-                    if (!title.isNullOrBlank()) {
-                        runCatching { b.renameConversation(id, title.trim().take(60)) }
-                    }
-                }
-                id
+                val b = directApiBackends[t.id] ?: vm.directApiBackend
+                if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
+                b.sendMessage(outgoing)
             }
             AgentKind.AGY -> {
                 val enum = AgyHubClient.resolveModelEnum(vm.agyBackend.modelOfChat(t.id))
@@ -571,23 +543,9 @@ object JarvisTasks {
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
             AgentKind.API_KEY -> {
-                if (!vm.directApiPrefs.hasAnyConfiguredKey()) error("No API key is configured. Add one in Settings → API Keys.")
-                val b = newDirectApiBackend()
-                b.startNewChat()
-                val id = b.currentConversation.value?.id ?: error("Could not create the chat")
-                projectPath?.let { b.setWorkspaceOfNewChat(it) }
-                modelId?.takeIf { it.isNotBlank() }?.let { b.selectModel(it) }
-                b.sendMessage(prompt)
-                directApiBackends[id] = b
-                attachedAt[id] = System.currentTimeMillis()
-                scope.launch {
-                    delay(1500)
-                    runCatching { vm.directApiBackend.retryConnections() }
-                    if (!title.isNullOrBlank()) {
-                        runCatching { b.renameConversation(id, title.trim().take(60)) }
-                    }
-                }
-                id
+                val b = directApiBackends[t.id] ?: vm.directApiBackend
+                if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
+                b.sendMessage(outgoing)
             }
             AgentKind.AGY -> {
                 running = agyBusy(t.id)
