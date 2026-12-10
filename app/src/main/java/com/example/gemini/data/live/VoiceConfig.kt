@@ -74,7 +74,7 @@ object VoiceConfig {
     const val SPEAKER_MIN_SEGMENT_MS = 400L
     const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (Part 7 EARLY_VERIFICATION_FRAMES parity)
     const val OWNER_VERIFY_WINDOW_MS = 800L // 2-stage: 320ms -> 800ms
-    const val OWNER_SESSION_LEASE_MS = 120_000L // 2-minute active conversation lease once owner verified
+    const val OWNER_SESSION_LEASE_MS = 20_000L // ek turn ka lease
     const val SPEAKER_ENROLL_REQUIRED_PHRASES = 3
     const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
 

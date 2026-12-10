@@ -141,7 +141,7 @@ class VoiceSessionController(
 
     private val acousticFilter = NonSpeechAcousticFilter()
 
-    // Continuous streaming & Part 7 120s owner lease state (owned exclusively by actor thread):
+    // Continuous streaming & 20s single-turn owner lease state (owned exclusively by actor thread):
     private var currentState: VoiceState = VoiceState.IDLE
     private var prePendingState: VoiceState = VoiceState.SPEAKING
     private var isConnecting: Boolean = false
@@ -863,6 +863,7 @@ class VoiceSessionController(
             audioPlayer?.restoreFullVolume()
         }
         lastTurnEndedAtMs = clockMs()
+        ownerVerifiedLeaseExpiresAtMs = 0L
         uiCallbacks?.onAmplitudeChanged(0f)
 
         val finishedNotification = currentTurnIsNotificationReadout
@@ -995,7 +996,7 @@ class VoiceSessionController(
     /**
      * Part 7 continuous neural VAD streaming loop:
      * - Streams quiet/normal speech without `-48dB` local blocking or `Thinking...` freezes.
-     * - Enforces early `320ms` 128-d x-vector owner check + `120s` session lease when Owner Lock is ON.
+     * - Enforces early `320ms` 128-d x-vector owner check + `20s` single-turn lease when Owner Lock is ON.
      * - Feeds crisp trailing silence (`~900ms`) so Gemini Server VAD responds fast, then recovers quickly.
      */
     private fun handleContinuousMicFrame(

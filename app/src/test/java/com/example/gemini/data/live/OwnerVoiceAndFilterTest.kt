@@ -144,7 +144,7 @@ class OwnerVoiceAndFilterTest {
     }
 
     @Test
-    fun `continuous mode streams soft speech without manual lock, blocks coughs, and enforces 120s owner lease`() {
+    fun `continuous mode streams soft speech without manual lock, blocks coughs, and enforces 20s owner lease`() {
         VoiceDiagnostics.debugEnabled = false
         val ownerEmb = FloatArray(128) { if (it == 0) 1f else 0f }
         val strangerEmb = FloatArray(128) { if (it == 5) 1f else 0f }
@@ -208,7 +208,7 @@ class OwnerVoiceAndFilterTest {
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
 
-        // 3. Soft owner speech (~440ms, amp=0.0024 -> ~ -55dB): verifies owner cleanly, grants 120s lease, flushes audio, NEVER calls manual activityStart/End
+        // 3. Soft owner speech (~440ms, amp=0.0024 -> ~ -55dB): verifies owner cleanly, grants 20s lease, flushes audio, NEVER calls manual activityStart/End
         currentIsOwner = true
         repeat(22) { idx ->
             now += 20L
@@ -219,11 +219,11 @@ class OwnerVoiceAndFilterTest {
         assertEquals("Continuous server-VAD mode must not call manual activityStart", 0, ws.starts)
         assertEquals("Continuous server-VAD mode must not call manual activityEnd", 0, ws.ends)
 
-        // 4. Within 120s lease (e.g. +20s later), owner whisper resumes instantaneously on frame 1!
+        // 4. Within 20s lease (e.g. +10s later), owner whisper resumes instantaneously on frame 1!
         val chunksBeforeLeaseTurn = ws.chunks.size
-        now += 20_000L
+        now += 10_000L
         controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 99), 0.2f, AudioFrequencyData()))
-        assertTrue("Active 120s owner lease should stream immediately", ws.chunks.size > chunksBeforeLeaseTurn)
+        assertTrue("Active 20s owner lease should stream immediately", ws.chunks.size > chunksBeforeLeaseTurn)
     }
 
     @Test
