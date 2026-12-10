@@ -50,7 +50,10 @@ data class CodexStatus(
     val logs: List<String>? = null,
     val uptime_seconds: Long? = null,
     /** Codex comes from the Termux package repository (`pkg install codex`). */
-    val termux_package: Boolean = false
+    val termux_package: Boolean = false,
+    val code_mode_host_ready: Boolean = true,
+    val code_mode_host_error: String? = null,
+    val warning: String? = null
 )
 
 /** An install / update of Codex running on the bridge (its log grows while it runs). */

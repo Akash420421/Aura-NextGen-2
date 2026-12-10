@@ -2,6 +2,7 @@ package androiddns
 
 import (
 	"bytes"
+	"context"
 	"debug/elf"
 	"fmt"
 	"io"
@@ -282,8 +283,66 @@ var (
 	proxyURL  string
 )
 
+// DialIPv4First attempts IPv4 ("tcp4") first and falls back to IPv6 ("tcp6") only if IPv4 fails.
+// This avoids stalls on Android devices where DNS returns AAAA records without a working IPv6 route.
+func DialIPv4First(ctx context.Context, dialer *net.Dialer, addr string) (net.Conn, error) {
+	if dialer == nil {
+		dialer = &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+	}
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		if ip := net.ParseIP(host); ip != nil {
+			if ip.To4() != nil {
+				return dialer.DialContext(ctx, "tcp4", addr)
+			}
+			return dialer.DialContext(ctx, "tcp6", addr)
+		}
+	}
+
+	v4Ctx := ctx
+	var cancel context.CancelFunc
+	v4Budget := dialer.Timeout
+	if v4Budget <= 0 || v4Budget > 12*time.Second {
+		v4Budget = 12 * time.Second
+	}
+	if dl, ok := ctx.Deadline(); !ok || time.Until(dl) > v4Budget {
+		v4Ctx, cancel = context.WithTimeout(ctx, v4Budget)
+		defer cancel()
+	}
+
+	conn, err4 := dialer.DialContext(v4Ctx, "tcp4", addr)
+	if err4 == nil {
+		return conn, nil
+	}
+	if ctx.Err() != nil {
+		return nil, err4
+	}
+	conn6, err6 := dialer.DialContext(ctx, "tcp6", addr)
+	if err6 == nil {
+		return conn6, nil
+	}
+	return nil, fmt.Errorf("ipv4 dial failed (%v); ipv6 fallback failed: %w", err4, err6)
+}
+
+// NewIPv4FirstHTTPClient returns an HTTP client whose transport dials IPv4-first with IPv6 fallback.
+func NewIPv4FirstHTTPClient(timeout time.Duration) *http.Client {
+	dialer := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+			return DialIPv4First(ctx, dialer, addr)
+		},
+		ForceAttemptHTTP2:     true,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+	return &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}
+}
+
 // LoopbackConnectProxyURL starts a singleton HTTP CONNECT/forward proxy on 127.0.0.1 whose
-// outbound dials run in Go (using androiddns's resolver). Returns "" if startup fails.
+// outbound dials run in Go using androiddns's resolver and IPv4-first connect logic.
 func LoopbackConnectProxyURL() string {
 	proxyOnce.Do(func() {
 		ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -292,12 +351,21 @@ func LoopbackConnectProxyURL() string {
 		}
 		proxyURL = "http://" + ln.Addr().String()
 		dialer := &net.Dialer{Timeout: 20 * time.Second, KeepAlive: 30 * time.Second}
+		forwardTransport := &http.Transport{
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return DialIPv4First(ctx, dialer, addr)
+			},
+			ForceAttemptHTTP2:     true,
+			IdleConnTimeout:       90 * time.Second,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
 		srv := &http.Server{
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodConnect {
 					outReq := r.Clone(r.Context())
 					outReq.RequestURI = ""
-					resp, err := http.DefaultTransport.RoundTrip(outReq)
+					resp, err := forwardTransport.RoundTrip(outReq)
 					if err != nil {
 						http.Error(w, err.Error(), http.StatusBadGateway)
 						return
@@ -312,7 +380,7 @@ func LoopbackConnectProxyURL() string {
 					_, _ = io.Copy(w, resp.Body)
 					return
 				}
-				upstream, err := dialer.DialContext(r.Context(), "tcp", r.Host)
+				upstream, err := DialIPv4First(r.Context(), dialer, r.Host)
 				if err != nil {
 					http.Error(w, err.Error(), http.StatusBadGateway)
 					return

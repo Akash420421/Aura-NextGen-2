@@ -77,6 +77,16 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp["installed"] = true
 	resp["binary"] = bin
 	resp["version"] = m.Version(bin)
+	hostReady := isExecutableFile(codeModeHostPath(bin))
+	resp["code_mode_host_ready"] = hostReady
+	if !hostReady {
+		warn := m.hostWarningText()
+		if warn == "" {
+			warn = "Code Mode host missing — web search nahi chalega"
+		}
+		resp["code_mode_host_error"] = warn
+		resp["warning"] = warn
+	}
 	m.mu.Lock()
 	running := m.proc != nil && m.proc.alive() && m.starting == nil
 	resp["starting"] = m.starting != nil
@@ -95,7 +105,21 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp["pending_requests"] = len(m.pending)
 	resp["subscribed_threads"] = len(m.threads)
 	m.evMu.Unlock()
-	resp["logs"] = m.recentLogs(20)
+	logs := m.recentLogs(20)
+	if !hostReady {
+		const missingLog = "Code Mode host missing — web search nahi chalega"
+		hasLog := false
+		for _, line := range logs {
+			if strings.Contains(line, missingLog) {
+				hasLog = true
+				break
+			}
+		}
+		if !hasLog {
+			logs = append(logs, missingLog)
+		}
+	}
+	resp["logs"] = logs
 	writeJSON(w, http.StatusOK, resp)
 }
 

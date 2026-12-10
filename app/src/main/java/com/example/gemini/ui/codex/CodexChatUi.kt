@@ -215,11 +215,26 @@ fun CodexControlsStrip(
     val plan by backend.planMode.collectAsState()
     val lastPlan by backend.lastPlan.collectAsState()
     val running by backend.isStreaming.collectAsState()
+    val webSearchOn by backend.webSearchEnabled.collectAsState()
+    val status by backend.status.collectAsState()
     val models by backend.availableModels.collectAsState()
     val selectedModelId by backend.selectedModelId.collectAsState()
     var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) {
+        if (status?.installed == true && status?.code_mode_host_ready == false) {
+            Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, null, tint = com.example.gemini.theme.AppColors.warning, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    status?.code_mode_host_error ?: status?.warning ?: "Code Mode host missing — web search nahi chalega",
+                    fontSize = 11.sp,
+                    color = com.example.gemini.theme.AppColors.warning,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         notice?.let {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(11.dp), strokeWidth = 1.5.dp, color = CodexAccent)
@@ -228,6 +243,13 @@ fun CodexControlsStrip(
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!webSearchOn) ControlChip(
+                text = "Web search off hai",
+                icon = Icons.Outlined.Language,
+                color = com.example.gemini.theme.AppColors.warning,
+                highlighted = true,
+                onClick = { backend.setWebSearchEnabled(true) }
+            )
             if (plan && lastPlan != null && !running) ControlChip(
                 text = "Implement plan",
                 icon = Icons.Outlined.PlayArrow,

@@ -1,5 +1,7 @@
 package com.example.gemini.ui.onboarding
 
+import com.example.gemini.data.agent.codex.CodexJson
+import com.example.gemini.data.agent.codex.CodexStatus
 import com.example.gemini.data.live.ChatContextBridge
 import com.example.gemini.domain.chat.ErrorMessageHumanizer
 import com.example.gemini.ui.browser.FloatingBrowserState
@@ -38,5 +40,25 @@ class FixesRegressionTest {
         assertTrue(authErr.summary.contains("API key", ignoreCase = true) || authErr.summary.contains("Settings", ignoreCase = true))
         val quotaErr = ErrorMessageHumanizer.humanize(shortError = "Payment Required", errorCode = 402)
         assertEquals("Usage Limit Reached", quotaErr.title)
+    }
+
+    @Test
+    fun `codex status json parses code mode host health fields`() {
+        val raw = """
+            {
+              "success": true,
+              "installed": true,
+              "running": true,
+              "version": "0.175.0",
+              "code_mode_host_ready": false,
+              "code_mode_host_error": "Code Mode host missing — web search nahi chalega",
+              "warning": "Code Mode host missing — web search nahi chalega"
+            }
+        """.trimIndent()
+        val parsed = CodexJson.decodeFromString(CodexStatus.serializer(), raw)
+        assertEquals("0.175.0", parsed.version)
+        assertEquals(false, parsed.code_mode_host_ready)
+        assertEquals("Code Mode host missing — web search nahi chalega", parsed.code_mode_host_error)
+        assertEquals("Code Mode host missing — web search nahi chalega", parsed.warning)
     }
 }

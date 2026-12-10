@@ -30,8 +30,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
@@ -147,6 +149,16 @@ class CodexChatBackend(
     /** Reasoning effort of the chat on screen. */
     val effort: StateFlow<String> = _effort.asStateFlow()
     val permissionMode: StateFlow<String> = prefs.permissionMode
+
+    val webSearchEnabled: StateFlow<Boolean> = com.example.gemini.data.preferences.AuthPreferences(application)
+        .isWebSearchToolEnabled
+        .stateIn(backendScope, SharingStarted.Eagerly, true)
+
+    fun setWebSearchEnabled(enabled: Boolean) {
+        backendScope.launch {
+            com.example.gemini.data.preferences.AuthPreferences(application).setWebSearchToolEnabled(enabled)
+        }
+    }
 
     private val _pendingApprovals = MutableStateFlow<List<CodexPending>>(emptyList())
     /** Approvals the chat on screen waits on (questions are shown in the chat instead). */

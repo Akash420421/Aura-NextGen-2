@@ -1,7 +1,11 @@
 package androiddns
 
 import (
+	"bufio"
 	"bytes"
+	"context"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -9,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestGlibcAliasNamesLengthsMatchTermux(t *testing.T) {
@@ -95,5 +100,70 @@ func TestLoopbackConnectProxyForwardsHTTP(t *testing.T) {
 	n, _ := resp.Body.Read(buf)
 	if string(buf[:n]) != "proxied-ok" {
 		t.Fatalf("unexpected response %q", string(buf[:n]))
+	}
+}
+
+func TestLoopbackConnectProxyCONNECTTunnelAndIPv4First(t *testing.T) {
+	echoLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp4: %v", err)
+	}
+	defer echoLn.Close()
+	go func() {
+		for {
+			c, aerr := echoLn.Accept()
+			if aerr != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_, _ = io.Copy(conn, conn)
+			}(c)
+		}
+	}()
+
+	// Verify DialIPv4First reaches an IPv4 listener cleanly.
+	conn, err := DialIPv4First(context.Background(), &net.Dialer{Timeout: 3 * time.Second}, echoLn.Addr().String())
+	if err != nil {
+		t.Fatalf("DialIPv4First failed: %v", err)
+	}
+	_, _ = io.WriteString(conn, "ping")
+	got := make([]byte, 4)
+	if _, rerr := io.ReadFull(conn, got); rerr != nil || string(got) != "ping" {
+		conn.Close()
+		t.Fatalf("DialIPv4First echo = %q (%v)", string(got), rerr)
+	}
+	conn.Close()
+
+	// Verify HTTP CONNECT tunnel over LoopbackConnectProxyURL works end-to-end.
+	pURL := LoopbackConnectProxyURL()
+	parsed, err := url.Parse(pURL)
+	if err != nil {
+		t.Fatalf("parse proxy url: %v", err)
+	}
+	pConn, err := net.DialTimeout("tcp", parsed.Host, 3*time.Second)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	defer pConn.Close()
+	_, _ = io.WriteString(pConn, "CONNECT "+echoLn.Addr().String()+" HTTP/1.1\r\nHost: "+echoLn.Addr().String()+"\r\n\r\n")
+	br := bufio.NewReader(pConn)
+	statusLine, err := br.ReadString('\n')
+	if err != nil || !strings.Contains(statusLine, "200") {
+		t.Fatalf("CONNECT status = %q (%v)", statusLine, err)
+	}
+	for {
+		hdrLine, herr := br.ReadString('\n')
+		if herr != nil {
+			t.Fatalf("reading CONNECT headers: %v", herr)
+		}
+		if hdrLine == "\r\n" || hdrLine == "\n" {
+			break
+		}
+	}
+	_, _ = io.WriteString(pConn, "tunnel-ok")
+	tunnelBuf := make([]byte, 9)
+	if _, terr := io.ReadFull(br, tunnelBuf); terr != nil || string(tunnelBuf) != "tunnel-ok" {
+		t.Fatalf("CONNECT tunnel echo = %q (%v)", string(tunnelBuf), terr)
 	}
 }

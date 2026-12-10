@@ -417,6 +417,12 @@ fun CodexSettingsScreen(
                 "Restarting ends replies currently running; chat history and sign-in stay saved.",
                 fontSize = 11.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 8.dp)
             )
+            (status?.code_mode_host_error ?: status?.warning)
+                ?.takeIf { status?.installed == true && status?.code_mode_host_ready == false }
+                ?.let { hostErr ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(hostErr, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis)
+                }
             status?.error?.takeIf { state != CodexState.READY }?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 5, overflow = TextOverflow.Ellipsis)

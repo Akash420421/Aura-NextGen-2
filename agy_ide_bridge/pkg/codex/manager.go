@@ -147,10 +147,11 @@ type Manager struct {
 	mu       sync.Mutex
 	proc     *process
 	gen      int64
-	starting chan struct{} // closed when the current start attempt is over
-	startErr error
-	initInfo json.RawMessage
-	logs     []string
+	starting    chan struct{} // closed when the current start attempt is over
+	startErr    error
+	initInfo    json.RawMessage
+	hostWarning string
+	logs        []string
 
 	// event buffer + subscribers (evMu)
 	evMu       sync.Mutex
@@ -199,9 +200,19 @@ func (m *Manager) termuxPrefix() string {
 		return ""
 	}
 	if p := os.Getenv("PREFIX"); p != "" {
-		return p
+		envHome := os.Getenv("HOME")
+		if m.HomeDir == "" || (envHome != "" && filepath.Clean(m.HomeDir) == filepath.Clean(envHome)) {
+			return p
+		}
+		siblingUsr := filepath.Join(filepath.Dir(filepath.Clean(m.HomeDir)), "usr")
+		if filepath.Clean(siblingUsr) == filepath.Clean(p) {
+			return p
+		}
 	}
-	return filepath.Join(filepath.Dir(m.HomeDir), "usr")
+	if m.HomeDir != "" {
+		return filepath.Join(filepath.Dir(filepath.Clean(m.HomeDir)), "usr")
+	}
+	return ""
 }
 
 // termuxNative reports a native Termux environment (not proot Ubuntu, which has its own /etc/os-release), where
@@ -218,7 +229,7 @@ func (m *Manager) termuxNative() bool {
 	return err == nil
 }
 
-// ResolveBinary finds the codex executable: the flag, $CODEX_BIN, PATH, then the usual install folders.
+// ResolveBinary finds the codex executable: the flag, $CODEX_BIN, ~/.local/bin, PATH, then the usual install folders.
 func (m *Manager) ResolveBinary() (string, error) {
 	candidates := []string{}
 	if m.BinPath != "" {
@@ -227,16 +238,22 @@ func (m *Manager) ResolveBinary() (string, error) {
 	if env := os.Getenv("CODEX_BIN"); env != "" {
 		candidates = append(candidates, env)
 	}
+	if m.HomeDir != "" {
+		candidates = append(candidates,
+			filepath.Join(m.HomeDir, ".local", "bin", "codex"),
+			filepath.Join(m.HomeDir, ".codex", "packages", "standalone", "current", "bin", "codex"),
+		)
+	}
 	if p, err := exec.LookPath("codex"); err == nil {
 		candidates = append(candidates, p)
 	}
 	if prefix := m.termuxPrefix(); prefix != "" {
 		candidates = append(candidates, filepath.Join(prefix, "bin", "codex"))
 	}
+	if m.HomeDir != "" {
+		candidates = append(candidates, filepath.Join(m.HomeDir, ".npm-global", "bin", "codex"))
+	}
 	candidates = append(candidates,
-		filepath.Join(m.HomeDir, ".local", "bin", "codex"),
-		filepath.Join(m.HomeDir, ".codex", "packages", "standalone", "current", "bin", "codex"),
-		filepath.Join(m.HomeDir, ".npm-global", "bin", "codex"),
 		"/usr/local/bin/codex",
 		"/usr/bin/codex",
 	)
@@ -254,25 +271,75 @@ func (m *Manager) ResolveBinary() (string, error) {
 	return "", errors.New("codex not found (tap Install in the app, or pass --codex-bin)")
 }
 
-// command builds the exec.Cmd for bin. The Termux package is a normal Android build (it relies on termux-exec,
-// which stays preloaded, to run /bin/bash); the official Linux build is static, so it runs in proot as is.
+func realBinaryPath(bin string) string {
+	if real, err := filepath.EvalSymlinks(bin); err == nil && real != "" {
+		return real
+	}
+	return bin
+}
+
+func isExecutableFile(path string) bool {
+	fi, err := os.Stat(path)
+	if err != nil || fi.IsDir() {
+		return false
+	}
+	return fi.Mode().Perm()&0111 != 0
+}
+
+func codeModeHostPath(bin string) string {
+	return filepath.Join(filepath.Dir(realBinaryPath(bin)), "codex-code-mode-host")
+}
+
+// command builds the exec.Cmd for bin. On Android it always ensures TMPDIR, TLS CA bundles,
+// sibling helper PATH, and a working HTTP/HTTPS proxy (using os.Environ when set, or the
+// bridge's IPv4-first loopback proxy otherwise).
 func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
-	env := append([]string(nil), os.Environ()...)
+	rawEnv := os.Environ()
+	env := make([]string, 0, len(rawEnv)+12)
 	hasTmp := false
-	hasProxy := false
 	hasNoProxy := false
-	for _, e := range env {
-		if strings.HasPrefix(e, "TMPDIR=") && len(e) > len("TMPDIR=") {
-			hasTmp = true
+	var envHTTPProxy, envHTTPSProxy, envAllProxy string
+	for _, e := range rawEnv {
+		k, v, ok := strings.Cut(e, "=")
+		if !ok {
+			continue
 		}
-		upper := strings.ToUpper(strings.SplitN(e, "=", 2)[0])
-		if upper == "HTTPS_PROXY" || upper == "ALL_PROXY" {
-			hasProxy = true
-		}
-		if upper == "NO_PROXY" {
+		upper := strings.ToUpper(k)
+		trimmedV := strings.TrimSpace(v)
+		switch upper {
+		case "TMPDIR":
+			if trimmedV != "" {
+				hasTmp = true
+			}
+		case "HTTP_PROXY":
+			if trimmedV == "" {
+				continue
+			}
+			if envHTTPProxy == "" {
+				envHTTPProxy = trimmedV
+			}
+		case "HTTPS_PROXY":
+			if trimmedV == "" {
+				continue
+			}
+			if envHTTPSProxy == "" {
+				envHTTPSProxy = trimmedV
+			}
+		case "ALL_PROXY":
+			if trimmedV == "" {
+				continue
+			}
+			if envAllProxy == "" {
+				envAllProxy = trimmedV
+			}
+		case "NO_PROXY":
+			if trimmedV == "" {
+				continue
+			}
 			hasNoProxy = true
 		}
+		env = append(env, e)
 	}
 	prefix := m.termuxPrefix()
 	// Android has no /tmp
@@ -280,10 +347,24 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 		env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
 	}
 	env = androiddns.AppendSSLCertEnv(prefix, env)
-	// Static musl codex binaries cannot read Termux resolv.conf on Android; tunnel external HTTPS via the bridge's DNS-aware proxy.
-	if !hasProxy && androiddns.NeedsAndroidProxyForBinary(bin) {
+	chosenProxy := envHTTPSProxy
+	if chosenProxy == "" {
+		chosenProxy = envHTTPProxy
+	}
+	if chosenProxy == "" {
+		chosenProxy = envAllProxy
+	}
+	if chosenProxy != "" {
+		if envHTTPProxy == "" {
+			env = append(env, "HTTP_PROXY="+chosenProxy)
+		}
+		if envHTTPSProxy == "" {
+			env = append(env, "HTTPS_PROXY="+chosenProxy)
+		}
+	} else if runtime.GOOS == "android" || androiddns.NeedsAndroidProxyForBinary(bin) {
+		// Ensure static musl & bionic Codex/host binaries route via IPv4-first DNS-aware loopback proxy.
 		if pURL := androiddns.LoopbackConnectProxyURL(); pURL != "" {
-			env = append(env, "HTTP_PROXY="+pURL, "HTTPS_PROXY="+pURL)
+			env = append(env, "HTTP_PROXY="+pURL, "HTTPS_PROXY="+pURL, "http_proxy="+pURL, "https_proxy="+pURL)
 		}
 	}
 	if !hasNoProxy {
@@ -534,12 +615,73 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 	}
 }
 
+func (m *Manager) setHostWarning(msg string) {
+	m.mu.Lock()
+	m.hostWarning = msg
+	m.mu.Unlock()
+}
+
+func (m *Manager) hostWarningText() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.hostWarning
+}
+
+// ensureCodeModeHostOnStart verifies `<dir(real(codex))>/codex-code-mode-host` exists and is
+// executable; if missing, attempts one release download and surfaces a clear warning on failure.
+func (m *Manager) ensureCodeModeHostOnStart(bin string) {
+	realBin := realBinaryPath(bin)
+	hostDir := filepath.Dir(realBin)
+	hostPath := filepath.Join(hostDir, "codex-code-mode-host")
+	if isExecutableFile(hostPath) {
+		m.ensurePrefixHostSymlink(hostDir)
+		m.setHostWarning("")
+		return
+	}
+
+	target, err := releaseTarget()
+	if err != nil {
+		msg := "Code Mode host missing — web search nahi chalega"
+		m.setHostWarning(msg)
+		m.addLog(fmt.Sprintf("%s (%v)", msg, err))
+		return
+	}
+
+	m.addLog("Code Mode host missing at " + hostPath + "; attempting auto-download…")
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	dlClient := androiddns.NewIPv4FirstHTTPClient(90 * time.Second)
+	tag := tagForVersion(m.Version(bin))
+	var dlErr error
+	if tag != "" {
+		dlErr = m.installCodeModeHost(ctx, dlClient, nil, tag, target, hostDir)
+	}
+	if tag == "" || dlErr != nil {
+		if latest := m.resolveLatestTag(ctx, nil); latest != "" && latest != tag {
+			dlErr = m.installCodeModeHost(ctx, dlClient, nil, latest, target, hostDir)
+		}
+	}
+	if isExecutableFile(hostPath) {
+		m.setHostWarning("")
+		m.addLog("Code Mode host installed: " + hostPath)
+		return
+	}
+	msg := "Code Mode host missing — web search nahi chalega"
+	m.setHostWarning(msg)
+	if dlErr != nil {
+		m.addLog(fmt.Sprintf("%s (%v)", msg, dlErr))
+	} else {
+		m.addLog(msg)
+	}
+}
+
 func (m *Manager) start() (*process, error) {
 	bin, err := m.ResolveBinary()
 	if err != nil {
 		return nil, err
 	}
 	ensureCodexDefaults(m.termuxPrefix(), m.HomeDir)
+	m.ensureCodeModeHostOnStart(bin)
 	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://")
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {

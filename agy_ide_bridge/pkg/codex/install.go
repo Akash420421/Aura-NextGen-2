@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"gemini-server/pkg/androiddns"
 )
 
 // Installing Codex from the app:
@@ -28,7 +30,7 @@ import (
 var (
 	latestWebReleaseURL    = "https://github.com/openai/codex/releases/latest"
 	releaseDownloadBaseURL = "https://github.com/openai/codex/releases/download"
-	fallbackCodexTag       = "rust-v0.174.0"
+	fallbackCodexTag       = "rust-v0.175.0"
 )
 
 // installJob is the one install / update that can run at a time; the app polls it.
@@ -42,9 +44,18 @@ type installJob struct {
 }
 
 func (j *installJob) logf(format string, a ...interface{}) {
+	if j == nil {
+		return
+	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	fmt.Fprintf(&j.Log, format+"\n", a...)
+}
+
+func jobLogf(j *installJob, format string, a ...interface{}) {
+	if j != nil {
+		j.logf(format, a...)
+	}
 }
 
 func (j *installJob) snapshot() map[string]interface{} {
@@ -61,6 +72,7 @@ func (m *Manager) install(ctx context.Context, j *installJob, update bool) error
 					return err
 				}
 				m.afterInstall(j)
+				m.ensureHostAfterUpdate(ctx, j, bin)
 				return nil
 			}
 		}
@@ -139,11 +151,9 @@ func releaseTarget() (string, error) {
 // resolveLatestTag resolves the latest Codex release tag via GitHub's web redirect without calling the
 // rate-limited api.github.com JSON endpoint. Falls back to the cached tag or verified fallbackCodexTag on error/403.
 func (m *Manager) resolveLatestTag(ctx context.Context, j *installJob) string {
-	noRedirectClient := &http.Client{
-		Timeout: 20 * time.Second,
-		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
+	noRedirectClient := androiddns.NewIPv4FirstHTTPClient(20 * time.Second)
+	noRedirectClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestWebReleaseURL, nil)
 	if err == nil {
@@ -158,7 +168,7 @@ func (m *Manager) resolveLatestTag(ctx context.Context, j *installJob) string {
 				}
 				tag = strings.TrimSpace(tag)
 				if tag != "" {
-					j.logf("Resolved release tag: %s", tag)
+					jobLogf(j, "Resolved release tag: %s", tag)
 					m.saveCachedReleaseTag(tag)
 					return tag
 				}
@@ -166,10 +176,10 @@ func (m *Manager) resolveLatestTag(ctx context.Context, j *installJob) string {
 		}
 	}
 	if cached := m.loadCachedReleaseTag(); cached != "" {
-		j.logf("Release lookup unavailable; using cached tag %s", cached)
+		jobLogf(j, "Release lookup unavailable; using cached tag %s", cached)
 		return cached
 	}
-	j.logf("Release lookup unavailable; using verified fallback release %s", fallbackCodexTag)
+	jobLogf(j, "Release lookup unavailable; using verified fallback release %s", fallbackCodexTag)
 	return fallbackCodexTag
 }
 
@@ -226,31 +236,131 @@ func fetchOptionalSha256(ctx context.Context, client *http.Client, shaURL string
 	return strings.ToLower(fields[0])
 }
 
+func (m *Manager) ensureHostAfterUpdate(ctx context.Context, j *installJob, bin string) {
+	realBin := realBinaryPath(bin)
+	hostDir := filepath.Dir(realBin)
+	if isExecutableFile(filepath.Join(hostDir, "codex-code-mode-host")) {
+		m.ensurePrefixHostSymlink(hostDir)
+		return
+	}
+	target, err := releaseTarget()
+	if err != nil {
+		jobLogf(j, "Warning: Code Mode host skipped: %v", err)
+		return
+	}
+	tag := tagForVersion(m.Version(bin))
+	if tag == "" {
+		tag = m.resolveLatestTag(ctx, j)
+	}
+	dlClient := androiddns.NewIPv4FirstHTTPClient(10 * time.Minute)
+	if err := m.installCodeModeHost(ctx, dlClient, j, tag, target, hostDir); err != nil {
+		jobLogf(j, "Warning: Code Mode host install failed: %v", err)
+	}
+}
+
+func tagForVersion(ver string) string {
+	v := strings.TrimSpace(ver)
+	if fields := strings.Fields(v); len(fields) > 0 {
+		v = fields[0]
+	}
+	v = strings.TrimPrefix(v, "rust-v")
+	v = strings.TrimPrefix(v, "v")
+	if v == "" || strings.ContainsAny(v, " \t/\\") {
+		return ""
+	}
+	return "rust-v" + v
+}
+
+func (m *Manager) ensurePrefixHostSymlink(hostDir string) {
+	hostPath := filepath.Join(hostDir, "codex-code-mode-host")
+	if !isExecutableFile(hostPath) {
+		return
+	}
+	prefix := m.termuxPrefix()
+	if prefix == "" {
+		return
+	}
+	prefixBin := filepath.Join(prefix, "bin")
+	if filepath.Clean(hostDir) == filepath.Clean(prefixBin) {
+		return
+	}
+	if fi, serr := os.Stat(prefixBin); serr == nil && fi.IsDir() {
+		linkPath := filepath.Join(prefixBin, "codex-code-mode-host")
+		if lfi, lerr := os.Lstat(linkPath); lerr == nil && lfi.Mode()&os.ModeSymlink == 0 {
+			// Do not clobber a non-symlink native binary unless $PREFIX/bin/codex is absent or symlinked into hostDir.
+			codexPrefixPath := filepath.Join(prefixBin, "codex")
+			if cfi, cerr := os.Lstat(codexPrefixPath); cerr == nil && cfi.Mode()&os.ModeSymlink == 0 {
+				return
+			}
+		}
+		_ = os.Remove(linkPath)
+		_ = os.Symlink(hostPath, linkPath)
+	}
+}
+
+func (m *Manager) installCodeModeHost(ctx context.Context, dlClient *http.Client, j *installJob, tag, target, destDir string) error {
+	if target == "" {
+		var err error
+		target, err = releaseTarget()
+		if err != nil {
+			return err
+		}
+	}
+	if tag == "" {
+		tag = m.resolveLatestTag(ctx, j)
+	}
+	if dlClient == nil {
+		dlClient = androiddns.NewIPv4FirstHTTPClient(10 * time.Minute)
+	}
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return err
+	}
+	hostURL := strings.TrimRight(releaseDownloadBaseURL, "/") + "/" + tag + "/codex-code-mode-host-" + target + ".tar.gz"
+	hostSha := fetchOptionalSha256(ctx, dlClient, hostURL+".sha256")
+	jobLogf(j, "Downloading Code Mode host %s", hostURL)
+	if err := m.downloadAndExtractRelease(ctx, dlClient, j, hostURL, hostSha, target, destDir, false); err != nil {
+		return err
+	}
+	m.ensurePrefixHostSymlink(destDir)
+	return nil
+}
+
 func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool) error {
 	target, err := releaseTarget()
 	if err != nil {
 		return err
 	}
-	j.logf("Platform: %s", target)
+	jobLogf(j, "Platform: %s", target)
 
 	tag := m.resolveLatestTag(ctx, j)
 	version := strings.TrimPrefix(tag, "rust-v")
-	j.logf("Target version: %s", version)
+	jobLogf(j, "Target version: %s", version)
+
+	dlClient := androiddns.NewIPv4FirstHTTPClient(15 * time.Minute)
 
 	if update {
 		if bin, err := m.ResolveBinary(); err == nil {
 			if cur := m.Version(bin); cur == version {
-				j.logf("Codex %s is already the latest version.", cur)
+				hostDir := filepath.Dir(realBinaryPath(bin))
+				if !isExecutableFile(filepath.Join(hostDir, "codex-code-mode-host")) {
+					if herr := m.installCodeModeHost(ctx, dlClient, j, tag, target, hostDir); herr != nil {
+						jobLogf(j, "Warning: Code Mode host install failed: %v", herr)
+					} else {
+						m.afterInstall(j)
+					}
+				} else {
+					m.ensurePrefixHostSymlink(hostDir)
+				}
+				jobLogf(j, "Codex %s is already the latest version.", cur)
 				return nil
 			} else if cur != "" {
-				j.logf("Installed: %s", cur)
+				jobLogf(j, "Installed: %s", cur)
 			}
 		}
 	}
 
 	name := "codex-" + target + ".tar.gz"
 	url := strings.TrimRight(releaseDownloadBaseURL, "/") + "/" + tag + "/" + name
-	dlClient := &http.Client{Timeout: 15 * time.Minute}
 	expectedSha := fetchOptionalSha256(ctx, dlClient, url+".sha256")
 
 	destDir := filepath.Join(m.HomeDir, ".local", "bin")
@@ -261,21 +371,21 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 	var dlErr error
 	for attempt := 1; attempt <= 2; attempt++ {
 		if attempt > 1 {
-			j.logf("Retrying direct download (attempt %d/2)…", attempt)
+			jobLogf(j, "Retrying direct download (attempt %d/2)…", attempt)
 			select {
 			case <-ctx.Done():
 				return ctx.Err()
 			case <-time.After(2 * time.Second):
 			}
 		}
-		j.logf("Downloading %s", url)
-		dlErr = m.downloadAndExtractRelease(ctx, dlClient, j, url, expectedSha, target, destDir)
+		jobLogf(j, "Downloading %s", url)
+		dlErr = m.downloadAndExtractRelease(ctx, dlClient, j, url, expectedSha, target, destDir, true)
 		if dlErr == nil {
 			break
 		}
 	}
 	if dlErr != nil {
-		j.logf("Manual command: curl -L -o codex.tar.gz %s && tar -xzf codex.tar.gz", url)
+		jobLogf(j, "Manual command: curl -L -o codex.tar.gz %s && tar -xzf codex.tar.gz", url)
 		return fmt.Errorf("%w (pass --codex-bin or run: curl -L -o codex.tar.gz %s)", dlErr, url)
 	}
 
@@ -294,6 +404,9 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 			_ = os.Symlink(dest, linkPath)
 		}
 	}
+	if herr := m.installCodeModeHost(ctx, dlClient, j, tag, target, destDir); herr != nil {
+		jobLogf(j, "Warning: Code Mode host install failed: %v", herr)
+	}
 	m.afterInstall(j)
 	return nil
 }
@@ -303,6 +416,7 @@ func (m *Manager) downloadAndExtractRelease(
 	client *http.Client,
 	j *installJob,
 	url, wantSha, target, destDir string,
+	requireMain bool,
 ) error {
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
@@ -339,9 +453,9 @@ func (m *Manager) downloadAndExtractRelease(
 			if time.Since(lastReport) > 2*time.Second {
 				lastReport = time.Now()
 				if total > 0 {
-					j.logf("  %d / %d MB", done>>20, total>>20)
+					jobLogf(j, "  %d / %d MB", done>>20, total>>20)
 				} else {
-					j.logf("  %d MB", done>>20)
+					jobLogf(j, "  %d MB", done>>20)
 				}
 			}
 		}
@@ -352,23 +466,23 @@ func (m *Manager) downloadAndExtractRelease(
 			return fmt.Errorf("download: %w", rerr)
 		}
 	}
-	j.logf("Downloaded %d MB", done>>20)
+	jobLogf(j, "Downloaded %d MB", done>>20)
 	if wantSha != "" {
 		if got := hex.EncodeToString(h.Sum(nil)); got != wantSha {
 			return errors.New("the download does not match the release's checksum")
 		}
-		j.logf("Checksum OK")
+		jobLogf(j, "Checksum OK")
 	}
 
 	if _, err := tgz.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	return extractCodexTarball(tgz, target, destDir)
+	return extractCodexTarball(tgz, target, destDir, requireMain)
 }
 
 // extractCodexTarball installs `codex-<target>` as `<destDir>/codex` and preserves any companion
-// executables (e.g. `codex-code-mode-host`) shipped alongside it in the release archive.
-func extractCodexTarball(r io.Reader, target, destDir string) error {
+// executables (e.g. `codex-code-mode-host`) shipped alongside it or in companion release archives.
+func extractCodexTarball(r io.Reader, target, destDir string, requireMain bool) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
 		return err
@@ -419,7 +533,7 @@ func extractCodexTarball(r io.Reader, target, destDir string) error {
 			return err
 		}
 	}
-	if !foundMain {
+	if requireMain && !foundMain {
 		return errors.New("the download has no codex binary")
 	}
 	return nil
