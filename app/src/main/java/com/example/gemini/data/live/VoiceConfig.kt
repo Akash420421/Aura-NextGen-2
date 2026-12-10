@@ -67,7 +67,7 @@ object VoiceConfig {
     // --- Server Activity Detection Timing (Part 7 Continuous Neural VAD) ---
     const val SERVER_VAD_PREFIX_PADDING_MS = 300
     const val SERVER_VAD_SILENCE_DURATION_MS = 750
-    const val LOUDSPEAKER_AEDP_MS = 150L
+    const val LOUDSPEAKER_AEDP_MS = 90L
 
     // --- Optional Speaker Verification Gate & Session Lease ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f

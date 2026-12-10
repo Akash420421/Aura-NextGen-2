@@ -154,4 +154,36 @@ class BargeInPolicyTest {
         assertEquals(rem, consumed)
         assertFalse(tracker.hasUnspokenRemainder())
     }
+
+    @Test
+    fun `aedp is 90ms and controller honors ServerInterrupted during USER_SPEAKING while guarding unconfirmed pending`() {
+        VoiceDiagnostics.debugEnabled = false
+        assertEquals(90L, VoiceConfig.LOUDSPEAKER_AEDP_MS)
+
+        val ws = object : VoiceAudioTransport {
+            override fun isSessionReady(): Boolean = true
+            override fun isManualActivityControl(): Boolean = false
+            override fun sendActivityStart() {}
+            override fun sendActivityEnd() {}
+            override fun sendAudioChunk(pcm16k: ByteArray) {}
+            override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
+        }
+
+        // Unconfirmed SPEAKING_BARGE_IN_PENDING stays pending on ServerInterrupted
+        val pendingController = VoiceSessionController()
+        pendingController.startSessionForTest(ws, initialState = VoiceState.SPEAKING_BARGE_IN_PENDING)
+        pendingController.driveEventForTest(VoiceSessionController.VoiceEvent.ServerInterrupted)
+        assertEquals(VoiceState.SPEAKING_BARGE_IN_PENDING, pendingController.state.value)
+
+        // USER_SPEAKING honors ServerInterrupted cleanly without losing user turn state
+        val tracker = PendingSpeechTracker()
+        tracker.startNewTurn(isInformationalOrNotification = true)
+        tracker.appendModelTextChunk("First part. Second part.")
+        tracker.recordEnqueuedAudioBytes(48 * 2000)
+        val userController = VoiceSessionController(pendingSpeechTracker = tracker)
+        userController.startSessionForTest(ws, initialState = VoiceState.USER_SPEAKING)
+        userController.driveEventForTest(VoiceSessionController.VoiceEvent.ServerInterrupted)
+        assertEquals(VoiceState.USER_SPEAKING, userController.state.value)
+        assertTrue(tracker.hasUnspokenRemainder())
+    }
 }

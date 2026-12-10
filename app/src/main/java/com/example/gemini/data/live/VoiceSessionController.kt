@@ -580,7 +580,7 @@ class VoiceSessionController(
             return
         }
 
-        // Prevent speaker feedback self-interruption during 150ms loudspeaker AEDP decay window
+        // Prevent speaker feedback self-interruption during 90ms loudspeaker AEDP decay window
         if (assistantTalking && !manualControl) {
             val isHeadset = lastRouteInfo?.isHeadsetConnected == true
             val withinAedp = !isHeadset && (clockMs() - lastModelAudioEnqueueMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
@@ -777,10 +777,10 @@ class VoiceSessionController(
     }
 
     private fun handleServerInterrupted() {
-        // Ignore raw server-side interrupt signal while local barge-in policy already rejected noise;
-        // only honor true interruptions when playback isn't protected or if we already interrupted.
-        if (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
-            currentState == VoiceState.USER_SPEAKING
+        // Ignore raw server-side interrupt while unconfirmed Class B candidate is still pending;
+        // once local VAD confirms speech (or user is already speaking), honor server interrupt cleanly.
+        if (!bargeInTurnAwaitingTranscript &&
+            currentState == VoiceState.SPEAKING_BARGE_IN_PENDING
         ) {
             return
         }
@@ -791,7 +791,7 @@ class VoiceSessionController(
         localVadGate.resetSpeakingCandidate()
         spokenSentenceBuf.clear()
         uiCallbacks?.onSpokenSentenceUpdated("")
-        if (currentState != VoiceState.IDLE) {
+        if (currentState != VoiceState.IDLE && currentState != VoiceState.USER_SPEAKING) {
             transitionTo(VoiceState.LISTENING, "server_interrupted")
         }
     }
