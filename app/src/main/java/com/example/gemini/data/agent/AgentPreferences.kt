@@ -20,15 +20,37 @@ class AgentPreferences(context: Context) {
     /** The first-launch agent choice was made. */
     val hasChosen: StateFlow<Boolean> = _hasChosen.asStateFlow()
 
-    /** Saves the agent selection (ignored when empty). */
-    fun setEnabled(agents: Set<AgentKind>) {
+    /**
+     * Saves the agent selection (ignored when empty).
+     * When [SHOW_LEGACY_AGENTS] is false, any previously saved legacy [AgentKind.CLAUDE] entry
+     * stays untouched unless explicitly passed.
+     */
+    fun setEnabled(agents: Set<AgentKind>, preserveLegacyClaudeIfSaved: Boolean = false) {
         if (agents.isEmpty()) return
+        val next = buildSet {
+            addAll(agents)
+            if (preserveLegacyClaudeIfSaved && prefs.contains(key(AgentKind.CLAUDE)) && prefs.getBoolean(key(AgentKind.CLAUDE), false)) {
+                add(AgentKind.CLAUDE)
+            }
+        }
         prefs.edit().apply {
-            AgentKind.entries.forEach { putBoolean(key(it), it in agents) }
+            AgentKind.entries.forEach { agent ->
+                if (agent == AgentKind.CLAUDE && preserveLegacyClaudeIfSaved && prefs.contains(key(AgentKind.CLAUDE))) {
+                    // leave existing saved legacy selection untouched
+                } else {
+                    putBoolean(key(agent), agent in next)
+                }
+            }
             putBoolean(KEY_CHOSEN, true)
         }.apply()
-        _enabled.value = agents
+        _enabled.value = next
         _hasChosen.value = true
+    }
+
+    /** Restores explicit draft selections during onboarding if already chosen or stored. */
+    fun readSavedSelectionOrEmpty(): Set<AgentKind> {
+        if (!prefs.getBoolean(KEY_CHOSEN, false)) return emptySet()
+        return AgentKind.entries.filter { prefs.getBoolean(key(it), false) }.toSet()
     }
 
     companion object {
@@ -50,12 +72,13 @@ class AgentPreferences(context: Context) {
         fun enabledSync(context: Context): Set<AgentKind> =
             read(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
-        /** Bridge flags that keep a disabled agent from running at all. */
+        /** Bridge flags that keep unused heavy background servers from running at launch.
+         * Claude's HTTP manager is lazy (spawns no background process until queried), so leaving
+         * `--no-claude` off prevents "Restart needed" deadlocks if opened later. */
         fun bridgeFlags(context: Context): String {
             val enabled = enabledSync(context)
             return buildString {
                 if (AgentKind.AGY !in enabled) append(" --no-hub")
-                if (AgentKind.CLAUDE !in enabled) append(" --no-claude")
                 if (AgentKind.OPENCODE !in enabled) append(" --no-opencode")
                 if (AgentKind.CODEX !in enabled) append(" --no-codex")
             }

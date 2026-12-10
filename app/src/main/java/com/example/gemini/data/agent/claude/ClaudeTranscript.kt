@@ -456,7 +456,10 @@ class ClaudeTranscript {
             turn.isStreaming = false
             r.usage?.toTokenUsage(r.duration_ms, turnCost)?.let { turn.resultUsage = it }
             val interrupted = r.terminal_reason?.startsWith("aborted") == true
-            if (r.is_error && !interrupted) {
+            val benignPreferenceNotice = (r.result.orEmpty().contains("Preferences Submitted", ignoreCase = true) ||
+                (r.errors.isEmpty() && r.result.isNullOrBlank())) &&
+                tools.values.any { it.turn === turn && it.name == "AskUserQuestion" && it.status == "SUCCESS" }
+            if (r.is_error && !interrupted && !benignPreferenceNotice) {
                 val msg = r.errors.joinToString("\n").ifBlank { r.result.orEmpty() }.ifBlank { r.subtype }
                 val custom = isCustomProvider()
                 // a provider's rejected key is not a Claude sign-in problem

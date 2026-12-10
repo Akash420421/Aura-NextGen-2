@@ -280,10 +280,13 @@ object BridgeStartup {
     }
 
     fun isStartingUp(): Boolean {
+        val status = com.example.gemini.data.local.LocalServerManager.status.value
+        val serverStarting = status is com.example.gemini.data.local.LocalServerStatus.Starting ||
+            status is com.example.gemini.data.local.LocalServerStatus.Stopping
+        if (serverStarting) return true
         if (reached) return false
         val elapsed = System.currentTimeMillis() - appStart
-        val serverStarting = com.example.gemini.data.local.LocalServerManager.status.value is com.example.gemini.data.local.LocalServerStatus.Starting
-        return elapsed < 20_000 || (serverStarting && elapsed < 60_000)
+        return elapsed < 20_000
     }
 }
 

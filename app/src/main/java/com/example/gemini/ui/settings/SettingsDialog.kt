@@ -99,21 +99,18 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     ANTIGRAVITY("Expert", "Tools, skills & plugins, commands & permissions"),
     AGY_CLI("Accounts list", "Manage signed-in accounts"),
     AGY_CLOUD("Cloud sessions", "Cloud workspaces and remote execution"),
-    CLAUDE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
-    /** One Claude Code page (which one: the dialog's claudePage); not a page of its own for Jarvis. */
-    CLAUDE_PAGE("Claude Code", "Account, models, permissions, MCP, plugins & memory"),
-    OPENCODE("Aura Free Models", "Free models, providers, custom endpoints, MCP & approvals"),
-    /** One OpenCode page (which one: the dialog's openCodePage). */
-    OPENCODE_PAGE("Aura Free Models", "Free models, providers, endpoints, MCP & approvals"),
+    CLAUDE("Legacy Agent", "Account, models, permissions, MCP, plugins & memory"),
+    CLAUDE_PAGE("Legacy Agent", "Account, models, permissions, MCP, plugins & memory"),
+    OPENCODE("Aura Free", "Free models, providers, MCP & approvals"),
+    OPENCODE_PAGE("Aura Free", "Free models, providers, MCP & approvals"),
     CODEX("Intelligent", "Account, permissions, MCP, server & install"),
-    /** One Codex page (which one: the dialog's codexPage). */
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
-    API_KEY("API Key", "Direct OpenAI, SuperGrok, Anthropic, OpenRouter & custom endpoints"),
-    CAPABILITIES("Capabilities", "Memory, Plan-First Web, and optional fast headless engine"),
+    API_KEY("API key", "Use your own key with any provider"),
+    CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
     VOICE_DICTATION("Speech & Dictation", "Voice preview, speed, language & shake-to-wake"),
     PRIVACY("Privacy", "Local-first data storage and telemetry controls"),
-    AGENTS("Intelligence Tiers", "Manage Expert, Intelligent, Aura Free Models, Deep Mode & API Key"),
+    AGENTS("Agents", "Pick Expert, Intelligent, Aura Free & API key"),
     GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
     AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
     AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
@@ -818,7 +815,8 @@ fun SettingsDialog(
                     )
                     SettingsSection.CAPABILITIES -> CapabilitiesSubScreen(
                         cardBg = cardBg,
-                        cardBorder = cardBorder
+                        cardBorder = cardBorder,
+                        onNavigate = { nav.push(it) }
                     )
                     SettingsSection.CONNECTORS -> ConnectorsSubScreen(
                         cardBg = cardBg,
@@ -1842,249 +1840,6 @@ private fun AppearanceSubScreen(
                     Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Reset Screen Position to Right-Center", fontSize = 12.sp)
-                }
-            }
-        }
-
-        // Standalone Terminal Launcher Icon & Style Settings (PackageManager as source of truth)
-        val context = LocalContext.current
-        val authPrefs = remember(context) { com.example.gemini.data.preferences.AuthPreferences(context) }
-        var isTerminalLauncherEnabled by remember(context) {
-            mutableStateOf(com.example.gemini.data.preferences.TerminalLauncherManager.isLauncherEnabled(context))
-        }
-        var terminalLauncherStyle by remember(context) {
-            mutableStateOf(com.example.gemini.data.preferences.TerminalLauncherManager.getLauncherStyle(context))
-        }
-        val coroutineScope = rememberCoroutineScope()
-
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Separate Terminal App Icon",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Show a dedicated terminal icon on your Android home screen and app drawer",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Switch(
-                        checked = isTerminalLauncherEnabled,
-                        onCheckedChange = { enable ->
-                            isTerminalLauncherEnabled = enable
-                            com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                context = context,
-                                enabled = enable,
-                                style = terminalLauncherStyle
-                            )
-                            coroutineScope.launch {
-                                authPrefs.setTerminalLauncherEnabled(enable)
-                            }
-                        },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
-                        )
-                    )
-                }
-
-                AnimatedVisibility(
-                    visible = isTerminalLauncherEnabled,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 12.dp)
-                    ) {
-                        HorizontalDivider(
-                            modifier = Modifier.padding(vertical = 8.dp),
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.2f)
-                        )
-
-                        Text(
-                            text = "Launcher Icon & Name Style",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                            modifier = Modifier.padding(bottom = 8.dp)
-                        )
-
-                        // Option 1: AntiTerm
-                        val isAntiTerm = terminalLauncherStyle == com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isAntiTerm) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isAntiTerm) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    terminalLauncherStyle = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                    com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                        context = context,
-                                        enabled = true,
-                                        style = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                    )
-                                    coroutineScope.launch {
-                                        authPrefs.setTerminalLauncherStyle(com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp)),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    com.example.gemini.ui.components.AppIconImage(
-                                        contentDescription = "AuraTerm",
-                                        modifier = Modifier.matchParentSize()
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "AuraTerm",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Modern Aura AI styled icon & name",
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
-                                }
-
-                                RadioButton(
-                                    selected = isAntiTerm,
-                                    onClick = {
-                                        terminalLauncherStyle = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                        com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                            context = context,
-                                            enabled = true,
-                                            style = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM
-                                        )
-                                        coroutineScope.launch {
-                                            authPrefs.setTerminalLauncherStyle(com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_ANTITERM)
-                                        }
-                                    },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        // Option 2: Termux Classic
-                        val isTermux = terminalLauncherStyle == com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (isTermux) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                            border = BorderStroke(
-                                1.dp,
-                                if (isTermux) ClaudeTerracotta else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    terminalLauncherStyle = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                    com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                        context = context,
-                                        enabled = true,
-                                        style = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                    )
-                                    coroutineScope.launch {
-                                        authPrefs.setTerminalLauncherStyle(com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
-                                    }
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(Color.Black)
-                                        .padding(3.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    androidx.compose.foundation.Image(
-                                        painter = androidx.compose.ui.res.painterResource(id = com.example.gemini.R.drawable.ic_termux_foreground),
-                                        contentDescription = "Termux",
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Termux",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Classic >_ prompt icon & name",
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                    )
-                                }
-
-                                RadioButton(
-                                    selected = isTermux,
-                                    onClick = {
-                                        terminalLauncherStyle = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                        com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                                            context = context,
-                                            enabled = true,
-                                            style = com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX
-                                        )
-                                        coroutineScope.launch {
-                                            authPrefs.setTerminalLauncherStyle(com.example.gemini.data.preferences.TerminalLauncherManager.STYLE_TERMUX)
-                                        }
-                                    },
-                                    colors = RadioButtonDefaults.colors(selectedColor = ClaudeTerracotta)
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

@@ -100,7 +100,7 @@ object DirectApiPresets {
             name = "Google Gemini",
             baseUrl = "https://generativelanguage.googleapis.com/v1beta/openai",
             dialect = ApiDialect.OPENAI_COMPAT,
-            defaultModels = listOf("gemini-2.5-pro", "gemini-2.5-flash"),
+            defaultModels = listOf("gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"),
             isBuiltIn = true,
             docsHint = "aistudio.google.com/apikey"
         )

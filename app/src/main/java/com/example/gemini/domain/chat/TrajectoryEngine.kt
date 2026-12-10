@@ -857,9 +857,13 @@ class TrajectoryEngine {
         }
 
         val stepError = step.error_message?.error.realError() ?: step.error.realError()
-        val isErrorType = step.type == CortexStepType.CORTEX_STEP_TYPE_ERROR_MESSAGE ||
+        val isRespondedChoiceNotice = respondedSteps.contains(stepIndex) ||
+            stepError?.user_error_message?.contains("Preferences Submitted", ignoreCase = true) == true
+        val isErrorType = !isRespondedChoiceNotice && (
+            step.type == CortexStepType.CORTEX_STEP_TYPE_ERROR_MESSAGE ||
                 step.status == CortexStepStatus.CORTEX_STEP_STATUS_ERROR ||
                 stepError != null
+            )
 
         if (isErrorType) {
             val userMsg = stepError?.user_error_message?.takeIf { it.isNotBlank() } ?: "Agent Execution Error"

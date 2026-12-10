@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChevronRight
@@ -30,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gemini.theme.ClaudeDarkSurface
@@ -139,13 +141,17 @@ fun ControlChip(
     icon: ImageVector? = null,
     color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
     highlighted: Boolean = false,
+    maxWidth: Dp = 220.dp,
     onClick: (() -> Unit)? = null
 ) {
     val monoContent = Color(0xFF171717)
     val monoSubtle = Color(0xFF525252)
     val tintColor = if (highlighted) monoContent else monoSubtle
     Surface(
-        modifier = modifier.clip(RoundedCornerShape(14.dp)).then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+        modifier = modifier
+            .widthIn(max = maxWidth)
+            .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
         shape = RoundedCornerShape(14.dp),
         color = if (highlighted) Color(0xFFF3F3F1) else Color.White,
         shadowElevation = 2.dp,
@@ -156,7 +162,15 @@ fun ControlChip(
                 Icon(icon, null, tint = tintColor, modifier = Modifier.size(13.dp))
                 Spacer(Modifier.width(4.dp))
             }
-            Text(text, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = tintColor, maxLines = 1)
+            Text(
+                text = text,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = tintColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
         }
     }
 }

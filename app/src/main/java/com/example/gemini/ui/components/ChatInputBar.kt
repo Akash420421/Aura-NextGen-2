@@ -1732,7 +1732,8 @@ fun ChatInputBar(
                                 border = BorderStroke(
                                     1.dp,
                                     MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                                )
+                                ),
+                                modifier = Modifier.widthIn(max = 220.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),

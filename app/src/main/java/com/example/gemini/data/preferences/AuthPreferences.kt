@@ -77,11 +77,9 @@ class AuthPreferences(private val context: Context) {
         val AGY_BRIDGE_BINARY_PATH = stringPreferencesKey("agy_bridge_binary_path")
         val AGY_BINARY_PATH = stringPreferencesKey("agy_binary_path")
         val CLAUDE_BINARY_PATH = stringPreferencesKey("claude_binary_path")
-        val HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING = androidx.datastore.preferences.core.booleanPreferencesKey("has_seen_terminal_launcher_onboarding")
         val INTRO_SEEN = androidx.datastore.preferences.core.booleanPreferencesKey("intro_seen")
         private const val KEY_INTRO_SEEN = "intro_seen"
-        val TERMINAL_LAUNCHER_STYLE = stringPreferencesKey("terminal_launcher_style") // "ANTITERM" or "TERMUX"
-        val IS_TERMINAL_LAUNCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_terminal_launcher_enabled")
+        private const val KEY_ONBOARDING_COMPLETED = "onboarding_completed"
 
         const val DEFAULT_BRIDGE_BINARY_PATH = "~/../usr/bin/agy_ide_bridge"
         const val DEFAULT_UBUNTU_BRIDGE_BINARY_PATH = "/antigem/bin/agy_ide_bridge"
@@ -1104,38 +1102,10 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { it[INTRO_SEEN] = seen }
     }
 
-    val hasSeenTerminalLauncherOnboarding: Flow<Boolean> = context.dataStore.data.map {
-        it[HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING] ?: false
-    }
+    fun getOnboardingCompletedSync(): Boolean = syncPrefs.getBoolean(KEY_ONBOARDING_COMPLETED, false)
 
-    suspend fun setHasSeenTerminalLauncherOnboarding(seen: Boolean) {
-        context.dataStore.edit { it[HAS_SEEN_TERMINAL_LAUNCHER_ONBOARDING] = seen }
-    }
-
-    val terminalLauncherStyle: Flow<String> = context.dataStore.data.map {
-        it[TERMINAL_LAUNCHER_STYLE] ?: "ANTITERM"
-    }
-
-    suspend fun setTerminalLauncherStyle(style: String) {
-        context.dataStore.edit { it[TERMINAL_LAUNCHER_STYLE] = style }
-    }
-
-    val isTerminalLauncherEnabled: Flow<Boolean> = context.dataStore.data.map {
-        it[IS_TERMINAL_LAUNCHER_ENABLED] ?: false
-    }
-
-    /**
-     * The separate terminal icon became opt-in. Returns true exactly once per install (and marks it done), so existing
-     * installs get the icon switched off one time and are asked again, with "hidden" preselected.
-     */
-    fun takeTerminalLauncherResetSync(): Boolean {
-        if (syncPrefs.getBoolean("terminal_launcher_optin_reset_v1", false)) return false
-        syncPrefs.edit().putBoolean("terminal_launcher_optin_reset_v1", true).apply()
-        return true
-    }
-
-    suspend fun setTerminalLauncherEnabled(enabled: Boolean) {
-        context.dataStore.edit { it[IS_TERMINAL_LAUNCHER_ENABLED] = enabled }
+    fun setOnboardingCompletedSync(completed: Boolean = true) {
+        syncPrefs.edit().putBoolean(KEY_ONBOARDING_COMPLETED, completed).apply()
     }
 
     suspend fun clearAuth() {

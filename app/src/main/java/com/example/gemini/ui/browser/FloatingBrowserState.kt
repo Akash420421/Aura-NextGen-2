@@ -22,10 +22,12 @@ object FloatingBrowserState {
     data class UiState(
         val mode: Mode = Mode.HIDDEN,
         val tabId: String? = null,
-        val widthFraction: Float = 0.76f,
-        val heightFraction: Float = 0.44f,
-        val xFraction: Float = 0.12f,
-        val yFraction: Float = 0.14f,
+        val widthFraction: Float = 0.78f,
+        val heightFraction: Float = 0.40f,
+        val xFraction: Float = 0.11f,
+        val yFraction: Float = 0.42f,
+        val bubbleXFraction: Float = 0.84f,
+        val bubbleYFraction: Float = 0.72f,
         val autoOpenedByAgent: Boolean = false
     )
 
@@ -41,6 +43,9 @@ object FloatingBrowserState {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     fun openFloating(tabId: String? = null, autoOpenedByAgent: Boolean = false) {
+        if (!autoOpenedByAgent) {
+            com.example.gemini.ui.browser.mcp.BrowserAgentIndicator.clearAll()
+        }
         _state.update { cur ->
             cur.copy(
                 mode = Mode.FLOATING_EXPANDED,
@@ -86,6 +91,22 @@ object FloatingBrowserState {
             cur.copy(
                 xFraction = xFraction.coerceIn(0f, (1f - cur.widthFraction).coerceAtLeast(0f)),
                 yFraction = yFraction.coerceIn(0f, (1f - cur.heightFraction).coerceAtLeast(0f))
+            )
+        }
+    }
+
+    fun updateBubbleOffset(
+        xFraction: Float,
+        yFraction: Float,
+        bubbleWidthFraction: Float,
+        bubbleHeightFraction: Float
+    ) {
+        _state.update { cur ->
+            val maxX = (1f - bubbleWidthFraction).coerceAtLeast(0f)
+            val maxY = (1f - bubbleHeightFraction).coerceAtLeast(0f)
+            cur.copy(
+                bubbleXFraction = xFraction.coerceIn(0f, maxX),
+                bubbleYFraction = yFraction.coerceIn(0f, maxY)
             )
         }
     }

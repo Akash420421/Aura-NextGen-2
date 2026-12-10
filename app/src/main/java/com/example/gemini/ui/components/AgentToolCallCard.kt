@@ -321,14 +321,14 @@ fun AgentToolCallCard(
                 }
             }
         } else {
-            // Flat, borderless single-line Header Row (no colored indicator dots, no right exit-code badge clutter)
+            // Flat, borderless single-line Header Row aligned flush with assistant Markdown column
             val hasExpandableDetails = toolCall.output.isNotBlank() || isRunning || isPendingApproval
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
                     .clickable(enabled = hasExpandableDetails) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
-                    .padding(horizontal = 4.dp, vertical = 5.dp),
+                    .padding(horizontal = 0.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (hasExpandableDetails) {
@@ -371,7 +371,8 @@ fun AgentToolCallCard(
                     fontWeight = FontWeight.SemiBold,
                     color = actionColor,
                     maxLines = 1,
-                    softWrap = false
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.widthIn(max = 150.dp)
                 )
 
                 Spacer(modifier = Modifier.width(6.dp))
@@ -456,7 +457,7 @@ fun AgentToolCallCard(
                     color = com.example.gemini.theme.AppColors.terminalBg,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, top = 4.dp, bottom = 4.dp)
+                        .padding(vertical = 4.dp)
                 ) {
                     Column(
                         modifier = Modifier

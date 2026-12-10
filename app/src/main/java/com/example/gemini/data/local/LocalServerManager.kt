@@ -234,7 +234,7 @@ object LocalServerManager {
             ""
         }
         val claudeCmd = authPrefs.getClaudeBinaryPathSync().trim()
-        val claudeBinParam = if (claudeCmd.isNotBlank() && com.example.gemini.domain.model.AgentKind.CLAUDE in com.example.gemini.data.agent.AgentPreferences.enabledSync(context)) {
+        val claudeBinParam = if (claudeCmd.isNotBlank()) {
             " --claude-bin \"$claudeCmd\""
         } else {
             ""

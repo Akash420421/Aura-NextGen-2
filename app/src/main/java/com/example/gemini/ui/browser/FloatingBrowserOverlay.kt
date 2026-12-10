@@ -28,18 +28,24 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.OpenInFull
+import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +69,7 @@ import com.example.gemini.ui.browser.mcp.BrowserAgentLock
 import com.example.gemini.ui.browser.mcp.BrowserAgentLockOverlay
 import com.example.gemini.ui.browser.mcp.BrowserAgentOverlay
 import com.example.gemini.ui.browser.mcp.BrowserJsDialogCard
+import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 /**
@@ -87,6 +94,25 @@ fun FloatingBrowserOverlay(
     val isDarkTheme = isAppInDarkTheme()
     val density = LocalDensity.current
     val agentState = BrowserAgentIndicator.state(tab.id)
+    var agentTick by remember(tab.id) { mutableStateOf(0L) }
+    LaunchedEffect(tab.id, agentState?.activeUntil) {
+        val until = agentState?.activeUntil ?: 0L
+        val left = until - android.os.SystemClock.uptimeMillis()
+        if (left > 0L) {
+            delay(left + 20L)
+            agentTick = android.os.SystemClock.uptimeMillis()
+        }
+    }
+    val activeAgentLabel = remember(agentState?.label, agentState?.activeUntil, agentTick) {
+        agentState?.takeIf { it.activeUntil > android.os.SystemClock.uptimeMillis() }
+            ?.label?.takeIf { it.isNotBlank() }
+    }
+    var liveUrl by remember(tab.id) { mutableStateOf(tab.webView?.url ?: tab.url) }
+    var canGoBack by remember(tab.id) { mutableStateOf(tab.webView?.canGoBack() == true) }
+    LaunchedEffect(tab.id, tab.url, tab.progress, tab.isLoading) {
+        liveUrl = tab.webView?.url?.takeIf { it.isNotBlank() } ?: tab.url
+        canGoBack = tab.webView?.canGoBack() == true
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -102,38 +128,44 @@ fun FloatingBrowserOverlay(
         if (floating.mode == FloatingBrowserState.Mode.FLOATING_MINIMIZED) {
             val bubbleSizeDp = 50.dp
             val bubblePx = with(density) { bubbleSizeDp.toPx() }
-            val bx = (floating.xFraction * containerW).coerceIn(marginPx, (containerW - bubblePx - marginPx).coerceAtLeast(marginPx))
-            val by = (floating.yFraction * containerH).coerceIn(marginPx, (containerH - bubblePx - marginPx).coerceAtLeast(marginPx))
+            val bubbleWFrac = (bubblePx + marginPx) / containerW
+            val bubbleHFrac = (bubblePx + marginPx) / containerH
+            val bx = (floating.bubbleXFraction * containerW).coerceIn(marginPx, (containerW - bubblePx - marginPx).coerceAtLeast(marginPx))
+            val by = (floating.bubbleYFraction * containerH).coerceIn(marginPx, (containerH - bubblePx - marginPx).coerceAtLeast(marginPx))
 
-            val hostInitial = rememberDomainInitial(tab.url, tab.title)
             Surface(
                 shape = CircleShape,
                 color = AppColors.card,
                 border = BorderStroke(
                     1.5.dp,
-                    if (agentState != null) ClaudeTerracotta else AppColors.border
+                    if (activeAgentLabel != null) ClaudeTerracotta else AppColors.border
                 ),
                 shadowElevation = 10.dp,
                 modifier = Modifier
                     .offset { IntOffset(bx.roundToInt(), by.roundToInt()) }
                     .size(bubbleSizeDp)
-                    .pointerInput(containerW, containerH) {
-                        detectDragGestures { change, drag ->
-                            change.consume()
-                            val cur = FloatingBrowserState.state.value
-                            val nextX = cur.xFraction + (drag.x / containerW)
-                            val nextY = cur.yFraction + (drag.y / containerH)
-                            FloatingBrowserState.updateNormalizedOffset(nextX, nextY)
-                        }
-                    }
-                    .clickable { FloatingBrowserState.restoreFromMinimized() }
             ) {
-                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                    Text(
-                        text = hostInitial,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (agentState != null) ClaudeTerracotta else AppColors.onBackground
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(CircleShape)
+                        .pointerInput(containerW, containerH) {
+                            detectDragGestures { change, drag ->
+                                change.consume()
+                                val cur = FloatingBrowserState.state.value
+                                val nextX = cur.bubbleXFraction + (drag.x / containerW)
+                                val nextY = cur.bubbleYFraction + (drag.y / containerH)
+                                FloatingBrowserState.updateBubbleOffset(nextX, nextY, bubbleWFrac, bubbleHFrac)
+                            }
+                        }
+                        .clickable { FloatingBrowserState.restoreFromMinimized() }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Public,
+                        contentDescription = "Open floating browser",
+                        tint = if (activeAgentLabel != null) ClaudeTerracotta else AppColors.onBackground,
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -153,14 +185,14 @@ fun FloatingBrowserOverlay(
         val posX = (floating.xFraction * containerW).coerceIn(marginPx, (containerW - winW - marginPx).coerceAtLeast(marginPx))
         val posY = (floating.yFraction * containerH).coerceIn(marginPx, (containerH - winH - marginPx).coerceAtLeast(marginPx))
 
-        val hostLabel = rememberDomainLabel(tab.url, tab.title)
+        val hostLabel = rememberDomainLabel(liveUrl.ifBlank { tab.url }, tab.title)
 
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = if (isDarkTheme) Color(0xFF161618) else Color.White,
             border = BorderStroke(
-                width = if (agentState != null) 1.5.dp else 1.dp,
-                color = if (agentState != null) ClaudeTerracotta.copy(alpha = 0.8f) else AppColors.border
+                width = if (activeAgentLabel != null) 1.5.dp else 1.dp,
+                color = if (activeAgentLabel != null) ClaudeTerracotta.copy(alpha = 0.8f) else AppColors.border
             ),
             shadowElevation = 16.dp,
             modifier = Modifier
@@ -194,7 +226,7 @@ fun FloatingBrowserOverlay(
                                 .clip(CircleShape)
                                 .background(
                                     when {
-                                        agentState != null -> ClaudeTerracotta
+                                        activeAgentLabel != null -> ClaudeTerracotta
                                         tab.isLoading -> Color(0xFF3B82F6)
                                         else -> Color(0xFF22C55E)
                                     }
@@ -202,7 +234,7 @@ fun FloatingBrowserOverlay(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = agentState?.label?.takeIf { it.isNotBlank() } ?: hostLabel,
+                            text = activeAgentLabel ?: hostLabel,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Medium,
                             color = AppColors.onBackground.copy(alpha = 0.85f),
@@ -215,6 +247,13 @@ fun FloatingBrowserOverlay(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            WindowControlCircle(
+                                icon = Icons.AutoMirrored.Outlined.ArrowBack,
+                                contentDescription = "Go back",
+                                isDarkTheme = isDarkTheme,
+                                enabled = canGoBack,
+                                onClick = { tab.webView?.takeIf { it.canGoBack() }?.goBack() }
+                            )
                             WindowControlCircle(
                                 icon = Icons.Outlined.Remove,
                                 contentDescription = "Minimize browser window",
@@ -373,10 +412,12 @@ private fun WindowControlCircle(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentDescription: String,
     isDarkTheme: Boolean,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
     Surface(
         onClick = onClick,
+        enabled = enabled,
         shape = CircleShape,
         color = if (isDarkTheme) Color(0xFF2B2D33) else Color(0xFFE7E8EC),
         modifier = Modifier.size(20.dp)
@@ -385,7 +426,7 @@ private fun WindowControlCircle(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = AppColors.onBackground.copy(alpha = 0.85f),
+                tint = AppColors.onBackground.copy(alpha = if (enabled) 0.85f else 0.30f),
                 modifier = Modifier.size(13.dp)
             )
         }
@@ -412,9 +453,4 @@ private fun rememberDomainLabel(url: String, title: String): String {
     val host = runCatching { Uri.parse(url).host?.removePrefix("www.") }.getOrNull().orEmpty()
     if (host.isNotBlank()) return host
     return title.trim().ifBlank { "Browser" }
-}
-
-private fun rememberDomainInitial(url: String, title: String): String {
-    val label = rememberDomainLabel(url, title)
-    return label.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "B"
 }

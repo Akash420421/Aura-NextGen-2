@@ -1763,10 +1763,16 @@ private fun ChatHistoryItemRow(
                 bottom = 1.dp
             )
     ) {
+        val relTime = remember(conv.updatedAt) { formatDrawerRelativeTime(conv.updatedAt) }
+        val isGenericTitle = displayName.equals("Greeting", ignoreCase = true) ||
+            displayName.equals("New Chat", ignoreCase = true) ||
+            displayName.equals("Hi", ignoreCase = true) ||
+            displayName.equals("Hello", ignoreCase = true)
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
+                .heightIn(min = 44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (isSelected) selectedBg else Color.Transparent)
                 .combinedClickable(
@@ -1778,7 +1784,7 @@ private fun ChatHistoryItemRow(
                         menuExpanded = true
                     }
                 )
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 14.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isSubagent) {
@@ -1801,15 +1807,42 @@ private fun ChatHistoryItemRow(
                 Spacer(modifier = Modifier.width(6.dp))
             }
 
-            Text(
-                text = displayName,
-                fontSize = 16.sp,
-                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                color = textPrimary,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
+                    fontSize = 15.5.sp,
+                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = textPrimary
+                )
+                if (!isGenericTitle && (isSelected || relTime.isNotBlank())) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        if (isSelected) {
+                            Text(
+                                text = "Active",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF2F6FED)
+                            )
+                            if (relTime.isNotBlank()) {
+                                Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                            }
+                        }
+                        if (relTime.isNotBlank()) {
+                            Text(
+                                text = relTime,
+                                fontSize = 10.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
 
             if (subagents.isNotEmpty()) {
                 Surface(
@@ -2582,5 +2615,18 @@ fun SidebarNavigationRow(
                 trailingContent()
             }
         }
+    }
+}
+
+private fun formatDrawerRelativeTime(updatedAtMs: Long): String {
+    if (updatedAtMs <= 0L) return ""
+    val diff = (System.currentTimeMillis() - updatedAtMs).coerceAtLeast(0L)
+    val mins = diff / 60_000L
+    return when {
+        mins < 1L -> "Just now"
+        mins < 60L -> "${mins}m ago"
+        mins < 24L * 60L -> "${mins / 60L}h ago"
+        mins < 48L * 60L -> "Yesterday"
+        else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(updatedAtMs))
     }
 }

@@ -60,7 +60,7 @@ import kotlin.math.roundToInt
  */
 object BrowserAgentIndicator {
     /** Seconds the indicator stays after the last agent action. */
-    private const val LINGER_MS = 6_000L
+    private const val LINGER_MS = 4_000L
 
     class TabState {
         var x by mutableStateOf(0.5f)
@@ -97,6 +97,8 @@ object BrowserAgentIndicator {
     fun activity(tabId: String, label: String?) = update(tabId) { label?.let { this.label = it } }
 
     fun clear(tabId: String) = main.post { states.remove(tabId) }
+
+    fun clearAll() = main.post { states.clear() }
 }
 
 @Composable

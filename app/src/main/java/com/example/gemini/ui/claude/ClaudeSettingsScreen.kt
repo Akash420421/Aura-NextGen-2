@@ -82,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -256,7 +257,14 @@ private fun AccountPage(deps: ClaudeSettingsDeps) {
         }
         Spacer(Modifier.height(8.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val context = LocalContext.current
             val running = job?.running == true
+            if (state == ClaudeStatus.BRIDGE_OUTDATED || state == ClaudeStatus.BRIDGE_OFFLINE) {
+                Button(
+                    onClick = { com.example.gemini.data.local.LocalServerManager.restartServer(context) },
+                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent)
+                ) { Text("Restart Local Server") }
+            }
             if (state == ClaudeStatus.NOT_INSTALLED) {
                 Button(onClick = { deps.config.startCliJob("install") }, enabled = !running,
                     colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent)) { Text("Install Claude Code") }

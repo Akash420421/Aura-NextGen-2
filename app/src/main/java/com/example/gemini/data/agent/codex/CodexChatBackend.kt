@@ -312,7 +312,9 @@ class CodexChatBackend(
      * "Checking…" and is asked again every 2 s (the local server is still coming up).
      */
     suspend fun refreshStatus(showProgress: Boolean = false) {
-        if (showProgress && _state.value != CodexState.READY) _state.value = CodexState.CHECKING
+        if ((showProgress || com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) && _state.value != CodexState.READY) {
+            _state.value = CodexState.CHECKING
+        }
         var result = client.status()
         while (result.exceptionOrNull()?.isBridgeUnreachable() == true &&
             com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()
@@ -332,6 +334,10 @@ class CodexChatBackend(
                 refreshAccount()
             }
             .onFailure { e ->
+                if (e is java.io.IOException && com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) {
+                    _state.value = CodexState.CHECKING
+                    return
+                }
                 _state.value = when {
                     e is CodexUnavailableException && e.disabled -> CodexState.DISABLED
                     e is CodexUnavailableException && e.outdated -> CodexState.OUTDATED

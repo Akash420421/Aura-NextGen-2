@@ -41,7 +41,11 @@ import kotlinx.coroutines.launch
  * and execution capabilities.
  */
 @Composable
-fun CapabilitiesSubScreen(cardBg: Color, cardBorder: BorderStroke) {
+fun CapabilitiesSubScreen(
+    cardBg: Color,
+    cardBorder: BorderStroke,
+    onNavigate: (SettingsSection) -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val installState by LightpandaManager.installState.collectAsState()
@@ -162,6 +166,76 @@ fun CapabilitiesSubScreen(cardBg: Color, cardBorder: BorderStroke) {
                 }
             }
         }
+
+        // Universal MCP, Skills & Plugins shared across agents
+        Text(
+            "Universal MCP, Skills & Plugins",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF737373),
+            modifier = Modifier.padding(start = 6.dp)
+        )
+        SettingsRowGroup(
+            items = listOf(
+                SettingsRowItem(
+                    Icons.Outlined.Hub,
+                    com.example.gemini.theme.AppColors.info,
+                    "Universal MCP Servers",
+                    "Browser, Notes, Device & custom MCP tools"
+                ) { onNavigate(SettingsSection.MCP) },
+                SettingsRowItem(
+                    Icons.Outlined.AutoAwesome,
+                    com.example.gemini.theme.AppColors.accentAlt,
+                    "Skills & Plugins",
+                    "Shared agent skills, workflows & marketplace plugins"
+                ) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
+                SettingsRowItem(
+                    Icons.Outlined.Extension,
+                    com.example.gemini.theme.AppColors.accentTeal,
+                    "Custom Plugins (Extensions)",
+                    "Install JS & WebView tool plugins"
+                ) { onNavigate(SettingsSection.WEBVIEW_EXTENSIONS) }
+            ),
+            cardBg = cardBg
+        )
+
+        // Direct per-tier capability shortcuts
+        Text(
+            "Agent Capabilities",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF737373),
+            modifier = Modifier.padding(start = 6.dp)
+        )
+        SettingsRowGroup(
+            items = listOf(
+                SettingsRowItem(
+                    Icons.Outlined.RocketLaunch,
+                    com.example.gemini.theme.AppColors.accentIndigo,
+                    "Expert",
+                    "Tools, skills, plugins & command permissions"
+                ) { onNavigate(SettingsSection.ANTIGRAVITY) },
+                SettingsRowItem(
+                    Icons.Outlined.Psychology,
+                    com.example.gemini.theme.AppColors.accentTeal,
+                    "Intelligent",
+                    "Account, MCP servers, skills & sandbox policy"
+                ) { onNavigate(SettingsSection.CODEX) },
+                SettingsRowItem(
+                    Icons.Outlined.Code,
+                    com.example.gemini.theme.AppColors.accentAlt,
+                    "Aura Free",
+                    "Free models, providers & MCP tools"
+                ) { onNavigate(SettingsSection.OPENCODE) },
+                SettingsRowItem(
+                    Icons.Outlined.Key,
+                    com.example.gemini.theme.AppColors.accentPink,
+                    "API key",
+                    "Manage direct provider keys & custom endpoints"
+                ) { onNavigate(SettingsSection.API_KEY) }
+            ),
+            cardBg = cardBg
+        )
     }
 }
 

@@ -313,7 +313,6 @@ fun ChatScreen(
     val isNetworkInspectorEnabled by viewModel.isNetworkInspectorEnabled.collectAsState()
     val isFloatingNetworkInspectorEnabled by viewModel.isFloatingNetworkInspectorEnabled.collectAsState()
     var showNetworkInspectorDialog by remember { mutableStateOf(false) }
-    val hasSeenTerminalLauncherOnboarding by viewModel.authPreferences.hasSeenTerminalLauncherOnboarding.collectAsState(initial = true)
     val isTranscribingAudio by viewModel.isTranscribingAudio.collectAsState()
     val pendingLoginUrl by viewModel.pendingLoginUrl.collectAsState()
     val agyLoginIssue by viewModel.agyLoginIssue.collectAsState()
@@ -420,8 +419,17 @@ fun ChatScreen(
     var isInitialGracePeriod by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        kotlinx.coroutines.delay(3500)
-        isInitialGracePeriod = false
+        val startedAt = System.currentTimeMillis()
+        while (isInitialGracePeriod) {
+            val elapsed = System.currentTimeMillis() - startedAt
+            val serverBusy = com.example.gemini.data.local.LocalServerManager.status.value is com.example.gemini.data.local.LocalServerStatus.Starting ||
+                com.example.gemini.data.local.LocalServerManager.status.value is com.example.gemini.data.local.LocalServerStatus.Stopping
+            if (elapsed >= 12_000L || (!serverBusy && elapsed >= 6_000L && systemConnectionState.status != com.example.gemini.data.remote.SystemStatus.OFFLINE)) {
+                isInitialGracePeriod = false
+                break
+            }
+            kotlinx.coroutines.delay(400L)
+        }
     }
 
     LaunchedEffect(showSettingsDialog) {
@@ -677,6 +685,7 @@ fun ChatScreen(
             status = claudeStatus,
             error = claudeStatusError,
             serverRestarting = serverRestarting,
+            inStartupGrace = isInitialGracePeriod,
             onSignIn = { showClaudeLogin = true },
             onSetup = openClaudeSetup,
             onRestartServer = restartLocalServer,
@@ -688,7 +697,8 @@ fun ChatScreen(
             state = openCodeState,
             status = openCodeStatus,
             serverRestarting = serverRestarting,
-            // installs right away; Settings → OpenCode shows the progress
+            inStartupGrace = isInitialGracePeriod,
+            // installs right away; Settings → Aura Free shows the progress
             onSetup = {
                 viewModel.openCodeBackend.startCliJob("install")
                 openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.SERVER
@@ -704,6 +714,7 @@ fun ChatScreen(
             status = codexStatus,
             account = codexAccount,
             serverRestarting = serverRestarting,
+            inStartupGrace = isInitialGracePeriod,
             // installs right away; Settings → Codex shows the progress
             onSetup = {
                 codexBackend.startCliJob("install")
@@ -768,7 +779,16 @@ fun ChatScreen(
 
     LaunchedEffect(Unit) {
         viewModel.authFeedbackMessage.collect { msg ->
-            showToast(msg)
+            val lower = msg.lowercase(java.util.Locale.ROOT)
+            val toastType = when {
+                lower.contains("not signed in") || lower.contains("error") || lower.contains("failed") ||
+                    lower.contains("cannot") || lower.contains("unable") ->
+                    com.example.gemini.ui.components.ChatToastType.ERROR
+                lower.contains("signed in") || lower.contains("success") || lower.contains("logged out") ->
+                    com.example.gemini.ui.components.ChatToastType.SUCCESS
+                else -> com.example.gemini.ui.components.ChatToastType.INFO
+            }
+            showToast(msg, toastType)
         }
     }
 
@@ -1083,12 +1103,27 @@ fun ChatScreen(
     }
     val convKeyForSteps = currentConv?.id ?: "empty"
     var expandedStepGroups by remember(convKeyForSteps) { mutableStateOf(emptySet<String>()) }
-    val rawFeedItems = remember(messages, selectedModelId, modelNameOf, voiceCallItems) {
-        // the date and model dividers are always on
-        ChatFeedCache.buildFeedItems(messages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
+    var feedMessages by remember(convKeyForSteps) { mutableStateOf(messages) }
+    var lastFeedUpdateMs by remember(convKeyForSteps) { mutableStateOf(0L) }
+    LaunchedEffect(messages, isActivelyRunning, convKeyForSteps) {
+        val countChanged = feedMessages.size != messages.size
+        val now = android.os.SystemClock.uptimeMillis()
+        val elapsed = now - lastFeedUpdateMs
+        if (!isActivelyRunning || countChanged || elapsed >= 90L) {
+            feedMessages = messages
+            lastFeedUpdateMs = now
+        } else {
+            kotlinx.coroutines.delay(90L - elapsed)
+            feedMessages = messages
+            lastFeedUpdateMs = android.os.SystemClock.uptimeMillis()
+        }
     }
-    val feedItems = remember(rawFeedItems, expandedStepGroups, messages) {
-        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = messages)
+    val rawFeedItems = remember(feedMessages, selectedModelId, modelNameOf, voiceCallItems) {
+        // the date and model dividers are always on
+        ChatFeedCache.buildFeedItems(feedMessages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
+    }
+    val feedItems = remember(rawFeedItems, expandedStepGroups, feedMessages) {
+        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = feedMessages)
     }
 
     // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
@@ -1615,6 +1650,7 @@ fun ChatScreen(
                 onSelectConversation = { id ->
                     Log.d("CHAT_OPEN_DEBUG", "🎯 [ChatScreen] User selected conversation: id=$id")
                     keyboardController?.hide()
+                    com.example.gemini.ui.browser.mcp.BrowserAgentIndicator.clearAll()
                     com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = false
                     com.example.gemini.data.live.ChatContextBridge.explicitlySelectedChatId = null
                     focusManager.clearFocus(force = true)
@@ -1628,6 +1664,7 @@ fun ChatScreen(
                     scope.launch { drawerState.close() }
                 },
                 onNewChat = {
+                    com.example.gemini.ui.browser.mcp.BrowserAgentIndicator.clearAll()
                     com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = true
                     com.example.gemini.data.live.ChatContextBridge.explicitlySelectedChatId = null
                     keyboardController?.hide()
@@ -1741,11 +1778,16 @@ fun ChatScreen(
             var pastedCallback by remember(targetUrl) { mutableStateOf("") }
             var callbackStatus by remember(targetUrl) { mutableStateOf<String?>(null) }
             var callbackBusy by remember(targetUrl) { mutableStateOf(false) }
+            LaunchedEffect(targetUrl) {
+                if (!remoteSignIn) {
+                    com.example.gemini.data.live.ChatContextBridge.openUrlInExternalChrome(context, targetUrl)
+                }
+            }
             AlertDialog(
                 onDismissRequest = { viewModel.clearPendingLoginUrl() },
                 title = {
                     Text(
-                        text = "Sign In with Browser",
+                        text = "Sign In with Chrome",
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     )
@@ -1820,20 +1862,13 @@ fun ChatScreen(
                         }
                         Button(
                             onClick = {
-                                try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }
-                                    context.startActivity(intent)
-                                } catch (e: Exception) {
-                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
-                                }
+                                com.example.gemini.data.live.ChatContextBridge.openUrlInExternalChrome(context, targetUrl)
                                 // a remote sign-in stays open for the paste step
                                 if (!remoteSignIn) viewModel.clearPendingLoginUrl()
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
                         ) {
-                            Text("Open Browser", fontWeight = FontWeight.SemiBold)
+                            Text("Open Chrome", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 },
@@ -3398,12 +3433,12 @@ fun ChatScreen(
                             else if (isOpenCodeChat) !openCodeState.isBlocking else if (isClaudeChat) !claudeState.isBlocking else systemConnectionState.canSend,
                         isAuth = if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (isCodexChat) when (codexState) {
-                            com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Codex is not installed on the server. See Settings → Codex."
-                            com.example.gemini.data.agent.codex.CodexState.DISABLED, com.example.gemini.data.agent.codex.CodexState.OUTDATED -> "Restart the server to use Codex."
+                            com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Intelligent CLI is not installed yet. See Settings → Intelligent."
+                            com.example.gemini.data.agent.codex.CodexState.DISABLED, com.example.gemini.data.agent.codex.CodexState.OUTDATED -> "Restart the server to use Intelligent."
                             else -> "The server is offline. Start it to send messages."
                         } else if (isOpenCodeChat) when (openCodeState) {
-                            com.example.gemini.data.agent.opencode.OpenCodeState.NOT_INSTALLED -> "OpenCode is not installed on the server. See Settings → OpenCode."
-                            com.example.gemini.data.agent.opencode.OpenCodeState.DISABLED, com.example.gemini.data.agent.opencode.OpenCodeState.OUTDATED -> "Restart the server to use OpenCode."
+                            com.example.gemini.data.agent.opencode.OpenCodeState.NOT_INSTALLED -> "Aura Free is not installed yet. See Settings → Aura Free."
+                            com.example.gemini.data.agent.opencode.OpenCodeState.DISABLED, com.example.gemini.data.agent.opencode.OpenCodeState.OUTDATED -> "Restart the server to use Aura Free."
                             else -> "The server is offline. Start it to send messages."
                         } else if (isClaudeChat) when (claudeState) {
                             com.example.gemini.data.agent.claude.ClaudeStatus.NOT_INSTALLED -> "Claude Code is not installed. Set it up in Settings."
@@ -4010,19 +4045,6 @@ fun ChatScreen(
         com.example.gemini.ui.claude.ClaudeLoginDialog(viewModel.claudeAccount) { showClaudeLogin = false }
     }
 
-    // asked once the local environment (rootfs) is installed, before the local server starts
-    // First-launch setup, one full-screen step at a time: the agents, then the terminal icon (that one waits for the
-    // agent choice so the two never show at once). The steps are numbered while both are still to do.
-    val agentStepPending = !hasChosenAgents &&
-        (isLocalToolsInstalled || com.example.gemini.data.local.LocalEnvironmentManager.isInstalled(context) || AuthPreferences.currentRemoteMode)
-    val launcherStepPending = !hasSeenTerminalLauncherOnboarding && !isInFloatingWindow
-    var setupSteps by remember { mutableStateOf(0) }
-    LaunchedEffect(agentStepPending, launcherStepPending) {
-        if (agentStepPending && launcherStepPending) setupSteps = 2
-    }
-    if (agentStepPending) {
-        com.example.gemini.ui.agents.AgentChoiceDialog(step = 1, total = if (launcherStepPending) 2 else 1) { viewModel.applyAgents(it) }
-    }
     if (isApplyingAgents) {
         com.example.gemini.ui.agents.AgentsApplyingDialog()
     }
@@ -4041,6 +4063,7 @@ fun ChatScreen(
             claudeStatus = claudeStatus,
             onAgySignOut = { viewModel.logoutFromAgyHub() },
             onAgyCancelSignIn = { viewModel.cancelAgyLogin() },
+            onAgySignIn = { viewModel.loginToAgyHub(force = true) },
             onClaudeSignOut = { viewModel.claudeAccount.logout() },
             onClaudeSettings = {
                 scope.launch { drawerState.close() }
@@ -4049,7 +4072,7 @@ fun ChatScreen(
             onDismiss = { showAccountsDialog = false },
             openCode = openCodeEntry,
             openCodeFacts = listOfNotNull(
-                openCodeStatus?.version?.let { "OpenCode $it" },
+                openCodeStatus?.version?.let { "Aura Free $it" },
                 openCodeConnected.takeIf { it.isNotEmpty() }?.let { if (it.size <= 2) it.joinToString(", ") else "${it.size} providers" },
                 openCodeModelCount.takeIf { it > 0 }?.let { "$it models" }
             ),
@@ -4416,34 +4439,6 @@ fun ChatScreen(
         RawPayloadDialog(
             payloadJson = showRawPayloadDialog!!,
             onDismiss = { showRawPayloadDialog = null }
-        )
-    }
-
-    // Terminal Launcher First-Launch Onboarding Dialog: tells users the separate terminal icon exists,
-    // with "hidden" preselected (the icon is off by default; most users only need the in-app terminal)
-    if (launcherStepPending && hasChosenAgents && !agentStepPending) {
-        com.example.gemini.ui.onboarding.TerminalLauncherOnboardingDialog(
-            step = if (setupSteps == 2) 2 else 1,
-            total = if (setupSteps == 2) 2 else 1,
-            initialEnabled = remember(context) { com.example.gemini.data.preferences.TerminalLauncherManager.isLauncherEnabled(context) },
-            initialStyle = remember(context) { com.example.gemini.data.preferences.TerminalLauncherManager.getLauncherStyle(context) },
-            onConfirm = { enabled, style ->
-                scope.launch {
-                    viewModel.authPreferences.setTerminalLauncherEnabled(enabled)
-                    viewModel.authPreferences.setTerminalLauncherStyle(style)
-                    viewModel.authPreferences.setHasSeenTerminalLauncherOnboarding(true)
-                    com.example.gemini.data.preferences.TerminalLauncherManager.applyLauncherSetting(
-                        context = context,
-                        enabled = enabled,
-                        style = style
-                    )
-                }
-            },
-            onDismiss = {
-                scope.launch {
-                    viewModel.authPreferences.setHasSeenTerminalLauncherOnboarding(true)
-                }
-            }
         )
     }
 

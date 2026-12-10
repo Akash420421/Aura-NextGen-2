@@ -96,16 +96,10 @@ import com.example.gemini.ui.components.OpenCodeAccent
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Subscriptions people sign in with most, shown as quick tiles (id → tile title and hint). */
+/** Scoped free & open providers shown on Aura Free -> Providers. */
 private val QUICK = listOf(
-    Triple("openai", "ChatGPT / OpenAI", "ChatGPT Plus / Pro, or an API key"),
-    Triple("github-copilot", "GitHub Copilot", "Your Copilot subscription"),
-    Triple("claude-agent", "Claude subscription", "Uses Claude Code's login"),
-    Triple("xai", "SuperGrok / xAI", "Grok subscription or API key"),
-    Triple("opencode", "OpenCode Zen", "OpenCode Console account"),
-    Triple("opencode-go", "OpenCode Go", "OpenCode's plan · key"),
-    Triple("openrouter", "OpenRouter", "Hundreds of models · key"),
-    Triple("anthropic", "Anthropic API", "Claude models · key")
+    Triple("opencode", "Aura Free Zen", "Free models with no key needed"),
+    Triple("openrouter", "OpenRouter", "Hundreds of models · key")
 )
 
 private fun toast(msg: String, ok: Boolean = true) = AppToastHelper.showToast(msg, if (ok) ChatToastType.SUCCESS else ChatToastType.ERROR)
@@ -138,7 +132,6 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
     var error by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     var signingIn by remember { mutableStateOf<OpenCodeAuth.Integration?>(null) }
-    var showAll by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         loading = true
@@ -154,8 +147,7 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
             Column(Modifier.weight(1f)) {
                 Text("Your providers", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text(
-                    "Sign in with a subscription (ChatGPT, GitHub Copilot, SuperGrok, Claude…) or an API key. " +
-                        "Their models then show in the model picker; ${models.size} are available now.",
+                    "Connect Aura Free Zen or OpenRouter; ${models.size} models available now.",
                     fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
             }
@@ -167,7 +159,7 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
         val connected = integrations.filter { it.connected }
         if (connected.isEmpty() && error == null && !loading) {
             Text(
-                "Free Tier Ready — Zero API Key Needed: OpenCode's free Zen models work immediately without a subscription or sign-in. Toggle free models ON in the Models card below to start right away.",
+                "Free Tier Ready — Zero API Key Needed: Aura Free Zen models work right away without sign-in.",
                 fontSize = 12.sp,
                 color = OpenCodeAccent,
                 modifier = Modifier.padding(top = 8.dp)
@@ -262,24 +254,6 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
                 }
             }
         }
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = { showAll = true },
-            enabled = integrations.isNotEmpty(),
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OpenCodeAccent, contentColor = Color.White),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Outlined.Search, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp))
-            Text("All ${integrations.size.takeIf { it > 0 } ?: ""} providers")
-        }
-    }
-
-    if (showAll) {
-        AllProvidersSheet(integrations.filter { it.signInMethods.isNotEmpty() }, onDismiss = { showAll = false }) {
-            showAll = false
-            signingIn = it
-        }
     }
     signingIn?.let { integ ->
         ProviderSignInSheet(backend, integ, onDismiss = { signingIn = null }) {
@@ -364,49 +338,6 @@ private fun ModelsCard(backend: OpenCodeChatBackend) {
                                 enabled = providerOn, colors = switchColors
                             )
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AllProvidersSheet(list: List<OpenCodeAuth.Integration>, onDismiss: () -> Unit, onPick: (OpenCodeAuth.Integration) -> Unit) {
-    var query by remember { mutableStateOf("") }
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.background,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 16.dp).navigationBarsPadding()) {
-            Text("Connect a provider", fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = query, onValueChange = { query = it }, singleLine = true, shape = RoundedCornerShape(14.dp),
-                leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text("Search ${list.size} providers") },
-                modifier = Modifier.fillMaxWidth()
-            )
-            Spacer(Modifier.height(8.dp))
-            val shown = list.filter { query.isBlank() || it.name.contains(query, true) || it.id.contains(query, true) }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
-                items(shown, key = { it.id }) { integ ->
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable { onPick(integ) }.padding(horizontal = 8.dp, vertical = 11.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(integ.name, fontSize = 14.sp)
-                            Text(
-                                integ.signInMethods.joinToString(" · ") { m ->
-                                    when { m.isKey -> "key"; m.isExternal -> "server login"; else -> "sign in" }
-                                }.let { s -> s.split(" · ").distinct().joinToString(" · ") },
-                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            )
-                        }
-                        if (integ.connected) Text("connected", fontSize = 11.sp, color = OpenCodeAccent)
                     }
                 }
             }

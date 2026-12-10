@@ -91,6 +91,7 @@ private const val BYTES_PER_MIB = 1024.0 * 1024.0
 internal data class WorkspaceInstallProgressUi(
     val isActive: Boolean,
     val isReady: Boolean,
+    val isFileSetupPhase: Boolean = false,
     val fraction: Float,
     val percent: Int,
     val downloadedMb: Int,
@@ -121,6 +122,7 @@ internal object WorkspaceInstallerProgress {
             is LocalInstallerState.AwaitingConfirmation -> WorkspaceInstallProgressUi(
                 isActive = false,
                 isReady = false,
+                isFileSetupPhase = false,
                 fraction = 0f,
                 percent = 0,
                 downloadedMb = 0,
@@ -132,68 +134,45 @@ internal object WorkspaceInstallerProgress {
                 WorkspaceInstallProgressUi(
                     isActive = true,
                     isReady = false,
+                    isFileSetupPhase = false,
                     fraction = fraction,
-                    percent = (fraction * 100f).roundToInt().coerceIn(0, 99),
+                    percent = (fraction * 100f).roundToInt().coerceIn(1, 99),
                     downloadedMb = 0,
                     totalMb = totalMb
                 )
             }
 
             is LocalInstallerState.Downloading -> {
-                val raw = state.progressFraction.coerceIn(0f, 1f) * 0.70f
-                val fraction = max(previousMaxFraction, raw).coerceIn(0f, 0.70f)
+                val raw = state.progressFraction.coerceIn(0f, 1f)
+                val fraction = max(previousMaxFraction, raw).coerceIn(0f, 1f)
                 val downloadedMb = (state.bytesDownloaded / BYTES_PER_MIB).roundToInt().coerceIn(0, totalMb)
                 WorkspaceInstallProgressUi(
                     isActive = true,
                     isReady = false,
+                    isFileSetupPhase = false,
                     fraction = fraction,
-                    percent = (fraction * 100f).roundToInt().coerceIn(1, 70),
+                    percent = (fraction * 100f).roundToInt().coerceIn(1, 100),
                     downloadedMb = downloadedMb,
                     totalMb = totalMb
                 )
             }
 
-            is LocalInstallerState.Extracting -> {
-                val raw = 0.70f + state.progressFraction.coerceIn(0f, 1f) * 0.22f
-                val fraction = max(previousMaxFraction, raw).coerceIn(0.70f, 0.92f)
-                WorkspaceInstallProgressUi(
-                    isActive = true,
-                    isReady = false,
-                    fraction = fraction,
-                    percent = (fraction * 100f).roundToInt().coerceIn(70, 92),
-                    downloadedMb = totalMb,
-                    totalMb = totalMb
-                )
-            }
-
-            is LocalInstallerState.Configuring -> {
-                val raw = 0.92f + state.progressFraction.coerceIn(0f, 1f) * 0.05f
-                val fraction = max(previousMaxFraction, raw).coerceIn(0.92f, 0.97f)
-                WorkspaceInstallProgressUi(
-                    isActive = true,
-                    isReady = false,
-                    fraction = fraction,
-                    percent = (fraction * 100f).roundToInt().coerceIn(92, 97),
-                    downloadedMb = totalMb,
-                    totalMb = totalMb
-                )
-            }
-
-            is LocalInstallerState.Verifying -> {
-                val fraction = max(previousMaxFraction, 0.98f).coerceIn(0.97f, 0.99f)
-                WorkspaceInstallProgressUi(
-                    isActive = true,
-                    isReady = false,
-                    fraction = fraction,
-                    percent = (fraction * 100f).roundToInt().coerceIn(97, 99),
-                    downloadedMb = totalMb,
-                    totalMb = totalMb
-                )
-            }
+            is LocalInstallerState.Extracting,
+            is LocalInstallerState.Configuring,
+            is LocalInstallerState.Verifying -> WorkspaceInstallProgressUi(
+                isActive = true,
+                isReady = false,
+                isFileSetupPhase = true,
+                fraction = 1f,
+                percent = 100,
+                downloadedMb = totalMb,
+                totalMb = totalMb
+            )
 
             is LocalInstallerState.Success -> WorkspaceInstallProgressUi(
                 isActive = false,
                 isReady = true,
+                isFileSetupPhase = false,
                 fraction = 1f,
                 percent = 100,
                 downloadedMb = totalMb,
@@ -203,7 +182,11 @@ internal object WorkspaceInstallerProgress {
     }
 
     fun formatActiveMetrics(progress: WorkspaceInstallProgressUi): String =
-        "${progress.downloadedMb}/${progress.totalMb} MB · ${progress.percent}%"
+        if (progress.isFileSetupPhase) {
+            "File setup…"
+        } else {
+            "${progress.downloadedMb}/${progress.totalMb} MB · ${progress.percent}%"
+        }
 
     fun formatPackageSizeLabel(isTermuxPackage: Boolean): String =
         if (isTermuxPackage) "350 MB" else "35 MB"
@@ -318,19 +301,18 @@ fun FullScreenLocalToolsInstaller(
             AuraBackdrop(isDark = isDark)
         }
 
-        BoxWithConstraints(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
         ) {
-            val minViewportHeight = maxHeight
             Column(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .heightIn(min = minViewportHeight)
-                    .padding(start = 22.dp, end = 22.dp, top = 28.dp, bottom = 20.dp)
+                    .padding(start = 22.dp, end = 22.dp, top = 28.dp, bottom = 16.dp)
             ) {
                 // Header block
                 Text(
@@ -491,19 +473,20 @@ fun FullScreenLocalToolsInstaller(
                         palette = palette
                     )
                 }
+            }
 
-                Spacer(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 28.dp)
-                )
-
-                // Pinned bottom Install pill + Skip for now
+            // Always pinned bottom Install action button (no "Skip for now")
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 22.dp, end = 22.dp, top = 10.dp, bottom = 20.dp)
+            ) {
                 InstallActionButton(
                     progress = progressUi,
                     palette = palette,
                     idleLabel = stringResource(R.string.setup_install_button),
                     installingLabel = stringResource(R.string.setup_installing_label),
+                    fileSetupLabel = stringResource(R.string.setup_file_setup_label),
                     readyLabel = stringResource(R.string.setup_ready_label),
                     onClick = {
                         if (!isInstalling && !isReady) {
@@ -515,25 +498,6 @@ fun FullScreenLocalToolsInstaller(
                         }
                     }
                 )
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .clickable(role = Role.Button, onClick = onSkip),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = stringResource(R.string.setup_skip_for_now),
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = palette.textSecondary,
-                        maxLines = 1
-                    )
-                }
             }
         }
     }
@@ -638,6 +602,7 @@ private fun InstallActionButton(
     palette: OnboardingPalette,
     idleLabel: String,
     installingLabel: String,
+    fileSetupLabel: String,
     readyLabel: String,
     onClick: () -> Unit
 ) {
@@ -679,7 +644,8 @@ private fun InstallActionButton(
         }
 
         val labelPhase = when {
-            progress.isReady -> 2
+            progress.isReady -> 3
+            progress.isFileSetupPhase -> 2
             progress.isActive -> 1
             else -> 0
         }
@@ -692,10 +658,22 @@ private fun InstallActionButton(
             label = "installButtonLabelPhase"
         ) { phase ->
             when (phase) {
-                2 -> {
+                3 -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
                             text = readyLabel,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.onButton,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                2 -> {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Text(
+                            text = fileSetupLabel,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
                             color = palette.onButton,

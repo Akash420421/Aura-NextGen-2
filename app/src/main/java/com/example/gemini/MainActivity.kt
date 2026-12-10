@@ -45,7 +45,8 @@ enum class AppViewMode {
 private enum class OnboardingStep {
     INTRO,
     PERMISSIONS,
-    SETUP
+    SETUP,
+    AGENTS
 }
 
 class MainActivity : ComponentActivity() {
@@ -109,7 +110,6 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { com.example.gemini.data.files.CacheJanitor.trimAll(applicationContext, force = true) }
         }
-        resetTerminalLauncherOnce()
         runCatching { com.example.gemini.data.remote.AndroidLocalBridgeServer.instance.start(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AndroidLocalBridgeServer.start", it) }
         runCatching { com.example.gemini.data.jarvis.JarvisController.attach(application, chatViewModel) }
@@ -263,10 +263,12 @@ class MainActivity : ComponentActivity() {
             val showFullScreenInstaller = !isInstalledState && !hasSkippedInstaller &&
                 !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode
 
+            val hasChosenAgents by chatViewModel.hasChosenAgents.collectAsState()
             val onboardingStep: OnboardingStep? = when {
                 showIntroScreen -> OnboardingStep.INTRO
                 showPermissionsDialog -> OnboardingStep.PERMISSIONS
                 showFullScreenInstaller -> OnboardingStep.SETUP
+                !hasChosenAgents -> OnboardingStep.AGENTS
                 else -> null
             }
 
@@ -276,7 +278,9 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     if (onboardingStep != null) {
-                        val onboardingColors = com.example.gemini.theme.onboardingPalette(useDarkTheme)
+                        val isAgentsStep = onboardingStep == OnboardingStep.AGENTS
+                        val onboardingColors = com.example.gemini.theme.onboardingPalette(if (isAgentsStep) false else useDarkTheme)
+                        val containerBg = if (isAgentsStep) com.example.gemini.ui.agents.PickAgentsSpec.ScreenColor else onboardingColors.surface
                         // Keep status & navigation bars transparent with dark icons throughout onboarding
                         SideEffect {
                             val window = (context as? android.app.Activity)?.window
@@ -284,8 +288,8 @@ class MainActivity : ComponentActivity() {
                                 window.statusBarColor = android.graphics.Color.TRANSPARENT
                                 window.navigationBarColor = android.graphics.Color.TRANSPARENT
                                 val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-                                insetsController.isAppearanceLightStatusBars = !useDarkTheme
-                                insetsController.isAppearanceLightNavigationBars = !useDarkTheme
+                                insetsController.isAppearanceLightStatusBars = if (isAgentsStep) true else !useDarkTheme
+                                insetsController.isAppearanceLightNavigationBars = if (isAgentsStep) true else !useDarkTheme
                             }
                         }
 
@@ -295,11 +299,12 @@ class MainActivity : ComponentActivity() {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(onboardingColors.surface)
+                                .background(containerBg)
                         ) {
                             com.example.gemini.ui.components.AuraBackdrop(
                                 state = backdropState,
-                                isDark = useDarkTheme
+                                isDark = if (isAgentsStep) false else useDarkTheme,
+                                colorful = isAgentsStep
                             )
 
                             AnimatedContent(
@@ -346,13 +351,23 @@ class MainActivity : ComponentActivity() {
                                             onComplete = {
                                                 isInstalledState = true
                                                 hasSkippedInstaller = true
-                                                // before the first agent choice the server waits (the choice dialog starts it)
+                                                // before the first agent choice the server waits (the choice screen starts it)
                                                 if (com.example.gemini.data.local.LocalServerManager.hasServerScript(context)) {
                                                     com.example.gemini.data.local.LocalServerManager.startServer(
                                                         context,
                                                         forceRestart = false
                                                     )
                                                 }
+                                            }
+                                        )
+                                    }
+
+                                    OnboardingStep.AGENTS -> {
+                                        com.example.gemini.ui.agents.PickAgentsScreen(
+                                            initialSelection = remember { chatViewModel.readSavedAgentSelectionOrEmpty() },
+                                            showBackdrop = false,
+                                            onContinue = { picked ->
+                                                chatViewModel.applyAgents(picked, preserveLegacyClaudeIfSaved = true)
                                             }
                                         )
                                     }
@@ -727,23 +742,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleIncomingFileIntent(intent)
         handleJarvisIntent(intent)
-    }
-
-    /**
-     * One time after the update that made the separate terminal icon opt-in: if the icon is on (most users only got it by
-     * confirming the old first-launch dialog, which had it preselected), switch it off and show that dialog again with
-     * "hidden" preselected, so people who really use it can turn it back on with one tap.
-     */
-    private fun resetTerminalLauncherOnce() {
-        val prefs = chatViewModel.authPreferences
-        if (!prefs.takeTerminalLauncherResetSync()) return
-        val launcher = com.example.gemini.data.preferences.TerminalLauncherManager
-        if (!launcher.isLauncherEnabled(this)) return
-        launcher.applyLauncherSetting(this, enabled = false, style = launcher.getLauncherStyle(this))
-        lifecycleScope.launch {
-            prefs.setTerminalLauncherEnabled(false)
-            prefs.setHasSeenTerminalLauncherOnboarding(false)
-        }
     }
 
     /** The Jarvis Quick Settings tile opened the app: start listening once the window is in front. */

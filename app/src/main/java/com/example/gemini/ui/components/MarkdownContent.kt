@@ -272,7 +272,7 @@ fun MarkdownBlockView(
             Row(
                 modifier = modifier
                     .fillMaxWidth()
-                    .padding(vertical = 2.5.dp)
+                    .padding(vertical = 3.dp)
                     .padding(start = indentStart),
                 verticalAlignment = Alignment.Top
             ) {
@@ -2133,7 +2133,7 @@ fun MarkdownTableView(
             val maxRowLen = normalizedRows.maxOfOrNull { it.getOrNull(colIdx)?.length ?: 0 } ?: 0
             val maxLen = maxOf(headerLen, maxRowLen)
             // Average character width ~8.5dp at 13sp + padding (24dp) + safety buffer
-            (maxLen * 8.5f + 28f).coerceIn(80f, 280f)
+            (maxLen * 8.5f + 28f).coerceIn(96f, 280f)
         }
     }
 

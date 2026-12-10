@@ -467,12 +467,19 @@ private fun ApiKeyProviderCard(
                 Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
+                    val keyPlaceholder = when (provider.id) {
+                        "google" -> "AIza..."
+                        "anthropic" -> "sk-ant-..."
+                        "openrouter" -> "sk-or-..."
+                        "xai" -> "xai-..."
+                        else -> "sk-..."
+                    }
                     OutlinedTextField(
                         value = keyDraft,
                         onValueChange = { keyDraft = it },
                         singleLine = true,
                         label = { Text(if (hasKey) "Replace API key" else "Paste API key") },
-                        placeholder = { Text(if (hasKey) maskedKey else "sk-...") },
+                        placeholder = { Text(if (hasKey) maskedKey else keyPlaceholder) },
                         visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
                         trailingIcon = {
                             IconButton(onClick = { showKey = !showKey }) {

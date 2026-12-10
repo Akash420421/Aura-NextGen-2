@@ -1,12 +1,13 @@
 {
-  "version_code": 265,
-  "version_name": "2.4.25",
+  "version_code": 266,
+  "version_name": "2.4.26",
   "min_supported_version_code": 1,
   "changelog": [
-    "Aura AI v2.4.25 — Part 7 Offline Vosk 128-d Owner Voice Match, Soft-Speech Continuous Streaming & Noise/Chatter Filtering",
-    "Bundled offline Vosk ASR (model-en-us) and 128-d x-vector speaker model (model-spk) with VoskModelManager & OwnerVoiceManager (Strict 0.62 / Balanced 0.70 / Relaxed 0.78)",
-    "Added 'Hey Google'-style 3-phrase Owner Voice Enrollment, Live Recognition Test banner, 120s active owner lease, early 320ms tool gate, and offline Vosk wake-word standby",
-    "Enabled Gemini Live server neural VAD continuous streaming + NonSpeechAcousticFilter for whisper/soft speech pickup, eliminating Thinking... deadlocks while ignoring coughs, screams, fillers & bystander chatter, and removed VoiceDbg overlay"
+    "Add redesigned final onboarding screen 'Pick your agents' (2x2 Expert, Intelligent, Aura Free, API key grid with animated AuraBackdrop) and keep a single Aura AI launcher icon",
+    "Remove 'Terminal App Setup' onboarding step and duplicate terminal launcher icon aliases while keeping in-app terminal accessible inside Aura AI",
+    "Fix Codex CLI GitHub installer redirect/403 fallback, runtime TLS/git env hardening, and Aura Free OpenCode model/browser_mcp/UI status wiring",
+    "Fix Chrome external OAuth redirect, startup grace status flicker, account isolation across backends, and voice playback/handover spacing",
+    "Improve Floating Browser bubble placement, Back navigation, browser_batch DOM speed, Markdown tables, tool card alignment, and drawer history clarity"
   ],
   "is_critical": false
 }

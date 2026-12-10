@@ -83,18 +83,15 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-/** A built-in OpenCode provider (integration) and the saved connections the user made for it. */
-private data class Integration(val id: String, val name: String, val keyLogin: Boolean, val envNames: List<String>, val connections: List<Pair<String, String>>)
-
 private fun toast(msg: String, ok: Boolean = true) =
     AppToastHelper.showToast(msg, if (ok) ChatToastType.SUCCESS else ChatToastType.ERROR)
 
-/** The pages of Settings → OpenCode (each opens from the OpenCode row list). */
+/** The pages of Settings → Aura Free (each opens from the Aura Free row list). */
 enum class OpenCodeSettingsPage(val title: String, val subtitle: String) {
-    SERVER("Server & install", "Install, update and restart OpenCode"),
-    DEFAULTS("Permissions", "What OpenCode asks before acting, and the agent of new chats"),
-    PROVIDERS("Custom providers", "Sign in or add an API key, or add any OpenAI- or Anthropic-compatible API manually"),
-    MCP("MCP servers", "Tools OpenCode can call: presets and your own servers")
+    SERVER("Server & install", "Install, update and restart Aura Free"),
+    DEFAULTS("Permissions", "What Aura Free asks before acting, and the agent of new chats"),
+    PROVIDERS("Providers & Free Models", "Manage Aura Free Zen and OpenRouter keys"),
+    MCP("MCP servers", "Tools Aura Free can call: presets and your own servers")
 }
 
 /** Settings → OpenCode: one row per page, each with its current state. */
@@ -145,36 +142,12 @@ fun OpenCodeSettingsScreen(
     val mode by backend.prefs.permissionMode.collectAsState()
     val defaultAgent by backend.prefs.agent.collectAsState()
     val agents by backend.agents.collectAsState()
-    val models by backend.availableModels.collectAsState()
-    var integrations by remember { mutableStateOf<List<Integration>>(emptyList()) }
-    var integrationsError by remember { mutableStateOf<String?>(null) }
-    var customs by remember { mutableStateOf<List<OpenCodeCustomProvider>>(emptyList()) }
     var loading by remember { mutableStateOf(false) }
     var restarting by remember { mutableStateOf(false) }
-    var showConnect by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<OpenCodeCustomProvider?>(null) }
 
     suspend fun reload() {
         loading = true
         backend.refreshStatus()
-        backend.client.get("/integration")
-            .onSuccess { res ->
-                integrationsError = null
-                integrations = res.obj().a("data").orEmpty().mapNotNull { it.obj() }.map { o ->
-                    val methods = o.a("methods").orEmpty().mapNotNull { it.obj() }
-                    Integration(
-                        id = o.str("id").orEmpty(),
-                        name = o.str("name") ?: o.str("id").orEmpty(),
-                        keyLogin = methods.any { it.str("type") == "key" },
-                        envNames = methods.filter { it.str("type") == "env" }.flatMap { m -> m.a("names").orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content } },
-                        connections = o.a("connections").orEmpty().mapNotNull { it.obj() }.map { c ->
-                            (c.str("id") ?: "") to (c.str("label") ?: c.str("method") ?: c.str("type") ?: "connected")
-                        }
-                    )
-                }.sortedBy { it.name.lowercase() }
-            }
-            .onFailure { integrationsError = it.message }
-        backend.client.customProviders().onSuccess { customs = it }
         loading = false
     }
 
@@ -197,7 +170,7 @@ fun OpenCodeSettingsScreen(
                 com.example.gemini.ui.agents.AgentMark(com.example.gemini.domain.model.AgentKind.OPENCODE, size = 40.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("OpenCode", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Aura Free", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
                         listOfNotNull(state.label, status?.version, if (status?.running == true) "server running" else null).joinToString(" · "),
                         fontSize = 12.sp,
@@ -207,15 +180,10 @@ fun OpenCodeSettingsScreen(
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
             }
-            status?.binary?.let {
-                Spacer(Modifier.height(6.dp))
-                Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-            }
             if (state == OpenCodeState.NOT_INSTALLED) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "OpenCode is not installed on the server (on this phone when you use the local server). " +
-                        "Install it here: the app downloads the official build (~250 MB) into ~/.opencode/bin.",
+                    "Aura Free is not installed on this device yet. Tap Install to download the runtime for free cloud models.",
                     fontSize = 12.5.sp, lineHeight = 17.sp
                 )
             }
@@ -228,7 +196,7 @@ fun OpenCodeSettingsScreen(
                             enabled = !jobRunning,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = OpenCodeAccent, contentColor = Color.White)
-                        ) { Text(if (jobRunning) "Installing…" else "Install OpenCode") }
+                        ) { Text(if (jobRunning) "Installing…" else "Install Aura Free") }
                     } else {
                         OutlinedButton(onClick = { backend.startCliJob("update") }, enabled = !jobRunning, shape = RoundedCornerShape(12.dp)) {
                             Text(if (jobRunning) "Checking…" else "Check for updates")
@@ -239,7 +207,10 @@ fun OpenCodeSettingsScreen(
                         CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = OpenCodeAccent)
                     }
                 }
-                job?.let { j ->
+                val visibleJob = job?.takeIf { j ->
+                    j.running || state != OpenCodeState.READY || (!j.log.contains("not found", ignoreCase = true) && j.exit_code == 0)
+                }
+                visibleJob?.let { j ->
                     Spacer(Modifier.height(8.dp))
                     Text(
                         (if (j.kind == "update") "Update" else "Install") + ": " + when {
@@ -250,22 +221,21 @@ fun OpenCodeSettingsScreen(
                         fontSize = 12.sp,
                         color = if (!j.running && j.exit_code != 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                     )
-                    Text(
-                        j.log.trim().lines().takeLast(14).joinToString("\n"),
-                        fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp,
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(8.dp)
-                    )
-                }
-                if (state == OpenCodeState.NOT_INSTALLED) {
-                    Text(
-                        "Or in a terminal on the server: curl -fsSL https://opencode.ai/v2/install | bash",
-                        fontSize = 11.sp, fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 6.dp)
-                    )
+                    val cleanLog = j.log.trim().lines()
+                        .filterNot { it.contains(".opencode/bin", ignoreCase = true) || it.contains("opencode.ai", ignoreCase = true) }
+                        .takeLast(14)
+                        .joinToString("\n")
+                    if (cleanLog.isNotBlank()) {
+                        Text(
+                            cleanLog,
+                            fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp,
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(8.dp)
+                        )
+                    }
                 }
             }
-            status?.error?.takeIf { state != OpenCodeState.READY || status?.running == false }?.let {
+            status?.error?.takeIf { state != OpenCodeState.READY }?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis)
             }
@@ -276,7 +246,7 @@ fun OpenCodeSettingsScreen(
                         restarting = true
                         backend.restartServer { err ->
                             restarting = false
-                            if (err == null) toast("OpenCode restarted") else toast("Restart failed: $err", ok = false)
+                            if (err == null) toast("Aura Free restarted") else toast("Restart failed: $err", ok = false)
                             scope.launch { reload() }
                         }
                     },
@@ -285,10 +255,10 @@ fun OpenCodeSettingsScreen(
                 ) {
                     if (restarting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp) else Icon(Icons.Outlined.Refresh, null, Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (status?.running == true) "Restart OpenCode" else "Start OpenCode")
+                    Text(if (status?.running == true) "Restart Aura Free" else "Start Aura Free")
                 }
                 Text(
-                    "Running replies stop when OpenCode restarts.",
+                    "Running replies stop when Aura Free restarts.",
                     fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -332,63 +302,10 @@ fun OpenCodeSettingsScreen(
 
         }
 
-        // ---- built-in providers: accounts and signing in
+        // ---- built-in providers: Aura Free Zen & OpenRouter
         if (page == OpenCodeSettingsPage.PROVIDERS) OpenCodeProvidersPage(backend)
-
-        // ---- custom endpoints
-        // ---- manual: any OpenAI- / Anthropic-compatible API by its address (on the same page as the providers)
-        if (page == OpenCodeSettingsPage.PROVIDERS) ClaudeCard {
-            Text("Manual", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Text(
-                "Any OpenAI-compatible API (Ollama, LM Studio, vLLM, LiteLLM, a company gateway…) or an Anthropic-compatible one, " +
-                    "added by its address. It must be reachable from the server.",
-                fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-            )
-            customs.forEach { p ->
-                HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Cloud, null, tint = OpenCodeAccent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(p.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                        Text(
-                            "${if (p.kind == "anthropic") "Anthropic" else "OpenAI"}-compatible · ${p.models.size} model${if (p.models.size == 1) "" else "s"}" +
-                                (p.api_key_hint?.let { " · key $it" } ?: if (p.has_api_key) " · key set" else ""),
-                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                        )
-                        Text(p.base_url, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    IconButton(onClick = { editing = p }) { Icon(Icons.Outlined.Edit, "Edit") }
-                    IconButton(onClick = {
-                        scope.launch {
-                            backend.client.deleteCustomProvider(p.id)
-                                .onSuccess { toast("${p.name} removed"); backend.refreshModels() }
-                                .onFailure { toast("Could not remove: ${it.message}", ok = false) }
-                            reload()
-                        }
-                    }) { Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.error) }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = { editing = OpenCodeCustomProvider() }, shape = RoundedCornerShape(12.dp)) {
-                Icon(Icons.Outlined.Add, null, Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Add manually")
-            }
-        }
         if (page == OpenCodeSettingsPage.MCP) OpenCodeMcpPage(backend, onOpenRea, onOpenReaGroups)
         Spacer(Modifier.height(24.dp))
-    }
-
-    editing?.let { p ->
-        CustomProviderDialog(
-            backend = backend,
-            initial = p,
-            onDismiss = { editing = null },
-            onSaved = {
-                editing = null
-                backend.refreshModels()
-                scope.launch { reload() }
-            }
-        )
     }
 }
 
@@ -397,114 +314,5 @@ private fun SectionTitle(text: String) {
     Text(
         text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-    )
-}
-
-@Composable
-private fun CustomProviderDialog(backend: OpenCodeChatBackend, initial: OpenCodeCustomProvider, onDismiss: () -> Unit, onSaved: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val isNew = initial.id.isBlank()
-    var name by remember { mutableStateOf(initial.name) }
-    var kind by remember { mutableStateOf(initial.kind.ifBlank { "openai" }) }
-    var baseUrl by remember { mutableStateOf(initial.base_url) }
-    var apiKey by remember { mutableStateOf("") }
-    val models = remember { mutableStateListOf<OpenCodeCustomModel>().apply { addAll(initial.models) } }
-    var newModel by remember { mutableStateOf("") }
-    var fetched by remember { mutableStateOf<List<OpenCodeCustomModel>?>(null) }
-    var fetching by remember { mutableStateOf(false) }
-    var saving by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (isNew) "Add a custom provider" else "Edit ${initial.name}", fontWeight = FontWeight.Bold) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                Spacer(Modifier.height(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = kind == "openai", onClick = { kind = "openai" }, label = { Text("OpenAI-compatible") })
-                    FilterChip(selected = kind == "anthropic", onClick = { kind = "anthropic" }, label = { Text("Anthropic") })
-                }
-                Spacer(Modifier.height(4.dp))
-                OutlinedTextField(
-                    baseUrl, { baseUrl = it }, label = { Text("Base URL") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text(if (kind == "anthropic") "https://api.example.com/v1" else "http://localhost:11434/v1") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri)
-                )
-                Spacer(Modifier.height(8.dp))
-                OutlinedTextField(
-                    apiKey, { apiKey = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
-                    label = { Text(if (!isNew && initial.has_api_key) "API key (blank keeps ${initial.api_key_hint ?: "the saved one"})" else "API key (optional for local servers)") },
-                    visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Models", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    TextButton(
-                        onClick = {
-                            fetching = true
-                            error = null
-                            scope.launch {
-                                backend.client.fetchModels(kind, baseUrl.trim(), apiKey.trim(), initial.id)
-                                    .onSuccess { fetched = it; if (it.isEmpty()) error = "The endpoint listed no models." }
-                                    .onFailure { error = it.message }
-                                fetching = false
-                            }
-                        },
-                        enabled = baseUrl.isNotBlank() && !fetching
-                    ) { Text(if (fetching) "Fetching…" else "Fetch from endpoint") }
-                }
-                models.toList().forEach { m ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(m.id, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        IconButton(onClick = { models.remove(m) }, modifier = Modifier.size(32.dp)) { Icon(Icons.Outlined.Delete, "Remove", Modifier.size(16.dp)) }
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(newModel, { newModel = it }, singleLine = true, placeholder = { Text("model id, e.g. llama3.1") }, modifier = Modifier.weight(1f))
-                    IconButton(onClick = {
-                        val id = newModel.trim()
-                        if (id.isNotBlank() && models.none { it.id == id }) models.add(OpenCodeCustomModel(id))
-                        newModel = ""
-                    }) { Icon(Icons.Outlined.Add, "Add model") }
-                }
-                fetched?.takeIf { it.isNotEmpty() }?.let { list ->
-                    Spacer(Modifier.height(6.dp))
-                    Text("Tap to add (${list.size} found):", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
-                        list.forEach { m ->
-                            val on = models.any { it.id == m.id }
-                            Row(
-                                Modifier.fillMaxWidth().clickable { if (on) models.removeAll { it.id == m.id } else models.add(m) },
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(checked = on, onCheckedChange = { if (on) models.removeAll { it.id == m.id } else models.add(m) })
-                                Text(m.name?.takeIf { it.isNotBlank() && it != m.id }?.let { "$it  (${m.id})" } ?: m.id, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)) }
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    saving = true
-                    error = null
-                    scope.launch {
-                        backend.client.saveCustomProvider(
-                            initial.copy(name = name.trim(), kind = kind, base_url = baseUrl.trim(), api_key = apiKey.trim().ifBlank { null }, models = models.toList())
-                        ).onSuccess { toast("${it.name} saved"); onSaved() }
-                            .onFailure { error = it.message }
-                        saving = false
-                    }
-                },
-                enabled = !saving && name.isNotBlank() && baseUrl.isNotBlank() && models.isNotEmpty()
-            ) { Text(if (saving) "Saving…" else "Save") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

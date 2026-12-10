@@ -202,19 +202,27 @@ func ensureSymlinkTarget(linkPath, target string) {
 	_ = os.Symlink(target, linkPath)
 }
 
-// AppendSSLCertEnv ensures SSL_CERT_FILE and NODE_EXTRA_CA_CERTS point to an existing CA bundle on Android.
+// AppendSSLCertEnv ensures SSL_CERT_FILE, CURL_CA_BUNDLE, REQUESTS_CA_BUNDLE, GIT_SSL_CAINFO, and
+// NODE_EXTRA_CA_CERTS point to an existing CA bundle on Android.
 func AppendSSLCertEnv(prefix string, env []string) []string {
-	hasSSL := false
-	hasNodeCA := false
-	for _, e := range env {
-		if strings.HasPrefix(e, "SSL_CERT_FILE=") && len(e) > len("SSL_CERT_FILE=") {
-			hasSSL = true
+	has := func(key string) bool {
+		p := key + "="
+		for _, e := range env {
+			if strings.HasPrefix(e, p) && len(e) > len(p) {
+				return true
+			}
 		}
-		if strings.HasPrefix(e, "NODE_EXTRA_CA_CERTS=") && len(e) > len("NODE_EXTRA_CA_CERTS=") {
-			hasNodeCA = true
+		return false
+	}
+	keys := []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "GIT_SSL_CAINFO"}
+	allSet := true
+	for _, k := range keys {
+		if !has(k) {
+			allSet = false
+			break
 		}
 	}
-	if hasSSL && hasNodeCA {
+	if allSet {
 		return env
 	}
 	candidates := []string{
@@ -227,11 +235,10 @@ func AppendSSLCertEnv(prefix string, env []string) []string {
 			continue
 		}
 		if fi, err := os.Stat(c); err == nil && fi.Size() > 0 {
-			if !hasSSL {
-				env = append(env, "SSL_CERT_FILE="+c)
-			}
-			if !hasNodeCA {
-				env = append(env, "NODE_EXTRA_CA_CERTS="+c)
+			for _, k := range keys {
+				if !has(k) {
+					env = append(env, k+"="+c)
+				}
 			}
 			return env
 		}

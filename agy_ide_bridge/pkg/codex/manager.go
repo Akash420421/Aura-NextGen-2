@@ -251,10 +251,7 @@ func (m *Manager) ResolveBinary() (string, error) {
 			return c, nil
 		}
 	}
-	if m.termuxNative() {
-		return "", errors.New("codex not found (install it with `pkg install codex`, or pass --codex-bin)")
-	}
-	return "", errors.New("codex not found (install it from the app, or pass --codex-bin)")
+	return "", errors.New("codex not found (tap Install in the app, or pass --codex-bin)")
 }
 
 // command builds the exec.Cmd for bin. The Termux package is a normal Android build (it relies on termux-exec,
@@ -292,22 +289,40 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	if !hasNoProxy {
 		env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
 	}
-	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host) are always resolvable via PATH.
-	binDir := filepath.Dir(bin)
-	if binDir != "" && binDir != "." {
-		updatedPath := false
+	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host), ~/.local/bin, and Termux prefix/bin are in PATH.
+	extraPathDirs := []string{}
+	if binDir := filepath.Dir(bin); binDir != "" && binDir != "." {
+		extraPathDirs = append(extraPathDirs, binDir)
+	}
+	if m.HomeDir != "" {
+		extraPathDirs = append(extraPathDirs, filepath.Join(m.HomeDir, ".local", "bin"))
+	}
+	if prefix != "" {
+		extraPathDirs = append(extraPathDirs, filepath.Join(prefix, "bin"))
+	}
+	if len(extraPathDirs) > 0 {
+		pathIdx := -1
+		curPath := ""
 		for i, e := range env {
 			if strings.HasPrefix(e, "PATH=") {
-				curPath := strings.TrimPrefix(e, "PATH=")
-				if !strings.Contains(":"+curPath+":", ":"+binDir+":") {
-					env[i] = "PATH=" + binDir + string(os.PathListSeparator) + curPath
-				}
-				updatedPath = true
+				pathIdx = i
+				curPath = strings.TrimPrefix(e, "PATH=")
 				break
 			}
 		}
-		if !updatedPath {
-			env = append(env, "PATH="+binDir)
+		for _, dir := range extraPathDirs {
+			if dir != "" && !strings.Contains(string(os.PathListSeparator)+curPath+string(os.PathListSeparator), string(os.PathListSeparator)+dir+string(os.PathListSeparator)) {
+				if curPath == "" {
+					curPath = dir
+				} else {
+					curPath = dir + string(os.PathListSeparator) + curPath
+				}
+			}
+		}
+		if pathIdx >= 0 {
+			env[pathIdx] = "PATH=" + curPath
+		} else if curPath != "" {
+			env = append(env, "PATH="+curPath)
 		}
 	}
 	cmd.Env = env

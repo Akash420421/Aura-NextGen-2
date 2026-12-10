@@ -159,7 +159,7 @@
 
         <activity
             android:name=".TermuxActivity"
-            android:exported="true"
+            android:exported="false"
             android:label="@string/anti_term_name"
             android:icon="@mipmap/ic_launcher"
             android:roundIcon="@mipmap/ic_launcher_round"
@@ -168,38 +168,6 @@
             android:theme="@style/Theme.Gemini"
             android:configChanges="uiMode|orientation|screenSize|screenLayout|smallestScreenSize"
             android:windowSoftInputMode="stateHidden|adjustResize" />
-
-        <!-- AntiTerm Style Launcher Alias (off by default: turn it on in Settings > Appearance) -->
-        <activity-alias
-            android:name=".TermuxAntiTermAlias"
-            android:targetActivity=".TermuxActivity"
-            android:icon="@mipmap/ic_launcher"
-            android:roundIcon="@mipmap/ic_launcher_round"
-            android:label="@string/anti_term_name"
-            android:theme="@style/Theme.Gemini"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter android:priority="1">
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
-
-        <!-- Classic Termux Style Launcher Alias -->
-        <activity-alias
-            android:name=".TermuxClassicAlias"
-            android:targetActivity=".TermuxActivity"
-            android:icon="@mipmap/ic_termux_launcher"
-            android:roundIcon="@mipmap/ic_termux_launcher_round"
-            android:label="@string/termux_name"
-            android:theme="@style/Theme.Gemini"
-            android:enabled="false"
-            android:exported="true">
-            <intent-filter android:priority="1">
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity-alias>
 
         <activity
             android:name=".ui.bubble.FloatingChatActivity"

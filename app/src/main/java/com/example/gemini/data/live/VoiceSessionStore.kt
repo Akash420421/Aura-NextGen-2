@@ -202,7 +202,8 @@ object VoiceSessionStore {
                 val msgs = existing.messages.toMutableList()
                 val last = msgs.lastOrNull()
                 if (last != null && last.role == MessageRole.ASSISTANT && last.viaVoice) {
-                    val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(last.content + textChunk)
+                    val merged = ChatContextBridge.mergeVoiceTranscriptChunks(last.content, textChunk)
+                    val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(merged)
                     if (clean.isBlank()) return
                     val updated = last.copy(content = clean)
                     msgs[msgs.size - 1] = updated

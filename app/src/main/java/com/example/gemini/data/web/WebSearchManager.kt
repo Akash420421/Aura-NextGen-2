@@ -56,64 +56,72 @@ object WebSearchManager {
                 .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return@withContext Result.failure(Exception("Search HTTP request failed with code ${response.code}"))
-            }
-
-            val html = response.body?.string() ?: return@withContext Result.failure(Exception("Empty search response body"))
-            val doc = Jsoup.parse(html)
-
-            val results = mutableListOf<SearchResult>()
-            val resultElements = doc.select(".results .result")
-
-            for (element in resultElements) {
-                if (results.size >= maxResults) break
-
-                val titleElem = element.selectFirst(".result__title a") ?: continue
-                val snippetElem = element.selectFirst(".result__snippet")
-
-                val title = titleElem.text().trim()
-                var resultUrl = titleElem.attr("href")
-
-                // Extract actual destination URL from DDG uddg redirect parameter if present
-                if (resultUrl.contains("uddg=")) {
-                    try {
-                        val parsedUri = Uri.parse(resultUrl)
-                        val actualUrl = parsedUri.getQueryParameter("uddg")
-                        if (!actualUrl.isNullOrBlank()) {
-                            resultUrl = actualUrl
-                        }
-                    } catch (_: Exception) {}
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "DuckDuckGo HTML returned HTTP ${response.code}; falling back to DDG Lite")
+                    val liteFallback = searchLite(query, maxResults)
+                    if (liteFallback.isSuccess) return@withContext liteFallback
+                    return@withContext Result.failure(Exception("Search HTTP request failed with code ${response.code}"))
                 }
 
-                // If relative link, convert to absolute
-                if (resultUrl.startsWith("//")) {
-                    resultUrl = "https:$resultUrl"
+                val html = response.body?.string() ?: run {
+                    val liteFallback = searchLite(query, maxResults)
+                    if (liteFallback.isSuccess) return@withContext liteFallback
+                    return@withContext Result.failure(Exception("Empty search response body"))
                 }
+                val doc = Jsoup.parse(html)
 
-                val snippet = snippetElem?.text()?.trim() ?: ""
+                val results = mutableListOf<SearchResult>()
+                val resultElements = doc.select(".results .result")
 
-                if (title.isNotBlank() && resultUrl.isNotBlank() && !resultUrl.startsWith("/")) {
-                    results.add(
-                        SearchResult(
-                            title = title,
-                            url = resultUrl,
-                            snippet = snippet
+                for (element in resultElements) {
+                    if (results.size >= maxResults) break
+
+                    val titleElem = element.selectFirst(".result__title a") ?: continue
+                    val snippetElem = element.selectFirst(".result__snippet")
+
+                    val title = titleElem.text().trim()
+                    var resultUrl = titleElem.attr("href")
+
+                    // Extract actual destination URL from DDG uddg redirect parameter if present
+                    if (resultUrl.contains("uddg=")) {
+                        try {
+                            val parsedUri = Uri.parse(resultUrl)
+                            val actualUrl = parsedUri.getQueryParameter("uddg")
+                            if (!actualUrl.isNullOrBlank()) {
+                                resultUrl = actualUrl
+                            }
+                        } catch (_: Exception) {}
+                    }
+
+                    // If relative link, convert to absolute
+                    if (resultUrl.startsWith("//")) {
+                        resultUrl = "https:$resultUrl"
+                    }
+
+                    val snippet = snippetElem?.text()?.trim() ?: ""
+
+                    if (title.isNotBlank() && resultUrl.isNotBlank() && !resultUrl.startsWith("/")) {
+                        results.add(
+                            SearchResult(
+                                title = title,
+                                url = resultUrl,
+                                snippet = snippet
+                            )
                         )
-                    )
+                    }
                 }
-            }
 
-            if (results.isEmpty()) {
-                // Fallback attempt: check lite duckduckgo version
-                val liteResults = searchLite(query, maxResults)
-                if (liteResults.isSuccess && liteResults.getOrNull()?.isNotEmpty() == true) {
-                    return@withContext liteResults
+                if (results.isEmpty()) {
+                    // Fallback attempt: check lite duckduckgo version
+                    val liteResults = searchLite(query, maxResults)
+                    if (liteResults.isSuccess && liteResults.getOrNull()?.isNotEmpty() == true) {
+                        return@withContext liteResults
+                    }
                 }
-            }
 
-            Result.success(results)
+                Result.success(results)
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Search failed for query: $query", e)
             Result.failure(e)

@@ -446,7 +446,6 @@ object RemoteServerManager {
         val p = plan(context)
         val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
         val enabledAgents = com.example.gemini.data.agent.AgentPreferences.enabledSync(context)
-        val claudeEnabled = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
         val agyEnabled = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
         val core = buildString {
             append(q(bin)).append(" -f --token ").append(AuthPreferences.currentSecurityToken)
@@ -455,7 +454,7 @@ object RemoteServerManager {
             append(" --bind ").append(q(p.bind))
             append(" --tz-offset ").append(tz)
             if (agyEnabled && agyPath != null) append(" --bin ").append(q(agyPath))
-            if (claudeEnabled && claudePath != null) append(" --claude-bin ").append(q(claudePath))
+            if (claudePath != null) append(" --claude-bin ").append(q(claudePath))
             if (com.example.gemini.domain.model.AgentKind.OPENCODE in enabledAgents && openCodePath != null) append(" --opencode-bin ").append(q(openCodePath))
             if (com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents && codexPath != null) append(" --codex-bin ").append(q(codexPath))
             append(com.example.gemini.data.agent.AgentPreferences.bridgeFlags(context))

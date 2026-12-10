@@ -47,7 +47,37 @@ object ChatContextBridge {
         currentViewMode = upper
     }
 
+    fun openUrlInExternalChrome(context: android.content.Context, url: String) {
+        val uri = android.net.Uri.parse(url)
+        val chromeIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            setPackage("com.android.chrome")
+        }
+        try {
+            context.startActivity(chromeIntent)
+        } catch (_: android.content.ActivityNotFoundException) {
+            try {
+                val fallbackIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+                    addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to open external browser: ${e.message}")
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to open Chrome: ${e.message}")
+        }
+    }
+
     fun openOAuthUrlInApp(url: String, onCallbackDetected: ((String) -> Unit)? = null) {
+        val lower = url.lowercase(Locale.ROOT)
+        if (lower.contains("accounts.google.com") || lower.contains("google.com/o/oauth")) {
+            val appCtx = viewModel?.getApplication<android.app.Application>()
+            if (appCtx != null) {
+                openUrlInExternalChrome(appCtx, url)
+                return
+            }
+        }
         com.example.gemini.ui.browser.BrowserSessionManager.instance.openOAuthTab(url) { callbackUrl ->
             onCallbackDetected?.invoke(callbackUrl)
             requestViewMode("CHAT")
@@ -231,9 +261,8 @@ object ChatContextBridge {
                 val currentList = store.messages.value.toMutableList()
                 val lastMsg = currentList.lastOrNull()
                 if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.viaVoice) {
-                    val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(
-                        lastMsg.content + textChunk
-                    )
+                    val merged = mergeVoiceTranscriptChunks(lastMsg.content, textChunk)
+                    val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(merged)
                     if (sanitized.isBlank() && lastMsg.toolCalls.isEmpty()) return
                     val updated = lastMsg.copy(content = sanitized)
                     currentList[currentList.size - 1] = updated
@@ -335,7 +364,7 @@ object ChatContextBridge {
         return navigateToChatAndVerify(vm, prev, pinned)
     }
 
-    suspend fun openChatByName(chatName: String): ChatSwitchResult {
+    suspend fun openChatByName(chatName: String, stayInVoice: Boolean = false): ChatSwitchResult {
         val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
         val query = chatName.trim()
         if (query.isBlank()) return ChatSwitchResult(false, "Please specify a chat name to open.")
@@ -386,27 +415,47 @@ object ChatContextBridge {
         }
 
         val matchedConv = mergedConvs.first { it.id == match.candidate.id }
-        return navigateToChatAndVerify(vm, matchedConv, match.candidate.isPinned)
+        return navigateToChatAndVerify(vm, matchedConv, match.candidate.isPinned, stayInVoice = stayInVoice)
     }
 
     private suspend fun navigateToChatAndVerify(
         vm: ChatViewModel,
         matched: Conversation,
-        isPinned: Boolean
+        isPinned: Boolean,
+        stayInVoice: Boolean = false
     ): ChatSwitchResult {
         val targetId = matched.id
+        val keepVoiceUi = stayInVoice && isVoiceLandingVisible
         withContext(Dispatchers.Main) {
             isNewChatDraft = false
             explicitlySelectedChatId = targetId
-            closeOverlaysForChatNavigation()
-            internalNavCommand.value = InternalNavCommand(
-                id = navCommandSeq.incrementAndGet(),
-                target = AppNavigationRouter.NavTarget.Modal("CLOSE_OVERLAYS", "Chat Screen")
-            )
             vm.selectConversation(targetId)
             syncActiveProjectFromConversation(matched)
-            requestViewMode("CHAT")
-            requestSwitchToChatTab.value = true
+            if (!keepVoiceUi) {
+                closeOverlaysForChatNavigation()
+                internalNavCommand.value = InternalNavCommand(
+                    id = navCommandSeq.incrementAndGet(),
+                    target = AppNavigationRouter.NavTarget.Modal("CLOSE_OVERLAYS", "Chat Screen")
+                )
+                requestViewMode("CHAT")
+                requestSwitchToChatTab.value = true
+            }
+        }
+
+        if (keepVoiceUi) {
+            val deadline = System.currentTimeMillis() + 900L
+            while (System.currentTimeMillis() < deadline) {
+                val curId = withContext(Dispatchers.Main) { vm.currentConversation.value?.id }
+                if (curId == targetId) break
+                delay(40L)
+            }
+            return ChatSwitchResult(
+                success = true,
+                message = "Loaded${if (isPinned) " pinned" else ""} chat '${matched.title}' into active context while keeping Voice Mode active.",
+                matchedId = matched.id,
+                matchedTitle = matched.title,
+                isPinned = isPinned
+            )
         }
 
         // Wait up to 1400ms to confirm ViewModel + Compose ACTUALLY switched onto targetId & left Voice overlay
@@ -1202,7 +1251,7 @@ object ChatContextBridge {
      * Opens a specific chat on screen by its exact/partial ID, title, project name, or message keyword.
      * Closes the Drawer and In-Built Browser cleanly while keeping Voice active.
      */
-    suspend fun openChatById(chatId: String): ChatSwitchResult {
+    suspend fun openChatById(chatId: String, stayInVoice: Boolean = false): ChatSwitchResult {
         val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
         val query = chatId.trim()
         if (query.isBlank()) return ChatSwitchResult(false, "Please specify a chat ID to open.")
@@ -1233,7 +1282,18 @@ object ChatContextBridge {
                 .getPinnedConversationIds(vm.getApplication())
                 .contains(matched.id)
         }.getOrDefault(false)
-        return navigateToChatAndVerify(vm, matched, pinned)
+        return navigateToChatAndVerify(vm, matched, pinned, stayInVoice = stayInVoice)
+    }
+
+    internal fun mergeVoiceTranscriptChunks(prev: String, chunk: String): String {
+        if (prev.isBlank()) return chunk
+        if (chunk.isBlank()) return prev
+        val prevLast = prev.last()
+        val chunkFirst = chunk.first()
+        val needsSpace = !prevLast.isWhitespace() && !chunkFirst.isWhitespace() &&
+            chunkFirst !in setOf('.', ',', '!', '?', ':', ';', '\'', ')', ']', '”', '"') &&
+            (prevLast.isLetterOrDigit() || prevLast in setOf('.', ',', '!', '?', ':', ';', ')', ']', '"'))
+        return if (needsSpace) "$prev $chunk" else "$prev$chunk"
     }
 
     /**

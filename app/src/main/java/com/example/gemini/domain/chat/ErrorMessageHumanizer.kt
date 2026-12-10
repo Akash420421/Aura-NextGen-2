@@ -46,6 +46,8 @@ object ErrorMessageHumanizer {
         val retryHint = RETRY_DELAY_REGEX.find(combined)?.groupValues?.getOrNull(1)?.trim()
 
         val isQuota = errorCode == 429 ||
+            errorCode == 402 ||
+            lower.contains("payment required") ||
             lower.contains("resource_exhausted") ||
             lower.contains("model_capacity_exhausted") ||
             lower.contains("too many requests") ||
@@ -106,7 +108,7 @@ object ErrorMessageHumanizer {
             } else {
                 "This model is temporarily busy or out of quota. Wait a moment or switch to another model."
             }
-            isInvalidCredentials -> "Your credentials for this provider were rejected. Update or disconnect the key in OpenCode Providers & Keys settings."
+            isInvalidCredentials -> "Your API credentials were rejected. Check or update the key in Settings → API key (or Providers)."
             isAuth -> "Your session expired or needs sign-in. Reconnect your account in Settings."
             isMcpRuntime -> "Could not start this MCP tool server (missing runtime package or command). Check setup or disable it."
             isNetwork -> "Could not reach the server right now. Check your connection or retry in a moment."

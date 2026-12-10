@@ -285,10 +285,11 @@ object BrowserMcp {
             "prompt_text" to prop("string", "For a prompt: the text to answer with (default: the page's suggested text)"),
         ))
         put(tool("browser_batch",
-            "Run several browser tool calls in one round trip, in order, stopping at the first error. Use it whenever you can predict " +
-                "two or more steps, e.g. click a field, type, press Enter, then screenshot. Each item is {\"name\": tool name, \"input\": " +
-                "that tool's arguments}. Coordinates inside a batch refer to the screenshot taken before the batch. Results and images " +
-                "come back in order. Batches cannot be nested.",
+            "Run several browser tool calls in one round trip, in order, pausing on error. Use whenever you can predict " +
+                "2+ steps (e.g. fill fields, click, press Enter, read page). Each item: {\"name\": tool, \"input\": args}. " +
+                "Common inputs: browser_computer(action=click|type|key|scroll, ref/coordinate, text), " +
+                "browser_form_input(ref, value), browser_find(query), browser_read_page(filter=interactive|all), " +
+                "browser_open_url(url), browser_get_page_text(max_chars). Batches cannot be nested.",
             listOf("actions"),
             "actions" to JSONObject().put("type", "array").put("minItems", 1).put("description", "Tool calls to run in order")
                 .put("items", JSONObject().put("type", "object")
@@ -378,6 +379,9 @@ object BrowserMcp {
                     args.optString("ref_id").takeIf { it.isNotBlank() }?.let { opts.put("refId", it) }
                     if (args.has("max_chars")) opts.put("maxChars", args.optInt("max_chars"))
                     BrowserAgentIndicator.activity(tab.id, "Reading the page")
+                    withContext(Dispatchers.Main) {
+                        tab.webView?.url?.takeIf { it.isNotBlank() }?.let { tab.url = it }
+                    }
                     out.text(agentText(context, tab, "tree", opts))
                 }
                 "browser_find" -> {
@@ -1296,12 +1300,12 @@ object BrowserMcp {
                 val input = item?.optJSONObject("input") ?: JSONObject()
                 val label = "[${i + 1}/${actions.length()}] $name${input.optString("action").takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()}"
                 if (item == null || raw.isEmpty()) {
-                    out.text("$label: each action needs a name and an input object. Stopped here.")
+                    out.text("$label: each action needs a name and an input object. Halted.")
                     failed = true
                     break
                 }
                 if (name == "browser_batch") {
-                    out.text("$label: batches cannot be nested. Stopped here.")
+                    out.text("$label: batches cannot be nested. Halted.")
                     failed = true
                     break
                 }
@@ -1317,7 +1321,7 @@ object BrowserMcp {
                 }
                 if (first) out.text("$label: done")
                 if (result.optBoolean("isError")) {
-                    out.text("Batch stopped at step ${i + 1} of ${actions.length()} because it failed; later steps were not run.")
+                    out.text("Batch paused at step ${i + 1} of ${actions.length()}: completed $i step(s); step ${i + 1} needs attention before continuing.")
                     failed = true
                     break
                 }
@@ -1375,13 +1379,20 @@ object BrowserMcp {
         return true
     }
 
-    /** Lets the page react, then reports navigation, new tabs and dialogs. */
+    /** Lets the page react, syncs live URL & composite buffer, then reports navigation, new tabs and dialogs. */
     private suspend fun settle(tab: BrowserTabSession, before: PageState): String {
-        delay(250)
+        delay(150)
+        withContext(Dispatchers.Main) {
+            tab.webView?.let { wv ->
+                wv.url?.takeIf { it.isNotBlank() }?.let { tab.url = it }
+                wv.title?.takeIf { it.isNotBlank() }?.let { tab.title = it }
+                wv.postInvalidate()
+            }
+        }
         var now = pageState(tab)
         // Wait only for loads this action started: some pages never reach 100% (long polling)
         if (now.url != before.url || (!before.loading && now.loading)) {
-            waitLoad(tab, 6_000)
+            waitLoad(tab, 5_000)
             now = pageState(tab)
         }
         val notes = StringBuilder()
@@ -1401,7 +1412,7 @@ object BrowserMcp {
     /** Shows the agent cursor travelling to [t] and gives the user a moment to see it. */
     private suspend fun showPointer(tab: BrowserTabSession, t: Target, label: String) {
         BrowserAgentIndicator.moveTo(tab.id, t.x / t.vw, t.y / t.vh, label)
-        if (tab.isOnScreen) delay(230)
+        if (tab.isOnScreen) delay(120)
     }
 
     /** Short name for captions: `button "Sign in to your account"` -> `Sign in to your acco…`. */

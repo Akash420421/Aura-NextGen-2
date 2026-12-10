@@ -212,8 +212,8 @@ fun CodexSettingsScreen(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (state == CodexState.NOT_INSTALLED)
-                            "Codex CLI is not installed yet. Install it directly (auto-downloads OpenAI's official ARM64 binary if Termux pkg is unavailable), then sign in with your ChatGPT account."
-                        else status?.error ?: "Codex server is not ready yet.",
+                            "Intelligent CLI is not installed yet. Tap below to download OpenAI's official Linux build directly into your local workspace, then sign in with your ChatGPT account."
+                        else status?.error ?: "Intelligent server is not ready yet.",
                         fontSize = 12.5.sp,
                         lineHeight = 17.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
@@ -399,6 +399,19 @@ fun CodexSettingsScreen(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clip(RoundedCornerShape(8.dp))
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f)).padding(8.dp)
                 )
+                if (!j.running && j.exit_code != 0) {
+                    val manualCmd = "mkdir -p ~/.local/bin && curl -L -o /tmp/codex.tgz https://github.com/openai/codex/releases/download/rust-v0.174.0/codex-aarch64-unknown-linux-musl.tar.gz && tar -xzf /tmp/codex.tgz -C ~/.local/bin && mv ~/.local/bin/codex-aarch64-unknown-linux-musl ~/.local/bin/codex && chmod +x ~/.local/bin/codex"
+                    TextButton(
+                        onClick = {
+                            val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                            cm.setPrimaryClip(android.content.ClipData.newPlainText("Codex install command", manualCmd))
+                            com.example.gemini.ui.components.AppToastHelper.showToast("Manual install command copied", com.example.gemini.ui.components.ChatToastType.INFO)
+                        },
+                        modifier = Modifier.padding(top = 2.dp)
+                    ) {
+                        Text("Copy manual install command", fontSize = 12.sp)
+                    }
+                }
             }
             Text(
                 "Restarting ends replies currently running; chat history and sign-in stay saved.",

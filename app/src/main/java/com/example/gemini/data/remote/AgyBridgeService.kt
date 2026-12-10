@@ -258,7 +258,7 @@ class AgyBridgeService(
 
     private var isBridgeConnected: Boolean = false
     private var currentAuthState: Boolean = true
-    private var currentAuthChecking: Boolean = false
+    private var currentAuthChecking: Boolean = true
     private var currentHubStatus: String = "idle"
     private var currentHubError: String? = null
 
@@ -311,7 +311,7 @@ class AgyBridgeService(
         currentHubStatus = "stopped"
         currentHubError = null
         currentAuthState = true
-        currentAuthChecking = false
+        currentAuthChecking = true
         _systemConnectionState.value = SystemConnectionState.Offline
         AgyCsrfManager.instance.clearToken()
         try {

@@ -62,8 +62,9 @@ class OnboardingUiLogicTest {
             observedTotalBytes = totalBytes
         )
         assertTrue(dlHalf.isActive)
-        assertEquals(42, dlHalf.percent)
-        assertEquals("210/350 MB · 42%", WorkspaceInstallerProgress.formatActiveMetrics(dlHalf))
+        assertFalse(dlHalf.isFileSetupPhase)
+        assertEquals(60, dlHalf.percent)
+        assertEquals("210/350 MB · 60%", WorkspaceInstallerProgress.formatActiveMetrics(dlHalf))
 
         val dlEnd = WorkspaceInstallerProgress.mapState(
             LocalInstallerState.Downloading(
@@ -78,6 +79,8 @@ class OnboardingUiLogicTest {
             observedTotalBytes = totalBytes
         )
         assertTrue(dlEnd.fraction >= dlHalf.fraction)
+        assertFalse(dlEnd.isFileSetupPhase)
+        assertEquals(95, dlEnd.percent)
 
         val extractStart = WorkspaceInstallerProgress.mapState(
             LocalInstallerState.Extracting(
@@ -91,8 +94,9 @@ class OnboardingUiLogicTest {
             observedTotalBytes = totalBytes
         )
         assertTrue(extractStart.isActive)
-        assertTrue(extractStart.fraction >= dlEnd.fraction)
-        assertTrue(extractStart.percent in 70..75)
+        assertTrue(extractStart.isFileSetupPhase)
+        assertEquals(100, extractStart.percent)
+        assertEquals("File setup…", WorkspaceInstallerProgress.formatActiveMetrics(extractStart))
 
         val configuring = WorkspaceInstallerProgress.mapState(
             LocalInstallerState.Configuring("Configuring shell", 0.90f),
@@ -101,8 +105,8 @@ class OnboardingUiLogicTest {
             observedTotalBytes = totalBytes
         )
         assertTrue(configuring.isActive)
-        assertTrue(configuring.fraction >= extractStart.fraction)
-        assertEquals(97, configuring.percent)
+        assertTrue(configuring.isFileSetupPhase)
+        assertEquals(100, configuring.percent)
 
         val verifying = WorkspaceInstallerProgress.mapState(
             LocalInstallerState.Verifying("echo ok"),
@@ -111,7 +115,8 @@ class OnboardingUiLogicTest {
             observedTotalBytes = totalBytes
         )
         assertTrue(verifying.isActive)
-        assertEquals(98, verifying.percent)
+        assertTrue(verifying.isFileSetupPhase)
+        assertEquals(100, verifying.percent)
 
         val success = WorkspaceInstallerProgress.mapState(
             LocalInstallerState.Success("OK", "/prefix", "350 MB"),

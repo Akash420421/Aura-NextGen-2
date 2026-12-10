@@ -106,6 +106,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** The first-launch agent choice was made. */
     val hasChosenAgents: StateFlow<Boolean> = agentPrefs.hasChosen
 
+    fun readSavedAgentSelectionOrEmpty(): Set<AgentKind> = agentPrefs.readSavedSelectionOrEmpty()
+
     private val _isApplyingAgents = MutableStateFlow(false)
     /** The bridge is restarting for a new agent selection. */
     val isApplyingAgents: StateFlow<Boolean> = _isApplyingAgents.asStateFlow()
@@ -119,11 +121,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Applies an agent selection: saves it, starts / stops Claude Code in the app, leaves a chat of a disabled
      * agent, and restarts the bridge when its flags change (a disabled agent never runs there).
      */
-    fun applyAgents(agents: Set<AgentKind>) {
+    fun applyAgents(agents: Set<AgentKind>, preserveLegacyClaudeIfSaved: Boolean = true) {
         if (agents.isEmpty()) return
         val before = enabledAgents.value
         val firstChoice = !hasChosenAgents.value
-        agentPrefs.setEnabled(agents)
+        agentPrefs.setEnabled(agents, preserveLegacyClaudeIfSaved = preserveLegacyClaudeIfSaved)
+        authPreferences.setOnboardingCompletedSync(true)
         if (newChatAgent.value !in agents) claudePrefs.setNewChatAgent(if (AgentKind.AGY in agents) AgentKind.AGY else agents.first())
         if (AgentKind.CLAUDE in agents) {
             claudeBackend.start()

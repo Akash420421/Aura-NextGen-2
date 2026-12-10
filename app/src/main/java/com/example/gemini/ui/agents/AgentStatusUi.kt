@@ -131,6 +131,7 @@ fun claudeStatusEntry(
     status: ClaudeCliStatus?,
     error: String?,
     serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
     onSignIn: () -> Unit,
     onSetup: () -> Unit,
     onRestartServer: () -> Unit,
@@ -138,6 +139,9 @@ fun claudeStatusEntry(
 ): AgentStatusEntry {
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.CLAUDE, "Restarting…", ClaudeStatus.CHECKING.dotColor, "The local server is restarting.", pending = true)
+    }
+    if (state == ClaudeStatus.BRIDGE_OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(AgentKind.CLAUDE, "Starting…", ClaudeStatus.CHECKING.dotColor, "Starting the local server.", pending = true)
     }
     val auth = status?.auth
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
@@ -165,6 +169,7 @@ fun openCodeStatusEntry(
     state: com.example.gemini.data.agent.opencode.OpenCodeState,
     status: com.example.gemini.data.agent.opencode.OpenCodeStatus?,
     serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
     onSetup: () -> Unit,
     onRestartServer: () -> Unit,
     onRetry: () -> Unit
@@ -178,6 +183,9 @@ fun openCodeStatusEntry(
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.OPENCODE, "Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
     }
+    if (state == OpenCodeState.OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(AgentKind.OPENCODE, "Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
+    }
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.OPENCODE, state.label, color, detail, action,
         pending = state == OpenCodeState.CHECKING,
@@ -185,10 +193,10 @@ fun openCodeStatusEntry(
     )
     return when (state) {
         OpenCodeState.CHECKING -> entry("Starting… waiting for the server.")
-        OpenCodeState.READY -> entry(listOfNotNull(status?.version?.let { "OpenCode $it" }, if (status?.running == true) "running" else "starts with the first message").joinToString(" · "))
-        OpenCodeState.NOT_INSTALLED -> entry("OpenCode is not installed yet. The app can install it for you.", AgentStatusAction("Install", onSetup))
-        OpenCodeState.DISABLED -> entry("The server was started with OpenCode off.", AgentStatusAction("Restart", onRestartServer))
-        OpenCodeState.OUTDATED -> entry("This server has no OpenCode support yet. Update it.", AgentStatusAction("Restart", onRestartServer))
+        OpenCodeState.READY -> entry(listOfNotNull(status?.version?.let { "Aura Free $it" }, if (status?.running == true) "running" else "starts with the first message").joinToString(" · "))
+        OpenCodeState.NOT_INSTALLED -> entry("Aura Free is not installed yet. Tap Install to set it up.", AgentStatusAction("Install", onSetup))
+        OpenCodeState.DISABLED -> entry("The server was started with Aura Free off.", AgentStatusAction("Restart", onRestartServer))
+        OpenCodeState.OUTDATED -> entry("This server has no Aura Free support yet. Restart it.", AgentStatusAction("Restart", onRestartServer))
         OpenCodeState.OFFLINE -> entry("The server is not running.", AgentStatusAction("Start", onRestartServer))
         OpenCodeState.ERROR -> entry(status?.error, AgentStatusAction("Retry", onRetry))
     }
@@ -199,6 +207,7 @@ fun codexStatusEntry(
     status: com.example.gemini.data.agent.codex.CodexStatus?,
     account: com.example.gemini.data.agent.codex.CodexAccount?,
     serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
     onSetup: () -> Unit,
     onSignIn: () -> Unit,
     onRestartServer: () -> Unit,
@@ -214,6 +223,9 @@ fun codexStatusEntry(
     if (serverRestarting) {
         return AgentStatusEntry(AgentKind.CODEX, "Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
     }
+    if (state == CodexState.OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(AgentKind.CODEX, "Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
+    }
     fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
         AgentKind.CODEX, state.label, color, detail, action,
         pending = state == CodexState.CHECKING,
@@ -228,8 +240,7 @@ fun codexStatusEntry(
         )
         CodexState.SIGNED_OUT -> entry("Sign in with your ChatGPT account to use Codex.", AgentStatusAction("Sign in", onSignIn))
         CodexState.NOT_INSTALLED -> entry(
-            if (status?.termux_package == true) "Codex is not installed yet (pkg install codex). The app can install it for you."
-            else "Codex is not installed yet. The app can install it for you.",
+            "Intelligent CLI is not installed yet. Tap Install to set it up automatically.",
             AgentStatusAction("Install", onSetup)
         )
         CodexState.DISABLED -> entry("The server was started with Codex off.", AgentStatusAction("Restart", onRestartServer))

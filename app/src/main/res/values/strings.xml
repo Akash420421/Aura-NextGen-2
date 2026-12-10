@@ -1,7 +1,6 @@
 <resources>
     <string name="app_name">Aura AI</string>
     <string name="anti_term_name">Aura Terminal</string>
-    <string name="termux_name">Termux</string>
     <string name="accessibility_service_name">Aura AI Automation</string>
     <string name="accessibility_service_description">Lets Aura AI read the screen, take screenshots, tap, swipe, type and control apps when you ask it to.</string>
     <string name="copy_text">Copy</string>
@@ -58,10 +57,28 @@
     <string name="setup_benefit_3_desc">Your work stays on your device</string>
     <string name="setup_install_button">Install</string>
     <string name="setup_installing_label">Installing</string>
+    <string name="setup_file_setup_label">File setup…</string>
     <string name="setup_ready_label">Ready</string>
-    <string name="setup_skip_for_now">Skip for now</string>
     <string name="setup_state_expanded">Expanded</string>
     <string name="setup_state_collapsed">Collapsed</string>
+
+    <!-- Onboarding: Pick your agents screen -->
+    <string name="pick_agents_eyebrow">Last step</string>
+    <string name="pick_agents_title">Pick your agents</string>
+    <string name="pick_agents_subtitle">Aura AI runs only the agents you select. Change them anytime in Settings \u2192 Agents.</string>
+    <string name="pick_agents_continue_disabled">Select at least one agent</string>
+    <string name="pick_agents_continue_enabled">Continue</string>
+    <string name="pick_agent_expert_name">Expert</string>
+    <string name="pick_agent_expert_desc">Most capable agent for big, complex builds on your plan</string>
+    <string name="pick_agent_intelligent_name">Intelligent</string>
+    <string name="pick_agent_intelligent_desc">Plans and solves tasks step by step</string>
+    <string name="pick_agent_free_name">Aura Free</string>
+    <string name="pick_agent_free_desc">Free and open-source, 200+ providers</string>
+    <string name="pick_agent_apikey_name">API key</string>
+    <string name="pick_agent_apikey_desc">Use your own key with any provider</string>
+    <string name="pick_agents_state_selected">selected</string>
+    <string name="pick_agents_state_unselected">not selected</string>
+    <string name="settings_agents_name">Agents</string>
 
     <!-- Live Voice Notifications & Interrupt Resume -->
     <string name="notif_readout_single">%1$s par %2$s ka message: %3$s</string>

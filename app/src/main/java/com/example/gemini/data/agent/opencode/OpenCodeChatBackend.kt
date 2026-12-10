@@ -161,6 +161,7 @@ class OpenCodeChatBackend(
     private var emitJob: Job? = null
     private var refreshJob: Job? = null
     private var connected = false
+    @Volatile private var browserMcpEnsured = false
     // when the open chat's turn last started (System.nanoTime), and when its last event came (System.currentTimeMillis)
     private var turnStartedAt = 0L
     private var lastActivityAt = 0L
@@ -175,6 +176,7 @@ class OpenCodeChatBackend(
         if (loopJob?.isActive == true) return
         loopJob = backendScope.launch {
             refreshStatus()
+            ensureBrowserMcpRegistered()
             refreshModels()
             refreshAgents()
             while (isActive) {
@@ -196,9 +198,16 @@ class OpenCodeChatBackend(
                     connected = false
                     if (e is OpenCodeUnavailableException) {
                         _state.value = if (e.disabled) OpenCodeState.DISABLED else OpenCodeState.OUTDATED
-                    } else if (_state.value == OpenCodeState.READY) {
-                        // the stream dropped (bridge stopped?): READY is never re-checked otherwise, so the dot stayed green
-                        backendScope.launch(worker) { if (_state.value == OpenCodeState.READY) refreshStatus() }
+                    } else if (_state.value == OpenCodeState.READY || com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) {
+                        // the stream dropped during startup or while running: re-check instead of sticking
+                        if (com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) {
+                            _state.value = OpenCodeState.CHECKING
+                        }
+                        backendScope.launch(worker) {
+                            if (_state.value == OpenCodeState.READY || _state.value == OpenCodeState.CHECKING) {
+                                refreshStatus()
+                            }
+                        }
                     }
                 }
             ).collect { handleEvent(it) }
@@ -250,7 +259,9 @@ class OpenCodeChatBackend(
      * "Checking…" meanwhile (the periodic one does not, so the state does not flicker).
      */
     suspend fun refreshStatus(showProgress: Boolean = false) {
-        if (showProgress && _state.value != OpenCodeState.READY) _state.value = OpenCodeState.CHECKING
+        if ((showProgress || com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) && _state.value != OpenCodeState.READY) {
+            _state.value = OpenCodeState.CHECKING
+        }
         var result = client.status()
         while (result.exceptionOrNull()?.isBridgeUnreachable() == true &&
             com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()
@@ -266,6 +277,10 @@ class OpenCodeChatBackend(
                 _state.value = if (st.installed) OpenCodeState.READY else OpenCodeState.NOT_INSTALLED
             }
             .onFailure { e ->
+                if (e is java.io.IOException && com.example.gemini.data.agent.claude.BridgeStartup.isStartingUp()) {
+                    _state.value = OpenCodeState.CHECKING
+                    return
+                }
                 _state.value = when {
                     e is OpenCodeUnavailableException && e.disabled -> OpenCodeState.DISABLED
                     e is OpenCodeUnavailableException && e.outdated -> OpenCodeState.OUTDATED
@@ -329,6 +344,8 @@ class OpenCodeChatBackend(
                         .filter { it.a("connections").orEmpty().isNotEmpty() }
                     _connectedProviders.value = connectedRows.map { it.str("name") ?: it.str("id").orEmpty() }
                 }
+                val connectedIds = connectedRows.mapNotNull { it.str("id")?.lowercase() }.toSet()
+                val customIds = client.customProviders().getOrNull().orEmpty().map { it.id.lowercase() }.toSet()
                 val providerNames = client.get("/provider").getOrNull().obj().a("data").orEmpty()
                     .mapNotNull { p -> p.obj()?.let { OpenCodeProviderInfo(it.str("id") ?: return@mapNotNull null, it.str("name") ?: it.str("id")!!) } }
                 _providers.value = providerNames
@@ -339,13 +356,18 @@ class OpenCodeChatBackend(
                     .onSuccess { res ->
                         val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
                             .filter { (it.str("type") ?: "chat") == "chat" && it.bool("enabled") != false && it.str("status") != "deprecated" }
-                            .map { m ->
+                            .mapNotNull { m ->
                                 val provider = m.str("providerID").orEmpty()
-                                val id = "$provider/${m.str("id")}"
+                                val providerLower = provider.lowercase()
                                 val costObj = m.o("cost") ?: m.a("cost")?.firstOrNull()?.obj()
                                 val hasExplicitZeroInput = (costObj?.get("input") as? JsonPrimitive) != null && costObj.dbl("input") == 0.0
                                 val hasExplicitZeroOutput = (costObj?.get("output") as? JsonPrimitive) != null && costObj.dbl("output") == 0.0
                                 val free = hasExplicitZeroInput && hasExplicitZeroOutput
+                                val isBuiltinFree = free && (providerLower == "opencode" || providerLower == "zen" || providerLower == "aura")
+                                if (providerLower !in connectedIds && providerLower !in customIds && !isBuiltinFree) {
+                                    return@mapNotNull null
+                                }
+                                val id = "$provider/${m.str("id")}"
                                 AiModel(
                                     id = id,
                                     displayName = m.str("name") ?: m.str("id").orEmpty(),
@@ -412,8 +434,8 @@ class OpenCodeChatBackend(
         val list = all.filter { isModelVisible(it.id) }
         _availableModels.value = list
         _modelsError.value = when {
-            all.isEmpty() -> "No models: connect a provider in Settings → OpenCode."
-            list.isEmpty() -> "All models are turned off: turn some on in Settings → OpenCode → Providers."
+            all.isEmpty() -> "No models: connect a provider in Settings → Aura Free."
+            list.isEmpty() -> "All models are turned off: turn some on in Settings → Aura Free → Providers."
             else -> null
         }
         val cur = _selectedModelId.value
@@ -606,7 +628,7 @@ class OpenCodeChatBackend(
         val conv = store.currentConversation.value ?: return
         if (conv.agent != AgentKind.OPENCODE) return
         if (_state.value.isBlocking) {
-            _toasts.tryEmit("OpenCode is not available: ${_state.value.label}. Check Settings → OpenCode.")
+            _toasts.tryEmit("Aura Free is not available: ${_state.value.label}. Check Settings → Aura Free.")
             return
         }
         store.attachments.value = emptyList()
@@ -633,6 +655,7 @@ class OpenCodeChatBackend(
             startWatchdog()
             emitNow()
             if (conv.id !in createdSnapshot()) {
+                ensureBrowserMcpRegistered()
                 localConversations[conv.id] = updated
                 running.add(conv.id)
                 publishConversations()
@@ -645,7 +668,7 @@ class OpenCodeChatBackend(
                 }
                 val r = client.post("/session", body)
                 if (r.isFailure) {
-                    fail(msgId, "Could not start the OpenCode chat", r.exceptionOrNull())
+                    fail(msgId, "Could not start the Aura Free chat", r.exceptionOrNull())
                     return@launch
                 }
                 synchronized(created) { created.add(conv.id) }
@@ -662,7 +685,31 @@ class OpenCodeChatBackend(
                 put("text", promptText.ifBlank { "See the attached file." })
                 if (files.isNotEmpty()) put("files", JsonArray(files))
             })
-            if (r.isFailure) fail(msgId, "OpenCode did not take the message", r.exceptionOrNull())
+            if (r.isFailure) fail(msgId, "Aura Free did not take the message", r.exceptionOrNull())
+        }
+    }
+
+    /** Ensures Aura's built-in `browser_mcp` endpoint is registered in OpenCode's live MCP config. */
+    private suspend fun ensureBrowserMcpRegistered() {
+        if (browserMcpEnsured || com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode) return
+        val servers = client.mcpList().getOrNull() ?: return
+        val port = com.example.gemini.data.remote.AndroidLocalBridgeServer.instance.boundPort
+        val expectedUrl = "http://127.0.0.1:$port/browser"
+        val existingUrl = servers.firstOrNull { it.name == "browser_mcp" }
+            ?.config?.get("url")?.let { (it as? JsonPrimitive)?.content }.orEmpty()
+        if (existingUrl == expectedUrl) {
+            browserMcpEnsured = true
+            return
+        }
+        val deviceId = runCatching {
+            android.provider.Settings.Secure.getString(application.contentResolver, android.provider.Settings.Secure.ANDROID_ID)
+        }.getOrNull().orEmpty()
+        val headers = buildMap {
+            put("X-Client-Platform", "android")
+            if (deviceId.isNotBlank()) put("X-Device-Id", deviceId)
+        }
+        if (client.addRemoteMcp("browser_mcp", expectedUrl, headers).isSuccess) {
+            browserMcpEnsured = true
         }
     }
 

@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -21,12 +20,16 @@ import (
 )
 
 // Installing Codex from the app:
-//   - native Termux: the Termux package (`pkg install codex`), a normal Android build kept up to date by Termux;
-//   - elsewhere (Linux, proot Ubuntu): the official static Linux build from the latest GitHub release, checked
-//     against the release's sha256, into ~/.local/bin/codex. A copy managed by Codex's own installer (a link into
-//     ~/.codex/packages) is updated with `codex update` instead.
+//   - Everywhere on Linux / proot Ubuntu / Android Termux: resolves the latest release tag via GitHub's
+//     non-API web redirect (avoiding unauthenticated api.github.com 403 rate limits, with a verified fallback tag)
+//     and installs the official static Linux musl tarball into ~/.local/bin/codex. A copy managed by Codex's own
+//     installer (a link into ~/.codex/packages) is updated with `codex update` instead.
 
-const latestReleaseURL = "https://api.github.com/repos/openai/codex/releases/latest"
+var (
+	latestWebReleaseURL    = "https://github.com/openai/codex/releases/latest"
+	releaseDownloadBaseURL = "https://github.com/openai/codex/releases/download"
+	fallbackCodexTag       = "rust-v0.174.0"
+)
 
 // installJob is the one install / update that can run at a time; the app polls it.
 type installJob struct {
@@ -51,14 +54,6 @@ func (j *installJob) snapshot() map[string]interface{} {
 }
 
 func (m *Manager) install(ctx context.Context, j *installJob, update bool) error {
-	if m.termuxNative() {
-		if err := m.installTermuxPackage(ctx, j); err == nil {
-			m.afterInstall(j)
-			return nil
-		} else {
-			j.logf("Termux package install failed (%v); falling back to official static Linux binary…", err)
-		}
-	}
 	if update {
 		if bin, err := m.ResolveBinary(); err == nil {
 			if real, err := filepath.EvalSymlinks(bin); err == nil && strings.Contains(real, filepath.Join(".codex", "packages")) {
@@ -141,37 +136,107 @@ func releaseTarget() (string, error) {
 	return "", fmt.Errorf("Codex has no Linux build for %s", runtime.GOARCH)
 }
 
+// resolveLatestTag resolves the latest Codex release tag via GitHub's web redirect without calling the
+// rate-limited api.github.com JSON endpoint. Falls back to the cached tag or verified fallbackCodexTag on error/403.
+func (m *Manager) resolveLatestTag(ctx context.Context, j *installJob) string {
+	noRedirectClient := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestWebReleaseURL, nil)
+	if err == nil {
+		req.Header.Set("User-Agent", "Aura-AI-Codex-Installer/1.0")
+		if resp, derr := noRedirectClient.Do(req); derr == nil {
+			loc := resp.Header.Get("Location")
+			resp.Body.Close()
+			if idx := strings.LastIndex(loc, "/tag/"); idx >= 0 {
+				tag := loc[idx+len("/tag/"):]
+				if cut := strings.IndexAny(tag, "?#/"); cut >= 0 {
+					tag = tag[:cut]
+				}
+				tag = strings.TrimSpace(tag)
+				if tag != "" {
+					j.logf("Resolved release tag: %s", tag)
+					m.saveCachedReleaseTag(tag)
+					return tag
+				}
+			}
+		}
+	}
+	if cached := m.loadCachedReleaseTag(); cached != "" {
+		j.logf("Release lookup unavailable; using cached tag %s", cached)
+		return cached
+	}
+	j.logf("Release lookup unavailable; using verified fallback release %s", fallbackCodexTag)
+	return fallbackCodexTag
+}
+
+func (m *Manager) latestTagCachePath() string {
+	if m.HomeDir == "" {
+		return ""
+	}
+	return filepath.Join(m.HomeDir, ".codex", ".latest_tag")
+}
+
+func (m *Manager) saveCachedReleaseTag(tag string) {
+	p := m.latestTagCachePath()
+	if p == "" || tag == "" {
+		return
+	}
+	_ = os.MkdirAll(filepath.Dir(p), 0755)
+	_ = os.WriteFile(p, []byte(tag+"\n"), 0644)
+}
+
+func (m *Manager) loadCachedReleaseTag() string {
+	p := m.latestTagCachePath()
+	if p == "" {
+		return ""
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(raw))
+}
+
+func fetchOptionalSha256(ctx context.Context, client *http.Client, shaURL string) string {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, shaURL, nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Aura-AI-Codex-Installer/1.0")
+	resp, err := client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	if err != nil {
+		return ""
+	}
+	fields := strings.Fields(string(raw))
+	if len(fields) == 0 || len(fields[0]) != 64 {
+		return ""
+	}
+	return strings.ToLower(fields[0])
+}
+
 func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool) error {
 	target, err := releaseTarget()
 	if err != nil {
 		return err
 	}
 	j.logf("Platform: %s", target)
-	var rel struct {
-		TagName string `json:"tag_name"`
-		Assets  []struct {
-			Name   string `json:"name"`
-			URL    string `json:"browser_download_url"`
-			Digest string `json:"digest"`
-			Size   int64  `json:"size"`
-		} `json:"assets"`
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, latestReleaseURL, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	resp, err := http.DefaultClient.Do(req)
-	if err != nil {
-		return fmt.Errorf("could not get the latest release: %w", err)
-	}
-	err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&rel)
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || err != nil {
-		return fmt.Errorf("could not get the latest release (HTTP %d)", resp.StatusCode)
-	}
-	version := strings.TrimPrefix(rel.TagName, "rust-v")
-	j.logf("Latest version: %s", version)
+
+	tag := m.resolveLatestTag(ctx, j)
+	version := strings.TrimPrefix(tag, "rust-v")
+	j.logf("Target version: %s", version)
+
 	if update {
 		if bin, err := m.ResolveBinary(); err == nil {
 			if cur := m.Version(bin); cur == version {
@@ -182,32 +247,75 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 			}
 		}
 	}
+
 	name := "codex-" + target + ".tar.gz"
-	var url, digest string
-	for _, a := range rel.Assets {
-		if a.Name == name {
-			url, digest = a.URL, a.Digest
+	url := strings.TrimRight(releaseDownloadBaseURL, "/") + "/" + tag + "/" + name
+	dlClient := &http.Client{Timeout: 15 * time.Minute}
+	expectedSha := fetchOptionalSha256(ctx, dlClient, url+".sha256")
+
+	destDir := filepath.Join(m.HomeDir, ".local", "bin")
+	if err := os.MkdirAll(destDir, 0755); err != nil {
+		return err
+	}
+
+	var dlErr error
+	for attempt := 1; attempt <= 2; attempt++ {
+		if attempt > 1 {
+			j.logf("Retrying direct download (attempt %d/2)…", attempt)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(2 * time.Second):
+			}
+		}
+		j.logf("Downloading %s", url)
+		dlErr = m.downloadAndExtractRelease(ctx, dlClient, j, url, expectedSha, target, destDir)
+		if dlErr == nil {
+			break
 		}
 	}
-	if url == "" {
-		return fmt.Errorf("the release has no %s", name)
+	if dlErr != nil {
+		j.logf("Manual command: curl -L -o codex.tar.gz %s && tar -xzf codex.tar.gz", url)
+		return fmt.Errorf("%w (pass --codex-bin or run: curl -L -o codex.tar.gz %s)", dlErr, url)
 	}
-	j.logf("Downloading %s", url)
+
+	m.verMu.Lock()
+	m.version = ""
+	m.verMu.Unlock()
+	dest := filepath.Join(destDir, "codex")
+	if v := m.Version(dest); v == "" {
+		return fmt.Errorf("installed %s, but it does not start on this device", dest)
+	}
+	if prefix := m.termuxPrefix(); prefix != "" {
+		prefixBin := filepath.Join(prefix, "bin")
+		if fi, serr := os.Stat(prefixBin); serr == nil && fi.IsDir() {
+			linkPath := filepath.Join(prefixBin, "codex")
+			_ = os.Remove(linkPath)
+			_ = os.Symlink(dest, linkPath)
+		}
+	}
+	m.afterInstall(j)
+	return nil
+}
+
+func (m *Manager) downloadAndExtractRelease(
+	ctx context.Context,
+	client *http.Client,
+	j *installJob,
+	url, wantSha, target, destDir string,
+) error {
 	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	dl, err := http.DefaultClient.Do(dlReq)
+	dlReq.Header.Set("User-Agent", "Aura-AI-Codex-Installer/1.0")
+	dl, err := client.Do(dlReq)
 	if err != nil {
 		return err
 	}
 	defer dl.Body.Close()
 	if dl.StatusCode != http.StatusOK {
 		return fmt.Errorf("download: HTTP %d", dl.StatusCode)
-	}
-	destDir := filepath.Join(m.HomeDir, ".local", "bin")
-	if err := os.MkdirAll(destDir, 0755); err != nil {
-		return err
 	}
 	tgz, err := os.CreateTemp(destDir, ".codex-download-*.tgz")
 	if err != nil {
@@ -245,8 +353,8 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 		}
 	}
 	j.logf("Downloaded %d MB", done>>20)
-	if want := strings.TrimPrefix(digest, "sha256:"); want != "" && want != digest {
-		if got := hex.EncodeToString(h.Sum(nil)); got != want {
+	if wantSha != "" {
+		if got := hex.EncodeToString(h.Sum(nil)); got != wantSha {
 			return errors.New("the download does not match the release's checksum")
 		}
 		j.logf("Checksum OK")
@@ -255,18 +363,7 @@ func (m *Manager) installRelease(ctx context.Context, j *installJob, update bool
 	if _, err := tgz.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	if err := extractCodexTarball(tgz, target, destDir); err != nil {
-		return err
-	}
-	m.verMu.Lock()
-	m.version = ""
-	m.verMu.Unlock()
-	dest := filepath.Join(destDir, "codex")
-	if v := m.Version(dest); v == "" {
-		return fmt.Errorf("installed %s, but it does not start on this device", dest)
-	}
-	m.afterInstall(j)
-	return nil
+	return extractCodexTarball(tgz, target, destDir)
 }
 
 // extractCodexTarball installs `codex-<target>` as `<destDir>/codex` and preserves any companion

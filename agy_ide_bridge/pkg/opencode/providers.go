@@ -172,7 +172,25 @@ func (m *Manager) writeConfig() error {
 	if servers, err := m.loadMcp(); err == nil && len(servers) > 0 {
 		cfg["mcp"] = map[string]interface{}{"servers": servers}
 	}
+	if instrPath := m.ensureBrowserInstructionsFile(); instrPath != "" {
+		cfg["instructions"] = []string{instrPath}
+	}
 	return writePrivate(m.configPath(), cfg)
+}
+
+func (m *Manager) ensureBrowserInstructionsFile() string {
+	dir := m.dataDir()
+	if dir == "" {
+		return ""
+	}
+	p := filepath.Join(dir, "aura_instructions.md")
+	const body = "# Aura Android Browser Rules\n" +
+		"Do NOT call desktop tools.browser.* tools (which fail with [browser.not_attached] on Android).\n" +
+		"Whenever asked to browse, open a URL, read web pages, or fill web forms in the app, always use the `browser_mcp` MCP tools (`browser_open_url`, `browser_read_page`, `browser_find`, `browser_computer`, `browser_form_input`, `browser_get_page_text`, `browser_batch`).\n"
+	if err := writePrivate(p, body); err != nil {
+		return ""
+	}
+	return p
 }
 
 func keyHint(k string) string {

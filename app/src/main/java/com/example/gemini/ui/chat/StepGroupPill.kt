@@ -101,7 +101,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
                 onClick = onToggle
             )
             .semantics { stateDescription = if (group.expanded) "Expanded" else "Collapsed" }
-            .padding(horizontal = 4.dp, vertical = 3.dp),
+            .padding(horizontal = 0.dp, vertical = 3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(

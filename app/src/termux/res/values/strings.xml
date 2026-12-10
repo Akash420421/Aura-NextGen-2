@@ -2,5 +2,4 @@
 <resources>
     <string name="app_name">Aura AI</string>
     <string name="anti_term_name">Aura Terminal</string>
-    <string name="termux_name">Termux</string>
 </resources>

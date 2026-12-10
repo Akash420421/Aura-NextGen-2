@@ -387,13 +387,17 @@ class GeminiLiveWebSocket(
             // 0f-3. open_chat_by_name
             put(JSONObject().apply {
                 put("name", "open_chat_by_name")
-                put("description", "Opens ANY specific chat, pinned chat, archived chat, old project chat, or renamed conversation inside Aura on screen by searching title, project, pinned status, or database metadata (closes Drawer/Settings/Voice tab cleanly and verifies the active chat switched). Call when user asks e.g. 'jo chat pin hai wo kholo', 'pinned chat open karo', 'Flipkart E-Commerce website wala chat kholo', 'Project Alpha wala chat kholo', or 'Meeting Notes chat open karo'.")
+                put("description", "Loads or opens ANY specific chat, pinned chat, archived chat, old project chat, or renamed conversation inside Aura by searching title, project, pinned status, or database metadata. Keeps Voice Mode active by default when speaking in Voice unless stay_in_voice=false.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("chat_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "The name, project, keyword, or pin reference of the chat to open (e.g. 'pinned chat', 'Flipkart E-Commerce Website Design', 'Project Alpha')")
+                            put("description", "The name, project, keyword, or pin reference of the chat to load (e.g. 'pinned chat', 'Flipkart E-Commerce Website Design', 'Project Alpha')")
+                        })
+                        put("stay_in_voice", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Keep Voice Mode active on screen while switching active chat context (default true). Set false ONLY when user explicitly asks to leave Voice and open the text chat screen.")
                         })
                     })
                     put("required", JSONArray().apply { put("chat_name") })
@@ -403,13 +407,17 @@ class GeminiLiveWebSocket(
             // 0f-4. open_chat_by_id
             put(JSONObject().apply {
                 put("name", "open_chat_by_id")
-                put("description", "Opens a conversation on screen by its exact or partial conversation ID.")
+                put("description", "Loads or opens a conversation by its exact or partial conversation ID. Keeps Voice Mode active unless stay_in_voice=false.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("chat_id", JSONObject().apply {
                             put("type", "STRING")
                             put("description", "The ID of the conversation to open.")
+                        })
+                        put("stay_in_voice", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Keep Voice Mode active (default true); set false ONLY if leaving Voice to show chat screen.")
                         })
                     })
                     put("required", JSONArray().apply { put("chat_id") })

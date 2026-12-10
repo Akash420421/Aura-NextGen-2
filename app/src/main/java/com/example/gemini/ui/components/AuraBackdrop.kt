@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -32,6 +33,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.example.gemini.theme.isAppInDarkTheme
 import com.example.gemini.theme.onboardingPalette
@@ -66,6 +68,17 @@ object AuraBackdropSpec {
 
     const val SWAY_GROUP_A_DURATION_MS = 11000
     const val SWAY_GROUP_B_DURATION_MS = 15000
+
+    val RING_TR_INNER_COLOR = Color(0xFF6366F1).copy(alpha = 0.50f)
+    val RING_TR_OUTER_COLOR = Color(0xFF8B5CF6).copy(alpha = 0.30f)
+    val RING_BL_INNER_COLOR = Color(0xFF22A878).copy(alpha = 0.50f)
+    val RING_BL_OUTER_COLOR = Color(0xFF3B82F6).copy(alpha = 0.30f)
+
+    val LINE_COLOR_L1 = Color(0xFF3B82F6).copy(alpha = 0.50f)
+    val LINE_COLOR_L2 = Color(0xFF8B5CF6).copy(alpha = 0.50f)
+    val LINE_COLOR_L3 = Color(0xFF22A878).copy(alpha = 0.50f)
+    val LINE_COLOR_L4 = Color(0xFFEC4899).copy(alpha = 0.50f)
+    val LINE_COLOR_L5 = Color(0xFF6366F1).copy(alpha = 0.50f)
 
     @Immutable
     data class SliceTransform(
@@ -285,7 +298,8 @@ private class CachedBackdropPaths {
 fun AuraBackdrop(
     modifier: Modifier = Modifier,
     state: AuraBackdropState = rememberAuraBackdropState(),
-    isDark: Boolean = isAppInDarkTheme()
+    isDark: Boolean = isAppInDarkTheme(),
+    colorful: Boolean = false
 ) {
     val palette = onboardingPalette(isDark)
     val cachedPaths = remember { CachedBackdropPaths() }
@@ -293,12 +307,14 @@ fun AuraBackdrop(
     Spacer(
         modifier = modifier
             .fillMaxSize()
+            .clearAndSetSemantics {}
             .drawBehind {
                 if (size.width <= 0f || size.height <= 0f) return@drawBehind
                 cachedPaths.ensureBuilt(size)
 
                 val strokePx = 1.dp.toPx()
                 val ringStroke = Stroke(width = strokePx)
+                val lineStrokePx = if (colorful) 1.2.dp.toPx() else strokePx
                 val dashIntervals = floatArrayOf(
                     AuraBackdropSpec.DASH_ON_DP.dp.toPx(),
                     AuraBackdropSpec.DASH_OFF_DP.dp.toPx()
@@ -315,7 +331,7 @@ fun AuraBackdrop(
                 drawAnimatedRing(
                     center = topRightCenter,
                     baseRadius = outerRadius,
-                    baseColor = palette.ringOuter,
+                    baseColor = if (colorful) AuraBackdropSpec.RING_TR_OUTER_COLOR else palette.ringOuter,
                     stroke = ringStroke,
                     progress = state.outerRingProgress.value,
                     reducedMotion = state.reducedMotion
@@ -323,7 +339,7 @@ fun AuraBackdrop(
                 drawAnimatedRing(
                     center = topRightCenter,
                     baseRadius = innerRadius,
-                    baseColor = palette.borderStrong,
+                    baseColor = if (colorful) AuraBackdropSpec.RING_TR_INNER_COLOR else palette.borderStrong,
                     stroke = ringStroke,
                     progress = state.topRightInnerRingProgress.value,
                     reducedMotion = state.reducedMotion
@@ -332,7 +348,7 @@ fun AuraBackdrop(
                 drawAnimatedRing(
                     center = bottomLeftCenter,
                     baseRadius = outerRadius,
-                    baseColor = palette.ringOuter,
+                    baseColor = if (colorful) AuraBackdropSpec.RING_BL_OUTER_COLOR else palette.ringOuter,
                     stroke = ringStroke,
                     progress = state.outerRingProgress.value,
                     reducedMotion = state.reducedMotion
@@ -340,7 +356,7 @@ fun AuraBackdrop(
                 drawAnimatedRing(
                     center = bottomLeftCenter,
                     baseRadius = innerRadius,
-                    baseColor = palette.borderStrong,
+                    baseColor = if (colorful) AuraBackdropSpec.RING_BL_INNER_COLOR else palette.borderStrong,
                     stroke = ringStroke,
                     progress = state.bottomLeftInnerRingProgress.value,
                     reducedMotion = state.reducedMotion
@@ -359,17 +375,17 @@ fun AuraBackdrop(
                 val phase3 = if (state.reducedMotion) 0f else -(state.dashFlow3.value * dashPeriodPx)
 
                 val stroke15 = Stroke(
-                    width = strokePx,
+                    width = lineStrokePx,
                     cap = StrokeCap.Butt,
                     pathEffect = PathEffect.dashPathEffect(dashIntervals, phase15)
                 )
                 val stroke24 = Stroke(
-                    width = strokePx,
+                    width = lineStrokePx,
                     cap = StrokeCap.Butt,
                     pathEffect = PathEffect.dashPathEffect(dashIntervals, phase24)
                 )
                 val stroke3 = Stroke(
-                    width = strokePx,
+                    width = lineStrokePx,
                     cap = StrokeCap.Butt,
                     pathEffect = PathEffect.dashPathEffect(dashIntervals, phase3)
                 )
@@ -381,9 +397,9 @@ fun AuraBackdrop(
                         rotate(degrees = swayDeg * pA, pivot = center)
                     }
                 }) {
-                    drawPath(path = cachedPaths.l1, color = palette.borderStrong, style = stroke15)
-                    drawPath(path = cachedPaths.l2, color = palette.borderStrong, style = stroke24)
-                    drawPath(path = cachedPaths.l3, color = palette.borderStrong, style = stroke3)
+                    drawPath(path = cachedPaths.l1, color = if (colorful) AuraBackdropSpec.LINE_COLOR_L1 else palette.borderStrong, style = stroke15)
+                    drawPath(path = cachedPaths.l2, color = if (colorful) AuraBackdropSpec.LINE_COLOR_L2 else palette.borderStrong, style = stroke24)
+                    drawPath(path = cachedPaths.l3, color = if (colorful) AuraBackdropSpec.LINE_COLOR_L3 else palette.borderStrong, style = stroke3)
                 }
 
                 // Group B: L4, L5 (opposite sway direction)
@@ -393,8 +409,8 @@ fun AuraBackdrop(
                         rotate(degrees = -swayDeg * pB, pivot = center)
                     }
                 }) {
-                    drawPath(path = cachedPaths.l4, color = palette.borderStrong, style = stroke24)
-                    drawPath(path = cachedPaths.l5, color = palette.borderStrong, style = stroke15)
+                    drawPath(path = cachedPaths.l4, color = if (colorful) AuraBackdropSpec.LINE_COLOR_L4 else palette.borderStrong, style = stroke24)
+                    drawPath(path = cachedPaths.l5, color = if (colorful) AuraBackdropSpec.LINE_COLOR_L5 else palette.borderStrong, style = stroke15)
                 }
             }
     )

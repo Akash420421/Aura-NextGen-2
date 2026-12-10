@@ -1291,8 +1291,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             if (waOpenRes.currentStateSummary.isNotBlank()) put("current_state", waOpenRes.currentStateSummary)
                         }
                     } else {
-                        val res = ChatContextBridge.openChatByName(name)
-                        if (res.success) bringAuraToForeground(context)
+                        val stayInVoice = args.optBoolean("stay_in_voice", true)
+                        val res = ChatContextBridge.openChatByName(name, stayInVoice = stayInVoice)
+                        if (res.success && !stayInVoice) bringAuraToForeground(context)
                         JSONObject().apply {
                             put(
                                 "status",
@@ -1313,8 +1314,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "open_chat_by_id" -> {
                     val chatId = args.optString("chat_id", "").ifBlank { args.optString("id", "") }.trim()
-                    val res = ChatContextBridge.openChatById(chatId)
-                    if (res.success) bringAuraToForeground(context)
+                    val stayInVoice = args.optBoolean("stay_in_voice", true)
+                    val res = ChatContextBridge.openChatById(chatId, stayInVoice = stayInVoice)
+                    if (res.success && !stayInVoice) bringAuraToForeground(context)
                     JSONObject().apply {
                         put(
                             "status",

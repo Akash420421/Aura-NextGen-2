@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import com.example.gemini.data.agent.claude.ClaudeCliStatus
@@ -210,6 +211,7 @@ fun AccountsDialog(
     claudeStatus: ClaudeCliStatus?,
     onAgySignOut: () -> Unit,
     onAgyCancelSignIn: () -> Unit,
+    onAgySignIn: () -> Unit = {},
     onClaudeSignOut: () -> Unit,
     onClaudeSettings: () -> Unit,
     onDismiss: () -> Unit,
@@ -239,11 +241,17 @@ fun AccountsDialog(
         }
         com.example.gemini.data.remote.AgyAccounts.refresh()
     }
-    Dialog(onDismissRequest = onDismiss) {
-        Card(
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = true,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
             shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = Color.White),
-            elevation = CardDefaults.cardElevation(defaultElevation = 8.dp),
+            color = Color.White,
+            shadowElevation = 8.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
@@ -253,61 +261,50 @@ fun AccountsDialog(
                         Icon(Icons.Outlined.Close, "Close", tint = Color(0xFF737373))
                     }
                 }
-                Text(
-                    "Manage signed-in profiles for each tier.",
-                    fontSize = 12.sp,
-                    color = Color(0xFF737373)
-                )
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(12.dp))
 
-                // User profile banner at top when signed in
-                if (agy != null && (agy.isReady || agyAccountsState?.current?.signedIn == true) && effectiveAgy.email.isNotBlank()) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xFFF7F7F5),
-                        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                            AccountAvatar(AgentKind.AGY, agy, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 44.dp)
-                            Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(effectiveAgy.displayName.ifBlank { "Aura Account" }, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text(effectiveAgy.email, fontSize = 12.sp, color = Color(0xFF737373), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(14.dp))
-                }
-
-                // Intelligence Tiers: Expert | Intelligent | Aura Free Models | Deep Mode | API Key
+                // Intelligence Tiers: Expert | Intelligent | Aura Free | API Key
                 Text("Intelligence Tiers", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373))
                 Spacer(Modifier.height(8.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     agy?.let { entry ->
+                        val hasSaved = agyAccountsState?.accounts?.isNotEmpty() == true
                         val showAccountIdentity = entry.isReady || (agyAccountsState?.current?.signedIn == true && effectiveAgy.email.isNotBlank())
+                        val isSignedOutOrBusySignIn = !entry.isReady && (entry.isSignedOut || entry.label.contains("Sign", ignoreCase = true))
                         val subtitle = if (showAccountIdentity) {
                             effectiveAgy.email.ifBlank { entry.detail }
                         } else {
-                            entry.detail ?: "Tap to sign in or switch account"
+                            entry.detail ?: "Tap to sign in with Google in Chrome"
+                        }
+                        val rowClick = {
+                            when {
+                                entry.isReady || hasSaved -> showSavedAccounts = true
+                                isSignedOutOrBusySignIn -> {
+                                    onAgySignIn()
+                                    onDismiss()
+                                }
+                                entry.action != null -> {
+                                    entry.action.onClick()
+                                    onDismiss()
+                                }
+                                else -> {
+                                    onAgySignIn()
+                                    onDismiss()
+                                }
+                            }
                         }
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.AGY, entry, effectiveAgy.displayName.firstOrNull(), effectiveAgy.profilePictureUrl, size = 38.dp) },
                             title = "Expert",
                             subtitle = subtitle,
-                            onClick = {
-                                val hasSaved = agyAccountsState?.accounts?.isNotEmpty() == true
-                                when {
-                                    entry.isReady || hasSaved -> showSavedAccounts = true
-                                    entry.action != null -> {
-                                        entry.action.onClick()
-                                        onDismiss()
-                                    }
-                                    else -> showSavedAccounts = true
-                                }
-                            }
+                            actionLabel = when {
+                                entry.isReady -> null
+                                isSignedOutOrBusySignIn && !hasSaved -> "Sign in"
+                                else -> entry.action?.label
+                            },
+                            onClick = rowClick
                         )
                     }
 
@@ -317,6 +314,7 @@ fun AccountsDialog(
                             avatar = { AccountAvatar(AgentKind.CODEX, entry, codexEmail?.firstOrNull(), size = 38.dp) },
                             title = "Intelligent",
                             subtitle = if (entry.isReady) codexEmail ?: "Connected & ready" else entry.detail ?: "Tap to sign in or configure",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 if (!entry.isReady && entry.action != null) {
                                     entry.action.onClick()
@@ -332,8 +330,9 @@ fun AccountsDialog(
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.OPENCODE, entry, null, size = 38.dp) },
-                            title = "Aura Free Models",
+                            title = "Aura Free",
                             subtitle = if (entry.isReady) "Free & fast cloud models ready" else entry.detail ?: "Tap to set up free models",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 if (!entry.isReady && entry.action != null) {
                                     entry.action.onClick()
@@ -351,7 +350,8 @@ fun AccountsDialog(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.CLAUDE, entry, auth?.email?.firstOrNull(), size = 38.dp) },
                             title = "Deep Mode",
-                            subtitle = if (entry.isReady) auth?.email ?: "Claude Code ready" else entry.detail ?: "Tap to sign in with Claude",
+                            subtitle = if (entry.isReady) auth?.email ?: "Legacy agent ready" else entry.detail ?: "Tap to configure",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 if (!entry.isReady && entry.action != null) {
                                     entry.action.onClick()
@@ -367,8 +367,9 @@ fun AccountsDialog(
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.API_KEY, entry, null, size = 38.dp) },
-                            title = "API Key",
+                            title = "API key",
                             subtitle = entry.detail ?: "Direct provider keys on this device",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 onDirectApiSettings()
                                 onDismiss()
@@ -395,6 +396,7 @@ private fun SlimTierRow(
     avatar: @Composable () -> Unit,
     title: String,
     subtitle: String?,
+    actionLabel: String? = null,
     onClick: () -> Unit
 ) {
     Surface(
@@ -429,7 +431,23 @@ private fun SlimTierRow(
                     )
                 }
             }
-            Spacer(Modifier.width(10.dp))
+            if (!actionLabel.isNullOrBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = Color(0xFF171717)
+                ) {
+                    Text(
+                        text = actionLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.width(8.dp))
             Box(
                 modifier = Modifier
                     .size(8.dp)
