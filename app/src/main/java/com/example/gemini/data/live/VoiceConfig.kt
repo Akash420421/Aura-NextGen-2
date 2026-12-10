@@ -99,9 +99,10 @@ object VoiceConfig {
     // --- Notification Pipeline ---
     const val NOTIF_BATCH_DEBOUNCE_MS = 1500L
     const val NOTIF_BATCH_MAX_WAIT_MS = 4000L
-    const val NOTIF_SUMMARY_THRESHOLD = 4
-    const val NOTIF_MAX_CHARS = 250
+    const val NOTIF_SUMMARY_THRESHOLD = 2       // was 4
+    const val NOTIF_MAX_CHARS = 600             // was 250
     const val NOTIF_INTER_ITEM_PAUSE_MS = 500L
+    const val NOTIF_USER_QUIET_GAP_MS = 1200L
     const val NOTIF_MAX_QUEUE_SIZE = 32
 
     // --- Screen Verification & Action Execution ---

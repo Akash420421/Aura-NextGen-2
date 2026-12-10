@@ -354,7 +354,10 @@ class VoiceSessionController(
             }
             is VoiceEvent.EnqueueNotificationTask -> handleEnqueueNotification(event.task)
             is VoiceEvent.EnqueueSerializedDirective -> handleEnqueueDirective(event)
-            is VoiceEvent.PumpNotificationQueue -> tryDispatchNextQueuedOutput()
+            is VoiceEvent.PumpNotificationQueue -> {
+                notifPumpJob = null
+                tryDispatchNextQueuedOutput()
+            }
             is VoiceEvent.StateTimeout -> handleStateTimeout(event.expectedState, event.generation)
         }
     }
@@ -954,11 +957,14 @@ class VoiceSessionController(
         scheduleNotificationPump()
     }
 
-    private fun scheduleNotificationPump() {
+    internal fun notificationQueueSizeForTest(): Int = notificationQueue.size
+    internal fun isNotifPumpScheduledForTest(): Boolean = notifPumpJob?.isActive == true
+
+    private fun scheduleNotificationPump(delayMs: Long = VoiceConfig.NOTIF_INTER_ITEM_PAUSE_MS) {
         if (!sessionActive) return
-        notifPumpJob?.cancel()
+        if (notifPumpJob?.isActive == true) return
         notifPumpJob = actorScope?.launch {
-            delay(VoiceConfig.NOTIF_INTER_ITEM_PAUSE_MS)
+            delay(delayMs)
             eventChannel?.trySend(VoiceEvent.PumpNotificationQueue)
         }
     }
@@ -966,6 +972,14 @@ class VoiceSessionController(
     private fun tryDispatchNextQueuedOutput() {
         if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
         if (currentState != VoiceState.LISTENING) return
+        val now = clockMs()
+        if (lastTurnEndedAtMs > 0L && (now - lastTurnEndedAtMs) < VoiceConfig.NOTIF_USER_QUIET_GAP_MS) {
+            if (directiveQueue.isNotEmpty() || notificationQueue.isNotEmpty()) {
+                val remainingMs = (VoiceConfig.NOTIF_USER_QUIET_GAP_MS - (now - lastTurnEndedAtMs)).coerceAtLeast(50L)
+                scheduleNotificationPump(delayMs = remainingMs)
+            }
+            return
+        }
         if (isActionRunning) return
         if (uiCallbacks?.isKeyboardVisible() == true) return
         if (audioPlayer?.isPlaying() == true) return

@@ -34,7 +34,7 @@ class NotificationPipelineTest {
     )
 
     @Test
-    fun `two notifications within 200ms batch cleanly into two FIFO tasks naming app and sender`() {
+    fun `two notifications within 200ms batch into summary(2) and expand into two FIFO tasks on confirm`() {
         VoiceDiagnostics.debugEnabled = false
         var now = 1000L
         val pipeline = NotificationPipeline(
@@ -53,9 +53,14 @@ class NotificationPipelineTest {
         now += 500L
         assertTrue(pipeline.flushDueBatch(now).isEmpty())
 
-        // Flush after debounce expires
+        // Flush after debounce expires -> summary prompt at threshold 2
         now += 1500L
-        val tasks = pipeline.flushDueBatch(now)
+        val summaryTasks = pipeline.flushDueBatch(now)
+        assertEquals(1, summaryTasks.size)
+        assertTrue(summaryTasks[0].isSummaryPrompt)
+        assertTrue(summaryTasks[0].promptForModel.contains("2 naye notifications"))
+
+        val tasks = pipeline.handleUserConfirmationResponse("Haan padho")
         assertEquals(2, tasks.size)
         assertTrue(tasks[0].promptForModel.contains("WhatsApp"))
         assertTrue(tasks[0].promptForModel.contains("Rahul"))
@@ -103,9 +108,10 @@ class NotificationPipelineTest {
     }
 
     @Test
-    fun `long message over 250 chars truncates at word boundary and reveals full tail on yes`() {
+    fun `long message over 600 chars truncates at word boundary and reveals full tail on yes`() {
         VoiceDiagnostics.debugEnabled = false
-        val longBody = List(60) { "word$it" }.joinToString(" ")
+        assertEquals(600, VoiceConfig.NOTIF_MAX_CHARS)
+        val longBody = List(120) { "word$it" }.joinToString(" ")
         assertTrue(longBody.length > VoiceConfig.NOTIF_MAX_CHARS)
 
         val pipeline = NotificationPipeline(clockMs = { 1000L })
@@ -117,7 +123,7 @@ class NotificationPipelineTest {
 
         val contTasks = pipeline.handleUserConfirmationResponse("Haan poora padho")
         assertEquals(1, contTasks.size)
-        assertTrue(contTasks[0].promptForModel.contains("word59"))
+        assertTrue(contTasks[0].promptForModel.contains("word119"))
         assertFalse(pipeline.hasPendingPrompt())
     }
 
