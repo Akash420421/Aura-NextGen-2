@@ -857,7 +857,7 @@ class TrajectoryEngine {
         }
 
         val stepError = step.error_message?.error.realError() ?: step.error.realError()
-        val isRespondedChoiceNotice = respondedSteps.contains(stepIndex) ||
+        val isRespondedChoiceNotice = userRespondedStepIndices.contains(stepIndex) ||
             stepError?.user_error_message?.contains("Preferences Submitted", ignoreCase = true) == true
         val isErrorType = !isRespondedChoiceNotice && (
             step.type == CortexStepType.CORTEX_STEP_TYPE_ERROR_MESSAGE ||
