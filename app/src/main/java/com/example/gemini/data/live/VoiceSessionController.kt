@@ -42,7 +42,8 @@ data class VoiceNotificationSpeechTask(
     val id: String,
     val summaryLabel: String,
     val promptForModel: String,
-    val isSummaryPrompt: Boolean = false
+    val isSummaryPrompt: Boolean = false,
+    val enqueuedAtMs: Long = 0L
 )
 
 data class VoiceUiCallbacks(
@@ -177,6 +178,8 @@ class VoiceSessionController(
     private var pendingResumeOfferAwaitingReply: Boolean = false
     private var pendingResumeAfterBackchannel: Boolean = false
     private var lastTurnEndedAtMs: Long = 0L
+    private var lastUserSpeechEndedAtMs: Long = 0L
+    private var awaitingFirstAudioAfterSpeech: Boolean = false
     private var sessionActive: Boolean = false
 
     private val spokenSentenceBuf = StringBuilder()
@@ -384,6 +387,8 @@ class VoiceSessionController(
         acousticFilter.reset()
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
+        lastUserSpeechEndedAtMs = 0L
+        awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
         pendingSpeechTracker.clearRemainder()
         pendingSpeechTracker.markTurnFinishedWithoutInterrupt()
@@ -443,6 +448,8 @@ class VoiceSessionController(
         acousticFilter.reset()
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
+        lastUserSpeechEndedAtMs = 0L
+        awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
         resetSpeakerPreStream()
         pendingSpeechTracker.clearRemainder()
@@ -733,6 +740,8 @@ class VoiceSessionController(
                                     ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES * 8))
                                 }
                                 uiCallbacks?.onAmplitudeChanged(0f)
+                                lastUserSpeechEndedAtMs = clockMs()
+                                awaitingFirstAudioAfterSpeech = true
                                 transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
                             }
                         }
@@ -747,6 +756,8 @@ class VoiceSessionController(
                             }
                             speakerTurnRejected = false
                             uiCallbacks?.onAmplitudeChanged(0f)
+                            lastUserSpeechEndedAtMs = clockMs()
+                            awaitingFirstAudioAfterSpeech = true
                             transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
                         }
                     }
@@ -805,6 +816,12 @@ class VoiceSessionController(
 
         val player = audioPlayer ?: return
         lastModelAudioEnqueueMs = clockMs()
+        if (awaitingFirstAudioAfterSpeech) {
+            awaitingFirstAudioAfterSpeech = false
+            if (lastUserSpeechEndedAtMs > 0L) {
+                VoiceDiagnostics.recordFirstAudioLatency(lastModelAudioEnqueueMs - lastUserSpeechEndedAtMs)
+            }
+        }
         if (currentState != VoiceState.SPEAKING &&
             currentState != VoiceState.NOTIFICATION_READOUT &&
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
@@ -945,9 +962,11 @@ class VoiceSessionController(
         while (notificationQueue.size >= VoiceConfig.NOTIF_MAX_QUEUE_SIZE) {
             notificationQueue.removeFirst()
         }
-        notificationQueue.addLast(task)
+        val queuedTask = if (task.enqueuedAtMs > 0L) task else task.copy(enqueuedAtMs = clockMs())
+        notificationQueue.addLast(queuedTask)
+        VoiceDiagnostics.recordNotificationQueued()
         VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
-        VoiceDiagnostics.logNotificationEvent("queued", "id=${task.id} queueSize=${notificationQueue.size}")
+        VoiceDiagnostics.logNotificationEvent("queued", "id=${queuedTask.id} queueSize=${notificationQueue.size}")
         scheduleNotificationPump()
     }
 
@@ -998,6 +1017,8 @@ class VoiceSessionController(
 
         if (notificationQueue.isNotEmpty()) {
             val nextNotif = notificationQueue.removeFirst()
+            val starvation = if (nextNotif.enqueuedAtMs > 0L) (now - nextNotif.enqueuedAtMs).coerceAtLeast(0L) else 0L
+            VoiceDiagnostics.recordNotificationDispatched(starvation)
             VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
             VoiceDiagnostics.logNotificationEvent("spoken", "id=${nextNotif.id} label=${nextNotif.summaryLabel}")
             currentTurnIsNotificationReadout = true
@@ -1033,6 +1054,8 @@ class VoiceSessionController(
             if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 46) {
                 ws.sendAudioChunk(rawFrame)
                 if (continuousSilenceRunFrames == 26 && currentState == VoiceState.USER_SPEAKING) {
+                    lastUserSpeechEndedAtMs = clockMs()
+                    awaitingFirstAudioAfterSpeech = true
                     transitionTo(VoiceState.PROCESSING, "continuous_turn_pause")
                 }
             } else if (continuousSilenceRunFrames > 46 && continuousStreamedAnySpeech) {
@@ -1059,6 +1082,8 @@ class VoiceSessionController(
                         acceptContinuousOwnerTurn(ws, clockMs(), amplitude = 0.2f)
                         ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES * 8))
                         continuousStreamedAnySpeech = true
+                        lastUserSpeechEndedAtMs = clockMs()
+                        awaitingFirstAudioAfterSpeech = true
                     } else {
                         rejectContinuousOwnerTurn(dec.reason, notifyHint = true)
                     }

@@ -265,4 +265,47 @@ class OwnerVoiceAndFilterTest {
         assertTrue(prompt.contains("coughing"))
         assertTrue(prompt.contains("100% SILENT"))
     }
+
+    @Test
+    fun `voice diagnostics records gate attempts, rejects, p50 p95 distance and reject log format`() {
+        val logs = mutableListOf<String>()
+        val prevSink = VoiceDiagnostics.logSink
+        VoiceDiagnostics.resetSessionCounters()
+        VoiceDiagnostics.debugEnabled = true
+        VoiceDiagnostics.logSink = { level, tag, msg -> logs.add("$level/$tag:$msg") }
+        try {
+            val owner = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 0) 1f else 0f })
+            val stranger = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 8) 1f else 0f })
+            var probeVec = owner
+
+            val gate = DefaultSpeakerGate(
+                extractor = object : SpeakerEmbeddingExtractor {
+                    override val usesCosineDistanceThreshold: Boolean = true
+                    override fun extractEmbedding(pcm16k: ByteArray): FloatArray = probeVec
+                },
+                enabledProvider = { true },
+                profileLoader = { owner },
+                samplesLoader = { listOf(owner) },
+                thresholdProvider = { OwnerVoiceManager.DEFAULT_THRESHOLD },
+                strictModeProvider = { true }
+            )
+            val seg = ByteArray(VoiceConfig.FRAME_BYTES * 20) { 10 }
+            assertTrue(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f).allowed)
+            probeVec = stranger
+            assertFalse(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f).allowed)
+
+            val snap = VoiceDiagnostics.snapshot.value
+            assertEquals(2, snap.gateAttempts)
+            assertEquals(1, snap.gateRejects)
+            assertEquals(1, snap.gateReasonCounts["speaker_matched"])
+            assertEquals(1, snap.gateReasonCounts["speaker_mismatch"])
+            assertNotNull(snap.ownerDistanceP50)
+            assertNotNull(snap.ownerDistanceP95)
+            assertTrue(logs.any { it.startsWith("W/VoiceDbg:gate_reject reason=speaker_mismatch dist=") && it.contains(" thr=") })
+        } finally {
+            VoiceDiagnostics.logSink = prevSink
+            VoiceDiagnostics.debugEnabled = false
+            VoiceDiagnostics.resetSessionCounters()
+        }
+    }
 }

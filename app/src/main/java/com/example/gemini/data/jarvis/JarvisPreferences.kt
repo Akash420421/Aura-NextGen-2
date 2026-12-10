@@ -280,6 +280,8 @@ object JarvisPreferences {
     val voskWakeWordEnabled = pref("vosk_wake_word_enabled", false)
     /** Fail-closed owner verification gate flag (false preserves legacy fail-open fallback). */
     val voiceStrictOwnerGate = pref("voice_strict_owner_gate", false)
+    /** Enables gate/barge-in/notification/latency counters in VoiceDiagnostics. */
+    val voiceDebugMetrics = pref("voice_debug_metrics", true)
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */

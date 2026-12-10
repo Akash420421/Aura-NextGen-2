@@ -221,74 +221,78 @@ class DefaultSpeakerGate(
         }
         val durationMs = ((pcm16kSegment.size / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
         val strict = strictModeProvider()
-        // Very brief segments fall back only when strict mode is off; strict mode denies short segments
-        if (durationMs < minSegMs) {
-            if (strict) {
-                return SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
-            }
-            val requiredMargin = if (softSpeechBoostProvider()) 5.0f else VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
-            val proximityOk = rmsDb >= noiseFloorDb + requiredMargin
-            return SpeakerDecision(
-                allowed = proximityOk,
-                similarity = null,
-                reason = if (proximityOk) "short_segment_proximity_pass" else "short_segment_too_quiet"
-            )
-        }
-
-        // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes
-        val minSnrDb = if (softSpeechBoostProvider() && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) 2.2f else 4.5f
-        val snrDb = rmsDb - noiseFloorDb
-        if (snrDb < minSnrDb && rmsDb < -52.0f) {
-            return SpeakerDecision(allowed = false, similarity = 0f, reason = "low_snr_distant_voice")
-        }
-
-        val probe = extractor.extractEmbedding(pcm16kSegment)
-        if (probe == null) {
-            return SpeakerDecision(
-                allowed = !strict,
-                similarity = null,
-                reason = if (strict) "embedding_unavailable_deny" else "embedding_unavailable_fallback"
-            )
-        }
-
-        if (extractor.usesCosineDistanceThreshold) {
-            val matchedSamples = samples.filter { it.size == probe.size }
-            val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
-            if (matchedSamples.isEmpty() && matchedCentroid == null) {
-                return SpeakerDecision(
-                    allowed = !strict,
+        val decision: SpeakerDecision = run {
+            // Very brief segments fall back only when strict mode is off; strict mode denies short segments
+            if (durationMs < minSegMs) {
+                if (strict) {
+                    return@run SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
+                }
+                val requiredMargin = if (softSpeechBoostProvider()) 5.0f else VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
+                val proximityOk = rmsDb >= noiseFloorDb + requiredMargin
+                return@run SpeakerDecision(
+                    allowed = proximityOk,
                     similarity = null,
-                    reason = if (strict) "dim_mismatch_deny_needs_reenroll" else "embedding_dim_mismatch_fallback"
+                    reason = if (proximityOk) "short_segment_proximity_pass" else "short_segment_too_quiet"
                 )
             }
-            val result = OwnerVoiceManager.verifySpeakerVector(
-                probeVector = probe,
-                sampleVectors = matchedSamples,
-                centroidVector = matchedCentroid,
-                threshold = thresholdProvider()
-            )
-            return SpeakerDecision(
-                allowed = result.isMatch,
-                similarity = result.similarityPercent / 100f,
-                reason = if (result.isMatch) "speaker_matched" else "speaker_mismatch",
-                distance = result.distance,
-                threshold = result.threshold
-            )
-        }
 
-        val centroid = enrolled ?: samples.first()
-        if (strict && centroid.size != probe.size) {
-            return SpeakerDecision(allowed = false, similarity = null, reason = "dim_mismatch_deny_needs_reenroll")
+            // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes
+            val minSnrDb = if (softSpeechBoostProvider() && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) 2.2f else 4.5f
+            val snrDb = rmsDb - noiseFloorDb
+            if (snrDb < minSnrDb && rmsDb < -52.0f) {
+                return@run SpeakerDecision(allowed = false, similarity = 0f, reason = "low_snr_distant_voice")
+            }
+
+            val probe = extractor.extractEmbedding(pcm16kSegment)
+            if (probe == null) {
+                return@run SpeakerDecision(
+                    allowed = !strict,
+                    similarity = null,
+                    reason = if (strict) "embedding_unavailable_deny" else "embedding_unavailable_fallback"
+                )
+            }
+
+            if (extractor.usesCosineDistanceThreshold) {
+                val matchedSamples = samples.filter { it.size == probe.size }
+                val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
+                if (matchedSamples.isEmpty() && matchedCentroid == null) {
+                    return@run SpeakerDecision(
+                        allowed = !strict,
+                        similarity = null,
+                        reason = if (strict) "dim_mismatch_deny_needs_reenroll" else "embedding_dim_mismatch_fallback"
+                    )
+                }
+                val result = OwnerVoiceManager.verifySpeakerVector(
+                    probeVector = probe,
+                    sampleVectors = matchedSamples,
+                    centroidVector = matchedCentroid,
+                    threshold = thresholdProvider()
+                )
+                return@run SpeakerDecision(
+                    allowed = result.isMatch,
+                    similarity = result.similarityPercent / 100f,
+                    reason = if (result.isMatch) "speaker_matched" else "speaker_mismatch",
+                    distance = result.distance,
+                    threshold = result.threshold
+                )
+            }
+
+            val centroid = enrolled ?: samples.first()
+            if (strict && centroid.size != probe.size) {
+                return@run SpeakerDecision(allowed = false, similarity = null, reason = "dim_mismatch_deny_needs_reenroll")
+            }
+            val sim = cosineSimilarity(centroid, probe)
+            val pass = sim >= VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
+            SpeakerDecision(
+                allowed = pass,
+                similarity = sim,
+                reason = if (pass) "speaker_matched" else "speaker_mismatch",
+                distance = 1f - sim,
+                threshold = 1f - VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
+            )
         }
-        val sim = cosineSimilarity(centroid, probe)
-        val pass = sim >= VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
-        return SpeakerDecision(
-            allowed = pass,
-            similarity = sim,
-            reason = if (pass) "speaker_matched" else "speaker_mismatch",
-            distance = 1f - sim,
-            threshold = 1f - VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
-        )
+        VoiceDiagnostics.recordGateDecision(decision)
+        return decision
     }
 
     companion object {
