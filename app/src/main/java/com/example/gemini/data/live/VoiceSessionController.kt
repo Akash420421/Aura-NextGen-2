@@ -1,6 +1,7 @@
 package com.example.gemini.data.live
 
 import android.content.Context
+import com.example.gemini.data.jarvis.JarvisPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.Job
@@ -51,7 +52,8 @@ data class VoiceUiCallbacks(
     val onUserTurnStarted: () -> Unit,
     val onBargeInConfirmed: () -> Unit,
     val onMicPermissionOrHardwareError: (String) -> Unit,
-    val isKeyboardVisible: () -> Boolean = { false }
+    val isKeyboardVisible: () -> Boolean = { false },
+    val onOwnerVoiceRejected: (String) -> Unit = {}
 )
 
 /**
@@ -69,7 +71,8 @@ class VoiceSessionController(
     private val softSpeechBoostProvider: () -> Boolean = { true },
     private val vadSettingsProvider: () -> Pair<Float, VoiceConfig.NoiseFilterStrength> = {
         0.72f to VoiceConfig.NoiseFilterStrength.NORMAL
-    }
+    },
+    private val strictOwnerGateProvider: () -> Boolean = { JarvisPreferences.voiceStrictOwnerGate.value }
 ) {
     sealed class VoiceEvent {
         data class StartSession(
@@ -150,6 +153,7 @@ class VoiceSessionController(
     private val pendingSpeakerFrames = mutableListOf<ByteArray>()
     private var pendingSpeakerRmsSumDb: Double = 0.0
     private var pendingSpeakerFrameCount: Int = 0
+    private var ownerStage1Tried: Boolean = false
     private var ownerVerifiedLeaseExpiresAtMs: Long = 0L
     private var continuousTurnRejected: Boolean = false
     private var continuousTurnVerified: Boolean = false
@@ -278,6 +282,7 @@ class VoiceSessionController(
         pendingSpeakerFrames.clear()
         pendingSpeakerRmsSumDb = 0.0
         pendingSpeakerFrameCount = 0
+        ownerStage1Tried = false
         continuousTurnRejected = false
         continuousTurnVerified = false
         continuousStreamedAnySpeech = false
@@ -568,6 +573,7 @@ class VoiceSessionController(
                 pendingSpeakerFrames.clear()
                 pendingSpeakerFrameCount = 0
                 pendingSpeakerRmsSumDb = 0.0
+                ownerStage1Tried = false
                 speakerPreStreamState = SpeakerPreStreamState.IDLE
             }
             uiCallbacks?.onAmplitudeChanged(0f)
@@ -656,37 +662,14 @@ class VoiceSessionController(
                         for (pre in vadEvent.preRollFrames) ws.sendAudioChunk(pre)
                         for (on in vadEvent.onsetFrames) ws.sendAudioChunk(on)
                     } else {
-                        // Buffer onset frames until SPEAKER_MIN_SEGMENT_MS accumulates before opening remote turn
+                        // Buffer onset frames until verification window before opening remote turn
                         resetSpeakerPreStream()
                         speakerPreStreamState = SpeakerPreStreamState.VERIFYING
                         pendingSpeakerPreRoll = vadEvent.preRollFrames.map { it.copyOf() }
                         for (on in vadEvent.onsetFrames) pendingSpeakerFrames.add(on.copyOf())
                         pendingSpeakerRmsSumDb += vadEvent.rmsDb.toDouble()
                         pendingSpeakerFrameCount = 1
-                        val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
-                        if (bufferedMs >= VoiceConfig.SPEAKER_MIN_SEGMENT_MS) {
-                            val dec = speakerGate.allow(
-                                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
-                                rmsDb = vadEvent.rmsDb,
-                                noiseFloorDb = localVadGate.noiseFloorDb
-                            )
-                            if (dec.allowed) {
-                                speakerPreStreamState = SpeakerPreStreamState.ALLOWED
-                                uiCallbacks?.onUserTurnStarted()
-                                transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
-                                ws.sendActivityStart()
-                                for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
-                                for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
-                                pendingSpeakerPreRoll = emptyList()
-                                pendingSpeakerFrames.clear()
-                            } else {
-                                speakerPreStreamState = SpeakerPreStreamState.REJECTED
-                                speakerTurnRejected = true
-                                pendingSpeakerPreRoll = emptyList()
-                                pendingSpeakerFrames.clear()
-                                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
-                            }
-                        }
+                        evaluateManualVerifyStage(ws, event.amplitude)
                     }
                 }
                 is VadGateEvent.SpeechFrame -> {
@@ -702,34 +685,8 @@ class VoiceSessionController(
                             pendingSpeakerFrames.add(vadEvent.pcm16kFrame.copyOf())
                             pendingSpeakerRmsSumDb += vadEvent.rmsDb.toDouble()
                             pendingSpeakerFrameCount++
-                            val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
-                            if (bufferedMs >= VoiceConfig.SPEAKER_MIN_SEGMENT_MS) {
-                                val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
-                                val dec = speakerGate.allow(
-                                    pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
-                                    rmsDb = avgDb,
-                                    noiseFloorDb = localVadGate.noiseFloorDb
-                                )
-                                if (dec.allowed) {
-                                    speakerPreStreamState = SpeakerPreStreamState.ALLOWED
-                                    uiCallbacks?.onUserTurnStarted()
-                                    transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
-                                    uiCallbacks?.onAmplitudeChanged(event.amplitude)
-                                    ws.sendActivityStart()
-                                    for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
-                                    for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
-                                    pendingSpeakerPreRoll = emptyList()
-                                    pendingSpeakerFrames.clear()
-                                } else {
-                                    speakerPreStreamState = SpeakerPreStreamState.REJECTED
-                                    speakerTurnRejected = true
-                                    pendingSpeakerPreRoll = emptyList()
-                                    pendingSpeakerFrames.clear()
-                                    VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
-                                    uiCallbacks?.onAmplitudeChanged(0f)
-                                    transitionTo(VoiceState.LISTENING, "speaker_gate_pre_stream_rejected")
-                                }
-                            }
+                            uiCallbacks?.onAmplitudeChanged(event.amplitude * 0.45f)
+                            evaluateManualVerifyStage(ws, event.amplitude)
                         }
                     }
                 }
@@ -753,6 +710,9 @@ class VoiceSessionController(
                                 speakerTurnRejected = true
                                 VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", spDecision.reason)
                                 uiCallbacks?.onAmplitudeChanged(0f)
+                                if (strictOwnerGateProvider()) {
+                                    uiCallbacks?.onOwnerVoiceRejected(OWNER_REJECTED_HINT)
+                                }
                                 transitionTo(VoiceState.LISTENING, "speaker_gate_rejected")
                             } else {
                                 speakerTurnRejected = false
@@ -1067,12 +1027,34 @@ class VoiceSessionController(
                 if (currentState == VoiceState.USER_SPEAKING) {
                     transitionTo(VoiceState.LISTENING, "continuous_idle_silence")
                 }
+            } else if (strictOwnerGateProvider() &&
+                speakerPreStreamState == SpeakerPreStreamState.VERIFYING &&
+                continuousSilenceRunFrames == 10
+            ) {
+                // Strict 2-stage retry on short utterance ending between 320ms and 800ms before dropping buffer
+                val bufferedMs = bufferedSpeakerDurationMs()
+                if (bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
+                    val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+                    val dec = speakerGate.allow(
+                        pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                        rmsDb = avgDb,
+                        noiseFloorDb = localVadGate.noiseFloorDb
+                    )
+                    if (dec.allowed) {
+                        acceptContinuousOwnerTurn(ws, clockMs(), amplitude = 0.2f)
+                        ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES * 8))
+                        continuousStreamedAnySpeech = true
+                    } else {
+                        rejectContinuousOwnerTurn(dec.reason, notifyHint = true)
+                    }
+                }
             } else if (continuousSilenceRunFrames >= 20) {
                 // Reset unverified/rejected short segment cleanly after 400ms quiet room gap
                 if (speakerPreStreamState != SpeakerPreStreamState.IDLE) {
                     pendingSpeakerFrames.clear()
                     pendingSpeakerFrameCount = 0
                     pendingSpeakerRmsSumDb = 0.0
+                    ownerStage1Tried = false
                     speakerPreStreamState = SpeakerPreStreamState.IDLE
                 }
                 continuousTurnRejected = false
@@ -1111,21 +1093,23 @@ class VoiceSessionController(
             return
         }
 
-        // Owner lock enabled and lease not yet verified: buffer ~320ms cleanly then verify 128-d x-vector
+        // Owner lock enabled and lease not yet verified: buffer frames cleanly across 2-stage verification
         if (speakerPreStreamState != SpeakerPreStreamState.VERIFYING) {
             speakerPreStreamState = SpeakerPreStreamState.VERIFYING
             pendingSpeakerPreRoll = continuousPreRollRing.toList()
             pendingSpeakerFrames.clear()
             pendingSpeakerRmsSumDb = 0.0
             pendingSpeakerFrameCount = 0
+            ownerStage1Tried = false
         }
         pendingSpeakerFrames.add(acoustic.processedPcm.copyOf())
         pendingSpeakerRmsSumDb += acoustic.rmsDb.toDouble()
         pendingSpeakerFrameCount++
         uiCallbacks?.onAmplitudeChanged(amplitude * 0.45f)
 
-        val bufferedMs = ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
-        if (bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
+        val strict = strictOwnerGateProvider()
+        val bufferedMs = bufferedSpeakerDurationMs()
+        if (!ownerStage1Tried && bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
             val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
             val dec = speakerGate.allow(
                 pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
@@ -1133,34 +1117,139 @@ class VoiceSessionController(
                 noiseFloorDb = localVadGate.noiseFloorDb
             )
             if (dec.allowed) {
-                ownerVerifiedLeaseExpiresAtMs = now + VoiceConfig.OWNER_SESSION_LEASE_MS
-                continuousTurnVerified = true
-                continuousTurnRejected = false
-                speakerTurnRejected = false
+                acceptContinuousOwnerTurn(ws, now, amplitude)
+            } else if (strict) {
+                // Stage 1 failed under strict gate -> collect up to OWNER_VERIFY_WINDOW_MS (800ms) for Stage 2
+                ownerStage1Tried = true
+            } else {
+                rejectContinuousOwnerTurn(dec.reason, notifyHint = false)
+            }
+        } else if (strict && ownerStage1Tried && bufferedMs >= VoiceConfig.OWNER_VERIFY_WINDOW_MS) {
+            val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+            val dec = speakerGate.allow(
+                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                rmsDb = avgDb,
+                noiseFloorDb = localVadGate.noiseFloorDb
+            )
+            if (dec.allowed) {
+                acceptContinuousOwnerTurn(ws, now, amplitude)
+            } else {
+                rejectContinuousOwnerTurn(dec.reason, notifyHint = true)
+            }
+        }
+    }
+
+    private fun bufferedSpeakerDurationMs(): Long =
+        ((pendingSpeakerFrames.sumOf { it.size } / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
+
+    private fun evaluateManualVerifyStage(ws: VoiceAudioTransport, amplitude: Float) {
+        val strict = strictOwnerGateProvider()
+        val bufferedMs = bufferedSpeakerDurationMs()
+        val minMs = VoiceConfig.SPEAKER_MIN_SEGMENT_MS
+        if (!ownerStage1Tried && bufferedMs >= minMs) {
+            val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+            val dec = speakerGate.allow(
+                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                rmsDb = avgDb,
+                noiseFloorDb = localVadGate.noiseFloorDb
+            )
+            if (dec.allowed) {
                 speakerPreStreamState = SpeakerPreStreamState.ALLOWED
-                spokenSentenceBuf.clear()
-                uiCallbacks?.onSpokenSentenceUpdated("")
                 uiCallbacks?.onUserTurnStarted()
-                transitionTo(VoiceState.USER_SPEAKING, "continuous_owner_verified")
+                transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
+                uiCallbacks?.onAmplitudeChanged(amplitude)
+                ws.sendActivityStart()
                 for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
                 for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
                 pendingSpeakerPreRoll = emptyList()
                 pendingSpeakerFrames.clear()
-                continuousStreamedAnySpeech = true
-                uiCallbacks?.onAmplitudeChanged(amplitude.coerceAtLeast(0.20f))
+                ownerStage1Tried = false
+            } else if (strict) {
+                ownerStage1Tried = true
             } else {
-                continuousTurnRejected = true
-                speakerTurnRejected = true
                 speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                speakerTurnRejected = true
                 pendingSpeakerPreRoll = emptyList()
                 pendingSpeakerFrames.clear()
-                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_CONTINUOUS", dec.reason)
+                ownerStage1Tried = false
+                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
                 uiCallbacks?.onAmplitudeChanged(0f)
                 if (currentState != VoiceState.LISTENING) {
-                    transitionTo(VoiceState.LISTENING, "continuous_non_owner_rejected")
+                    transitionTo(VoiceState.LISTENING, "speaker_gate_pre_stream_rejected")
+                }
+            }
+        } else if (strict && ownerStage1Tried && bufferedMs >= VoiceConfig.OWNER_VERIFY_WINDOW_MS) {
+            val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
+            val dec = speakerGate.allow(
+                pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
+                rmsDb = avgDb,
+                noiseFloorDb = localVadGate.noiseFloorDb
+            )
+            if (dec.allowed) {
+                speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                uiCallbacks?.onUserTurnStarted()
+                transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified_stage2")
+                uiCallbacks?.onAmplitudeChanged(amplitude)
+                ws.sendActivityStart()
+                for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
+                for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
+                pendingSpeakerPreRoll = emptyList()
+                pendingSpeakerFrames.clear()
+                ownerStage1Tried = false
+            } else {
+                speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                speakerTurnRejected = true
+                pendingSpeakerPreRoll = emptyList()
+                pendingSpeakerFrames.clear()
+                ownerStage1Tried = false
+                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
+                uiCallbacks?.onAmplitudeChanged(0f)
+                uiCallbacks?.onOwnerVoiceRejected(OWNER_REJECTED_HINT)
+                if (currentState != VoiceState.LISTENING) {
+                    transitionTo(VoiceState.LISTENING, "speaker_gate_pre_stream_rejected")
                 }
             }
         }
+    }
+
+    private fun acceptContinuousOwnerTurn(ws: VoiceAudioTransport, now: Long, amplitude: Float) {
+        ownerVerifiedLeaseExpiresAtMs = now + VoiceConfig.OWNER_SESSION_LEASE_MS
+        continuousTurnVerified = true
+        continuousTurnRejected = false
+        speakerTurnRejected = false
+        speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+        ownerStage1Tried = false
+        spokenSentenceBuf.clear()
+        uiCallbacks?.onSpokenSentenceUpdated("")
+        uiCallbacks?.onUserTurnStarted()
+        transitionTo(VoiceState.USER_SPEAKING, "continuous_owner_verified")
+        for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
+        for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
+        pendingSpeakerPreRoll = emptyList()
+        pendingSpeakerFrames.clear()
+        continuousStreamedAnySpeech = true
+        uiCallbacks?.onAmplitudeChanged(amplitude.coerceAtLeast(0.20f))
+    }
+
+    private fun rejectContinuousOwnerTurn(reason: String, notifyHint: Boolean) {
+        continuousTurnRejected = true
+        speakerTurnRejected = true
+        speakerPreStreamState = SpeakerPreStreamState.REJECTED
+        ownerStage1Tried = false
+        pendingSpeakerPreRoll = emptyList()
+        pendingSpeakerFrames.clear()
+        VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_CONTINUOUS", reason)
+        uiCallbacks?.onAmplitudeChanged(0f)
+        if (notifyHint) {
+            uiCallbacks?.onOwnerVoiceRejected(OWNER_REJECTED_HINT)
+        }
+        if (currentState != VoiceState.LISTENING) {
+            transitionTo(VoiceState.LISTENING, "continuous_non_owner_rejected")
+        }
+    }
+
+    companion object {
+        const val OWNER_REJECTED_HINT = "Awaaz pehchani nahi gayi — dobara boliye"
     }
 
     private fun handleStateTimeout(expectedState: VoiceState, generation: Long) {

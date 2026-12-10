@@ -104,7 +104,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
         },
         thresholdProvider = { OwnerVoiceManager.currentThreshold() },
-        softSpeechBoostProvider = { JarvisPreferences.softSpeechBoostEnabled.value }
+        softSpeechBoostProvider = { JarvisPreferences.softSpeechBoostEnabled.value },
+        strictModeProvider = { JarvisPreferences.voiceStrictOwnerGate.value }
     )
 
     private val sessionController = VoiceSessionController(
@@ -114,7 +115,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         vadSettingsProvider = {
             JarvisPreferences.micSensitivityLevel.value to
                 VoiceConfig.NoiseFilterStrength.fromId(JarvisPreferences.noiseFilterStrength.value)
-        }
+        },
+        strictOwnerGateProvider = { JarvisPreferences.voiceStrictOwnerGate.value }
     )
     val voiceState: StateFlow<VoiceState> = sessionController.state
     val aecUnavailableBanner: StateFlow<Boolean> = sessionController.aecUnavailableBanner
@@ -599,7 +601,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     appContext?.let { Toast.makeText(it, msg, Toast.LENGTH_LONG).show() }
                 }
             },
-            isKeyboardVisible = { AutomationAccessibilityService.instance?.isKeyboardVisible() == true }
+            isKeyboardVisible = { AutomationAccessibilityService.instance?.isKeyboardVisible() == true },
+            onOwnerVoiceRejected = { msg ->
+                _statusText.value = msg
+                scope.launch(Dispatchers.Main) {
+                    appContext?.let { Toast.makeText(it, msg, Toast.LENGTH_SHORT).show() }
+                }
+            }
         )
 
         sessionController.startSession(context, transport, uiCallbacks)

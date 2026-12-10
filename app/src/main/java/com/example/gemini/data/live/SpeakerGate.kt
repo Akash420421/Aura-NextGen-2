@@ -1,5 +1,6 @@
 package com.example.gemini.data.live
 
+import com.example.gemini.data.jarvis.JarvisPreferences
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -11,7 +12,9 @@ import kotlin.math.sqrt
 data class SpeakerDecision(
     val allowed: Boolean,
     val similarity: Float? = null,
-    val reason: String
+    val reason: String,
+    val distance: Float? = null,
+    val threshold: Float? = null
 )
 
 /**
@@ -126,7 +129,8 @@ class DefaultSpeakerGate(
     @Volatile var samplesLoader: () -> List<FloatArray> = { emptyList() },
     @Volatile var samplesSaver: (List<FloatArray>) -> Unit = {},
     @Volatile var thresholdProvider: () -> Float = { OwnerVoiceManager.DEFAULT_THRESHOLD },
-    @Volatile var softSpeechBoostProvider: () -> Boolean = { true }
+    @Volatile var softSpeechBoostProvider: () -> Boolean = { true },
+    @Volatile var strictModeProvider: () -> Boolean = { JarvisPreferences.voiceStrictOwnerGate.value }
 ) : SpeakerGate {
 
     private var cachedEmbedding: FloatArray? = null
@@ -216,8 +220,12 @@ class DefaultSpeakerGate(
             VoiceConfig.SPEAKER_MIN_SEGMENT_MS
         }
         val durationMs = ((pcm16kSegment.size / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
-        // Very brief segments fall back cleanly when loud enough relative to room floor
+        val strict = strictModeProvider()
+        // Very brief segments fall back only when strict mode is off; strict mode denies short segments
         if (durationMs < minSegMs) {
+            if (strict) {
+                return SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
+            }
             val requiredMargin = if (softSpeechBoostProvider()) 5.0f else VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
             val proximityOk = rmsDb >= noiseFloorDb + requiredMargin
             return SpeakerDecision(
@@ -235,13 +243,23 @@ class DefaultSpeakerGate(
         }
 
         val probe = extractor.extractEmbedding(pcm16kSegment)
-            ?: return SpeakerDecision(allowed = true, similarity = null, reason = "embedding_unavailable_fallback")
+        if (probe == null) {
+            return SpeakerDecision(
+                allowed = !strict,
+                similarity = null,
+                reason = if (strict) "embedding_unavailable_deny" else "embedding_unavailable_fallback"
+            )
+        }
 
         if (extractor.usesCosineDistanceThreshold) {
             val matchedSamples = samples.filter { it.size == probe.size }
             val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
             if (matchedSamples.isEmpty() && matchedCentroid == null) {
-                return SpeakerDecision(allowed = true, similarity = null, reason = "embedding_dim_mismatch_fallback")
+                return SpeakerDecision(
+                    allowed = !strict,
+                    similarity = null,
+                    reason = if (strict) "dim_mismatch_deny_needs_reenroll" else "embedding_dim_mismatch_fallback"
+                )
             }
             val result = OwnerVoiceManager.verifySpeakerVector(
                 probeVector = probe,
@@ -252,17 +270,24 @@ class DefaultSpeakerGate(
             return SpeakerDecision(
                 allowed = result.isMatch,
                 similarity = result.similarityPercent / 100f,
-                reason = if (result.isMatch) "speaker_matched" else "speaker_mismatch"
+                reason = if (result.isMatch) "speaker_matched" else "speaker_mismatch",
+                distance = result.distance,
+                threshold = result.threshold
             )
         }
 
         val centroid = enrolled ?: samples.first()
+        if (strict && centroid.size != probe.size) {
+            return SpeakerDecision(allowed = false, similarity = null, reason = "dim_mismatch_deny_needs_reenroll")
+        }
         val sim = cosineSimilarity(centroid, probe)
         val pass = sim >= VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
         return SpeakerDecision(
             allowed = pass,
             similarity = sim,
-            reason = if (pass) "speaker_matched" else "speaker_mismatch"
+            reason = if (pass) "speaker_matched" else "speaker_mismatch",
+            distance = 1f - sim,
+            threshold = 1f - VoiceConfig.SPEAKER_SIMILARITY_THRESHOLD
         )
     }
 

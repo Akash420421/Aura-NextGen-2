@@ -278,6 +278,8 @@ object JarvisPreferences {
     val softSpeechBoostEnabled = pref("soft_speech_boost_enabled", true)
     /** Uses offline Vosk SpeechService + SpeakerModel for wake phrase standby when enabled. */
     val voskWakeWordEnabled = pref("vosk_wake_word_enabled", false)
+    /** Fail-closed owner verification gate flag (false preserves legacy fail-open fallback). */
+    val voiceStrictOwnerGate = pref("voice_strict_owner_gate", false)
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
