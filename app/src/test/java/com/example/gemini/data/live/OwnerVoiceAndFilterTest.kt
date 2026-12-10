@@ -77,13 +77,13 @@ class OwnerVoiceAndFilterTest {
         val strictOk = OwnerVoiceManager.verifySpeakerVector(probeOwner, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.STRICT_THRESHOLD)
         assertTrue("True owner should pass strict preset (dist=${strictOk.distance})", strictOk.isMatch)
 
-        // Borderline shifted tone (~0.66 distance): rejected on Strict (0.62), passes Balanced (0.70)
-        // cosSim ~ 0.34 -> cosDist ~ 0.66
+        // Borderline ~0.65: rejected on Strict (0.55), passes Balanced (0.68)
+        // cosSim ~ 0.35 -> cosDist ~ 0.65
         val probeBorderline = OwnerVoiceManager.normalizeVector(FloatArray(128) {
             when (it) {
-                0 -> 0.22f
-                1 -> 0.34f
-                2 -> 0.91f
+                0 -> 0.26f
+                1 -> 0.36f
+                2 -> 0.895f
                 else -> 0f
             }
         })
@@ -95,6 +95,10 @@ class OwnerVoiceAndFilterTest {
         // Stranger (~0.98 distance): fails all presets
         val probeStranger = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 9) 1f else 0f })
         assertFalse(OwnerVoiceManager.verifySpeakerVector(probeStranger, listOf(ownerSample1, ownerSample2), centroid, OwnerVoiceManager.RELAXED_THRESHOLD).isMatch)
+
+        assertEquals(OwnerVoiceManager.SensitivityPreset.STRICT, OwnerVoiceManager.SensitivityPreset.fromThreshold(OwnerVoiceManager.STRICT_THRESHOLD))
+        assertEquals(OwnerVoiceManager.SensitivityPreset.BALANCED, OwnerVoiceManager.SensitivityPreset.fromThreshold(OwnerVoiceManager.DEFAULT_THRESHOLD))
+        assertEquals(OwnerVoiceManager.SensitivityPreset.RELAXED, OwnerVoiceManager.SensitivityPreset.fromThreshold(OwnerVoiceManager.RELAXED_THRESHOLD))
     }
 
     @Test

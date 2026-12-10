@@ -16,9 +16,10 @@ import kotlin.math.sqrt
 object OwnerVoiceManager {
     private const val TAG = "OwnerVoiceManager"
 
-    const val STRICT_THRESHOLD = 0.62f
-    const val DEFAULT_THRESHOLD = 0.70f
-    const val RELAXED_THRESHOLD = 0.78f
+    // NOTE: cosine distance — LOWER = stricter (0.0 = identical voice)
+    const val STRICT_THRESHOLD = 0.55f   // strictest: sirf aapki awaaz
+    const val DEFAULT_THRESHOLD = 0.68f  // balanced (default)
+    const val RELAXED_THRESHOLD = 0.80f  // noisy room / tired voice
     const val REQUIRED_ENROLL_SAMPLES = 3
 
     enum class SensitivityPreset(
@@ -31,7 +32,7 @@ object OwnerVoiceManager {
             id = "strict",
             label = "Strict",
             threshold = STRICT_THRESHOLD,
-            subtitle = "Only your exact voice unlocks Aura"
+            subtitle = "Only your exact voice (sabse kathin)"
         ),
         BALANCED(
             id = "balanced",
@@ -43,7 +44,7 @@ object OwnerVoiceManager {
             id = "relaxed",
             label = "Relaxed",
             threshold = RELAXED_THRESHOLD,
-            subtitle = "Works better in noisy rooms or when tired/soft-spoken"
+            subtitle = "Noisy room me bhi chalta hai (sabse aasan)"
         );
 
         companion object {
@@ -51,8 +52,8 @@ object OwnerVoiceManager {
                 entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: BALANCED
 
             fun fromThreshold(value: Float): SensitivityPreset = when {
-                value <= 0.65f -> STRICT
-                value >= 0.75f -> RELAXED
+                value <= 0.58f -> STRICT
+                value >= 0.74f -> RELAXED
                 else -> BALANCED
             }
         }

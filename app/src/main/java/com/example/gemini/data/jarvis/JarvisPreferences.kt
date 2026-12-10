@@ -270,8 +270,8 @@ object JarvisPreferences {
     // ---- Part 7 Vosk 128-d Owner Voice Match & soft-speech controls
     /** Serialized JSON array of 128-d x-vector float arrays (up to 3 enrollment samples). */
     val ownerVoiceSamplesJson = pref("owner_voice_samples_json", "")
-    /** Cosine distance threshold: Strict = 0.62, Balanced = 0.70, Relaxed = 0.78. */
-    val ownerVoiceThreshold = pref("owner_voice_threshold", 0.70f)
+    /** Cosine distance threshold: Strict = 0.55, Balanced = 0.68, Relaxed = 0.80. */
+    val ownerVoiceThreshold = pref("owner_voice_threshold", 0.68f)
     /** Preset id: "strict", "balanced", "relaxed". */
     val ownerVoiceSensitivityPreset = pref("owner_voice_sensitivity_preset", "balanced")
     /** Boosts soft / whisper-quiet close-mic speech while keeping non-speech noise suppressed. */
