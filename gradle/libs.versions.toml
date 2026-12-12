@@ -1,5 +1,5 @@
 [versions]
-androidGradlePlugin = "9.0.1"
+androidGradlePlugin = "9.5.1"
 androidNdk = "27.1.12297006"
 androidxCore = "1.18.0"
 androidxCoreSplashscreen = "1.0.1"

@@ -39,7 +39,8 @@ plugins {
 
 android {
     namespace = "com.example.gemini"
-    compileSdk = 36
+    compileSdk = 37
+    compileSdkMinor = 1
     ndkVersion = libs.versions.androidNdk.get()
     defaultConfig {
         applicationId = "com.aura.ai"
