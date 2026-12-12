@@ -20,14 +20,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import android.widget.Toast
+import com.example.gemini.data.clipboard.SafeClipboard
 import com.example.gemini.theme.ClaudeTerracotta
 import com.example.gemini.theme.ClaudeThinkingDark
 import com.example.gemini.theme.ClaudeThinkingLight
 import com.example.gemini.theme.QuotaGreen
+import kotlinx.coroutines.delay
 
 /**
  * Collapsible & Editable Summary Card shown at the top of the chat
@@ -36,12 +42,25 @@ import com.example.gemini.theme.QuotaGreen
 @Composable
 fun ActiveContextSummaryCard(
     summaryText: String,
-    onEditSummary: (String) -> Unit,
-    onDeleteSummary: () -> Unit,
-    modifier: Modifier = Modifier
+    /** Null: the summary is the agent's own (Antigravity's checkpoint) and can't be edited or removed here. */
+    onEditSummary: ((String) -> Unit)? = null,
+    onDeleteSummary: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+    /** A line about the summary ("#2 · 5 steps summarized") in place of the tap hint while collapsed. */
+    caption: String? = null,
+    /** The summary is Markdown (Antigravity's checkpoints): drawn formatted when expanded. */
+    markdown: Boolean = false
 ) {
     var isExpanded by remember { mutableStateOf(false) }
     var showEditDialog by remember { mutableStateOf(false) }
+    var copied by remember { mutableStateOf(false) }
+    LaunchedEffect(copied) {
+        if (copied) {
+            delay(2000)
+            copied = false
+        }
+    }
+    val context = LocalContext.current
 
     val isDark = MaterialTheme.colorScheme.background.red < 0.5f
     val bgColor = if (isDark) ClaudeThinkingDark else ClaudeThinkingLight
@@ -58,7 +77,8 @@ fun ActiveContextSummaryCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable { isExpanded = !isExpanded }
+                    .semantics { stateDescription = if (isExpanded) "Expanded" else "Collapsed" }
+                    .clickable(onClickLabel = if (isExpanded) "Collapse" else "Expand") { isExpanded = !isExpanded }
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -103,14 +123,34 @@ fun ActiveContextSummaryCard(
                         }
                     }
                     Text(
-                        text = if (isExpanded) "Tap to collapse" else "Older turns compressed • Tap to view/edit",
+                        text = if (isExpanded) "Tap to collapse"
+                        else caption?.takeIf { it.isNotBlank() }
+                            ?: if (onEditSummary != null) "Older turns compressed • Tap to view/edit" else "Older turns compressed • Tap to read",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
+                // Copy Button (expanded only): its own tap target, so it doesn't toggle the card
+                if (isExpanded) IconButton(
+                    onClick = {
+                        if (SafeClipboard.copy(context, "Context summary", summaryText)) {
+                            copied = true
+                            Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = if (copied) Icons.Default.Check else Icons.Outlined.ContentCopy,
+                        contentDescription = "Copy",
+                        tint = if (copied) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier.size(15.dp)
+                    )
+                }
+
                 // Edit Button
-                IconButton(
+                if (onEditSummary != null) IconButton(
                     onClick = { showEditDialog = true },
                     modifier = Modifier.size(28.dp)
                 ) {
@@ -123,7 +163,7 @@ fun ActiveContextSummaryCard(
                 }
 
                 // Delete Button
-                IconButton(
+                if (onDeleteSummary != null) IconButton(
                     onClick = onDeleteSummary,
                     modifier = Modifier.size(28.dp)
                 ) {
@@ -158,18 +198,22 @@ fun ActiveContextSummaryCard(
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
-                    Text(
-                        text = summaryText,
-                        fontSize = 12.5.sp,
-                        lineHeight = 18.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                    )
+                    if (markdown) {
+                        MarkdownContent(content = summaryText)
+                    } else {
+                        Text(
+                            text = summaryText,
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                        )
+                    }
                 }
             }
         }
     }
 
-    if (showEditDialog) {
+    if (showEditDialog && onEditSummary != null) {
         EditSummaryDialog(
             initialText = summaryText,
             onSave = {

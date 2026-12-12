@@ -108,6 +108,27 @@ object JarvisMcp {
         put(tool("jarvis_help",
             "Repeat the Jarvis guide and the full tool list (when your first message was compacted away or you are unsure how to do something).",
             emptyList()))
+        // ---- Teams: the user's AI members and teams
+        put(tool("jarvis_teams",
+            "The user's Teams (AI members working as colleagues): members with role, agent and what they do now, teams, open tasks, and what " +
+                "waits on the user (Needs you, with ids). Read it before handing something to a member or team, or to read Needs you aloud.",
+            emptyList()))
+        put(tool("jarvis_teams_send",
+            "Hand the user's request to a Teams member or team (when the user names one, e.g. \"ask Backend to…\"). as=task (default): a task " +
+                "with a report in the team's chat; as=message: to a team, posted in its chat for the lead; to a member, a message in their DM. " +
+                "Returns at once; results show in Teams, don't wait for them.",
+            listOf("to", "text"),
+            "to" to prop("string", "A member's or team's name"),
+            "text" to prop("string", "What the user wants, complete on its own, in the user's words where possible"),
+            "as" to prop("string", "task (default) or message", listOf("task", "message")),
+            "title" to prop("string", "A short task title (optional)")))
+        put(tool("jarvis_teams_answer",
+            "Answer one Teams Needs-you item (ids from jarvis_teams) with the user's decision: approve, deny, always (approve and remember for " +
+                "that member), accept / no (suggestions), answer (text = the answer). Only with the user's clear words.",
+            listOf("id", "action"),
+            "id" to prop("string", "The item id from jarvis_teams"),
+            "action" to prop("string", "approve, deny, always, accept, no or answer"),
+            "text" to prop("string", "The answer or a note (optional)")))
         // ---- tasks (Jarvis as a manager)
         put(tool("jarvis_task_start",
             "Start a big, independent job as a TASK in its own new chat that the phone watches for you (a build, a refactor, a bug fix, a long " +
@@ -118,8 +139,9 @@ object JarvisMcp {
             "goal" to prop("string", "Full instructions for the task's agent: what to do, where, constraints, how to verify and what to report back"),
             "title" to prop("string", "Short name, 2-5 words (e.g. \"Release build\")"),
             "team" to prop("string", "One of your teams (jarvis_team_create): its agent, model, project and role are used unless given here"),
-            "agent" to prop("string", "claude, agy, opencode or codex (default: the team's, else the app's new-chat agent). OpenCode runs any provider's models (OpenAI-compatible, NVIDIA, Groq, free models); Codex is OpenAI's agent on the user's ChatGPT plan", listOf("claude", "agy", "opencode", "codex")),
+            "agent" to prop("string", "claude, agy, opencode, codex or dsh (default: the team's, else the app's new-chat agent). OpenCode runs any provider's models (OpenAI-compatible, NVIDIA, Groq, free models); Codex is OpenAI's agent on the user's ChatGPT plan; dsh is DeepSeek Harness (your API keys and endpoints)", listOf("claude", "agy", "opencode", "codex", "dsh")),
             "model" to prop("string", "Model id or part of its name (default: the team's, else the agent's default)"),
+            "effort" to prop("string", "Reasoning effort / thinking level for claude (low, medium, high, xhigh, max), codex (e.g. low, medium, high, xhigh) or dsh (e.g. off, low, medium, high, max); default: the model's default. AGY has a model per thinking level: choose it with model instead"),
             "project" to prop("string", "Project name or path to work in (default: the team's, else the active project)"),
             "open" to prop("boolean", "Also show the chat on screen (default false)"), managerId))
         put(tool("jarvis_task_list", "Your tasks: state (starting, running, waiting for approval, asking a question, no progress, done, failed, stopped), team, age and last note. Not for polling: the news comes to you by itself.",
@@ -166,7 +188,7 @@ object JarvisMcp {
                 "the diff and run the tests). jarvis_task_start(team=…) then uses its agent, model, project and role.",
             listOf("name"),
             "name" to prop("string", "Team name, one or two words"),
-            "agent" to prop("string", "claude, agy, opencode or codex (default: the app's new-chat agent)", listOf("claude", "agy", "opencode", "codex")),
+            "agent" to prop("string", "claude, agy, opencode, codex or dsh (default: the app's new-chat agent)", listOf("claude", "agy", "opencode", "codex", "dsh")),
             "model" to prop("string", "Model id or part of its name (default: the agent's default)"),
             "role" to prop("string", "What this team does and how it should work and report (sent with each of its tasks)"),
             "project" to prop("string", "Project name or path the team works in (default: the active project at the time)"),
@@ -212,9 +234,9 @@ object JarvisMcp {
             "refresh" to prop("boolean", "Fetch fresh numbers first (default true)")))
         // ---- chats
         put(tool("jarvis_list_chats",
-            "List chats of Claude Code, Antigravity, OpenCode and Codex, newest first, with paging. Jarvis' own hidden chats are left out unless asked for.",
+            "List chats of Claude Code, Antigravity, OpenCode, Codex and DeepSeek Harness, newest first, with paging. Jarvis' own hidden chats are left out unless asked for.",
             emptyList(),
-            "agent" to prop("string", "Only this agent", listOf("all", "claude", "agy", "opencode", "codex")),
+            "agent" to prop("string", "Only this agent", listOf("all", "claude", "agy", "opencode", "codex", "dsh")),
             "running" to prop("boolean", "Only chats that are working right now"),
             "project" to prop("string", "Only chats of a project (part of its name or path)"),
             "query" to prop("string", "Words in the title"),
@@ -244,7 +266,7 @@ object JarvisMcp {
             "Start a new chat. With a message it runs as a watched task (same as jarvis_task_start); without one an empty chat opens on screen. " +
                 "Use it only when the user asked for a new chat; prefer jarvis_task_start for delegated work.",
             emptyList(),
-            "agent" to prop("string", "claude, agy, opencode or codex (default: the app's current new-chat agent)", listOf("claude", "agy", "opencode", "codex")),
+            "agent" to prop("string", "claude, agy, opencode, codex or dsh (default: the app's current new-chat agent)", listOf("claude", "agy", "opencode", "codex", "dsh")),
             "message" to prop("string", "The first message / task"),
             "model" to prop("string", "Model id or name (default: the agent's default)"),
             "project" to prop("string", "Project name or path to work in (default: the active project)"),
@@ -266,7 +288,7 @@ object JarvisMcp {
         // ---- models and chat settings
         put(tool("jarvis_list_models",
             "Models available to each agent, marking the selected one.",
-            emptyList(), "agent" to prop("string", "Which agent (default the chat on screen, or all)", listOf("all", "claude", "agy", "opencode", "codex"))))
+            emptyList(), "agent" to prop("string", "Which agent (default the chat on screen, or all)", listOf("all", "claude", "agy", "opencode", "codex", "dsh"))))
         put(tool("jarvis_set_model",
             "Change the model. With id it changes that chat or task (also one that is not on screen); without id scope=screen changes the chat on screen, " +
                 "scope=jarvis the model of the Jarvis chat itself. The model can be a part of its name. Applies to the chat's next message.",
@@ -275,8 +297,10 @@ object JarvisMcp {
             "model" to prop("string", "Model id or part of its name, e.g. opus, sonnet, flash"),
             "scope" to prop("string", "screen (default) or jarvis", listOf("screen", "jarvis"))))
         put(tool("jarvis_set_effort",
-            "Claude Code chat on screen: set the reasoning effort.",
-            listOf("level"), "level" to prop("string", "low, medium, high, xhigh, max or default")))
+            "Set the reasoning effort (thinking level) of a Claude Code, Codex or DeepSeek Harness chat: with id that chat or task, without id the chat on screen. Applies to the chat's next message.",
+            listOf("level"),
+            "level" to prop("string", "claude: low, medium, high, xhigh, max; codex: e.g. low, medium, high, xhigh; dsh: model's levels; or default"),
+            "id" to prop("string", "Chat or task id to change (default: the chat on screen)")))
         put(tool("jarvis_set_thinking", "Claude Code chat on screen: turn extended thinking on or off.", listOf("enabled"),
             "enabled" to prop("boolean", "true or false")))
         put(tool("jarvis_set_permission_mode",
@@ -422,6 +446,12 @@ object JarvisMcp {
                     text("ok")
                 }
                 "jarvis_ignore" -> { JarvisController.onIgnored(args.optString("reason")); text("Ignored. Say nothing.") }
+                "jarvis_teams" -> text(com.example.gemini.data.teams.JarvisTeams.overview())
+                "jarvis_teams_send" -> com.example.gemini.data.teams.JarvisTeams.send(args.optString("to"), args.optString("text"),
+                    asTask = args.optString("as").ifBlank { "task" } != "message", title = args.optString("title").ifBlank { null })
+                    .fold({ text(it) }, { error(it.message ?: "failed") })
+                "jarvis_teams_answer" -> com.example.gemini.data.teams.JarvisTeams.answer(args.optString("id"), args.optString("action"), args.optString("text"))
+                    .fold({ text(it) }, { error(it.message ?: "failed") })
                 "jarvis_help" -> text((if (textChat) JarvisSkill.commandGuide() else JarvisSkill.guide()) + "\n\n## jarvis_mcp tools\n" + JarvisSkill.catalog())
                 "jarvis_task_start" -> taskStart(args, caller)
                 "jarvis_task_list" -> taskList(args, caller)
@@ -550,12 +580,7 @@ object JarvisMcp {
                 }
                 "jarvis_list_models" -> listModels(args)
                 "jarvis_set_model" -> setModel(args, caller)
-                "jarvis_set_effort" -> {
-                    val b = claudeOnScreen() ?: return error("The chat on screen is not a Claude Code chat.")
-                    val level = args.optString("level").lowercase()
-                    b.setEffort(if (level == "default" || level.isBlank()) null else level)
-                    text("Effort set to ${level.ifBlank { "default" }}.")
-                }
+                "jarvis_set_effort" -> setEffort(args, caller)
                 "jarvis_set_thinking" -> {
                     val b = claudeOnScreen() ?: return error("The chat on screen is not a Claude Code chat.")
                     b.setThinking(args.optBoolean("enabled"))
@@ -805,6 +830,7 @@ object JarvisMcp {
         "agy", "antigravity" -> AgentKind.AGY
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
+        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
         "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
@@ -829,7 +855,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "DeepSeek Harness"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
@@ -859,9 +885,11 @@ object JarvisMcp {
         val project = if (projectArg.isBlank()) null else findProject(projectArg) ?: return error("No project matches \"$projectArg\". Use jarvis_ide_list_projects.")
         val modelArg = args.optString("model").trim().ifBlank { if (team != null && team.agent == agent) team.model else "" }
         val model = modelArg.takeIf { it.isNotEmpty() }?.let { findModel(it, modelsFor(agent))?.id ?: return error("No ${agent.name.lowercase()} model matches \"$it\".") }
+        val effort = effortArg(args, agent, model).getOrElse { return error(it.message ?: "Bad effort.") }
         val t = JarvisTasks.start(
             agent, goal, args.optString("title").ifBlank { null }, model, project?.path,
-            owner = caller, team = team?.name.orEmpty(), brief = subAgentBrief(team)
+            owner = caller, team = team?.name.orEmpty(), brief = subAgentBrief(team),
+            effort = effort
         )
         // work started: the autopilot's patience starts over
         JarvisManagers.resetNudges(caller)
@@ -1309,19 +1337,48 @@ object JarvisMcp {
         val projectArg = args.optString("project").trim()
         val project = if (projectArg.isBlank()) null else findProject(projectArg) ?: return error("No project matches \"$projectArg\". Use jarvis_ide_list_projects.")
         val model = args.optString("model").trim().takeIf { it.isNotEmpty() }?.let { findModel(it, modelsFor(agent))?.id ?: return error("No $agent model matches \"$it\".") }
+        val effort = effortArg(args, agent, model).getOrElse { return error(it.message ?: "Bad effort.") }
         if (project != null) { TermuxDaemonManager.setActiveProject(project); vm.onProjectChanged(project.path) }
         vm.startNewChat(agent)
         model?.let { vm.selectModel(it) }
+        if (effort != null) {
+            when (agent) {
+                AgentKind.CLAUDE -> vm.claudeBackend.setEffort(effort)
+                AgentKind.CODEX -> vm.codexBackend.selectEffort(effort)
+                AgentKind.DSH -> vm.dshBackend.selectEffort(effort)
+                else -> {}
+            }
+        }
         vm.requestViewMode("CHAT")
         return text("Started an empty ${agent.name.lowercase()} chat on screen.")
     }
 
     // ---------------- models
 
+    private fun effortArg(args: JSONObject, agent: AgentKind, modelId: String?): Result<String?> {
+        val level = args.optString("effort").trim().lowercase()
+        if (level.isEmpty() || level == "default") return Result.success(null)
+        val levels = JarvisController.effortLevelsFor(agent, modelId).getOrElse { return Result.failure(it) }
+        return if (level in levels) Result.success(level)
+        else Result.failure(IllegalArgumentException("No effort \"$level\" for this ${agent.name.lowercase()} model. It supports: ${levels.joinToString()} (or default)."))
+    }
+
+    private suspend fun setEffort(args: JSONObject, caller: String): JSONObject {
+        val raw = args.optString("level").trim().lowercase()
+        val level = if (raw.isEmpty() || raw == "default") null else raw
+        val chatId = args.optString("id").trim().let { JarvisTasks.find(it)?.id ?: it }
+            .ifEmpty { vm.currentConversation.value?.id ?: return error("No chat on screen. Pass id to change another chat.") }
+        if (chatId != caller) foreign(chatId, caller)?.let { return error(it) }
+        val kind = JarvisController.agentOfChat(chatId)
+        JarvisController.setChatEffort(chatId, kind, level)?.let { return error(it) }
+        return text("Effort set to ${level ?: "default"}. It applies to the chat's next message.")
+    }
+
     private fun modelsFor(agent: AgentKind): List<AiModel> = when (agent) {
         AgentKind.CLAUDE -> vm.claudeBackend.availableModels.value
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
+        AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
@@ -1345,6 +1402,7 @@ object JarvisMcp {
             if (which == "all" || which == "agy") section("antigravity", AgentKind.AGY, vm.agyBackend.selectedModelId.value)
             if ((which == "all" || which == "opencode") && AgentKind.OPENCODE in vm.enabledAgents.value) section("opencode", AgentKind.OPENCODE, vm.openCodeBackend.selectedModelId.value)
             if ((which == "all" || which == "codex") && AgentKind.CODEX in vm.enabledAgents.value) section("codex", AgentKind.CODEX, vm.codexBackend.selectedModelId.value)
+            if ((which == "all" || which == "dsh") && AgentKind.DSH in vm.enabledAgents.value) section("dsh", AgentKind.DSH, vm.dshBackend.selectedModelId.value)
             if ((which == "all" || which == "api_key" || which == "apikey") && AgentKind.API_KEY in vm.enabledAgents.value) section("api_key", AgentKind.API_KEY, vm.directApiBackend.selectedModelId.value)
             put("jarvis_chat_model", JarvisPreferences.modelId.value.ifBlank { "default" })
         })
@@ -1375,6 +1433,7 @@ object JarvisMcp {
             if (kind == AgentKind.CLAUDE && JarvisPreferences.currentChatId.value.isNotBlank()) JarvisController.jarvisClaude.selectModel(m.id)
             if (kind == AgentKind.OPENCODE && JarvisPreferences.currentChatAgent.value == AgentKind.OPENCODE.name) JarvisController.jarvisOpenCode.selectModel(m.id)
             if (kind == AgentKind.CODEX && JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) JarvisController.jarvisCodex.selectModel(m.id)
+            if (kind == AgentKind.DSH && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) JarvisController.jarvisDsh.selectModel(m.id)
             if (kind == AgentKind.API_KEY && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) JarvisController.jarvisDirectApi.selectModel(m.id)
             return text("The Jarvis chat now uses ${m.displayName.ifBlank { m.id }}.")
         }
@@ -1430,6 +1489,19 @@ object JarvisMcp {
 
     private val P = JarvisPreferences
 
+    internal fun searchIsSwitch(key: String): Boolean =
+        settings.firstOrNull { it.key == key }?.let { it.values == "true|false" && !it.readOnly } == true
+
+    /** [key]'s value now, null when unknown or unreadable. */
+    internal suspend fun searchValue(key: String): Any? =
+        settings.firstOrNull { it.key == key }?.let { s -> runCatching { s.get() }.getOrNull() }
+
+    /** Changes [key] from a Settings search result. Null = done, else error message. */
+    internal suspend fun searchSet(key: String, value: String): String? =
+        settings.firstOrNull { it.key == key }?.set?.let { set ->
+            runCatching { set(value) }.getOrElse { it.message ?: "failed" }
+        } ?: "read-only"
+
     private val settings: List<Setting> by lazy {
         listOf(
             // ---- app (only when the user allowed it)
@@ -1445,10 +1517,10 @@ object JarvisMcp {
             bool("group_chats_by_workspace", "Group the chat list by project", false, { vm.groupChatsByWorkspace.value }, { vm.setGroupChatsByWorkspace(it) }),
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
-            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
-                    a == null -> "Use claude, agy, opencode, codex or api_key."
+                    a == null -> "Use claude, agy, opencode, codex, dsh or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."
                     else -> { vm.setNewChatAgent(a); null }
                 }

@@ -149,6 +149,13 @@ class BrowserTabSession(
     var agentZoomPinned = false
     var pendingDialog by mutableStateOf<BrowserJsDialog?>(null)
 
+    /** What the agent asked this tab not to load ([ResourceBlocker] bitmask). Zero means everything loads. */
+    @Volatile var blockMask: Int = 0
+    val blockedCount = java.util.concurrent.atomic.AtomicInteger()
+
+    /** The tab whose page opened this one (window.open / target=_blank), for DevTools clients' popup events. */
+    @Volatile var openerTabId: String? = null
+
     /** True while the user must not interact with the page (overlay shown, keyboard kept away). */
     val blocksUserInput: Boolean
         get() = aiBusy || (aiLocked && !userUnlocked)
@@ -247,6 +254,7 @@ class BrowserTabSession(
         put("consoleErrorCount", consoleLogs.count { it.level == "ERROR" })
         put("networkErrorCount", networkErrors.size)
         if (agentLocked) put("lockedByAgent", true)
+        if (blockMask != 0) put("blocking", ResourceBlocker.describe(blockMask)).put("blockedRequests", blockedCount.get())
         pendingDialog?.let { put("dialog", JSONObject().put("type", it.type).put("message", it.message.take(300))) }
     }
 }
@@ -625,8 +633,10 @@ class BrowserSessionManager private constructor() {
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        WebView.setWebContentsDebuggingEnabled(true)
+        // Only hold DevTools enabled while plugins, browser_mcp, or REA use it; debug builds keep it on
+        if (com.example.gemini.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         loadShortcutsIfNeeded(context)
+        com.example.gemini.ui.browser.mcp.CdpEndpoint.restore(context)
     }
 
     fun getActiveTab(): BrowserTabSession? {
@@ -951,15 +961,24 @@ class BrowserSessionManager private constructor() {
         }
     }
 
-    /** Whether a DevTools session (the extension host's or the browser MCP's) may be attached to [tab]. */
+    /** Whether a DevTools session (the extension host's, browser MCP's, or REA's) may be attached to [tab]. */
     private fun hasDevTools(tab: BrowserTabSession) =
-        BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id)
+        BrowserExtensionManager.instance.isHostRunning() || BrowserCdp.isAttached(tab.id) ||
+            com.example.gemini.data.rea.ReaWebBridge.hasDevTools(tab.id)
 
     /** Detaches every DevTools session from [tab] (Google sign-in must load without one), then runs [then] on the main thread. */
     private fun releaseDevTools(tab: BrowserTabSession, then: () -> Unit) {
+        com.example.gemini.data.rea.ReaWebBridge.releaseTab(tab.id)
         BrowserCdp.releaseThen(tab.id) {
             if (BrowserExtensionManager.instance.isHostRunning()) BrowserExtensionManager.instance.releaseTab(tab, then) else then()
         }
+    }
+
+    /** Sets what [tab] does not load ([ResourceBlocker] flags). Main thread; images switch at once, the rest from the next request. */
+    fun setResourceBlocking(tab: BrowserTabSession, mask: Int) {
+        if (tab.blockMask != mask) tab.blockedCount.set(0)
+        tab.blockMask = mask
+        tab.webView?.settings?.blockNetworkImage = mask and ResourceBlocker.IMAGES != 0
     }
 
     fun toggleDesktopMode(tab: BrowserTabSession?, context: Context? = null) {
@@ -1094,6 +1113,7 @@ class BrowserSessionManager private constructor() {
                 javaScriptCanOpenWindowsAutomatically = true
 
                 BrowserIdentity.applyTo(this, context, tab.isDesktopMode)
+                blockNetworkImage = tab.blockMask and ResourceBlocker.IMAGES != 0
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     isAlgorithmicDarkeningAllowed = false
@@ -1263,6 +1283,17 @@ class BrowserSessionManager private constructor() {
                     return super.onRenderProcessGone(view, detail)
                 }
 
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                    val mask = tab.blockMask
+                    if (mask != 0 && request != null) {
+                        ResourceBlocker.check(mask, request)?.let {
+                            tab.blockedCount.incrementAndGet()
+                            return it
+                        }
+                    }
+                    return super.shouldInterceptRequest(view, request)
+                }
+
                 override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                     val uri = request?.url ?: return false
                     val scheme = uri.scheme?.lowercase() ?: return false
@@ -1388,6 +1419,8 @@ class BrowserSessionManager private constructor() {
                     if (!isUserGesture) return false
                     val popupTab = BrowserTabSession(initialUrl = "", initialTitle = "New Tab").also {
                         it.isDesktopMode = tab.isDesktopMode
+                        it.blockMask = tab.blockMask
+                        it.openerTabId = tab.id
                     }
                     transport.webView = createWebView(context, popupTab, isDark, loadInitialUrl = false)
                     // A tab the browser MCP opens from a locked tab is locked too

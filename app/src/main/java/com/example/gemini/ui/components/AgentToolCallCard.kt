@@ -1,8 +1,6 @@
 package com.example.gemini.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import com.example.gemini.data.clipboard.SafeClipboard
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -19,6 +17,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Functions
@@ -35,6 +34,17 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +59,7 @@ import com.example.gemini.domain.model.ToolType
 import com.example.gemini.theme.*
 
 private val IMAGE_FILE_REGEX = Regex(".*\\.(png|jpe?g|webp|gif)(\\?.*)?$", RegexOption.IGNORE_CASE)
+private val BADGE_IMAGE_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "bmp")
 
 /**
  * Clean, professional inline tool call component matching Cursor & Claude developer UI.
@@ -79,6 +90,10 @@ fun AgentToolCallCard(
 
     val context = LocalContext.current
     val isExpanded = ToolCallExpansionCache.isExpanded(toolCall, default = false)
+    // a card whose output came cut (a preview, or an Antigravity step without its detail): opening it reads it whole
+    if (isExpanded && toolCall.detailPending) {
+        LaunchedEffect(toolCall.id) { com.example.gemini.domain.model.ToolDetailRequests.request(toolCall) }
+    }
 
     val isSearch = toolCall.toolType == ToolType.SEARCH_WEB
     val isReader = toolCall.toolType == ToolType.READ_URL
@@ -95,6 +110,22 @@ fun AgentToolCallCard(
     val isMcp = toolCall.toolType == ToolType.MCP
     val isBash = toolCall.toolType == ToolType.BASH
     val isSystemNotice = toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || toolCall.name == "system_notice"
+    val isUnknownTool = toolCall.toolType == ToolType.UNKNOWN && !isSystemNotice
+    val toolDisplayName = remember(toolCall.name) { readableToolName(toolCall.name) }
+    val shellKey = remember(toolCall.id, toolCall.command, toolCall.output, toolCall.status, isBash, toolCall.images.isEmpty()) {
+        if (isBash && toolCall.images.isEmpty() && toolCall.status != "RUNNING") ShellImageCache.key(toolCall.id, toolCall.command, toolCall.output) else null
+    }
+    val shellFound: List<com.example.gemini.domain.model.ChatAttachment> =
+        if (shellKey == null) emptyList() else shellPictures(shellKey, toolCall.command, toolCall.output)
+    val shownImages = toolCall.images.ifEmpty { shellFound }
+    val project = LocalChatWorkspace.current
+    val shownPath = remember(toolCall.filePath, project) {
+        toolCall.filePath?.takeIf { isViewFile || isEditFile || isListDir || isGrep || isFind }?.let { splitPath(shortPath(it, project)) }
+    }
+    val pictureNames = remember(shownImages, toolCall.command) { shownImages.map { pictureLabel(it.name, toolCall.command, shownImages.size) } }
+    val pictureFolder = remember(shownImages, project) {
+        if (shownImages.size > 1) commonFolder(shownImages.mapNotNull { it.path.takeIf { p -> p.startsWith("/") } }.takeIf { it.size == shownImages.size }.orEmpty(), project) else null
+    }
 
     val isPendingApproval = toolCall.status == "PENDING_APPROVAL"
     val isRunning = toolCall.status == "RUNNING"
@@ -102,6 +133,14 @@ fun AgentToolCallCard(
     val isRejected = toolCall.status == "REJECTED"
     val isSuccess = toolCall.status == "SUCCESS" || (toolCall.status != "FAILED" && !isTerminated && !isRejected && !isPendingApproval && toolCall.exitCode == 0)
     val isFailed = toolCall.status == "FAILED" || (toolCall.exitCode != null && toolCall.exitCode != 0 && !isTerminated && !isRejected)
+    val badgeCount = remember(shownImages.size, isViewFile, toolCall.detailPending, isSuccess, toolCall.filePath) {
+        when {
+            shownImages.isNotEmpty() -> shownImages.size
+            isViewFile && toolCall.detailPending && isSuccess &&
+                toolCall.filePath?.substringAfterLast('/')?.substringAfterLast('.', "")?.lowercase() in BADGE_IMAGE_EXTS -> 1
+            else -> 0
+        }
+    }
 
     val hasValidImagePayload = remember(toolCall.output) {
         HubMediaResolver.isRenderableImageSource(toolCall.output)
@@ -121,6 +160,7 @@ fun AgentToolCallCard(
         )
     }
     var showFullScreenViewer by remember { mutableStateOf(false) }
+    var showFullOutput by remember { mutableStateOf(false) }
 
     LaunchedEffect(toolCall.output, hasValidImagePayload) {
         if (hasValidImagePayload) {
@@ -175,6 +215,7 @@ fun AgentToolCallCard(
         isRunning && isGenImg -> "Generating image..."
         isRunning && isMcp -> "Executing MCP tool..."
         isRunning && isSystemNotice -> "System event..."
+        isRunning && isUnknownTool -> "Running $toolDisplayName..."
         isRunning -> "Executing in Termux..."
 
         isSuccess && isSystemNotice -> "System:"
@@ -182,12 +223,13 @@ fun AgentToolCallCard(
         isSuccess && isReader -> "Read page"
         isSuccess && isMath -> "Math evaluated"
         isSuccess && isViewFile -> "Read file"
-        isSuccess && isEditFile -> "Edited file"
+        isSuccess && isEditFile -> if (toolCall.createdFile) "Created file" else "Edited file"
         isSuccess && isListDir -> "Listed directory"
         isSuccess && (isFind || isGrep) -> "Searched code"
         isSuccess && isGenImg -> "Generated image"
         isSuccess && isMcp -> "MCP tool"
         isSuccess && isBash -> "Executed in Termux"
+        isSuccess && isUnknownTool -> toolDisplayName
         isSuccess -> "Executed"
 
         isTerminated -> "Stopped:"
@@ -322,12 +364,13 @@ fun AgentToolCallCard(
             }
         } else {
             // Flat, borderless single-line Header Row aligned flush with assistant Markdown column
-            val hasExpandableDetails = toolCall.output.isNotBlank() || isRunning || isPendingApproval
+            val hasExpandableDetails = toolCall.output.isNotBlank() || shownImages.isNotEmpty() || isRunning || isPendingApproval
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(6.dp))
-                    .clickable(enabled = hasExpandableDetails) { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
+                    .semantics { stateDescription = if (isExpanded) "Expanded" else "Collapsed" }
+                    .clickable(enabled = hasExpandableDetails, onClickLabel = if (isExpanded) "Collapse" else "Expand") { ToolCallExpansionCache.setExpanded(toolCall, !isExpanded) }
                     .padding(horizontal = 0.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -388,6 +431,24 @@ fun AgentToolCallCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+
+                if (isMcp && toolCall.name.contains("android_")) com.example.gemini.ui.vscreen.VScreenWatchLink()
+
+                if (badgeCount > 0) {
+                    Spacer(Modifier.width(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.1f)
+                    ) {
+                        Text(
+                            text = "$badgeCount",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                        )
+                    }
+                }
 
                 // Pristine Circular Terminate (Stop) Button while Running
                 if (isRunning && onTerminate != null && isBash) {
@@ -555,9 +616,9 @@ fun AgentToolCallCard(
                 }
             }
 
-        // Expanded Terminal / Tool Output (Web Search, Read Page & non-bash tools use a clean surface card instead of dark terminal)
+        // Expanded Terminal / Tool Output
         AnimatedVisibility(
-            visible = isExpanded && (isSearch || isReader || toolCall.output.isNotBlank() || isRunning || isPendingApproval),
+            visible = isExpanded && (isSearch || isReader || toolCall.output.isNotBlank() || shownImages.isNotEmpty() || isRunning || isPendingApproval),
             enter = fadeIn() + expandVertically(),
             exit = fadeOut() + shrinkVertically()
         ) {
@@ -594,16 +655,55 @@ fun AgentToolCallCard(
                             isMcp -> "MCP: ${toolCall.command}"
                             else -> if (isBash) "$ ${toolCall.command}" else toolCall.command
                         }
-                        Text(
-                            text = commandPrefix,
-                            fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = if (isWebCard || !isBash) 12.sp else 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 6.dp)
-                        )
+                        if (shownPath != null && (isViewFile || isEditFile || isListDir)) {
+                            val (folder, name) = shownPath
+                            val range = remember(toolCall.command) { LINE_RANGE.find(toolCall.command)?.value.orEmpty() }
+                            Text(
+                                text = buildAnnotatedString {
+                                    append((if (isListDir) "Folder:" else "File:") + " ")
+                                    withStyle(SpanStyle(color = Color.Gray, fontWeight = FontWeight.Normal)) { append(folder) }
+                                    append(name.ifBlank { folder.ifBlank { toolCall.command } })
+                                    if (range.isNotBlank()) withStyle(SpanStyle(color = Color.Gray, fontWeight = FontWeight.Normal)) { append(range) }
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.5.sp,
+                                color = ClaudeTerracotta,
+                                modifier = Modifier.weight(1f).padding(end = 6.dp).pathGestures(toolCall.filePath.orEmpty())
+                            )
+                        } else {
+                            val commandOpen = ToolCallExpansionCache.isPartOpen(toolCall, "command")
+                            var commandLong by remember(toolCall.id) { mutableStateOf(false) }
+                            Column(Modifier.weight(1f).padding(end = 6.dp)) {
+                                val commandFeed = com.example.gemini.ui.components.feedselect.rememberFeedText(0L)
+                                Text(
+                                    text = commandPrefix,
+                                    fontFamily = if (isBash || isMcp) FontFamily.Monospace else FontFamily.Default,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = if (isWebCard || !isBash) 12.sp else 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f),
+                                    maxLines = if (commandOpen) Int.MAX_VALUE else COMMAND_FOLD_LINES,
+                                    overflow = TextOverflow.Ellipsis,
+                                    onTextLayout = {
+                                        commandFeed?.onTextLayout?.invoke(it)
+                                        if (!commandOpen) commandLong = it.hasVisualOverflow
+                                    },
+                                    modifier = commandFeed?.modifier ?: Modifier
+                                )
+                                if (commandLong || commandOpen) {
+                                    Text(
+                                        text = if (commandOpen) "Show less ▲" else "Show full command ▼",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ClaudeTerracotta.copy(alpha = 0.75f),
+                                        modifier = Modifier
+                                            .padding(top = 2.dp)
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable(role = Role.Button) { ToolCallExpansionCache.togglePart(toolCall, "command") }
+                                            .padding(vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
 
                         if (toolCall.durationMs != null && toolCall.durationMs > 0) {
                             Text(
@@ -615,14 +715,30 @@ fun AgentToolCallCard(
                             )
                         }
 
+                        val openPath = toolCall.filePath?.takeIf { it.isNotBlank() && (isViewFile || isEditFile) }
+                        if (openPath != null) {
+                            val fileLinks = LocalFileLinkHandler.current
+                            IconButton(
+                                onClick = { fileLinks.onOpenFile(java.net.URLEncoder.encode(openPath, "UTF-8")) },
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.OpenInNew,
+                                    contentDescription = "Open file",
+                                    tint = Color.Gray,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                        }
+
                         IconButton(
                             onClick = {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val clip = ClipData.newPlainText("Tool Output", toolCall.output)
-                                clipboard.setPrimaryClip(clip)
-                                Toast.makeText(context, "Output copied", Toast.LENGTH_SHORT).show()
+                                if (SafeClipboard.copy(context, "Tool Output", toolCall.output)) {
+                                    Toast.makeText(context, "Output copied", Toast.LENGTH_SHORT).show()
+                                }
                             },
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Outlined.ContentCopy,
@@ -635,8 +751,41 @@ fun AgentToolCallCard(
 
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    if (toolCall.output.isEmpty()) {
+                    if (shownPath != null && (isGrep || isFind)) {
+                        Text(
+                            text = "In ${shownPath.first + shownPath.second}",
+                            fontSize = 10.5.sp,
+                            color = Color.Gray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(bottom = 4.dp).pathGestures(toolCall.filePath.orEmpty())
+                        )
+                    }
+
+                    toolCall.permission?.takeIf { it.isNotBlank() }?.let {
+                        Text(
+                            text = "Permission: $it",
+                            fontSize = 10.5.sp,
+                            color = Color.Gray,
+                            modifier = Modifier.padding(bottom = 4.dp)
+                        )
+                    }
+
+                    val shownText = remember(toolCall.output, shownImages, isReader) {
+                        when {
+                            shownImages.isNotEmpty() && isImageFiller(toolCall.output) -> ""
+                            isReader -> tidyPageText(toolCall.output)
+                            else -> toolCall.output
+                        }
+                    }
+
+                    if (!isBash) ToolPictures(shownImages, pictureNames, pictureFolder)
+
+                    if (shownText.isEmpty() && shownImages.isNotEmpty() && !isRunning) {
+                        // pictures shown above
+                    } else if (shownText.isEmpty()) {
                         val emptyMessage = when {
+                            toolCall.detailPending -> "Loading…"
                             isRunning && isViewFile -> "Reading file contents..."
                             isRunning && isEditFile -> "Applying file modifications..."
                             isRunning && isListDir -> "Scanning directory..."
@@ -667,17 +816,29 @@ fun AgentToolCallCard(
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
-                        Text(
-                            text = toolCall.output,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                            modifier = Modifier.fillMaxWidth()
+                        ToolOutputText(
+                            toolCall = toolCall,
+                            shownText = shownText,
+                            isEditFile = isEditFile,
+                            isViewFile = isViewFile,
+                            isFailed = isFailed,
+                            onOpenFullOutput = { showFullOutput = true }
                         )
                     }
+
+                    if (isBash) ToolPictures(shownImages, pictureNames, pictureFolder, Modifier.padding(top = 8.dp))
                 }
             }
+        }
+    }
+
+    if (showFullOutput) {
+        androidx.compose.runtime.CompositionLocalProvider(com.example.gemini.ui.components.feedselect.LocalFeedItem provides null) {
+            ToolOutputDialog(
+                title = toolCall.command,
+                output = toolCall.output,
+                onDismiss = { showFullOutput = false }
+            )
         }
     }
 
@@ -712,3 +873,45 @@ private fun formatWebOutputSnippet(raw: String): String {
         .trim()
         .take(1800)
 }
+
+@Composable
+private fun shellPictures(key: String, command: String, output: String): List<com.example.gemini.domain.model.ChatAttachment> {
+    val context = LocalContext.current
+    val found by produceState(initialValue = ShellImageCache.get(key) ?: emptyList(), key) {
+        ShellImageCache.get(key)?.let {
+            value = it
+            return@produceState
+        }
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val home = com.example.gemini.data.local.LocalEnvironmentManager.getHomeDir(context).absolutePath
+            shellImages(command, output.takeLast(SHELL_PICTURE_SCAN_CHARS), home).also { ShellImageCache.put(key, it) }
+        }
+    }
+    return found
+}
+
+private val NAME_SPACES = Regex("\\s+")
+
+internal fun readableToolName(name: String): String =
+    name.trim().replace('_', ' ').replace(NAME_SPACES, " ").ifBlank { "tool" }
+
+@Composable
+private fun Modifier.pathGestures(path: String): Modifier {
+    if (path.isBlank()) return this
+    val context = LocalContext.current
+    val links = LocalFileLinkHandler.current
+    val copy = {
+        if (SafeClipboard.copy(context, "Path", path)) Toast.makeText(context, "Path copied", Toast.LENGTH_SHORT).show()
+    }
+    val details = { links.onShowDetails(java.net.URLEncoder.encode(path, "UTF-8")) }
+    return this
+        .semantics {
+            onClick { copy(); true }
+            onLongClick { details(); true }
+        }
+        .pointerInput(path, links) {
+            detectTapGestures(onTap = { copy() }, onLongPress = { details() })
+        }
+}
+
+private const val COMMAND_FOLD_LINES = 3

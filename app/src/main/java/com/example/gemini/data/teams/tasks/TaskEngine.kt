@@ -1,0 +1,348 @@
+package com.example.gemini.data.teams.tasks
+
+import com.example.gemini.data.teams.ChatLine
+import com.example.gemini.data.teams.Letter
+import com.example.gemini.data.teams.Place
+import com.example.gemini.data.teams.TaskStatus
+import com.example.gemini.data.teams.TeamCore
+import com.example.gemini.data.teams.TeamTask
+import com.example.gemini.data.teams.mail.Scheduler
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Tasks: the one way work is handed out (docs/teams/04-tasks.md). Creates them (with the guards), starts them when their
+ * owner is free and what they need is done, takes results and reviews, and sends whoever asked ONE report when everything
+ * it handed out from the same place has settled. Every change updates the task's card in place.
+ */
+object TaskEngine {
+    const val MAX_DEPTH = 3
+    const val MAX_TASKS_PER_ROOT = 12
+    const val MAX_TURNS_PER_ROOT = 40
+    const val MAX_FAILS_IN_ROW = 5
+    const val MAX_REWORK = 2
+
+    private val c get() = TeamCore
+    private val failsInRow = ConcurrentHashMap<String, Int>()
+
+    data class NewTask(
+        val requester: String,
+        val requesterSession: String?,
+        /** A member or team (id or name). */
+        val to: String,
+        val title: String,
+        val brief: String,
+        val doneWhen: String? = null,
+        /** Task numbers or ids that must be done first. */
+        val needs: List<String> = emptyList(),
+        val reviewer: String? = null,
+        val parent: String? = null,
+        val cardChat: String? = null,
+        val userWords: String? = null,
+        /** A run of this routine (docs/teams/04-tasks.md § Recurring). */
+        val routineId: String? = null
+    )
+
+    // ------------------------------------------------------------------ guards (pure, unit-tested)
+
+    /** Why a new task for [owner] under [parent] may not be made (null: it may). [ancestors]: tasks above, nearest first. */
+    fun guard(owner: String, requester: String, parent: TeamTask?, ancestors: List<TeamTask>, tasksInRoot: Int): String? {
+        if (owner == requester) return "That's you: do it yourself, or pick a colleague."
+        val depth = (parent?.depth ?: -1) + 1
+        if (depth > MAX_DEPTH) return "Too deep: tasks can only be split $MAX_DEPTH levels down. Do this part yourself."
+        if (ancestors.any { it.owner == owner || it.requester == owner }) return "That colleague is above you in this task's chain: work can't go back up. Do it yourself or ask your requester."
+        if (tasksInRoot >= MAX_TASKS_PER_ROOT) return "This request already has $MAX_TASKS_PER_ROOT tasks: finish with what you have, or tell your requester."
+        return null
+    }
+
+    fun ancestorsOf(t: TeamTask?): List<TeamTask> {
+        val out = ArrayList<TeamTask>()
+        var p = t
+        while (p != null && out.size < 10) { out += p; p = p.parent?.let { c.db.task(it) } }
+        return out
+    }
+
+    // ------------------------------------------------------------------ create and start
+
+    fun create(n: NewTask): Result<TeamTask> = runCatching {
+        val members = c.members.value
+        val team = c.teams.value.firstOrNull { it.id == n.to || it.name.replace(" ", "").equals(n.to.removePrefix("@").replace(" ", ""), true) }
+        val ownerM = team?.lead?.let { c.member(it) } ?: c.member(n.to.removePrefix("@"))
+            ?: error("Nobody and no team is called \"${n.to}\". Colleagues: ${members.joinToString { it.name }}.")
+        val parent = n.parent?.let { c.db.task(it) }
+        val root = parent?.rootId
+        val inRoot = root?.let { r -> c.db.tasks("rootId = ?", arrayOf(r)).size } ?: 0
+        guard(ownerM.id, n.requester, parent, ancestorsOf(parent), inRoot)?.let { error(it) }
+        // the same brief to the same member under one parent: the task that exists (a routine's runs are each their own)
+        if (n.routineId == null) c.db.tasks("owner = ? AND status != ?", arrayOf(ownerM.id, TaskStatus.CANCELLED)).firstOrNull {
+            it.parent == n.parent && it.requester == n.requester && it.brief.trim().equals(n.brief.trim(), true)
+        }?.let { return@runCatching it }
+        val needs = n.needs.mapNotNull { k -> (k.trim().removePrefix("#").toIntOrNull()?.let { c.db.taskByNum(it) } ?: c.db.task(k.trim()))?.id }
+        val reviewer = n.reviewer?.takeIf { it.isNotBlank() }?.let { r -> c.member(r.removePrefix("@"))?.id }?.takeIf { it != ownerM.id }
+        val id = "k_" + UUID.randomUUID().toString().replace("-", "").take(10)
+        var t = TeamTask(
+            id = id, num = c.db.nextTaskNum(), title = n.title.trim().take(60).ifBlank { titleOf(n.brief) },
+            brief = n.brief.trim().take(8_000), doneWhen = n.doneWhen?.trim()?.takeIf { it.isNotBlank() }, owner = ownerM.id,
+            team = team?.id ?: ownerM.teams.firstOrNull(), requester = n.requester, requesterSession = n.requesterSession,
+            cardChat = n.cardChat, parent = parent?.id, rootId = root ?: id, depth = (parent?.depth ?: -1) + 1, needs = needs,
+            reviewer = reviewer, userWords = n.userWords ?: parent?.userWords, note = "given to ${ownerM.name}", routineId = n.routineId
+        )
+        if (t.cardChat != null) {
+            val seq = c.db.addLine(ChatLine(chatId = t.cardChat!!, speaker = "core", text = cardText(t), taskRef = t.id, level = 0))
+            t = t.copy(cardSeq = seq)
+        }
+        c.db.putTask(t)
+        c.db.addActivity("task", "#${t.num} \"${t.title}\" given to ${ownerM.name} by ${nameOf(t.requester)}", memberId = ownerM.id, taskId = t.id)
+        parent?.let { p -> if (p.status == TaskStatus.DOING) c.db.putTask(p.copy(status = TaskStatus.WAITING, note = "waiting on colleagues", updatedAt = now())) }
+        dispatchIfReady(t)
+        refreshCards(t)
+        t
+    }
+
+    /** Starts [t] when every task it needs is done (else it waits in To do). */
+    fun dispatchIfReady(t0: TeamTask) {
+        val t = c.db.task(t0.id) ?: return
+        if (t.status != TaskStatus.TODO) return
+        val needs = t.needs.mapNotNull { c.db.task(it) }
+        if (needs.any { !it.settled }) return
+        if (needs.any { it.status != TaskStatus.DONE }) {
+            update(t.copy(status = TaskStatus.FAILED, note = "a task it needed did not get done"))
+            settle(c.db.task(t.id)!!)
+            return
+        }
+        c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.owner, kind = "task", taskId = t.id, from = t.requester,
+            text = "Start task #${t.num}.", priority = 4, rootId = t.rootId))
+        Scheduler.kick()
+    }
+
+    // ------------------------------------------------------------------ results
+
+    /** The owner's turn ended with [summary] (its own words) and the evidence the app saw. */
+    fun ownerFinished(t: TeamTask, summary: String) {
+        if (t.settled) return
+        if (t.reviewer != null && c.member(t.reviewer) != null) {
+            update(t.copy(status = TaskStatus.REVIEW, result = summary.take(12_000), note = "review by ${nameOf(t.reviewer)}"))
+            c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.reviewer, kind = "review", taskId = t.id, from = "core",
+                text = "Review task #${t.num}.", priority = 3, rootId = t.rootId))
+            Scheduler.kick()
+        } else {
+            update(t.copy(status = TaskStatus.DONE, result = summary.take(12_000), note = "done", doneAt = now()))
+            settle(c.db.task(t.id)!!)
+        }
+    }
+
+    /** A reviewer's verdict: PASS, or ISSUES (back to the owner, at most [MAX_REWORK] rounds). */
+    fun reviewVerdict(t: TeamTask, reviewer: String, text: String) {
+        if (t.settled) return
+        val pass = text.trim().trimStart('*', '#', ' ').uppercase().startsWith("PASS")
+        if (!text.startsWith("PASS (the reviewer could not check")) com.example.gemini.data.teams.growth.Growth.onReview(t, reviewer, pass, text)
+        when {
+            pass -> {
+                update(t.copy(status = TaskStatus.DONE, note = "reviewed by ${nameOf(reviewer)}: pass", doneAt = now()))
+                settle(c.db.task(t.id)!!)
+            }
+            t.rework >= MAX_REWORK -> {
+                update(t.copy(status = TaskStatus.DONE, note = "done, review issues left: ${text.take(160)}", doneAt = now()))
+                settle(c.db.task(t.id)!!)
+            }
+            else -> {
+                update(t.copy(status = TaskStatus.DOING, rework = t.rework + 1, note = "review by ${nameOf(reviewer)} found issues"))
+                c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.owner, kind = "task", taskId = t.id, from = reviewer,
+                    text = "${nameOf(reviewer)} reviewed your work and found issues. Fix them, then finish again:\n$text", priority = 3, rootId = t.rootId))
+                Scheduler.kick()
+            }
+        }
+    }
+
+    fun failed(t: TeamTask, why: String) {
+        if (t.settled) return
+        update(t.copy(status = TaskStatus.FAILED, note = "failed: ${why.take(160)}"))
+        settle(c.db.task(t.id)!!)
+    }
+
+    /**
+     * A task settled: its card, the tasks that needed it, and — when everything its requester handed out from the same place
+     * has settled — one report to the requester.
+     */
+    fun settle(t: TeamTask) {
+        refreshCards(t)
+        // a routine's run: its words go to the routine's chat (or nowhere: NOTHING NEW), no report
+        if (t.routineId != null && t.parent == null) {
+            com.example.gemini.data.teams.timers.Routines.onRunSettled(t)
+            return
+        }
+        val fails = if (t.status == TaskStatus.FAILED) (failsInRow[t.rootId] ?: 0) + 1 else 0
+        failsInRow[t.rootId] = fails
+        if (fails >= MAX_FAILS_IN_ROW) stopTree(t.rootId, "$MAX_FAILS_IN_ROW tasks failed in a row")
+        c.db.tasks("status = ?", arrayOf(TaskStatus.TODO)).filter { t.id in it.needs }.forEach { dispatchIfReady(it) }
+        val siblings = c.db.tasks().filter { it.parent == t.parent && it.requester == t.requester && it.requesterSession == t.requesterSession && it.rootId == t.rootId }
+        if (siblings.any { !it.settled }) return
+        val report = reportOf(siblings.sortedBy { it.num })
+        if (t.requester == "user") {
+            val chat = t.cardChat ?: siblings.firstNotNullOfOrNull { it.cardChat }
+            if (chat != null) {
+                val seq = c.db.addLine(ChatLine(chatId = chat, speaker = "core", text = report, taskRef = t.id, level = 2))
+                c.db.chat(chat)?.let { com.example.gemini.data.teams.attention.TeamNotifier.onCore(it, "Task #${t.num}", report, seq) }
+            }
+            c.bump()
+            return
+        }
+        val row = t.requesterSession?.let { c.db.session(it) }
+        val letter = Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.requester, kind = "report", from = "core", text = report,
+            priority = 3, rootId = t.rootId,
+            taskId = if (row?.place == Place.TASK) row.taskId else null,
+            chatId = if (row?.place == Place.CHAT || row?.place == Place.SIDE) row.chatId else null,
+            replyToSession = row?.id)
+        c.post(letter)
+        Scheduler.kick()
+    }
+
+    /** "Report on #12 … · done · reviewed …": what the app saw first, then the owner's own words, labelled as such. */
+    fun reportOf(tasks: List<TeamTask>): String = buildString {
+        tasks.forEachIndexed { i, t ->
+            if (i > 0) appendLine()
+            appendLine("Report on #${t.num} \"${t.title}\" · ${t.status}${if (t.note.isNotBlank() && t.note != t.status) " · ${t.note}" else ""}")
+            if (t.evidence.isNotBlank()) appendLine("Seen by the app: ${t.evidence}")
+            if (t.result.isNotBlank()) appendLine("${nameOf(t.owner)}'s own words (not checked): \"${t.result.take(1_500)}\"")
+        }
+    }.trim()
+
+    // ------------------------------------------------------------------ questions
+
+    /** The owner asks its requester (the user: Needs you on the card; a member: a letter where it asked). */
+    fun ask(t0: TeamTask, question: String, blocked: Boolean = false) {
+        val label = if (blocked) "is blocked" else "asks"
+        // kept on the task: the reviewer reads the questions and answers too
+        val t = t0.copy(qa = qaLine(t0.qa, "${nameOf(t0.owner)} $label: ${question.take(1_000)}"))
+        if (t.requester == "user") {
+            update(t.copy(status = TaskStatus.NEEDS_YOU, question = question.take(2_000), note = "${nameOf(t.owner)} $label: ${question.take(100)}"))
+            t.cardChat?.let { chat ->
+                val text = "${nameOf(t.owner)} $label about #${t.num}: $question\n(Answer on the task: tap its card.)"
+                val seq = c.db.addLine(ChatLine(chatId = chat, speaker = "core", text = text, taskRef = t.id, level = 2))
+                c.db.chat(chat)?.let { com.example.gemini.data.teams.attention.TeamNotifier.onCore(it, "Task #${t.num}", text, seq) }
+            }
+            c.bump()
+            return
+        }
+        update(t.copy(status = TaskStatus.WAITING, question = question.take(2_000), note = "asked ${nameOf(t.requester)}"))
+        val row = t.requesterSession?.let { c.db.session(it) }
+        c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.requester, kind = "question", from = "core", priority = 3, rootId = t.rootId,
+            text = "${nameOf(t.owner)} $label about task #${t.num} \"${t.title}\": $question\nAnswer with team_task action=answer task=${t.num} answer=…",
+            taskId = if (row?.place == Place.TASK) row.taskId else null,
+            chatId = if (row?.place == Place.CHAT || row?.place == Place.SIDE) row.chatId else null, replyToSession = row?.id))
+        Scheduler.kick()
+    }
+
+    fun answer(t: TeamTask, answer: String, from: String) {
+        if (t.settled) return
+        val who = if (from == "user") "The user answered (their own words)" else "${nameOf(from)} answered"
+        update(t.copy(status = TaskStatus.DOING, question = null, note = "${nameOf(from)} answered", qa = qaLine(t.qa, "$who: ${answer.take(1_000)}")))
+        c.post(Letter(id = "l_" + UUID.randomUUID().toString().take(12), to = t.owner, kind = "answer", taskId = t.id, from = from, priority = 3,
+            rootId = t.rootId, text = "${nameOf(from)} answered your question about task #${t.num}: $answer"))
+        Scheduler.kick()
+    }
+
+    // ------------------------------------------------------------------ the user's controls
+
+    fun cancel(taskId: String) {
+        val t = c.db.task(taskId) ?: return
+        if (t.settled) return
+        c.db.tasks("parent = ?", arrayOf(t.id)).forEach { cancel(it.id) }
+        update(t.copy(status = TaskStatus.CANCELLED, note = "cancelled"))
+        c.db.pendingLetters().filter { it.taskId == t.id }.let { l -> c.db.markDelivered(l.map { it.id }) }
+        Scheduler.stopTask(t.owner, t.id)
+        settle(c.db.task(t.id)!!)
+    }
+
+    fun retry(taskId: String) {
+        val t = c.db.task(taskId) ?: return
+        if (t.status != TaskStatus.FAILED && t.status != TaskStatus.CANCELLED) return
+        failsInRow[t.rootId] = 0
+        update(t.copy(status = TaskStatus.TODO, note = "retry", doneAt = null))
+        dispatchIfReady(c.db.task(t.id)!!)
+    }
+
+    fun reassign(taskId: String, to: String): Result<Unit> = runCatching {
+        val t = c.db.task(taskId) ?: error("No task")
+        val m = c.member(to.removePrefix("@")) ?: error("No member $to")
+        if (t.settled) error("The task is already ${t.status}")
+        Scheduler.stopTask(t.owner, t.id)
+        update(t.copy(owner = m.id, sessionId = null, status = TaskStatus.TODO, note = "given to ${m.name}"))
+        dispatchIfReady(c.db.task(t.id)!!)
+    }
+
+    /**
+     * The user dropped work that waited from before AntiGem closed: every open task of the tree is cancelled without
+     * reports or letters (nobody is woken by it).
+     */
+    fun dropTreeQuietly(rootId: String, why: String) {
+        c.db.tasks("rootId = ?", arrayOf(rootId)).filter { !it.settled }.forEach { t ->
+            c.db.putTask(t.copy(status = TaskStatus.CANCELLED, note = why, updatedAt = now()))
+            refreshCards(t)
+        }
+        c.db.pendingLetters().filter { it.rootId == rootId }.let { l -> c.db.markDelivered(l.map { it.id }) }
+        c.bump()
+    }
+
+    private fun stopTree(rootId: String, why: String) {
+        c.db.tasks("rootId = ?", arrayOf(rootId)).filter { !it.settled }.forEach { cancel(it.id) }
+        c.db.addActivity("task", "A request was stopped: $why")
+    }
+
+    // ------------------------------------------------------------------ cards
+
+    fun update(t: TeamTask) {
+        c.db.putTask(t.copy(updatedAt = now()))
+        refreshCards(t)
+    }
+
+    /** The card of this task, or of the nearest task above it that has one (children fold into their parent's card). */
+    fun refreshCards(t: TeamTask) {
+        var cur: TeamTask? = c.db.task(t.id) ?: t
+        var guard = 0
+        while (cur != null && guard++ < 6) {
+            if (cur.cardChat != null && cur.cardSeq != null) c.db.updateLineText(cur.cardSeq!!, cardText(cur))
+            cur = cur.parent?.let { c.db.task(it) }
+        }
+        c.bump()
+    }
+
+    fun cardText(t: TeamTask): String = buildString {
+        append("📋 #${t.num} ${t.title} · ${nameOf(t.owner)} · ${statusWord(t.status)}")
+        if (t.note.isNotBlank() && t.status !in TaskStatus.SETTLED) append(" · ${t.note.take(80)}")
+        val kids = c.db.tasks("parent = ?", arrayOf(t.id)).sortedBy { it.num }
+        kids.forEach { k -> append("\n   ↳ #${k.num} ${k.title.take(40)} · ${nameOf(k.owner)} · ${statusWord(k.status)}") }
+    }
+
+    fun statusWord(s: String) = when (s) {
+        TaskStatus.TODO -> "to do"
+        TaskStatus.DOING -> "doing"
+        TaskStatus.WAITING -> "waiting"
+        TaskStatus.NEEDS_YOU -> "needs you"
+        TaskStatus.REVIEW -> "in review"
+        TaskStatus.DONE -> "done ✓"
+        TaskStatus.FAILED -> "failed"
+        else -> "cancelled"
+    }
+
+    fun nameOf(id: String?) = when (id) {
+        null -> "nobody"
+        "user" -> "the user"
+        "core" -> "Aura AI"
+        else -> c.member(id)?.name ?: "a former member"
+    }
+
+    /** A title from a brief: its first sentence, at most 60 characters. */
+    fun titleOf(brief: String): String {
+        val first = brief.trim().split(Regex("(?<=[.!?])\\s|\\n")).firstOrNull().orEmpty().trim().trimEnd('.')
+        return if (first.length <= 60) first else first.take(57).trimEnd() + "…"
+    }
+
+    /** Turns spent on a request's whole tree (the per-request budget). */
+    fun turnsInRoot(rootId: String) = c.db.tasks("rootId = ?", arrayOf(rootId)).sumOf { it.attempts }
+
+    private fun now() = System.currentTimeMillis()
+
+    /** One more question or answer on a task (the newest 4,000 characters are kept). */
+    fun qaLine(cur: String, line: String): String = ((if (cur.isBlank()) "" else cur.trimEnd() + "\n") + line.replace('\n', ' ')).takeLast(4_000)
+}

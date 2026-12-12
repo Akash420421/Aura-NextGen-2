@@ -49,6 +49,13 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
     @Immutable
     data class StreamingMessage(val message: ChatMessage) : ChatFeedItem("streaming_${message.id}", "STREAMING")
 
+    /**
+     * The top row while older messages of the chat have no rows yet (see [FeedWindow]): they are built when the list
+     * comes near it, so it is seen only on a fast fling to the top.
+     */
+    @Immutable
+    data object OlderLoader : ChatFeedItem("older_loader", "OLDER_LOADER")
+
     /** A wavy-line divider with a label: a new day, or a model switch. */
     @Immutable
     data class Divider(val id: String, val label: String) : ChatFeedItem("divider_$id", "DIVIDER")
@@ -241,6 +248,7 @@ object ChatFeedCache {
     }
 
     private fun parse(msg: ChatMessage): List<ChatFeedItem> {
+        if (ChatPerf.on) ChatPerf.parses.incrementAndGet()
         val msgItems = mutableListOf<ChatFeedItem>()
         when (msg.role) {
             MessageRole.SUMMARY -> msgItems.add(ChatFeedItem.Summary(msg))
@@ -343,9 +351,17 @@ object ChatFeedCache {
         selectedModelId: String,
         dividers: Boolean = false,
         modelName: (String) -> String = { it },
-        voiceCalls: List<ChatFeedItem.VoiceCall> = emptyList()
+        voiceCalls: List<ChatFeedItem.VoiceCall> = emptyList(),
+        /**
+         * Rows start at this message (a prompt; see [FeedWindow]); messages before it are not looked at, not even parsed.
+         * Null, or an id not in [messages]: the whole chat.
+         */
+        fromId: String? = null,
+        /** The agent has older messages it did not load: the loader row goes on top too. */
+        olderAbove: Boolean = false
     ): List<ChatFeedItem> {
-        val result = ArrayList<ChatFeedItem>(messages.size * 3)
+        val from = if (fromId == null) 0 else messages.indexOfLast { it.id == fromId }.coerceAtLeast(0)
+        val result = ArrayList<ChatFeedItem>((messages.size - from) * 3 + 1)
         val seenKeys = HashSet<String>()
         val chatId = messages.firstOrNull()?.conversationId
         val chatSlots = chatId?.let { slotsFor(it, shown = true) }
@@ -461,7 +477,15 @@ object ChatFeedCache {
             addItem(call)
         }
 
-        for (msg in messages) {
+        if (from == 0 && olderAbove) addItem(ChatFeedItem.OlderLoader)
+        if (from > 0) {
+            addItem(ChatFeedItem.OlderLoader)
+            val top = messages[from]
+            if (dividers && top.role == MessageRole.USER) lastDay = dayKey(top.createdAt)
+            while (nextCall < voiceCalls.size && voiceCalls[nextCall].startedAt <= top.createdAt) nextCall++
+        }
+        for (index in from until messages.size) {
+            val msg = messages[index]
             if (msg.role == MessageRole.USER) {
                 flushTurn()
                 while (nextCall < voiceCalls.size && voiceCalls[nextCall].startedAt <= msg.createdAt) {
@@ -529,9 +553,9 @@ object ChatFeedCache {
         flushTurn()
         while (nextCall < voiceCalls.size) addCall(voiceCalls[nextCall++])
 
-        if (chatSlots != null && chatSlots.size > messages.size + PRUNE_SLACK) {
-            val ids = HashSet<String>(messages.size * 2)
-            messages.forEach { ids.add(it.id) }
+        if (chatSlots != null && chatSlots.size > messages.size - from + PRUNE_SLACK) {
+            val ids = HashSet<String>((messages.size - from) * 2)
+            for (index in from until messages.size) ids.add(messages[index].id)
             val gone = chatSlots.keys.filter { it !in ids }
             gone.forEach { chatSlots.remove(it) }
             StepGroups.forget(gone)
@@ -539,10 +563,12 @@ object ChatFeedCache {
         return result
     }
 
-    fun allParsed(messages: List<ChatMessage>): Boolean {
+    fun allParsed(messages: List<ChatMessage>, fromId: String? = null): Boolean {
         if (messages.isEmpty()) return true
         val slots = synchronized(chats) { chats[messages.first().conversationId.ifBlank { "_default" }]?.slots } ?: return false
-        for (m in messages) {
+        val from = if (fromId == null) 0 else messages.indexOfLast { it.id == fromId }.coerceAtLeast(0)
+        for (index in from until messages.size) {
+            val m = messages[index]
             if (m.isStreaming) continue
             if (slots[m.id]?.message !== m) return false
         }
@@ -566,9 +592,11 @@ object ChatFeedCache {
     }
 
     private fun dayKey(millis: Long): String {
-        val c = java.util.Calendar.getInstance().apply { timeInMillis = millis }
-        return "${c.get(java.util.Calendar.YEAR)}-${c.get(java.util.Calendar.DAY_OF_YEAR)}"
+        val tz = java.util.TimeZone.getDefault()
+        return Math.floorDiv(millis + tz.getOffset(millis), DAY_MS).toString()
     }
+
+    private const val DAY_MS = 24 * 60 * 60 * 1000L
 
     private const val GAP_DIVIDER_MS = 60 * 60 * 1000L
 
@@ -577,9 +605,16 @@ object ChatFeedCache {
         val thisYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
         val year = java.util.Calendar.getInstance().apply { timeInMillis = millis }.get(java.util.Calendar.YEAR)
         val skeleton = (if (year == thisYear) "EEEMMMd" else "EEEMMMdyyyy") + "Hmm"
-        val pattern = android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton)
-        return java.text.SimpleDateFormat(pattern, locale).format(java.util.Date(millis))
+        val key = "${locale.toLanguageTag()}|$skeleton|${java.util.TimeZone.getDefault().id}"
+        val format = synchronized(dayFormats) {
+            dayFormats.getOrPut(key) {
+                java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale)
+            }
+        }
+        return synchronized(format) { format.format(java.util.Date(millis)) }
     }
+
+    private val dayFormats = HashMap<String, java.text.SimpleDateFormat>()
 }
 
 class FeedInput(
@@ -587,7 +622,11 @@ class FeedInput(
     val messages: List<ChatMessage>,
     val selectedModelId: String,
     val modelName: (String) -> String,
-    val voiceCalls: List<ChatFeedItem.VoiceCall>
+    val voiceCalls: List<ChatFeedItem.VoiceCall>,
+    /** The message the rows start at (see [FeedWindow]); null: the whole chat. */
+    val rowTopId: String? = null,
+    /** The agent has older messages it did not load yet. */
+    val olderOnServer: Boolean = false
 )
 
 @Immutable
@@ -597,45 +636,24 @@ class FeedSnapshot(
     val rows: List<ChatFeedItem>
 ) {
     companion object {
-        fun build(input: FeedInput): FeedSnapshot = FeedSnapshot(
-            input.convKey,
-            input.messages,
-            ChatFeedCache.buildFeedItems(
+        fun build(input: FeedInput): FeedSnapshot {
+            val t = if (ChatPerf.on) System.nanoTime() else 0L
+            val p = if (ChatPerf.on) ChatPerf.parses.get() else 0
+            val snapshot = FeedSnapshot(
+                input.convKey,
                 input.messages,
-                input.selectedModelId,
-                dividers = true,
-                modelName = input.modelName,
-                voiceCalls = input.voiceCalls
+                ChatFeedCache.buildFeedItems(
+                    input.messages,
+                    input.selectedModelId,
+                    dividers = true,
+                    modelName = input.modelName,
+                    voiceCalls = input.voiceCalls,
+                    fromId = input.rowTopId,
+                    olderAbove = input.olderOnServer
+                )
             )
-        )
-    }
-}
-
-@Immutable
-data class ConversationScrollPosition(
-    val index: Int,
-    val offset: Int,
-    val isNearBottom: Boolean
-)
-
-object ConversationScrollCache {
-    private val scrollPositions = ConcurrentHashMap<String, ConversationScrollPosition>()
-
-    fun save(convId: String, index: Int, offset: Int, isNearBottom: Boolean) {
-        if (convId.isBlank() || convId == "empty") return
-        scrollPositions[convId] = ConversationScrollPosition(index, offset, isNearBottom)
-    }
-
-    fun get(convId: String?): ConversationScrollPosition? {
-        if (convId.isNullOrBlank() || convId == "empty") return null
-        return scrollPositions[convId]
-    }
-
-    fun clear(convId: String) {
-        scrollPositions.remove(convId)
-    }
-
-    fun clearAll() {
-        scrollPositions.clear()
+            if (ChatPerf.on) ChatPerf.rows(input.convKey, input.messages.size, snapshot.rows.size, ChatPerf.parses.get() - p, System.nanoTime() - t)
+            return snapshot
+        }
     }
 }

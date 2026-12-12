@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gemini-server/pkg/config"
@@ -69,9 +68,12 @@ func ResolveToken(cliToken string) string {
 	cliToken = strings.TrimSpace(cliToken)
 	tokenFile := getTokenFilePath()
 
+	// the folder holds the token: only the owner may list or enter it (also fixes one made 0755 by older versions)
+	_ = os.MkdirAll(filepath.Dir(tokenFile), 0700)
+	_ = os.Chmod(filepath.Dir(tokenFile), 0700)
+
 	if len(cliToken) == TokenLen {
-		_ = os.MkdirAll(filepath.Dir(tokenFile), 0755)
-		_ = os.WriteFile(tokenFile, []byte(cliToken), 0600)
+		writeTokenFile(tokenFile, cliToken)
 		return cliToken
 	}
 
@@ -85,9 +87,22 @@ func ResolveToken(cliToken string) string {
 
 	// Generate and persist new token
 	newToken := GenerateToken()
-	_ = os.MkdirAll(filepath.Dir(tokenFile), 0755)
-	_ = os.WriteFile(tokenFile, []byte(newToken), 0600)
+	writeTokenFile(tokenFile, newToken)
 	return newToken
+}
+
+// writeTokenFile saves the token 0600. os.WriteFile keeps the mode of a file that already exists, so chmod after.
+func writeTokenFile(path, token string) {
+	_ = os.WriteFile(path, []byte(token), 0600)
+	_ = os.Chmod(path, 0600)
+}
+
+// MaskSecret shows only the start of a secret ("abcd…"), for logs other people may read.
+func MaskSecret(s string) string {
+	if len(s) <= 4 {
+		return "…"
+	}
+	return s[:4] + "…"
 }
 
 // PatchAgyHeader rotates the CSRF header in the target binary in-place to the 20-byte framed header.
@@ -114,66 +129,27 @@ func PatchAgyHeader(binaryPath string, token string) (string, time.Duration, err
 
 	newHeaderStr := BuildFramedHeader(token)
 	newHeader := []byte(newHeaderStr)
-	prefixBytes := []byte(Prefix)
-	suffixBytes := []byte(Suffix)
 
-	file, err := os.OpenFile(binaryPath, os.O_RDWR, 0755)
+	// Already patched for this token: nothing to write. Checked read-only first because Linux refuses to open a file
+	// for writing while a process runs it ("text file busy"): an agy hub still exiting after a restart, or agy open in
+	// a terminal, made the hub fail to start although the file needed no change.
+	if alreadyPatched(binaryPath, fileSize, newHeader) {
+		return newHeaderStr, time.Since(t0), nil
+	}
+
+	file, err := openForPatch(binaryPath)
 	if err != nil {
 		return "", 0, fmt.Errorf("failed to open binary for writing: %w", err)
 	}
 	defer file.Close()
 
 	// Memory-mapped in-place scan and replace
-	data, mmapErr := syscall.Mmap(int(file.Fd()), 0, fileSize, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	data, mmapErr := mapFile(file, fileSize, true)
 	if mmapErr == nil {
-		defer syscall.Munmap(data)
-
-		var oldHeader []byte
-		pos := 0
-		for {
-			idx := bytes.Index(data[pos:], prefixBytes)
-			if idx == -1 {
-				break
-			}
-			absIdx := pos + idx
-			if absIdx+HeaderLen <= len(data) && bytes.Equal(data[absIdx+16:absIdx+20], suffixBytes) {
-				oldHeader = make([]byte, HeaderLen)
-				copy(oldHeader, data[absIdx:absIdx+HeaderLen])
-				break
-			}
-			pos = absIdx + 1
-		}
-
-		if oldHeader == nil {
-			if bytes.Contains(data, []byte(DefaultHeader)) {
-				oldHeader = []byte(DefaultHeader)
-			}
-		}
-
-		if oldHeader == nil {
-			if bytes.Contains(data, newHeader) {
-				// Already patched with the current active token
-				return newHeaderStr, time.Since(t0), nil
-			}
+		defer unmapFile(data)
+		if _, found := setAllHeaders(data, newHeader); !found {
 			return "", 0, errors.New("cannot locate CSRF header anchor in AGY binary")
 		}
-
-		if bytes.Equal(oldHeader, newHeader) {
-			return newHeaderStr, time.Since(t0), nil
-		}
-
-		// Replace all occurrences in-place
-		pos = 0
-		for {
-			idx := bytes.Index(data[pos:], oldHeader)
-			if idx == -1 {
-				break
-			}
-			absIdx := pos + idx
-			copy(data[absIdx:absIdx+HeaderLen], newHeader)
-			pos = absIdx + HeaderLen
-		}
-
 		return newHeaderStr, time.Since(t0), nil
 	}
 
@@ -182,42 +158,99 @@ func PatchAgyHeader(binaryPath string, token string) (string, time.Duration, err
 	if err != nil {
 		return "", 0, fmt.Errorf("failed to read binary: %w", err)
 	}
-
-	var oldHeader []byte
-	pos := 0
-	for {
-		idx := bytes.Index(buf[pos:], prefixBytes)
-		if idx == -1 {
-			break
-		}
-		absIdx := pos + idx
-		if absIdx+HeaderLen <= len(buf) && bytes.Equal(buf[absIdx+16:absIdx+20], suffixBytes) {
-			oldHeader = make([]byte, HeaderLen)
-			copy(oldHeader, buf[absIdx:absIdx+HeaderLen])
-			break
-		}
-		pos = absIdx + 1
-	}
-
-	if oldHeader == nil && bytes.Contains(buf, []byte(DefaultHeader)) {
-		oldHeader = []byte(DefaultHeader)
-	}
-
-	if oldHeader == nil {
-		if bytes.Contains(buf, newHeader) {
-			return newHeaderStr, time.Since(t0), nil
-		}
+	changed, found := setAllHeaders(buf, newHeader)
+	if !found {
 		return "", 0, errors.New("cannot locate CSRF header anchor in AGY binary")
 	}
-
-	if !bytes.Equal(oldHeader, newHeader) {
-		buf = bytes.ReplaceAll(buf, oldHeader, newHeader)
+	if changed > 0 {
 		if err := os.WriteFile(binaryPath, buf, fi.Mode().Perm()); err != nil {
 			return "", 0, fmt.Errorf("failed to write patched binary: %w", err)
 		}
 	}
 
 	return newHeaderStr, time.Since(t0), nil
+}
+
+// setAllHeaders writes newHeader over every CSRF header name in data, in place: agy's standard one and every framed
+// one (this token's or another's). Every copy, not only those equal to the first one found: a file can hold a mix (a
+// bridge killed while it rewrote the copies), and one copy left standard made the hub accept agy's standard header and
+// reject the app ("missing CSRF token"). Reports how many copies it changed and whether data holds a header at all.
+func setAllHeaders(data, newHeader []byte) (changed int, found bool) {
+	suffix := []byte(Suffix)
+	for _, anchor := range [][]byte{[]byte(DefaultHeader), []byte(Prefix)} {
+		for pos := 0; ; {
+			idx := bytes.Index(data[pos:], anchor)
+			if idx == -1 {
+				break
+			}
+			at := pos + idx
+			if at+HeaderLen > len(data) {
+				break
+			}
+			h := data[at : at+HeaderLen]
+			if !bytes.Equal(h[HeaderLen-len(Suffix):], suffix) && !bytes.Equal(h, []byte(DefaultHeader)) {
+				pos = at + 1
+				continue
+			}
+			found = true
+			if !bytes.Equal(h, newHeader) {
+				copy(h, newHeader)
+				changed++
+			}
+			pos = at + HeaderLen
+		}
+	}
+	return changed, found
+}
+
+// alreadyPatched reports whether the file at path (size bytes) holds newHeader and neither agy's standard header nor
+// another token's framed one, reading it only.
+func alreadyPatched(path string, size int, newHeader []byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	data, err := mapFile(f, size, false)
+	if err != nil {
+		return false
+	}
+	defer unmapFile(data)
+	if bytes.Contains(data, []byte(DefaultHeader)) {
+		return false
+	}
+	prefixBytes, suffixBytes := []byte(Prefix), []byte(Suffix)
+	found := false
+	for pos := 0; ; {
+		idx := bytes.Index(data[pos:], prefixBytes)
+		if idx == -1 {
+			break
+		}
+		at := pos + idx
+		if at+HeaderLen <= len(data) && bytes.Equal(data[at+HeaderLen-len(Suffix):at+HeaderLen], suffixBytes) {
+			if !bytes.Equal(data[at:at+HeaderLen], newHeader) {
+				return false
+			}
+			found = true
+		}
+		pos = at + 1
+	}
+	return found
+}
+
+// patchBusyWait: how long a write to agy waits while it is busy (an agy being stopped can take a few seconds to exit).
+const patchBusyWait = 5 * time.Second
+
+// openForPatch opens the file for writing; while Linux refuses because a process runs it, it tries again for a moment.
+func openForPatch(path string) (*os.File, error) {
+	deadline := time.Now().Add(patchBusyWait)
+	for {
+		f, err := os.OpenFile(path, os.O_RDWR, 0755)
+		if err == nil || !isTextBusy(err) || time.Now().After(deadline) {
+			return f, err
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
 }
 
 // UnpatchAgyHeader restores any framed 20-byte security header back to the standard DefaultHeader (x-codeium-csrf-token).
@@ -253,9 +286,9 @@ func UnpatchAgyHeader(binaryPath string) (string, time.Duration, error) {
 	defer file.Close()
 
 	// Memory-mapped in-place scan and replace
-	data, mmapErr := syscall.Mmap(int(file.Fd()), 0, fileSize, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_SHARED)
+	data, mmapErr := mapFile(file, fileSize, true)
 	if mmapErr == nil {
-		defer syscall.Munmap(data)
+		defer unmapFile(data)
 
 		replacedCount := 0
 		pos := 0
@@ -327,9 +360,10 @@ func AuthMiddleware(token string, next http.Handler) http.Handler {
 	rawHeaderName := BuildFramedHeader(token)
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Allow health/ping endpoints without auth
+		// Allow health/ping endpoints without auth: exact paths only, and never a WebSocket upgrade (a WebSocket on an
+		// exempt path would skip the token)
 		path := r.URL.Path
-		if path == "/api/health" || path == "/health" || path == "/ping" {
+		if (path == "/api/health" || path == "/health" || path == "/ping") && r.Header.Get("Upgrade") == "" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -417,13 +451,18 @@ func (l *failureLimiter) fail(ip string) {
 	}
 }
 
+// TrustProxyHeaders: X-Forwarded-For from loopback names the real client (a reverse proxy on a server). Off with
+// --no-proxy-headers (the phone): there every app reaches the bridge on loopback and could change the header on each
+// try to get around the failure limit.
+var TrustProxyHeaders = true
+
 // clientIP is the caller's address; behind a reverse proxy on this machine it is the forwarded one.
 func clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if ip := net.ParseIP(host); TrustProxyHeaders && ip != nil && ip.IsLoopback() {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 			if i := strings.Index(xff, ","); i >= 0 {
 				xff = xff[:i]

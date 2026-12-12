@@ -112,6 +112,7 @@ fun BrowserScreen(
     var shouldSelectAllOnNextValueChange by remember { mutableStateOf(false) }
     var showTabOverview by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showCdpEndpoint by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
     var isControlsVisible by remember { mutableStateOf(true) }
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -911,9 +912,14 @@ fun BrowserScreen(
                 activeTab?.webView?.clearCache(true)
                 android.widget.Toast.makeText(context, "Tab cache cleared", android.widget.Toast.LENGTH_SHORT).show()
             },
+            onAutomationEndpoint = { showCdpEndpoint = true },
             onClearBrowsingData = { showClearDataConfirm = true },
             onCloseBrowser = { onClose() }
         )
+    }
+
+    if (showCdpEndpoint) {
+        com.example.gemini.ui.browser.mcp.CdpEndpointSheet(onDismiss = { showCdpEndpoint = false })
     }
 
     if (showClearDataConfirm) {
@@ -1021,9 +1027,13 @@ private fun BrowserMenuSheet(
     onToggleDesktop: () -> Unit,
     onToggleDevTools: () -> Unit,
     onClearTabCache: () -> Unit,
+    onAutomationEndpoint: () -> Unit,
     onClearBrowsingData: () -> Unit,
     onCloseBrowser: () -> Unit
 ) {
+    val menuContext = LocalContext.current
+    LaunchedEffect(Unit) { com.example.gemini.ui.browser.mcp.CdpEndpoint.load(menuContext) }
+    val cdpEndpoint by com.example.gemini.ui.browser.mcp.CdpEndpoint.state.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Slide the sheet away first, then run the action
@@ -1150,6 +1160,18 @@ private fun BrowserMenuSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
+                    BrowserMenuRow(
+                        icon = Icons.Rounded.Hub,
+                        title = "Automation endpoint",
+                        subtitle = if (cdpEndpoint.enabled) "On: Playwright, Puppeteer and other DevTools scripts can connect"
+                            else "Let Playwright, Puppeteer and other DevTools scripts drive these tabs",
+                        onClick = { closeThen(onAutomationEndpoint) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor
+                    )
                     BrowserMenuRow(
                         icon = Icons.Rounded.CleaningServices,
                         title = "Clear tab cache",

@@ -265,6 +265,22 @@ class ClaudeConfigManager(
         }
     }
 
+    /** Turns server [name] off or on for every new chat; the list is read again after. */
+    fun setMcpEnabled(name: String, enabled: Boolean, cwd: String?) {
+        scope.launch {
+            setMcpOp(name, if (enabled) "Turning on…" else "Turning off…")
+            client.setMcpServerEnabled(name, enabled, cwd)
+                .onSuccess {
+                    if (it.success) _messages.tryEmit(if (enabled) "$name turned on: new chats start it" else "$name turned off: new chats won't start it")
+                    else _messages.tryEmit("Could not change $name: ${it.error.orEmpty()}")
+                }
+                .onFailure { _messages.tryEmit("Could not change $name: ${it.message.orEmpty()}") }
+            setMcpOp(name, null)
+            loadSettings()
+            loadMcpNow(cwd)
+        }
+    }
+
     private suspend fun loadMcpNow(cwd: String?) {
         _mcpLoading.value = true
         client.mcpServers(cwd)
@@ -285,6 +301,9 @@ class ClaudeConfigManager(
     // the CLI changes one shared plugin config: actions run one after another
     private val pluginMutex = kotlinx.coroutines.sync.Mutex()
 
+    /** A plugin or marketplace changed: Claude's commands and skills (the "/" menu) are read again. */
+    var onPluginsChanged: () -> Unit = {}
+
     fun loadPlugins() {
         scope.launch {
             client.plugins()
@@ -303,6 +322,7 @@ class ClaudeConfigManager(
             pluginMutex.withLock {
                 client.pluginAction(action, body)
                     .onSuccess {
+                        if (it.success) onPluginsChanged()
                         if (it.success) _messages.tryEmit("${pluginActionDone(action)} $label")
                         else _messages.tryEmit("$label: " + (it.error?.lines()?.lastOrNull { l -> l.isNotBlank() } ?: "$action failed"))
                     }

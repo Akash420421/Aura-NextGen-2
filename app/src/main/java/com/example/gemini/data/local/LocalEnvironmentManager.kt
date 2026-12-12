@@ -58,6 +58,8 @@ object LocalEnvironmentManager {
 
     private const val TAG = "LocalEnvironmentManager"
     private const val BOOTSTRAP_VERSION = "2026.08"
+    private const val UNPACK_RATIO = 3.2
+    private const val ENV_LABEL = "the local Linux environment"
     // Minimum 10 MB required for a real Termux bootstrap archive
     private const val MIN_BOOTSTRAP_SIZE_BYTES = 10 * 1024 * 1024L
 
@@ -945,9 +947,30 @@ object LocalEnvironmentManager {
         clearLogs()
         log("Starting installation: arch=$arch, source=${source.javaClass.simpleName}")
 
+        val oldEnvBytes = if (!isTermuxPackage(appContext) && getUbuntuRootDir(appContext).exists()) {
+            calculateDirectorySize(getUbuntuRootDir(appContext))
+        } else if (prefixDir.exists()) {
+            calculateDirectorySize(prefixDir)
+        } else 0L
+        val expectedArchive = when (source) {
+            is BootstrapSource.Auto -> if (isTermuxPackage(appContext)) HARDCODED_ROOTFS_SIZE_BYTES else UBUNTU_ROOTFS_SIZE_BYTES
+            is BootstrapSource.BaseMinimum -> 35 * 1024 * 1024L
+            else -> 0L
+        }
+        if (expectedArchive > 0L) {
+            val total = expectedArchive + (expectedArchive * UNPACK_RATIO).toLong() + StorageSpace.MARGIN_BYTES
+            val preShortage = StorageSpace.shortage(appContext.filesDir, expectedArchive + StorageSpace.MARGIN_BYTES, ENV_LABEL)
+                ?: StorageSpace.shortage(appContext.filesDir, total, ENV_LABEL, reclaimable = oldEnvBytes)
+            if (preShortage != null) {
+                log("❌ $preShortage")
+                return@withContext failInstall(appContext, preShortage)
+            }
+        }
+
         // Ensure a clean slate by clearing any previous partial/broken install
         resetEnvironment(appContext)
 
+        var unpackStarted = false
         try {
             Log.d(TAG, "Starting local bootstrap installation (arch: $arch, source: $source) at ${prefixDir.absolutePath}...")
             updateInstallNotification(appContext, "Installing Linux Rootfs", "Starting installation...", -1, force = true)
@@ -1054,10 +1077,9 @@ object LocalEnvironmentManager {
                     } catch (e: Exception) {
                         Log.w(TAG, "Download attempt failed from $targetUrl: ${e.message}")
                         if (tempZipFile.exists()) tempZipFile.delete()
-                        val errorMsg = "Download failed: ${e.message ?: "Network error"}"
-                        updateInstallNotification(appContext, "Installation Failed", errorMsg, -2, ongoing = false, force = true)
-                        _installerState.value = LocalInstallerState.Error(errorMessage = errorMsg, canRetry = true)
-                        return@withContext false
+                        val errorMsg = if (StorageSpace.isOutOfSpace(e)) StorageSpace.outOfSpaceMessage(ENV_LABEL)
+                        else "Download failed: ${e.message ?: "Network error"}"
+                        return@withContext failInstall(appContext, errorMsg)
                     }
                 }
 
@@ -1151,6 +1173,9 @@ object LocalEnvironmentManager {
                         } catch (e: Exception) {
                             Log.w(TAG, "Download attempt failed from $url: ${e.message}")
                             if (tempZipFile.exists()) tempZipFile.delete()
+                            if (StorageSpace.isOutOfSpace(e)) {
+                                return@withContext failInstall(appContext, StorageSpace.outOfSpaceMessage(ENV_LABEL))
+                            }
                         }
                     }
                 }
@@ -1247,10 +1272,10 @@ object LocalEnvironmentManager {
                             downloadSucceeded = true
                         }
                     } catch (e: Exception) {
-                        val errorMsg = "Direct download failed: ${e.localizedMessage ?: e.message}"
-                        updateInstallNotification(appContext, "Installation Failed", errorMsg, -2, ongoing = false, force = true)
-                        _installerState.value = LocalInstallerState.Error(errorMessage = errorMsg, canRetry = true)
-                        return@withContext false
+                        if (tempZipFile.exists()) tempZipFile.delete()
+                        val errorMsg = if (StorageSpace.isOutOfSpace(e)) StorageSpace.outOfSpaceMessage(ENV_LABEL)
+                        else "Direct download failed: ${e.localizedMessage ?: e.message}"
+                        return@withContext failInstall(appContext, errorMsg)
                     }
                 }
 
@@ -1296,10 +1321,10 @@ object LocalEnvironmentManager {
                         }
                         downloadSucceeded = true
                     } catch (e: Exception) {
-                        val errorMsg = "Failed to import selected ZIP file: ${e.localizedMessage ?: e.message}"
-                        updateInstallNotification(appContext, "Installation Failed", errorMsg, -2, ongoing = false, force = true)
-                        _installerState.value = LocalInstallerState.Error(errorMessage = errorMsg, canRetry = true)
-                        return@withContext false
+                        if (tempZipFile.exists()) tempZipFile.delete()
+                        val errorMsg = if (StorageSpace.isOutOfSpace(e)) StorageSpace.outOfSpaceMessage(ENV_LABEL)
+                        else "Failed to import selected ZIP file: ${e.localizedMessage ?: e.message}"
+                        return@withContext failInstall(appContext, errorMsg)
                     }
                 }
             }
@@ -1367,6 +1392,7 @@ object LocalEnvironmentManager {
                         }
                     }
                 } catch (e: Exception) {
+                    if (StorageSpace.isOutOfSpace(e)) throw e
                     Log.w(TAG, "Error inspecting outer ZIP structure: ${e.message}")
                 }
             }
@@ -1379,6 +1405,17 @@ object LocalEnvironmentManager {
                 tempZipFile
             }
 
+            val unpackedZipBytes = if (isGzipTar || isXzTar || isDebsOnlyArchive) 0L else runCatching {
+                java.util.zip.ZipFile(archiveToExtract).use { z -> z.entries().asSequence().sumOf { it.size.coerceAtLeast(0L) } }
+            }.getOrDefault(0L)
+            val unpackBytes = if (unpackedZipBytes > 0L) unpackedZipBytes else (archiveToExtract.length() * UNPACK_RATIO).toLong()
+            StorageSpace.shortage(appContext.filesDir, unpackBytes + StorageSpace.MARGIN_BYTES, ENV_LABEL)?.let { shortage ->
+                archiveToExtract.delete()
+                log("❌ $shortage")
+                return@withContext failInstall(appContext, shortage)
+            }
+
+            unpackStarted = true
             // STEP 2: Extract verified bootstrap archive
             val archiveFormatName = if (isXzTar) "XZ" else if (isGzipTar) "GZIP" else if (isDebsOnlyArchive) "DEB" else "ZIP"
             log("Archive ready: ${formatFileSize(archiveToExtract.length())}, format=$archiveFormatName")
@@ -1512,6 +1549,7 @@ object LocalEnvironmentManager {
                                             try { Os.chmod(targetFile.absolutePath, if (unixMode != 0) unixMode or 420 else 420) } catch (_: Exception) {}
                                         }
                                     } catch (e: Exception) {
+                                        if (StorageSpace.isOutOfSpace(e)) throw e
                                         Log.w(TAG, "Error extracting $rawName to ${targetFile.absolutePath}: ${e.message}")
                                     }
                                 }
@@ -1662,6 +1700,7 @@ object LocalEnvironmentManager {
                                         targetFile.setWritable(true, true)
                                     }
                                 } catch (e: Exception) {
+                                    if (StorageSpace.isOutOfSpace(e)) throw e
                                     Log.w(TAG, "Non-fatal error extracting ${rawName} to ${targetFile.absolutePath}: ${e.message}")
                                 }
                             }
@@ -1810,14 +1849,23 @@ object LocalEnvironmentManager {
 
         } catch (e: Exception) {
             Log.e(TAG, "Failed to install local tools: ${e.message}", e)
+            if (StorageSpace.isOutOfSpace(e)) {
+                File(appContext.cacheDir, "bootstrap-$arch-download.zip").delete()
+                File(appContext.cacheDir, "inner_bootstrap.zip").delete()
+                if (unpackStarted) prefixDir.deleteRecursively()
+                cleanupFailedInstall(appContext, authPreferences)
+                log("❌ Out of storage: ${e.message}")
+                return@withContext failInstall(appContext, StorageSpace.outOfSpaceMessage(ENV_LABEL))
+            }
             cleanupFailedInstall(appContext, authPreferences)
-            updateInstallNotification(appContext, "Installation Failed", e.localizedMessage ?: "Installation error", -2, ongoing = false, force = true)
-            _installerState.value = LocalInstallerState.Error(
-                errorMessage = "Installation failed: ${e.localizedMessage ?: e.message}",
-                canRetry = true
-            )
-            return@withContext false
+            return@withContext failInstall(appContext, "Installation failed: ${e.localizedMessage ?: e.message}")
         }
+    }
+
+    private fun failInstall(appContext: Context, errorMsg: String): Boolean {
+        updateInstallNotification(appContext, "Installation Failed", errorMsg, -2, ongoing = false, force = true)
+        _installerState.value = LocalInstallerState.Error(errorMessage = errorMsg, canRetry = true)
+        return false
     }
 
     private suspend fun cleanupFailedInstall(context: Context, authPreferences: AuthPreferences) {

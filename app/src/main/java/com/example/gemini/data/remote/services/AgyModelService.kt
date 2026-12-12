@@ -112,6 +112,35 @@ class AgyModelService {
         }
     }
 
+    /** A family the hub groups by thinking level: "Gemini 4 Hydrogen" with (suffix, name) pairs, ("xhigh", "Extra High"). */
+    private data class ModelGroup(val key: String, val displayName: String, val levels: List<Pair<String, String>>)
+
+    /**
+     * `FetchAvailableModelsResponse.grouped_models`: model family key -> display name and its thinking levels
+     * (suffix, display name). Empty on a hub without it.
+     */
+    private fun groupedModels(grouped: Map<String, exa.language_server_pb.CloudCode_ModelVariantList>): List<ModelGroup> =
+        grouped.mapNotNull { (key, variants) ->
+            val levels = variants.supported_thinking_levels.mapNotNull { level ->
+                level.thinking_suffix.takeIf { it.isNotBlank() }?.let { it to level.thinking_display_name.ifBlank { it } }
+            }
+            if (key.isNotBlank() && levels.isNotEmpty()) ModelGroup(key, variants.display_name, levels) else null
+        }
+
+    /**
+     * The most context Antigravity lets a chat with this model use before compacting it: `max_token_limit` of the
+     * model's checkpoint settings (256k for Gemini 3.8 Flash, 512k for Gemini 4 Hydrogen; the same number the hub then
+     * reports in a chat's context window reading). 0 when the model has none.
+     */
+    private fun contextLimitOf(details: exa.language_server_pb.ModelDetails): Int {
+        val json = details.model_experiments?.experiments?.get("CASCADE_USE_EXPERIMENT_CHECKPOINTER")?.string_value
+            ?.takeIf { it.isNotBlank() } ?: return 0
+        return runCatching {
+            val o = JSONObject(json)
+            o.optString("max_token_limit").toIntOrNull() ?: o.optInt("max_token_limit", 0)
+        }.getOrDefault(0).coerceAtLeast(0)
+    }
+
     /**
      * Fetches all available models from daemon via typed AgyLanguageService and maps them to AiModel.
      */
@@ -129,6 +158,7 @@ class AgyModelService {
                 ?: return@withContext Result.failure(Exception("Empty models response from server"))
 
             val modelsMap = response.models
+            val families = groupedModels(response.grouped_models)
             val sorts = response.agent_model_sorts.ifEmpty { response.battle_mode_model_sorts }
             val sortedIds = mutableListOf<String>()
 
@@ -169,9 +199,17 @@ class AgyModelService {
 
                 var baseName = displayName
                 var tier: String? = null
-                val tierMatch =
+                // the hub's own family and thinking level ("gemini-4-hydrogen" + "xhigh" = Extra High) when it groups them
+                val grouped = families.firstNotNullOfOrNull { g ->
+                    g.levels.firstOrNull { key == "${g.key}-${it.first}" }?.let { g to it }
+                }
+                val tierMatch = if (grouped != null || families.isNotEmpty()) null else
                     Regex("^(.*?)\\s*\\((High|Medium|Low|Med|Thinking)\\)$", RegexOption.IGNORE_CASE).find(baseName)
-                if (tierMatch != null) {
+                if (grouped != null) {
+                    baseName = grouped.first.displayName.ifBlank { baseName }
+                    tier = grouped.second.second
+                } else if (tierMatch != null) {
+                    // an older hub without groups: read from the name ("Gemini 3.8 Flash (Low)")
                     baseName = tierMatch.groupValues[1].trim()
                     tier =
                         tierMatch.groupValues[2].replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
@@ -195,7 +233,11 @@ class AgyModelService {
                         description = details.description,
                         key = key,
                         baseName = baseName,
-                        tier = tier
+                        tier = tier,
+                        isDefault = key == response.default_agent_model_id,
+                        groupKey = grouped?.first?.key.orEmpty(),
+                        levelKey = grouped?.second?.first.orEmpty(),
+                        contextLimit = contextLimitOf(details)
                     )
                 )
             }

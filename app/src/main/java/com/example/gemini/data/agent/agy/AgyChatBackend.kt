@@ -50,7 +50,9 @@ class AgyChatBackend(
     private val authPrefs: AuthPreferences,
     private val store: ChatSessionStore,
     private val isNetworkConnectedProvider: () -> Boolean,
-    private val onHubOnline: () -> Unit
+    private val onHubOnline: () -> Unit,
+    /** Long outputs of finished tool steps show as previews, read whole when their card is opened. */
+    toolPreviews: Boolean = false
 ) : AgentChatBackend {
 
     override val kind = AgentKind.AGY
@@ -77,7 +79,7 @@ class AgyChatBackend(
     val systemConnectionState: StateFlow<com.example.gemini.data.remote.SystemConnectionState> = agyBridgeService.systemConnectionState
     val hubStatus: StateFlow<com.example.gemini.data.remote.AgyHubStatus> = agyBridgeService.hubStatus
     val agyHubClient = com.example.gemini.data.remote.AgyHubClient()
-    val trajectoryEngine = com.example.gemini.domain.chat.TrajectoryEngine()
+    val trajectoryEngine = com.example.gemini.domain.chat.TrajectoryEngine(toolPreviews)
     val speechManager = com.example.gemini.data.audio.AgyAudioTranscriptionManager(agyHubClient) {
         AuthPreferences.currentHubUrl
     }
@@ -111,6 +113,8 @@ class AgyChatBackend(
             _availableModels.value.firstOrNull { it.id == id || it.key == id }?.displayName?.takeIf { it.isNotBlank() } ?: id
         }
     }
+
+    override fun requestToolDetail(toolCall: com.example.gemini.domain.model.ToolCall) = loadFullStep(toolCall)
 
     private val _enabledModelIds = MutableStateFlow<Set<String>?>(null)
     val enabledModelIds: StateFlow<Set<String>?> = _enabledModelIds.asStateFlow()
@@ -223,6 +227,36 @@ class AgyChatBackend(
     private val _isBridgeOnline = MutableStateFlow<Boolean?>(null)
     val isBridgeOnline: StateFlow<Boolean?> = _isBridgeOnline.asStateFlow()
 
+    /** The hub's context window reading for a chat (`/context`, the context chip). */
+    data class ContextUsage(val conversationId: String, val usage: exa.language_server_pb.ContextWindowUsage)
+    private val _contextUsage = MutableStateFlow<ContextUsage?>(null)
+    /** The open chat's latest context window reading; null until the hub sent one for it. */
+    val contextUsage: StateFlow<ContextUsage?> = combine(_contextUsage, _currentConversation) { u, conv ->
+        u?.takeIf { it.conversationId == conv?.id }
+    }.stateIn(backendScope, SharingStarted.Eagerly, null)
+
+    // the chat a sent `/compact` runs in, until its checkpoint arrives or the run ends. Only a compaction the user
+    // asked for is shown: the hub's context check runs before every reply too, so it can't tell one apart by itself.
+    private data class Compacting(val conversationId: String, var sawRunning: Boolean = false)
+    private val _compacting = MutableStateFlow<Compacting?>(null)
+    /** The open chat is compacting (a `/compact` the user sent is running). */
+    val isCompacting: StateFlow<Boolean> = combine(_compacting, _currentConversation) { c, conv ->
+        c != null && c.conversationId == conv?.id
+    }.stateIn(backendScope, SharingStarted.Eagerly, false)
+
+    init {
+        // the "/" menu is read for the chat on screen: the hub's own list for a chat it has, else for the model
+        com.example.gemini.data.remote.SlashCommandsCache.requestProvider = {
+            val conv = _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }
+            val known = conv != null && (knownDaemonCascadeIds.contains(conv.id) || _conversations.value.any { it.id == conv.id })
+            com.example.gemini.data.remote.SlashCommandsCache.Request(
+                cascadeId = if (known) conv!!.id else "",
+                workspaceUri = conv?.workspaceUri.orEmpty(),
+                modelEnum = com.example.gemini.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
+            )
+        }
+    }
+
     fun checkBridgeHealth() {
         backendScope.launch(Dispatchers.IO) {
             val bridgeUrl = authPrefs.agyBridgeHttpUrl.firstOrNull() ?: AuthPreferences.currentBridgeHttpUrl
@@ -247,13 +281,51 @@ class AgyChatBackend(
         _pendingLoginUrl.value = null
     }
 
-    data class AgyLoginIssue(val message: String, val verificationUrl: String)
+    /** Why agy refused the account after Google sign-in; [verificationUrl] only when the account can fix it there. */
+    data class AgyLoginIssue(val message: String, val verificationUrl: String? = null)
 
     private val _agyLoginIssue = MutableStateFlow<AgyLoginIssue?>(null)
     val agyLoginIssue: StateFlow<AgyLoginIssue?> = _agyLoginIssue.asStateFlow()
 
     fun clearAgyLoginIssue() {
         _agyLoginIssue.value = null
+    }
+
+    @Volatile
+    private var lastShownVerificationKey: String? = null
+
+    private fun maybeShowLiveVerificationDialog(
+        conversationId: String,
+        update: exa.language_server_pb.AgentStateUpdate,
+        historyChunk: Boolean,
+        isLiveActive: Boolean
+    ) {
+        val allowShow = if (historyChunk) _optimisticSend.value?.conversationId == conversationId else isLiveActive
+        if (!allowShow && !historyChunk) return
+        val err = findLatestValidationError(update) ?: return
+        val key = err.error_id.ifBlank { "$conversationId:${err.full_error.hashCode()}" }
+        if (!allowShow) {
+            lastShownVerificationKey = key
+            return
+        }
+        if (key == lastShownVerificationKey) return
+        val issue = parseValidationRequiredIssue(err.full_error) ?: return
+        lastShownVerificationKey = key
+        _agyLoginIssue.value = issue
+    }
+
+    private fun findLatestValidationError(update: exa.language_server_pb.AgentStateUpdate): exa.language_server_pb.CortexErrorDetails? {
+        val traj = update.main_trajectory_update ?: return null
+        val lastErr = traj.last_step_error
+        if (lastErr != null && lastErr.full_error.contains("VALIDATION_REQUIRED")) return lastErr
+        val steps = traj.steps_update?.steps ?: return null
+        for (i in steps.lastIndex downTo 0) {
+            val st = steps[i]
+            val err = st.error_message?.error ?: st.error ?: continue
+            if (err.full_error.isEmpty()) continue
+            return if (err.full_error.contains("VALIDATION_REQUIRED")) err else null
+        }
+        return null
     }
 
     private var loginPollJob: Job? = null
@@ -290,6 +362,105 @@ class AgyChatBackend(
         }
     }
 
+    private val engineLock = Mutex()
+    private val messagesVersion = java.util.concurrent.atomic.AtomicLong()
+    private var shownMessagesVersion = 0L
+
+    private fun showEngineMessages(msgs: List<ChatMessage>, version: Long) {
+        synchronized(engineLock) {
+            if (version <= shownMessagesVersion) return
+            shownMessagesVersion = version
+            _messages.value = msgs
+        }
+    }
+
+    private fun updateEngineNow(
+        conversationId: String,
+        prewarm: Boolean = false,
+        change: () -> Unit
+    ): List<ChatMessage> {
+        if (engineLock.tryLock()) {
+            val made = try {
+                change()
+                trajectoryEngine.toChatMessages(conversationId) to messagesVersion.incrementAndGet()
+            } finally {
+                engineLock.unlock()
+            }
+            showEngineMessages(made.first, made.second)
+            if (prewarm) com.example.gemini.ui.chat.ChatFeedCache.prewarm(made.first)
+            return made.first
+        }
+        backendScope.launch(Dispatchers.Default) {
+            val made = engineLock.withLock {
+                change()
+                trajectoryEngine.toChatMessages(conversationId) to messagesVersion.incrementAndGet()
+            }
+            if (prewarm) com.example.gemini.ui.chat.ChatFeedCache.prewarm(made.first)
+            showEngineMessages(made.first, made.second)
+        }
+        return _messages.value
+    }
+
+    private fun resetEngineNow(id: String = "") {
+        val locked = engineLock.tryLock()
+        try {
+            trajectoryEngine.reset(id, force = true)
+        } finally {
+            if (locked) engineLock.unlock()
+        }
+    }
+
+    private fun cancelEngineRunning() {
+        val locked = engineLock.tryLock()
+        try {
+            trajectoryEngine.cancelRunning()
+        } finally {
+            if (locked) engineLock.unlock()
+        }
+    }
+
+    private suspend fun applyToEngine(conversationId: String, apply: () -> Boolean) {
+        val made = engineLock.withLock {
+            if (activeStreamConversationId != conversationId || trajectoryEngine.conversationId != conversationId) return@withLock null
+            if (!apply()) return@withLock null
+            trajectoryEngine.toChatMessages(conversationId) to messagesVersion.incrementAndGet()
+        } ?: return
+        withContext(Dispatchers.Main) {
+            if (activeStreamConversationId == conversationId) showEngineMessages(made.first, made.second)
+        }
+    }
+
+    /** Reads the checkpoints' summaries and counts (the live stream leaves them out) and shows them in their rows. */
+    private fun loadCheckpointDetails(conversationId: String, stepIndices: List<Int>) {
+        backendScope.launch(Dispatchers.IO) {
+            for (index in stepIndices) {
+                val checkpoint = com.example.gemini.data.remote.services.AgyConversationService.instance.getCheckpoint(conversationId, index) ?: continue
+                applyToEngine(conversationId) { trajectoryEngine.applyCheckpointDetails(index, checkpoint); true }
+            }
+        }
+    }
+
+    private fun loadFullStep(toolCall: com.example.gemini.domain.model.ToolCall) {
+        val conversationId = activeStreamConversationId ?: return
+        val index = toolCall.stepIndex ?: toolCall.id.toIntOrNull() ?: return
+        if (trajectoryEngine.conversationId != conversationId || !trajectoryEngine.askFullStep(index)) return
+        backendScope.launch(Dispatchers.IO) {
+            val candidates = com.example.gemini.data.remote.services.AgyConversationService.instance.getFullStepCandidates(conversationId, index)
+            if (candidates.isEmpty()) {
+                trajectoryEngine.forgetFullStepAsk(index)
+                return@launch
+            }
+            applyToEngine(conversationId) { trajectoryEngine.applyFullStep(index, candidates) }
+        }
+    }
+
+    /** A compaction finished in [conversationId]: the app's context and memory text went with the old history. */
+    private fun onCompacted(conversationId: String) {
+        if (_compacting.value?.conversationId == conversationId) _compacting.value = null
+        com.example.gemini.data.context.GlobalContext.forget(conversationId)
+        com.example.gemini.data.memory.AgentMemory.forget(conversationId)
+    }
+
     private fun hasAnyHealthyGroup(summary: com.example.gemini.domain.model.QuotaSummaryResponse?): Boolean {
         val groups = summary?.groups ?: return false
         return groups.any { g ->
@@ -314,7 +485,7 @@ class AgyChatBackend(
             agyBridgeService.recomputeSystemConnectionState()
         }
         com.example.gemini.ui.chat.ChatFeedCache.clear()
-        com.example.gemini.ui.chat.ConversationScrollCache.clearAll()
+        com.example.gemini.ui.chat.FeedWindow.clear()
         com.example.gemini.data.website.WebsiteDiscoverySession.clear()
         runCatching { authPrefs.clearModelSelectionCaches() }
     }
@@ -705,14 +876,14 @@ class AgyChatBackend(
                     if (authResult != null && !authResult.has_valid_auth) {
                         val verificationUrl = authResult.ineligible?.verification_url?.takeIf { it.isNotBlank() }
                             ?: authResult.verification_required?.verification_url?.takeIf { it.isNotBlank() }
-                        if (verificationUrl != null) {
+                        val reason = authResult.ui_message.takeIf { it.isNotBlank() }
+                        if (verificationUrl != null || reason != null) {
                             loginPollJob?.cancel()
                             _isAuthBusy.value = false
                             _pendingLoginUrl.value = null
                             agyBridgeService.updateAuthChecking(false)
                             _agyLoginIssue.value = AgyLoginIssue(
-                                message = authResult.ui_message.takeIf { it.isNotBlank() }
-                                    ?: "Your account needs verification before you can sign in.",
+                                message = reason ?: "Your account needs verification before you can sign in.",
                                 verificationUrl = verificationUrl
                             )
                         }
@@ -1386,6 +1557,7 @@ class AgyChatBackend(
     }
 
     override fun startNewChat() {
+        attachGen++
         com.example.gemini.data.live.AuraAgentEventBus.clearActiveProject()
         persistentStreamJob?.cancel()
         persistentStreamJob = null
@@ -1425,15 +1597,17 @@ class AgyChatBackend(
             cloudProjectId = cloudProject
         )
         _currentConversation.value = newConv
-        trajectoryEngine.reset(newConv.id, force = true)
+        resetEngineNow(newConv.id)
         com.example.gemini.ui.components.ToolCallExpansionCache.setChat(newConv.id)
         com.example.gemini.ui.components.CodeBlockExpansionCache.setChat(newConv.id)
-        _messages.value = emptyList()
+        showEngineMessages(emptyList(), messagesVersion.incrementAndGet())
         _isLoadingConversation.value = false
         _conversationError.value = null
     }
 
     override fun selectConversation(id: String) {
+        attachGen++
+        if (id != activeStreamConversationId) stepsWanted.remove(id)
         Log.d("CHAT_OPEN_DEBUG", "👉 [ChatViewModel.selectConversation] id=$id, activeStreamId=$activeStreamConversationId, isLoading=${_isLoadingConversation.value}, msgCount=${_messages.value.size}")
         if (id == activeStreamConversationId && !_isLoadingConversation.value && _messages.value.isNotEmpty()) {
             Log.d("CHAT_OPEN_DEBUG", "👉 [ChatViewModel.selectConversation] Skipped: already active conversation with messages")
@@ -1449,13 +1623,13 @@ class AgyChatBackend(
         isPromptInFlight = false
         hasStartedRunning = false
         hasSeenTurnActivity = false
-        trajectoryEngine.reset(id, force = true)
+        resetEngineNow(id)
         com.example.gemini.ui.components.ToolCallExpansionCache.setChat(id)
         com.example.gemini.ui.components.CodeBlockExpansionCache.setChat(id)
         currentTrajectoryId = ""
         _isStreaming.value = false
         _bridgeStatusMessage.value = null
-        _messages.value = emptyList()
+        showEngineMessages(emptyList(), messagesVersion.incrementAndGet())
         _isLoadingConversation.value = true
         clearOptimisticSend()
         _streamRun.value = null
@@ -1580,11 +1754,24 @@ class AgyChatBackend(
             val lastFrameAtMs = java.util.concurrent.atomic.AtomicLong(android.os.SystemClock.elapsedRealtime())
             var lastRehydrateAtMs = 0L
 
-            if (trajectoryEngine.conversationId != conversationId || _messages.value.isEmpty()) {
-                trajectoryEngine.reset(conversationId)
+            engineLock.withLock {
+                if (trajectoryEngine.conversationId != conversationId || _messages.value.isEmpty()) {
+                    trajectoryEngine.reset(conversationId)
+                }
             }
 
             Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel.startPersistentStream] Starting loop for $conversationId on $hubUrl")
+            com.example.gemini.ui.chat.ChatPerf.mark("request", "hub stream", conversationId)
+            val stepCount = _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
+            val tail = com.example.gemini.ui.chat.ChatPerf.probe("agy_tail")?.toIntOrNull() ?: (stepsWanted[conversationId] ?: OPEN_STEPS)
+            var stepsPage = if (stepCount > tail + MIN_OLDER_STEPS) {
+                exa.language_server_pb.Slice(start_index = stepCount - tail, end_index_exclusive = stepCount + PAGE_END_SLACK)
+            } else null
+            loadedFrom[conversationId] = stepsPage?.start_index ?: 0
+            val probeNoRehydrate = com.example.gemini.ui.chat.ChatPerf.probe("agy_norehydrate") == "1"
+            if (stepsPage != null || probeNoRehydrate) {
+                com.example.gemini.ui.chat.ChatPerf.note("agy page $conversationId: stepCount=$stepCount page=${stepsPage?.start_index}..${stepsPage?.end_index_exclusive} disable_rehydration=$probeNoRehydrate")
+            }
 
             while (activeStreamConversationId == conversationId) {
                 var rehydrateRequested = false
@@ -1593,7 +1780,7 @@ class AgyChatBackend(
                     kotlinx.coroutines.coroutineScope {
                         val collectJob = launch {
                             try {
-                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl).collect { resp ->
+                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, stepsPage, probeNoRehydrate).collect { resp ->
                                     if (activeStreamConversationId != conversationId) {
                                         Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel Stream] Dropping frame for inactive conversation (active=$activeStreamConversationId vs frame=$conversationId)")
                                         return@collect
@@ -1607,8 +1794,51 @@ class AgyChatBackend(
                                     Log.d("CHAT_OPEN_DEBUG", "📥 [ChatViewModel Stream Frame] convId=$conversationId, isFirstChunk=$isFirstChunk, status=$statusStr, stepsCount=$stepsCount")
                                     val historyChunk = isFirstChunk
                                     isFirstChunk = false
-                                    val turns = if (update != null) trajectoryEngine.ingestAgentStateUpdate(update) else emptyList()
-                                    val msgs = trajectoryEngine.toChatMessages(conversationId)
+                                    if (historyChunk && stepsPage != null) {
+                                        val su = update?.main_trajectory_update?.steps_update
+                                        val total = su?.total_length ?: 0
+                                        if (su == null || total == 0 || (su.indices.lastOrNull() ?: -1) < total - 1) {
+                                            Log.w("CHAT_OPEN_DEBUG", "agy page for $conversationId did not reach the last step (total=$total): loading all")
+                                            stepsPage = null
+                                            loadedFrom[conversationId] = 0
+                                            rehydrateRequested = true
+                                            throw kotlinx.coroutines.CancellationException("page fallback")
+                                        }
+                                    }
+                                    if (com.example.gemini.ui.chat.ChatPerf.on) {
+                                        val su = update?.main_trajectory_update?.steps_update
+                                        val steps = "steps=${su?.steps?.size ?: 0} idx=${su?.indices?.firstOrNull()}..${su?.indices?.lastOrNull()} total=${su?.total_length} bounds=${su?.page_bounds?.start_index}..${su?.page_bounds?.end_index_exclusive}"
+                                        if (historyChunk) {
+                                            com.example.gemini.ui.chat.ChatPerf.mark("response", "first frame size=${resp.adapter.encodedSize(resp)} $steps", conversationId)
+                                        } else if (su != null && su.indices.firstOrNull() == 0 && su.steps.size > 1) {
+                                            com.example.gemini.ui.chat.ChatPerf.note("full re-send $conversationId size=${resp.adapter.encodedSize(resp)} $steps")
+                                        }
+                                    }
+                                    val (msgs, msgsVersion) = engineLock.withLock {
+                                        if (activeStreamConversationId != conversationId) return@withLock null
+                                        if (update != null) trajectoryEngine.ingestAgentStateUpdate(update)
+                                        if (historyChunk) com.example.gemini.ui.chat.ChatPerf.mark("history applied", "", conversationId)
+                                        com.example.gemini.ui.chat.ChatPerf.emit { trajectoryEngine.toChatMessages(conversationId) } to messagesVersion.incrementAndGet()
+                                    } ?: return@collect
+                                    trajectoryEngine.contextUsage?.let { u ->
+                                        if (_contextUsage.value?.let { it.conversationId == conversationId && it.usage == u } != true) {
+                                            _contextUsage.value = ContextUsage(conversationId, u)
+                                        }
+                                    }
+                                    // a compaction finished in this running chat
+                                    if (trajectoryEngine.takeLiveCheckpoints() > 0) onCompacted(conversationId)
+                                    trajectoryEngine.takeCheckpointsToLoad().takeIf { it.isNotEmpty() }?.let { loadCheckpointDetails(conversationId, it) }
+                                    // a sent /compact that ended without one (stopped, failed): not compacting any more
+                                    _compacting.value?.takeIf { it.conversationId == conversationId }?.let { c ->
+                                        if (trajectoryEngine.isRunning) c.sawRunning = true
+                                        else if (c.sawRunning || (trajectoryEngine.fullyIdle && _optimisticSend.value?.conversationId != conversationId)) _compacting.value = null
+                                    }
+                                    if (update != null) {
+                                        val isLiveActive = _isStreaming.value || isPromptInFlight ||
+                                            _optimisticSend.value?.conversationId == conversationId ||
+                                            _streamRun.value?.let { it.conversationId == conversationId && it.loopRunning } == true
+                                        maybeShowLiveVerificationDialog(conversationId, update, historyChunk, isLiveActive)
+                                    }
 
 
                                     withContext(Dispatchers.Main) {
@@ -1630,12 +1860,11 @@ class AgyChatBackend(
                                         }
                                         refreshQueuedMessages(conversationId)
 
-                                        Log.d("CHAT_OPEN_DEBUG", "✨ [ChatViewModel State Update] convId=$conversationId, turnsCount=${turns.size}, msgsCount=${msgs.size}, isRunning=$isRunning, isWaiting=$isWaiting")
+                                        Log.d("CHAT_OPEN_DEBUG", "✨ [ChatViewModel State Update] convId=$conversationId, msgsCount=${msgs.size}, isRunning=$isRunning, isWaiting=$isWaiting")
 
-                                        _messages.value = msgs
+                                        showEngineMessages(msgs, msgsVersion)
                                         if (historyChunk) adoptChatModelFromHistory(conversationId, msgs)
                                         if (msgs.isNotEmpty()) {
-                                            com.example.gemini.ui.chat.ChatFeedCache.prewarm(msgs)
                                             // Emit proactive structured events for Voice announcements (#8)
                                             val latestAssistant = msgs.lastOrNull { it.role == MessageRole.ASSISTANT }
                                             val pendingAsk = latestAssistant?.toolCalls?.lastOrNull {
@@ -1765,7 +1994,7 @@ class AgyChatBackend(
                             if (isPromptInFlight || _isStreaming.value) {
                                 isPromptInFlight = false
                                 _isStreaming.value = false
-                                trajectoryEngine.cancelRunning()
+                                cancelEngineRunning()
                                 markLastAssistantMessageDisconnected()
                             }
                         }
@@ -1794,7 +2023,7 @@ class AgyChatBackend(
                         if (isPromptInFlight || _isStreaming.value) {
                             isPromptInFlight = false
                             _isStreaming.value = false
-                            trajectoryEngine.cancelRunning()
+                            cancelEngineRunning()
                             markLastAssistantMessageDisconnected()
                         }
                     }
@@ -2059,10 +2288,9 @@ class AgyChatBackend(
             updatedList = _messages.value
         } else {
             startOptimisticSend(conv.id, clientTag)
-            trajectoryEngine.submitUserPrompt(finalPrompt, currentAtts, conv.id)
-            updatedList = trajectoryEngine.toChatMessages(conv.id)
-            _messages.value = updatedList
-            com.example.gemini.ui.chat.ChatFeedCache.prewarm(updatedList)
+            updatedList = updateEngineNow(conv.id, prewarm = true) {
+                trajectoryEngine.submitUserPrompt(finalPrompt, currentAtts, conv.id)
+            }
         }
 
         backendScope.launch {
@@ -2159,7 +2387,8 @@ class AgyChatBackend(
             val (modelEnum, thinkingBudget, policy) = promptSettings()
             val res = agyHubClient.sendUserPrompt(
                 cascadeId = conv.id,
-                text = entry.text,
+                text = if (entry.commandItems.isEmpty()) entry.text else entry.plainText,
+                leadingItems = entry.commandItems,
                 modelEnum = modelEnum,
                 thinkingBudget = thinkingBudget,
                 autoExecutionPolicy = policy,
@@ -2425,6 +2654,19 @@ class AgyChatBackend(
 
         val hubUrl = AuthPreferences.currentHubUrl
         val userPrompt = promptText ?: currentHistory.lastOrNull { it.role == MessageRole.USER }?.content ?: ""
+        // a leading Antigravity command (`/compact`, `/goal …`) goes as its scope item and the rest as text: the hub runs
+        // a command only that way (as plain text it is just a prompt)
+        val leading = com.example.gemini.data.remote.SlashCommandsCache.leadingCommands(userPrompt)
+        val commandItems = leading?.first.orEmpty().map { info ->
+            exa.language_server_pb.TextOrScopeItem(
+                item = exa.language_server_pb.ContextScopeItem(slash_command = exa.language_server_pb.SlashCommandScopeItem(info = info))
+            )
+        }
+        val promptBody = leading?.second ?: userPrompt
+        // a compaction that starts now (a queued one starts later, after the current work)
+        if (!queued && leading?.first?.any { it.name.equals(com.example.gemini.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true) } == true) {
+            _compacting.value = Compacting(conv.id)
+        }
         val deliveryStrategy = if (queued) exa.language_server_pb.MessageDeliveryStrategy.MESSAGE_DELIVERY_STRATEGY_WHEN_IDLE
             else exa.language_server_pb.MessageDeliveryStrategy.MESSAGE_DELIVERY_STRATEGY_NEXT_INVOCATION
         val modelEnum = com.example.gemini.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
@@ -2474,7 +2716,7 @@ class AgyChatBackend(
                                 isPromptInFlight = false
                                 _isStreaming.value = false
                                 hasSeenTurnActivity = false
-                                trajectoryEngine.cancelRunning()
+                                cancelEngineRunning()
                                 updateAssistantMessage(
                                     msgId = assistantMsgId,
                                     content = formattedErr,
@@ -2517,9 +2759,18 @@ class AgyChatBackend(
 
                 val currentAutoExecPolicy = authPrefs.commandAutoExecutionPolicy.firstOrNull() ?: "CASCADE_COMMANDS_AUTO_EXECUTION_EAGER"
 
+                // project checkpoint (when on): the files right before Antigravity gets the message (local projects
+                // only: a cloud chat's files are not on the bridge's machine). A queued one never holds anything up.
+                if (clientMessageId != null && !conv.isCloud) {
+                    val ws = _currentConversation.value?.takeIf { it.id == conv.id }?.workspaceUri?.takeIf { it.isNotBlank() } ?: conv.workspaceUri
+                    val title = promptText ?: userPrompt
+                    if (queued) com.example.gemini.data.checkpoint.ProjectCheckpoints.beforeTurnInBackground(AgentKind.AGY, conv.id, ws, clientMessageId, title)
+                    else com.example.gemini.data.checkpoint.ProjectCheckpoints.beforeTurn(AgentKind.AGY, conv.id, ws, clientMessageId, title)
+                }
+
                 var sendRes = agyHubClient.sendUserPrompt(
                     cascadeId = conv.id,
-                    text = userPrompt,
+                    text = promptBody,
                     modelEnum = modelEnum,
                     thinkingBudget = thinkingBudget,
                     autoExecutionPolicy = currentAutoExecPolicy,
@@ -2527,7 +2778,8 @@ class AgyChatBackend(
                     hubUrl = hubUrl,
                     deliveryStrategy = deliveryStrategy,
                     clientMessageId = clientMessageId,
-                    cloud = conv.isCloud
+                    cloud = conv.isCloud,
+                    leadingItems = commandItems
                 )
 
                 if (sendRes.isFailure) {
@@ -2548,7 +2800,7 @@ class AgyChatBackend(
                             knownDaemonCascadeIds.add(conv.id)
                             sendRes = agyHubClient.sendUserPrompt(
                                 cascadeId = conv.id,
-                                text = userPrompt,
+                                text = promptBody,
                                 modelEnum = modelEnum,
                                 thinkingBudget = thinkingBudget,
                                 autoExecutionPolicy = currentAutoExecPolicy,
@@ -2556,12 +2808,14 @@ class AgyChatBackend(
                                 hubUrl = hubUrl,
                                 deliveryStrategy = deliveryStrategy,
                                 clientMessageId = clientMessageId,
-                                cloud = conv.isCloud
+                                cloud = conv.isCloud,
+                                leadingItems = commandItems
                             )
                         }
                     }
                 }
 
+                if (sendRes.isFailure && _compacting.value?.conversationId == conv.id) _compacting.value = null
                 if (sendRes.isSuccess) {
                     isPromptInFlight = false
                 } else if (queued) {
@@ -2589,7 +2843,7 @@ class AgyChatBackend(
                         isPromptInFlight = false
                         _isStreaming.value = false
                         hasSeenTurnActivity = false
-                        trajectoryEngine.cancelRunning()
+                        cancelEngineRunning()
                         updateAssistantMessage(
                             msgId = assistantMsgId,
                             content = formattedErr,
@@ -2616,7 +2870,7 @@ class AgyChatBackend(
                     isPromptInFlight = false
                     _isStreaming.value = false
                     hasSeenTurnActivity = false
-                    trajectoryEngine.cancelRunning()
+                    cancelEngineRunning()
                     updateAssistantMessage(
                         msgId = assistantMsgId,
                         content = formattedErr,
@@ -2729,8 +2983,9 @@ class AgyChatBackend(
         hasSeenTurnActivity = false
         currentAssistantMsgId = null
         _bridgeStatusMessage.value = null
-        trajectoryEngine.cancelRunning()
+        cancelEngineRunning()
         clearOptimisticSend()
+        if (conv != null && _compacting.value?.conversationId == conv.id) _compacting.value = null
 
         if (conv != null) {
             backendScope.launch {
@@ -2951,9 +3206,10 @@ class AgyChatBackend(
         val trajectoryId = toolCall.trajectoryId?.takeIf { it.isNotBlank() }
             ?: trajectoryEngine.trajectoryId
 
-        trajectoryEngine.markStepResponded(stepIndex)
-        trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.RUNNING)
-        _messages.value = trajectoryEngine.toChatMessages(conv.id)
+        updateEngineNow(conv.id) {
+            trajectoryEngine.markStepResponded(stepIndex)
+            trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.RUNNING)
+        }
 
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
@@ -2976,9 +3232,10 @@ class AgyChatBackend(
                 _isStreaming.value = false
 
                 // Roll back optimistic state on failure so UI accurately reflects reality
-                trajectoryEngine.unmarkStepResponded(stepIndex)
-                trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.WAITING)
-                _messages.value = trajectoryEngine.toChatMessages(conv.id)
+                updateEngineNow(conv.id) {
+                    trajectoryEngine.unmarkStepResponded(stepIndex)
+                    trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.WAITING)
+                }
             }
         }
     }
@@ -2990,9 +3247,10 @@ class AgyChatBackend(
             ?: trajectoryEngine.trajectoryId
 
         val denyInstruction = reason ?: "User rejected this command."
-        trajectoryEngine.markStepResponded(stepIndex)
-        trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED, output = denyInstruction)
-        _messages.value = trajectoryEngine.toChatMessages(conv.id)
+        updateEngineNow(conv.id) {
+            trajectoryEngine.markStepResponded(stepIndex)
+            trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED, output = denyInstruction)
+        }
         _isStreaming.value = false
 
         backendScope.launch {
@@ -3014,9 +3272,10 @@ class AgyChatBackend(
                 _conversationError.value = "Rejection failed: $err"
 
                 // Roll back optimistic state on failure so UI accurately reflects reality
-                trajectoryEngine.unmarkStepResponded(stepIndex)
-                trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.WAITING)
-                _messages.value = trajectoryEngine.toChatMessages(conv.id)
+                updateEngineNow(conv.id) {
+                    trajectoryEngine.unmarkStepResponded(stepIndex)
+                    trajectoryEngine.optimisticUpdateStepStatus(stepIndex, com.example.gemini.data.remote.dto.CortexStepStatuses.WAITING)
+                }
             }
         }
     }
@@ -3038,12 +3297,13 @@ class AgyChatBackend(
         val stepIndex = toolCall.stepIndex ?: return
 
         // Optimistically mark this specific step terminated so UI responds instantaneously
-        trajectoryEngine.optimisticUpdateStepStatus(
-            stepIndex = stepIndex,
-            status = com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED,
-            output = "Command terminated by user."
-        )
-        _messages.value = trajectoryEngine.toChatMessages(conv.id)
+        updateEngineNow(conv.id) {
+            trajectoryEngine.optimisticUpdateStepStatus(
+                stepIndex = stepIndex,
+                status = com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED,
+                output = "Command terminated by user."
+            )
+        }
 
         backendScope.launch {
             val hubUrl = AuthPreferences.currentHubUrl
@@ -3100,13 +3360,14 @@ class AgyChatBackend(
         val stepIndex = toolCall.stepIndex
 
         if (stepIndex != null) {
-            trajectoryEngine.markStepResponded(stepIndex)
-            trajectoryEngine.optimisticUpdateStepStatus(
-                stepIndex = stepIndex,
-                status = com.example.gemini.data.remote.dto.CortexStepStatuses.DONE,
-                output = summaryDisplay
-            )
-            _messages.value = trajectoryEngine.toChatMessages(conv.id)
+            updateEngineNow(conv.id) {
+                trajectoryEngine.markStepResponded(stepIndex)
+                trajectoryEngine.optimisticUpdateStepStatus(
+                    stepIndex = stepIndex,
+                    status = com.example.gemini.data.remote.dto.CortexStepStatuses.DONE,
+                    output = summaryDisplay
+                )
+            }
         }
 
         val msg = _messages.value.find { it.id == messageId }
@@ -3153,13 +3414,14 @@ class AgyChatBackend(
         val skipSummary = "Skipped by user"
 
         if (stepIndex != null) {
-            trajectoryEngine.markStepResponded(stepIndex)
-            trajectoryEngine.optimisticUpdateStepStatus(
-                stepIndex = stepIndex,
-                status = com.example.gemini.data.remote.dto.CortexStepStatuses.DONE,
-                output = skipSummary
-            )
-            _messages.value = trajectoryEngine.toChatMessages(conv.id)
+            updateEngineNow(conv.id) {
+                trajectoryEngine.markStepResponded(stepIndex)
+                trajectoryEngine.optimisticUpdateStepStatus(
+                    stepIndex = stepIndex,
+                    status = com.example.gemini.data.remote.dto.CortexStepStatuses.DONE,
+                    output = skipSummary
+                )
+            }
         }
 
         val msg = _messages.value.find { it.id == messageId }
@@ -3216,13 +3478,14 @@ class AgyChatBackend(
         val hubUrl = AuthPreferences.currentHubUrl
 
         if (stepIndex != null) {
-            trajectoryEngine.markStepResponded(stepIndex)
-            trajectoryEngine.optimisticUpdateStepStatus(
-                stepIndex = stepIndex,
-                status = com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED,
-                output = "Questionnaire cancelled by user."
-            )
-            _messages.value = trajectoryEngine.toChatMessages(conv.id)
+            updateEngineNow(conv.id) {
+                trajectoryEngine.markStepResponded(stepIndex)
+                trajectoryEngine.optimisticUpdateStepStatus(
+                    stepIndex = stepIndex,
+                    status = com.example.gemini.data.remote.dto.CortexStepStatuses.CANCELED,
+                    output = "Questionnaire cancelled by user."
+                )
+            }
         }
 
         val msg = _messages.value.find { it.id == messageId }
@@ -3270,11 +3533,107 @@ class AgyChatBackend(
         clearOptimisticSend()
         _streamRun.value = null
         _queuedMessages.value = emptyList()
+        val gen = ++attachGen
+        backendScope.launch(Dispatchers.Default) {
+            engineLock.withLock {
+                if (attachGen != gen || activeStreamConversationId != null) return@withLock
+                trajectoryEngine.reset(force = true)
+                showEngineMessages(emptyList(), messagesVersion.incrementAndGet())
+            }
+        }
+    }
+
+    private val stepsWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val loadedFrom = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var loadingOlder = false
+    @Volatile private var attachGen = 0
+
+    override fun hasOlderHistory(id: String): Boolean = (loadedFrom[id] ?: 0) > 0
+
+    override fun loadOlder() {
+        val id = activeStreamConversationId ?: return
+        if (!hasOlderHistory(id)) return
+        restreamPage(id, (stepsWanted[id] ?: OPEN_STEPS) + OLDER_STEPS)
+    }
+
+    override fun trimToNewest() {
+        val id = activeStreamConversationId ?: return
+        if (_messages.value.size <= TRIM_MESSAGES || _isStreaming.value || _streamRun.value?.loopRunning == true) return
+        restreamPage(id, OPEN_STEPS)
+    }
+
+    private fun restreamPage(id: String, steps: Int) {
+        if (loadingOlder || isPromptInFlight || _optimisticSend.value != null) return
+        loadingOlder = true
+        stepsWanted[id] = steps
+        backendScope.launch(Dispatchers.Main) {
+            try {
+                if (activeStreamConversationId != id) return@launch
+                persistentStreamJob?.let { it.cancel(); it.join() }
+                persistentStreamJob = null
+                if (activeStreamConversationId != id) return@launch
+                engineLock.withLock { trajectoryEngine.reset(id, force = true) }
+                startPersistentStream(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
     }
 
     fun dispose() {
         com.example.gemini.data.remote.AgyAccounts.replyRunning = { false }
         persistentStreamJob?.cancel()
         streamingJob?.cancel()
+    }
+
+    companion object {
+        private const val OPEN_STEPS = 120
+        private const val OLDER_STEPS = 150
+        private const val MIN_OLDER_STEPS = 40
+        private const val PAGE_END_SLACK = 100_000
+        private const val TRIM_MESSAGES = 80
+
+        internal fun parseValidationRequiredIssue(fullError: String): AgyLoginIssue? {
+            val valIdx = fullError.indexOf("VALIDATION_REQUIRED")
+            if (valIdx < 0) return null
+            val errKeyIdx = fullError.lastIndexOf("\"error\"", valIdx)
+            if (errKeyIdx < 0) return null
+            val jsonStart = fullError.lastIndexOf('{', errKeyIdx)
+            if (jsonStart < 0) return null
+            return try {
+                val root = org.json.JSONTokener(fullError.substring(jsonStart)).nextValue() as? JSONObject ?: return null
+                val errorObj = root.optJSONObject("error") ?: return null
+                val details = errorObj.optJSONArray("details") ?: return null
+                var validationUrl: String? = null
+                var validationMsg: String? = null
+                var helpUrl: String? = null
+                for (i in 0 until details.length()) {
+                    val item = details.optJSONObject(i) ?: continue
+                    if (item.optString("reason") == "VALIDATION_REQUIRED") {
+                        val meta = item.optJSONObject("metadata")
+                        validationUrl = meta?.optString("validation_url")?.takeIf { it.startsWith("https://") }
+                        validationMsg = meta?.optString("validation_error_message")?.takeIf { it.isNotBlank() }
+                        if (validationUrl != null) break
+                    }
+                    if (helpUrl == null) {
+                        val links = item.optJSONArray("links") ?: continue
+                        for (j in 0 until links.length()) {
+                            val url = links.optJSONObject(j)?.optString("url") ?: continue
+                            if (url.startsWith("https://accounts.google.com/")) {
+                                helpUrl = url
+                                break
+                            }
+                        }
+                    }
+                }
+                val url = validationUrl ?: helpUrl ?: return null
+                val msg = validationMsg
+                    ?: errorObj.optString("message").takeIf { it.isNotBlank() }
+                    ?: "Your account needs verification before you can sign in."
+                AgyLoginIssue(message = msg, verificationUrl = url)
+            } catch (_: Exception) {
+                null
+            }
+        }
     }
 }

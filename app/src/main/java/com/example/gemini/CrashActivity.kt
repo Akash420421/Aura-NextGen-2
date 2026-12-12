@@ -1,6 +1,5 @@
 package com.example.gemini
 
-import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -21,7 +20,7 @@ import java.io.File
  * Dependency-free platform-View crash dialog hosted in `:crash` so any uncaught exception
  * shows an actionable, copyable stack trace instead of closing silently.
  */
-class CrashActivity : Activity() {
+class CrashActivity : SafeActivity() {
 
     companion object {
         const val EXTRA_TRACE = "extra_crash_trace"

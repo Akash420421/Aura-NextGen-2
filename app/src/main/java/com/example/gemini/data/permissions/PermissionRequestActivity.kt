@@ -5,16 +5,16 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.example.gemini.SafeComponentActivity
 
 /**
  * Transparent runtime-permission bridge so background voice requests (e.g. Photos, Contacts, SMS, Call Logs)
  * present Android's 1-tap system Allow dialog cleanly instead of dropping the user into App Info settings.
  */
-class PermissionRequestActivity : ComponentActivity() {
+class PermissionRequestActivity : SafeComponentActivity() {
 
     companion object {
         const val EXTRA_REQUEST_ID = "req_id"

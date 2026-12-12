@@ -5,10 +5,10 @@ import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import com.example.gemini.SafeComponentActivity
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,11 +34,27 @@ import com.example.gemini.ui.chat.ChatScreen
 import com.example.gemini.ui.chat.ChatViewModel
 import com.example.gemini.ui.chat.ChatViewModelHolder
 import com.example.gemini.ui.components.LocalTerminalContent
+import com.example.gemini.ui.components.hiddenWhileOffscreen
 import com.example.gemini.ui.ide.IdeScreen
 
-class FloatingChatActivity : ComponentActivity() {
+class FloatingChatActivity : SafeComponentActivity() {
 
     private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
+
+    /** The app text size this window started with (Settings -> Appearance -> App text size), and the saved one then. */
+    private var appFontScale = 1f
+    private var appFontScaleSaved = 1f
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        appFontScaleSaved = com.example.gemini.theme.AppFontScale.read(newBase)
+        appFontScale = com.example.gemini.theme.AppFontScale.applyTo(this, newBase)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (com.example.gemini.theme.AppFontScale.read(this) != appFontScaleSaved) recreate()
+    }
 
     @Suppress("DEPRECATION")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,8 +65,16 @@ class FloatingChatActivity : ComponentActivity() {
         window.statusBarColor = android.graphics.Color.TRANSPARENT
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         window.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P) {
+            findViewById<android.view.View>(android.R.id.content).isFocusableInTouchMode = true
+        }
 
         setContent {
+            val talkBackOnRoot = com.example.gemini.ui.components.rememberTalkBackOn()
+            CompositionLocalProvider(
+                com.example.gemini.theme.LocalAppFontScale provides appFontScale,
+                com.example.gemini.ui.components.LocalTalkBackOn provides talkBackOnRoot
+            ) {
             GeminiTheme(darkTheme = false) {
                 FloatingChatWindow(
                     viewModel = chatViewModel,
@@ -66,6 +90,7 @@ class FloatingChatActivity : ComponentActivity() {
                         finish()
                     }
                 )
+            }
             }
         }
     }
@@ -166,6 +191,7 @@ fun FloatingChatWindow(
                                     alpha = if (isVisible) 1f else 0f
                                     translationX = if (isVisible) 0f else -20000f
                                 }
+                                .hiddenWhileOffscreen(currentViewMode == AppViewMode.CHAT)
                         ) {
                             ChatScreen(
                                 viewModel = viewModel,
@@ -187,6 +213,7 @@ fun FloatingChatWindow(
                                     alpha = if (isVisible) 1f else 0f
                                     translationX = if (isVisible) 0f else 20000f
                                 }
+                                .hiddenWhileOffscreen(currentViewMode == AppViewMode.IDE)
                         ) {
                             IdeScreen(
                                 viewModel = viewModel,
@@ -209,6 +236,7 @@ fun FloatingChatWindow(
                                     alpha = if (isVisible) 1f else 0f
                                     translationX = if (isVisible) 0f else 20000f
                                 }
+                                .hiddenWhileOffscreen(currentViewMode == AppViewMode.TERMINAL)
                         ) {
                             val terminalSessions by com.example.gemini.data.local.LocalTerminalManager.sessions.collectAsState()
                             if (currentViewMode == AppViewMode.TERMINAL || (hasEverOpenedTerminal && terminalSessions.isNotEmpty())) {
@@ -227,6 +255,7 @@ fun FloatingChatWindow(
                                     alpha = if (isVisible) 1f else 0f
                                     translationX = if (isVisible) 0f else 20000f
                                 }
+                                .hiddenWhileOffscreen(currentViewMode == AppViewMode.BROWSER)
                         ) {
                             BrowserScreen(
                                 isVisible = currentViewMode == AppViewMode.BROWSER,

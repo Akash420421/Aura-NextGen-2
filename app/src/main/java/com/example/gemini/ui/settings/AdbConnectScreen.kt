@@ -32,15 +32,65 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import com.example.gemini.data.adb.AdbConnectManager
 import com.example.gemini.data.adb.AdbConnectManager.Pairing
+import com.example.gemini.data.adb.DeviceAccess
+import com.example.gemini.data.adb.RootShell
+import com.example.gemini.data.adb.ShizukuShell
 import com.example.gemini.theme.QuotaGreen
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal val Amber: androidx.compose.ui.graphics.Color get() = com.example.gemini.theme.AppColors.warning
 
 @Composable
 fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
     val context = LocalContext.current
-    LaunchedEffect(Unit) { AdbConnectManager.init(context) }
+    LaunchedEffect(Unit) { AdbConnectManager.init(context); DeviceAccess.init(context) }
+    val mode by DeviceAccess.mode.collectAsState()
+    Column(
+        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        ModePicker(mode, cardBg, cardBorder)
+        when (mode) {
+            DeviceAccess.Mode.ADB -> AdbSection(cardBg, cardBorder)
+            DeviceAccess.Mode.SHIZUKU -> ShizukuSection(cardBg, cardBorder)
+            DeviceAccess.Mode.ROOT -> RootSection(cardBg, cardBorder)
+        }
+    }
+}
+
+/** ADB, Shizuku or root: what Android Automation uses. */
+@Composable
+private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: BorderStroke) {
+    val modes = DeviceAccess.Mode.entries
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("How Aura AI reaches this phone", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                modes.forEachIndexed { i, m ->
+                    SegmentedButton(
+                        selected = m == mode,
+                        onClick = { DeviceAccess.setMode(m) },
+                        shape = SegmentedButtonDefaults.itemShape(i, modes.size)
+                    ) { Text(m.label) }
+                }
+            }
+            Hint(
+                when (mode) {
+                    DeviceAccess.Mode.ADB -> "adb over Wireless debugging: pair once, then Aura AI connects by itself. Runs as the shell user."
+                    DeviceAccess.Mode.SHIZUKU -> "Through the Shizuku app, as the shell user (or root when Shizuku runs as root). No Wireless debugging pairing."
+                    DeviceAccess.Mode.ROOT -> "Through the phone's su (Magisk, KernelSU, APatch), as root. For rooted phones only."
+                }
+            )
+            Hint("Android Automation uses the mode picked here. In the terminal, any mode you set up can be used directly (adb, rish, su -c).")
+        }
+    }
+}
+
+/** ADB mode: the terminal's adb, connected to this phone over Wireless debugging. */
+@Composable
+private fun AdbSection(cardBg: Color, cardBorder: BorderStroke) {
+    val context = LocalContext.current
     val state by AdbConnectManager.state.collectAsState()
 
     // System settings can change while the user is away in Developer options; keep them live
@@ -63,10 +113,7 @@ fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
     val installed = state.adbInstalled == true
     val connected = state.connectedDevice
 
-    Column(
-        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    run {
         StatusCard(state, cardBg, cardBorder)
 
         state.message?.let { msg ->
@@ -223,12 +270,165 @@ fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
         }
 
         if (connected != null) {
-            Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Use it in the terminal", fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Mono("adb devices\nadb shell\nadb install app.apk")
-                }
+            TerminalCard(
+                "adb devices\nadb shell\nadb install app.apk",
+                "Uses the connected adb device from the terminal.",
+                cardBg, cardBorder
+            )
+        }
+    }
+}
+
+/** Shizuku mode: commands go through Shizuku. */
+@Composable
+private fun ShizukuSection(cardBg: Color, cardBorder: BorderStroke) {
+    val context = LocalContext.current
+    val status by ShizukuShell.status.collectAsState()
+    LaunchedEffect(Unit) {
+        while (true) {
+            ShizukuShell.refresh()
+            delay(1500)
+        }
+    }
+    val serviceWithoutApp = !status.installed && status.running
+    val (icon, tint, title, subtitle) = when {
+        !status.installed && !status.running -> Quad(Icons.Outlined.Download, Amber, "Shizuku not installed", "Install it below to get started")
+        status.appOff -> Quad(Icons.Outlined.PowerSettingsNew, Amber, "Shizuku app turned off", "Turn Shizuku back on in Android App info")
+        !status.running -> Quad(Icons.Outlined.PowerSettingsNew, Amber, "Shizuku not running", "Start it in the Shizuku app")
+        status.tooOld -> Quad(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error, "Shizuku too old", "Update Shizuku to v11 or newer")
+        !status.granted -> Quad(Icons.Outlined.Lock, Amber, "Permission needed", "Allow Aura AI below")
+        else -> Quad(Icons.Outlined.PhonelinkSetup, QuotaGreen, "Ready", "Commands run as ${status.userLabel} (Shizuku v${status.version})")
+    }
+    HeaderCard(icon, tint, title, subtitle, cardBg, cardBorder) { ShizukuShell.refresh() }
+
+    StepCard(1, "Install Shizuku", when {
+        status.installed -> "Installed"
+        serviceWithoutApp -> "Not needed"
+        else -> null
+    }, cardBg, cardBorder) {
+        Hint("Shizuku is a free open-source service that exposes system shell access to allowed apps without needing local ADB pairing.")
+        if (serviceWithoutApp) Hint("Another app on your device is already providing a compatible Shizuku service.")
+        else if (!status.installed) Button(onClick = { ShizukuShell.openShizuku(context) }) {
+            Icon(Icons.Outlined.Download, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Get Shizuku")
+        }
+    }
+    StepCard(2, "Start Shizuku", if (status.running) "Running" else null, cardBg, cardBorder) {
+        Hint("In the Shizuku app, start the service (over Wireless debugging or root).")
+        if (status.installed && !status.running) OutlinedButton(onClick = { ShizukuShell.openShizuku(context) }) {
+            Text(if (status.appOff) "Open Shizuku App info" else "Open Shizuku")
+        }
+    }
+    StepCard(3, "Allow Aura AI", if (status.granted) "Allowed" else null, cardBg, cardBorder) {
+        Hint("Shizuku asks you once whether Aura AI is allowed to run shell commands through it.")
+        if (serviceWithoutApp && !status.granted) Hint("If no dialog appears, allow Aura AI inside the app that runs your Shizuku service.")
+        if (status.denied) Text("Permission was denied. Tap Allow again or enable Aura AI in Shizuku.", fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.error)
+        if (!status.granted) Button(enabled = status.running && !status.tooOld, onClick = { ShizukuShell.requestPermission() }) {
+            Text("Allow Aura AI")
+        }
+    }
+    if (status.ready) TestCard(DeviceAccess.Mode.SHIZUKU, cardBg, cardBorder)
+    TerminalCard(
+        "rish -c 'pm list packages'\nrish dumpsys battery\nrish            # interactive",
+        "rish runs commands on the phone as ${if (status.uid == 0) "root" else "the shell user"} through Aura AI (must be running).",
+        cardBg, cardBorder
+    )
+}
+
+/** Root mode: commands go through the phone's su. */
+@Composable
+private fun RootSection(cardBg: Color, cardBorder: BorderStroke) {
+    val scope = rememberCoroutineScope()
+    val state by RootShell.state.collectAsState()
+    val (icon, tint, title, subtitle) = when (state.check) {
+        RootShell.Check.GRANTED -> Quad(Icons.Outlined.PhonelinkSetup, QuotaGreen, "Root granted", "Commands run as root through su")
+        RootShell.Check.CHECKING -> Quad(Icons.Outlined.Sync, MaterialTheme.colorScheme.primary, "Checking…", "Answer your root manager's prompt")
+        RootShell.Check.DENIED -> Quad(Icons.Outlined.Block, MaterialTheme.colorScheme.error, "Root denied", "Allow Aura AI in your root manager")
+        RootShell.Check.NO_SU -> Quad(Icons.Outlined.ErrorOutline, MaterialTheme.colorScheme.error, "No su", "This phone isn't rooted or su is hidden")
+        RootShell.Check.UNKNOWN -> Quad(Icons.Outlined.Lock, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), "Not checked", "Check root below")
+    }
+    HeaderCard(icon, tint, title, subtitle, cardBg, cardBorder, refreshing = state.check == RootShell.Check.CHECKING) {
+        scope.launch { RootShell.check() }
+    }
+
+    Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)) {
+        Row(Modifier.padding(14.dp)) {
+            Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("Root gives AI agents full superuser control over the phone and system files.",
+                fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f))
+        }
+    }
+
+    StepCard(1, "Allow Aura AI (Root)", if (state.check == RootShell.Check.GRANTED) "Granted" else null, cardBg, cardBorder) {
+        Hint("Tap Check root and approve Aura AI in Magisk / KernelSU / APatch.")
+        state.message?.let { Text(it, fontSize = 12.sp, color = if (state.check == RootShell.Check.GRANTED) QuotaGreen else MaterialTheme.colorScheme.error) }
+        Button(enabled = state.check != RootShell.Check.CHECKING, onClick = { scope.launch { RootShell.check() } }) {
+            Text(if (state.check == RootShell.Check.GRANTED) "Check again" else "Check root")
+        }
+    }
+    if (state.check == RootShell.Check.GRANTED) TestCard(DeviceAccess.Mode.ROOT, cardBg, cardBorder)
+    TerminalCard("su -c 'pm list packages'\nsu", "The terminal uses the phone's own su binary directly.", cardBg, cardBorder)
+}
+
+/** Runs `id` through [mode], to see it work. */
+@Composable
+private fun TestCard(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: BorderStroke) {
+    val scope = rememberCoroutineScope()
+    var running by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<String?>(null) }
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Test", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                OutlinedButton(enabled = !running, onClick = {
+                    running = true
+                    scope.launch {
+                        val r = DeviceAccess.shell("id", 20, mode)
+                        result = r.output.trim().ifBlank { "exit code ${r.exitCode}" }
+                        running = false
+                    }
+                }) { Text(if (running) "Running…" else "Run id") }
             }
+            result?.let { Mono(it) }
+        }
+    }
+}
+
+@Composable
+private fun TerminalCard(commands: String, hint: String, cardBg: Color, cardBorder: BorderStroke) {
+    Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Use it in the terminal", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Mono(commands)
+            Hint(hint)
+        }
+    }
+}
+
+@Composable
+private fun HeaderCard(
+    icon: ImageVector,
+    tint: Color,
+    title: String,
+    subtitle: String,
+    cardBg: Color,
+    cardBorder: BorderStroke,
+    refreshing: Boolean = false,
+    onRefresh: () -> Unit
+) {
+    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
+                Icon(icon, null, tint = tint, modifier = Modifier.size(26.dp))
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            }
+            if (refreshing) CircularProgressIndicator(Modifier.padding(12.dp).size(24.dp), strokeWidth = 2.dp)
+            else IconButton(onClick = onRefresh) { Icon(Icons.Outlined.Refresh, "Refresh") }
         }
     }
 }

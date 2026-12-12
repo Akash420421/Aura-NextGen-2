@@ -42,6 +42,11 @@ type RepoPlugin struct {
 	Version     string `json:"version"`
 	Description string `json:"description"`
 	IconURL     string `json:"iconUrl"`
+	// Author is who made it, from the index entry or the manifest when the listing read it ("" when unknown)
+	Author string `json:"author,omitempty"`
+	// Owner and Upstream are set for community plugins (community.go): who made it and the repository it comes from
+	Owner    string `json:"owner,omitempty"`
+	Upstream string `json:"upstream,omitempty"`
 }
 
 type RepoListing struct {
@@ -134,6 +139,34 @@ type treeEntry struct {
 	Size int64  `json:"size"`
 }
 
+var commitSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
+
+// commitOf is the commit r's branch or tag points at now ("" when GitHub's API can't tell, e.g. its rate limit). An
+// install downloads everything at that commit, so the listing and the files can't come from two different pushes,
+// and the plugin records which commit it came from.
+func (m *Manager) commitOf(r Repo) string {
+	req, err := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/commits/%s", r.Owner, r.Name, encodePath(r.ref())), nil)
+	if err != nil {
+		return ""
+	}
+	req.Header.Set("User-Agent", "Aura AI")
+	req.Header.Set("Accept", "application/vnd.github.sha")
+	resp, err := m.client.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return ""
+	}
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 128))
+	sha := strings.TrimSpace(string(data))
+	if !commitSHA.MatchString(sha) {
+		return ""
+	}
+	return sha
+}
+
 // tree lists every file in the repository with one GitHub API call.
 func (m *Manager) tree(r Repo) ([]treeEntry, error) {
 	req, _ := http.NewRequest(http.MethodGet, fmt.Sprintf("https://api.github.com/repos/%s/%s/git/trees/%s?recursive=1", r.Owner, r.Name, encodePath(r.ref())), nil)
@@ -173,7 +206,28 @@ func (m *Manager) tree(r Repo) ([]treeEntry, error) {
 
 // ---- listing ----
 
+// listRepo is the repository's own plugins, then its community plugins (community.go), if it lists any.
 func (m *Manager) listRepo(r Repo) (RepoListing, error) {
+	listing, err := m.listOwn(r)
+	if err != nil {
+		return listing, err
+	}
+	// a community list that can't be read only leaves those plugins out
+	if community, cerr := m.communityList(r); cerr == nil {
+		own := map[string]bool{}
+		for _, p := range listing.Plugins {
+			own[p.Path] = true
+		}
+		for _, e := range community {
+			if !own[e.Path] {
+				listing.Plugins = append(listing.Plugins, e.plugin())
+			}
+		}
+	}
+	return listing, nil
+}
+
+func (m *Manager) listOwn(r Repo) (RepoListing, error) {
 	index, ok, err := m.text(m.rawURL(r, repoIndex))
 	if err != nil {
 		return RepoListing{}, err
@@ -273,7 +327,11 @@ func (m *Manager) repoPlugin(r Repo, p string, entry, manifest map[string]interf
 	if name == "" {
 		name = p
 	}
-	return RepoPlugin{p, field("id"), name, field("version"), field("description"), iconURL}
+	author := authorName(entry["author"])
+	if author == "" {
+		author = authorName(manifest["author"])
+	}
+	return RepoPlugin{Path: p, ID: field("id"), Name: name, Version: field("version"), Description: field("description"), IconURL: iconURL, Author: author}
 }
 
 // ---- downloading one folder ----

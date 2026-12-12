@@ -43,6 +43,8 @@ class CodexTranscript(var threadId: String = "") {
         var streaming = false
         var startedAt: Long? = null
         var completedAt: Long? = null
+        /** Its big outputs came cut (a history page's preview): opening its card reads it whole ([applyFullItem]). */
+        var detailPending = false
     }
 
     class Turn(val id: String) {
@@ -93,6 +95,7 @@ class CodexTranscript(var threadId: String = "") {
     fun reset(id: String) {
         threadId = id
         turns.clear()
+        made = HashMap()
         localPrompts.clear()
         errorCards.clear()
         awaitingStart = false
@@ -102,10 +105,36 @@ class CodexTranscript(var threadId: String = "") {
     // ------------------------------------------------------------------ history
 
     /** Replaces everything with stored turns (oldest first). [active]: the thread has a turn running. */
-    fun loadHistory(stored: List<JsonObject>, active: Boolean) {
+    fun loadHistory(stored: List<JsonObject>, active: Boolean) = applyHistory(stored, active, partial = false)
+
+    /**
+     * True when [page] (the newest stored turns, newest first as Codex lists them) reaches back to a turn this
+     * transcript already holds: then [mergeHistory] with it is enough, nothing between is missing.
+     */
+    fun reachesKnown(page: List<JsonObject>): Boolean {
+        val oldest = page.lastOrNull()?.str("id") ?: return false
+        return turns.containsKey(oldest)
+    }
+
+    /**
+     * Brings the transcript up to date with the newest stored turns only ([stored], oldest first; see [reachesKnown]):
+     * they replace what is held from the oldest of them on (a turn removed there since, e.g. rolled back elsewhere,
+     * goes too), older turns stay as they are. Everything else as in [loadHistory].
+     */
+    fun mergeHistory(stored: List<JsonObject>, active: Boolean) = applyHistory(stored, active, partial = true)
+
+    private fun applyHistory(stored: List<JsonObject>, active: Boolean, partial: Boolean) {
         // usage and model of turns seen live survive a reload (history has neither; [applyMeta] adds Codex's record)
         val previous = LinkedHashMap(turns)
         turns.clear()
+        if (partial) {
+            // the turns before the page's oldest stay as they are
+            val pageIds = stored.mapNotNull { it.str("id") }.toHashSet()
+            for ((id, t) in previous) {
+                if (id in pageIds) break
+                turns[id] = t
+            }
+        }
         for (t in stored) {
             val turn = turnOf(t)
             previous[turn.id]?.let { p -> turn.usage = p.usage; turn.model = p.model }
@@ -167,6 +196,27 @@ class CodexTranscript(var threadId: String = "") {
         t.long("durationMs")?.let { turn.durationMs = it }
     }
 
+    /**
+     * A user message's pictures sent as data URLs are kept as files (see InlineMediaStore): each such part becomes
+     * {"type":"image", [STORED_IMAGE_KEY]: "file://…", "mime": …}, so the transcript doesn't hold their data for the
+     * whole chat. [o] itself when it has none (or they cannot be stored).
+     */
+    private fun withStoredImages(o: JsonObject): JsonObject {
+        val content = o["content"] as? JsonArray ?: return o
+        if (content.none { (it as? JsonObject)?.let { p -> p.str("type") == "image" && p.str("url")?.startsWith("data:") == true } == true }) return o
+        var changed = false
+        val parts = content.map { el ->
+            val p = el as? JsonObject ?: return@map el
+            val url = p.str("url")
+            if (p.str("type") != "image" || url == null || !url.startsWith("data:") || !url.contains(";base64,")) return@map p
+            val stored = com.example.gemini.data.media.InlineMediaStore.storedDataUri(url)
+            if (stored == url) return@map p
+            changed = true
+            JsonObject(p - "url" + mapOf(STORED_IMAGE_KEY to JsonPrimitive(stored), "mime" to JsonPrimitive(url.substringAfter("data:").substringBefore(';'))))
+        }
+        return if (changed) JsonObject(o + ("content" to JsonArray(parts))) else o
+    }
+
     private fun itemOf(o: JsonObject): Item {
         val item = Item(o.str("id").orEmpty(), o.str("type").orEmpty(), o)
         fillFromJson(item, o)
@@ -174,8 +224,9 @@ class CodexTranscript(var threadId: String = "") {
     }
 
     private fun fillFromJson(item: Item, o: JsonObject) {
-        item.json = o
         item.type = o.str("type") ?: item.type
+        item.detailPending = o.containsKey("antigem_full_size")
+        item.json = if (item.type == "userMessage") withStoredImages(o) else o
         o.long("startedAtMs")?.let { item.startedAt = it }
         o.long("completedAtMs")?.let { item.completedAt = it }
         when (item.type) {
@@ -218,6 +269,18 @@ class CodexTranscript(var threadId: String = "") {
     private fun turn(id: String?): Turn? {
         if (id.isNullOrBlank()) return null
         return turns.getOrPut(id) { Turn(id).also { it.startedAt = System.currentTimeMillis() } }
+    }
+
+    /** The turn id and Codex id of the item shown as card [toolId] (null: none). */
+    fun itemOf(toolId: String): Pair<String, String>? = turns.values.firstNotNullOfOrNull { t ->
+        t.items.values.firstOrNull { safeId(it.id) == toolId }?.let { t.id to it.id }
+    }
+
+    /** [o] is an item of turn [turnId] in full (its card was opened, see [Item.detailPending]): it replaces the preview. */
+    fun applyFullItem(turnId: String, o: JsonObject): Boolean {
+        val item = turns[turnId]?.items?.get(o.str("id") ?: return false) ?: return false
+        fillFromJson(item, o)
+        return true
     }
 
     private fun item(turnId: String?, itemId: String?, type: String): Item? {
@@ -409,10 +472,27 @@ class CodexTranscript(var threadId: String = "") {
         val out = mutableListOf<ChatMessage>()
         val group = mutableListOf<Item>()
         var groupTurn: Turn? = null
+        val lastMade = made
+        val nextMade = HashMap<String, Made>(lastMade.size + 8)
+        fun reuse(key: String, fingerprint: Long, make: () -> ChatMessage): ChatMessage {
+            val known = lastMade[key]
+            val msg = if (known != null && known.fingerprint == fingerprint && known.message.conversationId == conversationId) known.message else make()
+            nextMade[key] = Made(fingerprint, msg)
+            return msg
+        }
         fun flush(turnEnd: Boolean) {
             val t = groupTurn
             if (t != null && (group.isNotEmpty() || (turnEnd && (t.error != null || (question != null && question.turnId == t.id))))) {
-                out.add(assistantMessage(conversationId, t, group.toList(), turnEnd, awaiting, question))
+                val items = group.toList()
+                // a running turn, or one waiting for an approval or an answer, depends on more than its items: made anew
+                val settled = t.status != "inProgress" && items.none { it.id in awaiting } && !(question != null && question.turnId == t.id)
+                out.add(
+                    if (settled) {
+                        reuse(items.firstOrNull()?.id ?: "turn_${t.id}", fingerprint(t, items, turnEnd)) {
+                            assistantMessage(conversationId, t, items, turnEnd, awaiting, question)
+                        }
+                    } else assistantMessage(conversationId, t, items, turnEnd, awaiting, question)
+                )
             }
             group.clear()
         }
@@ -422,7 +502,7 @@ class CodexTranscript(var threadId: String = "") {
                 when (item.type) {
                     "userMessage" -> {
                         flush(false)
-                        out.add(userMessage(conversationId, item, t))
+                        out.add(reuse(item.id, fingerprint(t, listOf(item), false)) { userMessage(conversationId, item, t) })
                     }
                     "contextCompaction" -> {
                         flush(false)
@@ -435,16 +515,59 @@ class CodexTranscript(var threadId: String = "") {
             }
             flush(true)
         }
+        made = nextMade
         for (lp in localPrompts.values) {
             val (text, files) = com.example.gemini.data.files.AttachedFiles.extract(lp.text, "local_" + lp.clientId)
             out.add(ChatMessage(id = "local_" + lp.clientId, conversationId = conversationId, role = MessageRole.USER,
-                content = text + attachmentsSuffix(lp.attachmentNames), attachments = lp.images + files, createdAt = lp.created))
+                content = text + attachmentsSuffix(lp.attachmentNames), attachments = lp.images + files, createdAt = lp.created,
+                checkpointKey = lp.clientId))
         }
         for ((at, e) in errorCards) {
             out.add(ChatMessage(id = "err_$at", conversationId = conversationId, role = MessageRole.ASSISTANT,
                 content = errorMarker(e.first, e.second, null), createdAt = at))
         }
         return out
+    }
+
+    /** A message made last time and what it was made from ([fingerprint]), by message id. */
+    private class Made(val fingerprint: Long, val message: ChatMessage)
+
+    /**
+     * Messages made by the last [toChatMessages]. A prompt, or a reply of a finished turn that waits for nothing, whose
+     * turn and items did not change since is handed out again as the very same object: the chat then skips it instead
+     * of joining its text and comparing it again on every update. Anything that changes (a late item, a status, a
+     * reload that makes new items) changes the fingerprint, and it is made anew.
+     */
+    private var made = HashMap<String, Made>()
+
+    /**
+     * What a message is made from, as one number: the turn and its items (by object), their state and the length of
+     * their texts. A text replaced (not appended to) comes with a new item json, which is part of it too. Cheap: no
+     * text is read.
+     */
+    private fun fingerprint(t: Turn, items: List<Item>, turnEnd: Boolean): Long {
+        var h = 0x5bd1e9955bd1e995L
+        fun mixLong(v: Long) {
+            h = (h xor v) * -0x61c8864680b583ebL
+            h = h xor (h ushr 31)
+        }
+        fun mixInt(v: Int) = mixLong(v.toLong())
+        fun mixRef(v: Any?) = mixLong(if (v == null) 0L else System.identityHashCode(v).toLong())
+        fun mixStr(v: String?) = mixLong((v?.hashCode() ?: 0).toLong())
+        mixRef(t); mixStr(t.id); mixStr(t.status); mixRef(t.error); mixRef(t.usage); mixStr(t.model); mixStr(model)
+        mixLong(t.durationMs ?: -1L); mixLong(t.startedAt ?: -1L); mixLong(t.completedAt ?: -1L); mixRef(t.plan)
+        mixInt(if (turnEnd) 1 else 0)
+        mixInt(items.size)
+        for (item in items) {
+            mixRef(item); mixStr(item.type); mixRef(item.json)
+            mixInt(item.text.length); mixInt(item.reasoning.length); mixInt(item.output.length)
+            mixInt(item.summary.size)
+            for (part in item.summary) { mixRef(part); mixInt(part.length) }
+            mixInt(if (item.streaming) 1 else 0)
+            mixInt(if (item.detailPending) 1 else 0)
+            mixLong(item.startedAt ?: -1L); mixLong(item.completedAt ?: -1L)
+        }
+        return h
     }
 
     private fun attachmentsSuffix(names: List<String>) = names.takeIf { it.isNotEmpty() }?.let { "\n\n📎 " + it.joinToString(", ") }.orEmpty()
@@ -465,7 +588,12 @@ class CodexTranscript(var threadId: String = "") {
                         mimeType = com.example.gemini.data.files.AttachedFiles.mimeOf(path)
                     )
                 }
-                "image" -> p.str("url")?.takeIf { it.startsWith("data:") && it.contains(";base64,") }?.let { url ->
+                "image" -> p.str(STORED_IMAGE_KEY)?.let { file ->
+                    // kept as a file when the message came in (see withStoredImages)
+                    com.example.gemini.domain.model.ChatAttachment(
+                        id = "${item.id}_img_$i", name = "image", path = "", isImage = true, localUri = file, mimeType = p.str("mime")
+                    )
+                } ?: p.str("url")?.takeIf { it.startsWith("data:") && it.contains(";base64,") }?.let { url ->
                     com.example.gemini.domain.model.ChatAttachment(
                         id = "${item.id}_img_$i", name = "image", path = "", isImage = true,
                         mimeType = url.substringAfter("data:").substringBefore(';'), base64 = url.substringAfter(";base64,")
@@ -477,14 +605,15 @@ class CodexTranscript(var threadId: String = "") {
         val names = parts.mapNotNull { p ->
             when (p.str("type")) {
                 "localAudio" -> p.str("path")?.substringAfterLast('/')
-                "image" -> if (p.str("url")?.startsWith("data:") == true) null else "image"
+                "image" -> if (p.str("url")?.startsWith("data:") == true || p.str(STORED_IMAGE_KEY) != null) null else "image"
                 "mention" -> "@" + p.str("name").orEmpty()
                 "skill" -> "$" + p.str("name").orEmpty()
                 else -> null
             }
         }
         return ChatMessage(id = item.id, conversationId = conversationId, role = MessageRole.USER,
-            content = text + attachmentsSuffix(names), attachments = images + files, createdAt = item.startedAt ?: t.startedAt ?: 0L)
+            content = text + attachmentsSuffix(names), attachments = images + files, createdAt = item.startedAt ?: t.startedAt ?: 0L,
+            checkpointKey = t.id)
     }
 
     private fun assistantMessage(conversationId: String, t: Turn, items: List<Item>, turnEnd: Boolean, awaiting: Set<String>, question: Question?): ChatMessage {
@@ -569,14 +698,15 @@ class CodexTranscript(var threadId: String = "") {
                 val exit = j.long("exitCode")?.toInt()
                 ToolCall(id = id, name = "shell", toolType = type, command = command,
                     status = status(j.str("status"), ok = exit == null || exit == 0),
-                    output = item.output.toString(), exitCode = exit, durationMs = duration, interactionType = "codex")
+                    output = item.output.toString(), exitCode = exit, durationMs = duration, interactionType = "codex",
+                    detailPending = item.detailPending)
             }
             "fileChange" -> {
                 val changes = j.a("changes").orEmpty().mapNotNull { it.obj() }
                 ToolCall(id = id, name = "apply_patch", toolType = ToolType.EDIT_FILE,
                     command = changes.mapNotNull { it.str("path")?.substringAfterLast('/') }.distinct().joinToString(", ").ifBlank { "Edit files" },
                     status = status(j.str("status")), output = changes.joinToString("\n") { diffOf(it) },
-                    durationMs = duration, interactionType = "codex")
+                    durationMs = duration, interactionType = "codex", detailPending = item.detailPending)
             }
             "mcpToolCall" -> {
                 val result = j.o("result")
@@ -585,7 +715,7 @@ class CodexTranscript(var threadId: String = "") {
                 ToolCall(id = id, name = "${j.str("server").orEmpty()}_${j.str("tool").orEmpty()}", toolType = ToolType.MCP,
                     command = "${j.str("server").orEmpty()} · ${j.str("tool").orEmpty()}",
                     status = status(j.str("status"), ok = err == null), output = listOfNotNull(text.ifBlank { null }, err).joinToString("\n"),
-                    durationMs = duration, interactionType = "codex")
+                    durationMs = duration, interactionType = "codex", detailPending = item.detailPending)
             }
             "dynamicToolCall" -> ToolCall(id = id, name = j.str("tool") ?: "tool", toolType = ToolType.UNKNOWN,
                 command = j.str("tool").orEmpty(), status = status(j.str("status"), ok = j["success"]?.toString() != "false"),
@@ -686,3 +816,6 @@ class CodexTranscript(var threadId: String = "") {
         }
     }
 }
+
+/** Key of an image part of a user message whose data URL was kept as a file (its `file://` uri). */
+private const val STORED_IMAGE_KEY = "antigemStoredFile"

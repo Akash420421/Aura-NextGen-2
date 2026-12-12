@@ -41,6 +41,8 @@ object VoiceConfig {
     // --- Audio Capture & Playback Geometry ---
     const val MIC_SAMPLE_RATE = 16_000
     const val PLAYBACK_SAMPLE_RATE = 24_000
+    /** Hardware AEC (voip_rx) on Qualcomm/OEM HALs requires 48 kHz on speakerphone playback. */
+    const val PLAYBACK_OUTPUT_SAMPLE_RATE = 48_000
     const val FRAME_DURATION_MS = 20
     const val SAMPLES_PER_FRAME = 320 // 16kHz * 20ms
     const val FRAME_BYTES = 640 // 320 samples * 2 bytes (PCM16 mono)

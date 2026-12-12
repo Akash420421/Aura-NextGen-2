@@ -2,6 +2,7 @@ package com.example.gemini.data.memory
 
 import android.util.Log
 import com.example.gemini.data.agent.ChatCompletionMonitor
+import com.example.gemini.data.checkpoint.ProjectCheckpoints
 import com.example.gemini.data.files.AttachedFiles
 import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.remote.AgyHubClient
@@ -76,7 +77,7 @@ object MemorySync {
         val history = AgentMemory.saveHistory.value
         if (!history && turns.none { it.role == "assistant" && it.text.contains("antigem-memory") }) return
         val title = PromptExpansion.cleanTitle(c.title)
-        val project = AgentMemory.projectPathOf(c.workspaceUri)
+        val project = ProjectCheckpoints.pathOf(c.workspaceUri)
         val fingerprint = listOf(turns.map { it.role to it.text }, history, title, project).hashCode()
         if (lastSent[c.id] == fingerprint) return
         lock.withLock {
@@ -111,12 +112,13 @@ object MemorySync {
     }
 
     private suspend fun messagesOf(c: Conversation): List<ChatMessage> {
-        if (vm.currentConversation.value?.id == c.id) vm.messages.value.takeIf { it.isNotEmpty() }?.let { return it }
+        if (vm.currentConversation.value?.id == c.id && !vm.hasOlderMessages(c.id)) vm.messages.value.takeIf { it.isNotEmpty() }?.let { return it }
         return runCatching {
             when (c.agent) {
                 AgentKind.CLAUDE -> vm.loadClaudeMessages(c.id)
                 AgentKind.OPENCODE -> vm.loadOpenCodeMessages(c.id)
                 AgentKind.CODEX -> vm.loadCodexMessages(c.id)
+                AgentKind.DSH -> vm.loadDshMessages(c.id)
                 AgentKind.API_KEY -> vm.loadDirectApiMessages(c.id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(c.id).getOrNull().orEmpty()

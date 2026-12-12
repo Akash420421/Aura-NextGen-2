@@ -23,6 +23,7 @@ object JarvisDriver {
     private val claude = ConcurrentHashMap<String, ClaudeChatBackend>()
     private val openCode = ConcurrentHashMap<String, OpenCodeChatBackend>()
     private val codex = ConcurrentHashMap<String, com.example.gemini.data.agent.codex.CodexChatBackend>()
+    private val dsh = ConcurrentHashMap<String, com.example.gemini.data.agent.dsh.DshChatBackend>()
     private val directApi = ConcurrentHashMap<String, com.example.gemini.data.agent.apikey.DirectApiChatBackend>()
     private val hub by lazy { AgyHubClient() }
     private val vm get() = JarvisController.vm
@@ -43,6 +44,8 @@ object JarvisDriver {
                 vm.openCodeBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.CODEX -> codex[id]?.isCurrentChatActivelyRunning?.value == true ||
                 vm.codexBackend.conversations.value.any { it.id == id && it.isRunning }
+            AgentKind.DSH -> dsh[id]?.isCurrentChatActivelyRunning?.value == true ||
+                vm.dshBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.API_KEY -> directApi[id]?.isStreaming?.value == true ||
                 (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY && vm.directApiBackend.isStreaming.value)
             AgentKind.AGY -> {
@@ -59,6 +62,7 @@ object JarvisDriver {
             AgentKind.CLAUDE -> claude.getOrPut(id) { newClaude().also { it.selectConversation(id) } }
             AgentKind.OPENCODE -> openCode.getOrPut(id) { newOpenCode().also { it.selectConversation(id) } }
             AgentKind.CODEX -> codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
+            AgentKind.DSH -> dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
             AgentKind.API_KEY -> directApi.getOrPut(id) { newDirectApi().also { it.selectConversation(id) } }
             AgentKind.AGY -> Unit
         }
@@ -73,16 +77,20 @@ object JarvisDriver {
     /** The chat's own Codex backend. */
     fun codexOf(id: String): com.example.gemini.data.agent.codex.CodexChatBackend? = codex[id]
 
+    /** The chat's own DeepSeek Harness backend. */
+    fun dshOf(id: String): com.example.gemini.data.agent.dsh.DshChatBackend? = dsh[id]
+
     /** The chat's own API Key backend. */
     fun directApiOf(id: String): com.example.gemini.data.agent.apikey.DirectApiChatBackend? = directApi[id]
 
     /** A live backend is kept on this chat. */
-    fun isAttached(id: String): Boolean = claude.containsKey(id) || openCode.containsKey(id) || codex.containsKey(id) || directApi.containsKey(id)
+    fun isAttached(id: String): Boolean = claude.containsKey(id) || openCode.containsKey(id) || codex.containsKey(id) || dsh.containsKey(id) || directApi.containsKey(id)
 
     fun release(id: String) {
         claude.remove(id)?.let { runCatching { it.detach() } }
         openCode.remove(id)?.let { runCatching { it.stop() } }
         codex.remove(id)?.let { runCatching { it.stop() } }
+        dsh.remove(id)?.let { runCatching { it.stop() } }
         directApi.remove(id)?.let { runCatching { it.stop() } }
     }
 
@@ -96,6 +104,11 @@ object JarvisDriver {
     private fun newCodex() = com.example.gemini.data.agent.codex.CodexChatBackend(
         JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.codexPrefs,
         com.example.gemini.data.agent.codex.CodexBridgeClient(), rememberChoices = false
+    ).also { it.start() }
+
+    private fun newDsh() = com.example.gemini.data.agent.dsh.DshChatBackend(
+        JarvisController.app, JarvisController.scopeForDrivers, ChatSessionStore(), vm.dshPrefs,
+        com.example.gemini.data.agent.dsh.DshBridgeClient(), rememberChoices = false
     ).also { it.start() }
 
     private fun newDirectApi() = com.example.gemini.data.agent.apikey.DirectApiChatBackend(
@@ -133,6 +146,12 @@ object JarvisDriver {
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
                 b.sendMessage(text)
             }
+            AgentKind.DSH -> if (screenFree) vm.dshBackend.sendMessage(text) else {
+                val fresh = !dsh.containsKey(id)
+                val b = dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
+                if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
+                b.sendMessage(text)
+            }
             AgentKind.API_KEY -> if (screenFree) vm.directApiBackend.sendMessage(text) else {
                 val fresh = !directApi.containsKey(id)
                 val b = directApi.getOrPut(id) { newDirectApi().also { it.selectConversation(id) } }
@@ -156,6 +175,7 @@ object JarvisDriver {
             }
             AgentKind.OPENCODE -> (openCode[id] ?: vm.openCodeBackend).interrupt(id)
             AgentKind.CODEX -> (codex[id] ?: vm.codexBackend).interrupt(id)
+            AgentKind.DSH -> (dsh[id] ?: vm.dshBackend).interrupt(id)
             AgentKind.API_KEY -> (directApi[id] ?: vm.directApiBackend).stopStreaming()
             AgentKind.AGY -> hub.cancelCascadeInvocation(id)
         }
@@ -166,6 +186,7 @@ object JarvisDriver {
         AgentKind.CLAUDE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CLAUDE) vm.claudeBackend.messages.value else claude[id]?.messages?.value
         AgentKind.OPENCODE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.OPENCODE) vm.openCodeBackend.messages.value else openCode[id]?.messages?.value
         AgentKind.CODEX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackend.messages.value else codex[id]?.messages?.value
+        AgentKind.DSH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend.messages.value else dsh[id]?.messages?.value
         AgentKind.API_KEY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY) vm.directApiBackend.messages.value else directApi[id]?.messages?.value
         AgentKind.AGY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AGY) vm.messages.value else null
     }

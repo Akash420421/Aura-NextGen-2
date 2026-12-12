@@ -13,14 +13,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"gemini-server/pkg/config"
+	"gemini-server/pkg/procgroup"
 	"gemini-server/pkg/security"
 )
 
@@ -38,8 +39,25 @@ const (
 	HubStatusStopped  = "stopped"
 )
 
+// While agy is not installed (HubManager.agyMissing) the monitor looks for agy every agyMissingCheckInterval and, every
+// agyMissingProbeEvery checks, at the hub port too (a hub someone started by hand). A new agy is started only once its
+// files were not written for agyInstallSettle, so an install still writing them is not started half-done.
+const (
+	agyMissingCheckInterval = 5 * time.Second
+	agyMissingProbeEvery    = 3
+	agyInstallSettle        = 5 * time.Second
+)
+
+// An online hub counts as stopped once its port refused hubOfflineProbes checks in a row (one a second), not at the
+// first one: a busy phone (app launch) can miss one.
+const hubOfflineProbes = 3
+
 // HubManager supervises the background `agy --hub` process on port 1235.
 type HubManager struct {
+	// NoPatch (--no-agy-patch): leave the agy binary untouched (desktop / VS Code). The hub then keeps agy's standard
+	// x-codeium-csrf-token header, and the bridge's own calls to it use that header too.
+	NoPatch bool
+
 	HubPort        string
 	WorkspaceDir   string
 	AppDataDir     string
@@ -62,6 +80,11 @@ type HubManager struct {
 	processDone chan struct{}
 	monitorStop chan struct{}
 	recentLogs  []string
+	// agyMissing: the last Start found no agy to run (not installed yet). The monitor then watches for agy to appear
+	// instead of probing the hub port every second, and starts the hub once it is there.
+	agyMissing bool
+	// stopping: Stop is ending the hub this manager started, so its exit ("signal: killed") is a stop, not an error
+	stopping bool
 	// for the app's diagnostics after a failed call: when this hub process started, how the last one ended, and
 	// what a crash printed (kept apart from recentLogs, whose 50 lines a long goroutine dump would fill)
 	startedAt    time.Time
@@ -81,15 +104,15 @@ func FindAllAgyBinaries() []string {
 	var rawCandidates []string
 	if home != "" {
 		rawCandidates = append(rawCandidates,
-			filepath.Join(home, ".local", "bin", "agy"),
-			filepath.Join(home, ".gemini", "bin", "agy"),
-			filepath.Join(home, ".antigravity", "bin", "agy"),
-			filepath.Join(home, "usr", "bin", "agy"),
-			filepath.Join(home, "..", "usr", "bin", "agy"),
+			filepath.Join(home, ".local", "bin", agyFileName()),
+			filepath.Join(home, ".gemini", "bin", agyFileName()),
+			filepath.Join(home, ".antigravity", "bin", agyFileName()),
+			filepath.Join(home, "usr", "bin", agyFileName()),
+			filepath.Join(home, "..", "usr", "bin", agyFileName()),
 		)
 	}
 	if prefix := os.Getenv("PREFIX"); prefix != "" {
-		rawCandidates = append(rawCandidates, filepath.Join(prefix, "bin", "agy"))
+		rawCandidates = append(rawCandidates, filepath.Join(prefix, "bin", agyFileName()))
 	}
 	if p := config.SafeLookPath("agy"); p != "" {
 		rawCandidates = append(rawCandidates, p)
@@ -180,7 +203,28 @@ func ExpandAgyPath(p string) string {
 // InstallerAgyPath is where Google's installer (antigravity.google/cli/install.sh) puts agy: ~/.local/bin/agy.
 func InstallerAgyPath() string {
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "bin", "agy")
+	return filepath.Join(home, ".local", "bin", agyFileName())
+}
+
+// DataDirName is the hub's app data folder name under ~/.gemini: antigravity-cli (the app's), or the one --agy-data-dir
+// chose (the VS Code extension: antigravity-ide or antigravity, the folders of Google's own editors).
+func (m *HubManager) DataDirName() string {
+	if m.AppDataDir == "" {
+		return "antigravity-cli"
+	}
+	return filepath.Base(m.AppDataDir)
+}
+
+// OnlyOwnHub (desktop, --no-agy-patch): a hub that ignores SIGTERM is ended through its own process group only, never
+// by matching every `agy --hub` on the machine (the user's own agy, or a phone's server-mode bridge, may run one).
+var OnlyOwnHub bool
+
+// agyFileName is agy's file name on this OS (agy.exe on Windows).
+func agyFileName() string {
+	if runtime.GOOS == "windows" {
+		return "agy.exe"
+	}
+	return "agy"
 }
 
 // ResolveAgyBinary is the default non-interactive fallback.
@@ -272,7 +316,7 @@ func (m *HubManager) FetchCsrfToken() string {
 	defer resp.Body.Close()
 
 	if headerToken := strings.TrimSpace(resp.Header.Get("x-codeium-csrf-token")); headerToken != "" {
-		log.Printf("[FetchCsrfToken] Found token in header: %s", headerToken)
+		log.Printf("[FetchCsrfToken] Found token in header: %s", security.MaskSecret(headerToken))
 		return headerToken
 	}
 
@@ -286,7 +330,7 @@ func (m *HubManager) FetchCsrfToken() string {
 	if match := csrfJSONPattern.FindStringSubmatch(bodyStr); len(match) > 1 {
 		token := strings.TrimSpace(match[1])
 		if token != "" {
-			log.Printf("[FetchCsrfToken] Extracted token via JSON pattern: %s", token)
+			log.Printf("[FetchCsrfToken] Extracted token via JSON pattern: %s", security.MaskSecret(token))
 			return token
 		}
 	}
@@ -294,7 +338,7 @@ func (m *HubManager) FetchCsrfToken() string {
 	if match := csrfHTMLPattern.FindStringSubmatch(bodyStr); len(match) > 1 {
 		token := strings.TrimSpace(match[1])
 		if token != "" {
-			log.Printf("[FetchCsrfToken] Extracted token via HTML pattern: %s", token)
+			log.Printf("[FetchCsrfToken] Extracted token via HTML pattern: %s", security.MaskSecret(token))
 			return token
 		}
 	}
@@ -344,15 +388,85 @@ func (m *HubManager) setStatusLocked(status string, errorMsg string) {
 	}
 }
 
+// hubPortOpen is isHubReady without the log line, for the occasional check while agy is not installed.
+func (m *HubManager) hubPortOpen() bool {
+	if m.Disabled {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", "127.0.0.1:"+m.HubPort, 400*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
+// agyFilesSettled reports whether agy at path (on Android x86_64 also the Linux build behind its launcher, like Start
+// checks) is there and was not written for agyInstallSettle.
+func agyFilesSettled(path string) bool {
+	files := []string{path}
+	if UsesAgyLinuxBuild() {
+		files = append(files, AgyLinuxBinary(path))
+	}
+	for _, f := range files {
+		fi, err := os.Stat(f)
+		if err != nil || fi.IsDir() || fi.Size() == 0 || time.Since(fi.ModTime()) < agyInstallSettle {
+			return false
+		}
+	}
+	return true
+}
+
+// startIfAgyInstalled starts the hub when agy, missing at the last Start, is there now: installed from a terminal or
+// copied by hand (the app's Install starts the hub itself; Start skips a hub that is already starting). Reports whether
+// it started it.
+func (m *HubManager) startIfAgyInstalled() bool {
+	m.mu.Lock()
+	path := m.AgyBinPath
+	m.mu.Unlock()
+	if path == "" {
+		bins := FindAllAgyBinaries()
+		if len(bins) == 0 {
+			return false
+		}
+		path = bins[0]
+	}
+	if !agyFilesSettled(path) {
+		return false
+	}
+	if path != m.GetAgyBin() {
+		m.SetAgyBin(path)
+	}
+	m.mu.Lock()
+	m.agyMissing = false
+	m.mu.Unlock()
+	log.Printf("\033[1;32m[Hub Monitor]\033[0m agy is installed now (%s): starting the AGY Hub", path)
+	go func() {
+		if err := m.Start(); err != nil {
+			log.Printf("\033[1;31m[Hub Monitor]\033[0m Could not start the AGY Hub: %v", err)
+		}
+	}()
+	return true
+}
+
 // StartContinuousMonitor actively checks AGY Hub state in the background and broadcasts updates.
 // When online and CSRF token is present, it checks every 10 seconds; when offline, starting, or missing CSRF token, it checks every 1 second.
+// While agy is not installed it looks for agy every 5 seconds instead (and starts the hub when it appears), checking the
+// hub port only every 15 seconds and without a log line.
+// The hub this manager is starting is not reported stopped while its port is still closed (agy takes a few seconds to
+// open it), and an online hub only after hubOfflineProbes refused checks in a row.
 func (m *HubManager) StartContinuousMonitor() {
 	go func() {
+		missingTicks := 0
+		failedProbes := 0
 		for {
 			interval := 1 * time.Second
 			m.mu.Lock()
-			if m.status == HubStatusOnline && m.csrfToken != "" {
+			missing := m.agyMissing
+			if m.status == HubStatusOnline && m.csrfToken != "" && failedProbes == 0 {
 				interval = 10 * time.Second
+			} else if missing {
+				interval = agyMissingCheckInterval
 			}
 			m.mu.Unlock()
 
@@ -360,10 +474,26 @@ func (m *HubManager) StartContinuousMonitor() {
 			case <-m.monitorStop:
 				return
 			case <-time.After(interval):
-				active := m.isHubReady()
+				var active bool
+				if missing {
+					missingTicks++
+					if m.startIfAgyInstalled() {
+						missingTicks = 0
+						continue
+					}
+					if missingTicks%agyMissingProbeEvery != 0 {
+						continue
+					}
+					active = m.hubPortOpen()
+				} else {
+					missingTicks = 0
+					active = m.isHubReady()
+				}
 				m.mu.Lock()
 				currentStatus := m.status
 				if active {
+					failedProbes = 0
+					m.agyMissing = false
 					tokenAcquired := false
 					if m.csrfToken == "" {
 						m.mu.Unlock()
@@ -380,17 +510,39 @@ func (m *HubManager) StartContinuousMonitor() {
 						log.Printf("\033[1;32m[Hub Monitor]\033[0m ✅ AGY Hub detected ONLINE on http://127.0.0.1:%s (CSRF token present: %t)", m.HubPort, m.csrfToken != "")
 					}
 				} else {
-					if currentStatus == HubStatusOnline || currentStatus == HubStatusStarting {
-						m.isRunning = false
+					ownAlive := m.ownHubAliveLocked()
+					switch {
+					case currentStatus == HubStatusStarting && ownAlive:
+						failedProbes = 0
+					case currentStatus == HubStatusOnline && failedProbes+1 < hubOfflineProbes:
+						failedProbes++
+					case currentStatus == HubStatusOnline || currentStatus == HubStatusStarting:
+						failedProbes = 0
+						m.isRunning = ownAlive
 						m.csrfToken = ""
 						m.setStatusLocked(HubStatusStopped, "")
 						log.Printf("\033[1;33m[Hub Monitor]\033[0m ⚠️ AGY Hub port %s became unreachable -> marked STOPPED", m.HubPort)
+					default:
+						failedProbes = 0
 					}
 				}
 				m.mu.Unlock()
 			}
 		}
 	}()
+}
+
+// ownHubAliveLocked reports whether the agy --hub this manager started is still running. Call with mu held.
+func (m *HubManager) ownHubAliveLocked() bool {
+	if m.cmd == nil || m.isExternal || m.processDone == nil {
+		return false
+	}
+	select {
+	case <-m.processDone:
+		return false
+	default:
+		return true
+	}
 }
 
 // GetAgyBin returns the agy binary the hub uses ("" if none was found yet).
@@ -427,6 +579,12 @@ func (m *HubManager) Start() error {
 		return fmt.Errorf("Antigravity is turned off in the app")
 	}
 	m.mu.Lock()
+	m.agyMissing = false
+	// our own agy --hub is already starting or running
+	if m.isRunning && !m.isExternal && m.cmd != nil {
+		m.mu.Unlock()
+		return nil
+	}
 	// 1. Check if already active and responding to RPC requests
 	if m.isHubReady() {
 		m.isRunning = true
@@ -447,20 +605,31 @@ func (m *HubManager) Start() error {
 
 	if m.AgyBinPath == "" {
 		err := fmt.Errorf("AGY executable binary not specified or found")
+		m.agyMissing = true
 		m.setStatusLocked(HubStatusError, err.Error())
 		m.mu.Unlock()
 		return err
 	}
+	// Android x86_64: agy is the Linux build behind a launcher (agy_linux_build.go); keep the launcher current
+	notInstalled := false
+	if UsesAgyLinuxBuild() {
+		if fi, err := os.Stat(AgyLinuxBinary(m.AgyBinPath)); err != nil || fi.IsDir() {
+			notInstalled = true
+		} else if err := EnsureAgyLauncher(m.AgyBinPath); err != nil {
+			log.Printf("[Hub] agy launcher: %v", err)
+		}
+	}
 	// the app names the agy to use even before it is installed (Settings → Antigravity CLI → Install)
-	if fi, statErr := os.Stat(m.AgyBinPath); statErr != nil || fi.IsDir() {
-		err := fmt.Errorf("agy is not installed at %s (install it in the app: Settings → Antigravity CLI)", m.AgyBinPath)
+	if fi, statErr := os.Stat(m.AgyBinPath); notInstalled || statErr != nil || fi.IsDir() {
+		err := fmt.Errorf("agy is not installed at %s (install it in the app: Settings → Antigravity → Account & CLI)", m.AgyBinPath)
+		m.agyMissing = true
 		m.setStatusLocked(HubStatusError, err.Error())
 		m.mu.Unlock()
 		return err
 	}
 
 	// In-place patch AGY binary with 20-byte framed security header (Strict Fail-Closed Security)
-	if m.SecurityToken != "" {
+	if m.SecurityToken != "" && !m.NoPatch {
 		patchTarget := ResolvePatchTarget(m.AgyBinPath)
 		if patchTarget == "" {
 			err := fmt.Errorf("AGY executable binary not found for security header patching")
@@ -479,10 +648,11 @@ func (m *HubManager) Start() error {
 		log.Printf("\033[1;32m[Security]\033[0m In-place patched AGY binary (%s) in %v -> Active Header: %s", patchTarget, elapsed, patchedHeader)
 	}
 
+	appDataArg := "--app_data_dir=" + m.DataDirName()
 	args := []string{
 		"--hub",
 		"--hub-port=" + m.HubPort,
-		"--app_data_dir=antigravity-cli",
+		appDataArg,
 	}
 
 	wsDir := m.WorkspaceDir
@@ -510,9 +680,12 @@ func (m *HubManager) Start() error {
 	ctx, cancel := context.WithCancel(context.Background())
 	m.cancel = cancel
 
-	shArgs := append([]string{"-c", `exec "$0" "$@"`, m.AgyBinPath}, args...)
-	cmd := exec.CommandContext(ctx, "sh", shArgs...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd := exec.CommandContext(ctx, m.AgyBinPath, args...)
+	if runtime.GOOS != "windows" {
+		shArgs := append([]string{"-c", `exec "$0" "$@"`, m.AgyBinPath}, args...)
+		cmd = exec.CommandContext(ctx, "sh", shArgs...)
+	}
+	procgroup.Setup(cmd)
 
 	// Set required environment variables for agy hub mode dynamically across all platforms
 	home, _ := os.UserHomeDir()
@@ -523,10 +696,19 @@ func (m *HubManager) Start() error {
 		usrBin = filepath.Join(prefix, "bin")
 	}
 
+	sysDirs := "/usr/local/bin:/usr/bin:/bin:/system/bin:/system/xbin"
+	if _, err := os.Stat("/system/bin"); err != nil {
+		sysDirs = "/usr/local/bin:/usr/bin:/bin"
+	}
+	pathEnv := "PATH=" + geminiBin + ":" + localBin + ":" + usrBin + ":" + sysDirs + ":" + os.Getenv("PATH")
+	if runtime.GOOS == "windows" {
+		pathEnv = "PATH=" + strings.Join([]string{geminiBin, localBin, os.Getenv("PATH")}, string(os.PathListSeparator))
+	}
+
 	cmd.Env = append(os.Environ(),
 		"HOME="+home,
 		"USERPROFILE="+home,
-		"PATH="+geminiBin+":"+localBin+":"+usrBin+":/usr/local/bin:/usr/bin:/bin:/system/bin:/system/xbin:"+os.Getenv("PATH"),
+		pathEnv,
 		"AGY_ENABLE_HUB=1",
 		"ANTIGRAVITY_VSCODE_HOST=1",
 		"ANTIGRAVITY_AUTH_SUCCESS_APP=vscode",
@@ -548,6 +730,7 @@ func (m *HubManager) Start() error {
 	m.cmd = cmd
 	m.isRunning = true
 	m.isExternal = false
+	m.stopping = false
 	m.startedAt = time.Now()
 	m.processDone = make(chan struct{})
 	doneChan := m.processDone
@@ -583,19 +766,17 @@ func (m *HubManager) Start() error {
 		err := cmd.Wait()
 		streamWg.Wait() // Ensure all remaining output is drained and processed
 		m.mu.Lock()
-		if m.cmd == cmd {
-			m.isRunning = false
-			m.lastExitAt = time.Now()
-			if err != nil {
-				m.lastExitErr = err.Error()
-			} else {
-				m.lastExitErr = "exited normally"
-			}
-			if err != nil {
-				m.setStatusLocked(HubStatusError, err.Error())
-			} else {
-				m.setStatusLocked(HubStatusStopped, "")
-			}
+		m.isRunning = false
+		m.lastExitAt = time.Now()
+		if err != nil {
+			m.lastExitErr = err.Error()
+		} else {
+			m.lastExitErr = "exited normally"
+		}
+		if err != nil && !m.stopping {
+			m.setStatusLocked(HubStatusError, err.Error())
+		} else {
+			m.setStatusLocked(HubStatusStopped, "")
 		}
 		m.mu.Unlock()
 		processExited <- err
@@ -620,6 +801,12 @@ func (m *HubManager) Start() error {
 
 		select {
 		case err := <-processExited:
+			m.mu.Lock()
+			stopping := m.stopping
+			m.mu.Unlock()
+			if stopping {
+				return nil
+			}
 			fmt.Printf("\r\033[K \033[31m[✗]\033[0m AGY Hub process terminated: %v\n", err)
 			m.dumpRecentLogs()
 			m.setStatus(HubStatusError, fmt.Sprintf("Process exited: %v", err))
@@ -661,6 +848,9 @@ func (m *HubManager) Stop() {
 	isExternal := m.isExternal
 	doneChan := m.processDone
 	m.isRunning = false
+	if isRunning && !isExternal {
+		m.stopping = true
+	}
 	select {
 	case <-m.monitorStop:
 	default:
@@ -673,57 +863,112 @@ func (m *HubManager) Stop() {
 		return
 	}
 
-	if cancel != nil {
-		cancel()
-	}
-
-	if cmd != nil && cmd.Process != nil {
-		pid := cmd.Process.Pid
-		fmt.Printf("🛑 Stopping AGY Hub process tree (PID %d)...\n", pid)
-
-		// Terminate the entire process group
-		pgid, err := syscall.Getpgid(pid)
-		if err == nil {
-			_ = syscall.Kill(-pgid, syscall.SIGTERM)
-		} else {
-			_ = cmd.Process.Signal(syscall.SIGTERM)
-		}
-
-		stopped := false
-		if doneChan != nil {
-			select {
-			case <-doneChan:
-				stopped = true
-				fmt.Println("✅ AGY Hub stopped cleanly.")
-			case <-time.After(1000 * time.Millisecond):
-			}
-		}
-
-		if !stopped {
-			if pgid > 0 {
-				_ = syscall.Kill(-pgid, syscall.SIGKILL)
-			}
-			_ = cmd.Process.Kill()
-			_ = exec.Command("pkill", "-9", "-P", fmt.Sprintf("%d", pid)).Run()
-			_ = exec.Command("pkill", "-9", "-f", "agy --hub").Run()
-			fmt.Println("⚠️  AGY Hub force terminated.")
-		}
-
-		// Auto-unpatch binary back to standard header once process has exited and lock is released
-		if m.AgyBinPath != "" {
-			patchTarget := ResolvePatchTarget(m.AgyBinPath)
-			if patchTarget != "" {
-				restored, elapsed, err := security.UnpatchAgyHeader(patchTarget)
-				if err == nil {
-					log.Printf("\033[1;32m[Security]\033[0m Auto-unpatched AGY binary (%s) back to '%s' in %v", patchTarget, restored, elapsed)
-				} else {
-					log.Printf("\033[1;33m[Security Warning]\033[0m Could not auto-unpatch AGY binary: %v", err)
-				}
-			}
-		}
-	}
-
+	terminateHubProcess(cmd, cancel, doneChan)
 	m.setStatus(HubStatusStopped, "")
+}
+
+// RestartWith stops a managed agy --hub process (leaving the background monitor alive), runs beforeStart while no old
+// hub process is running (so token swaps or config changes cannot be overwritten by the outgoing hub), and starts a
+// fresh hub so agy runs full post-auth feature initialization. External, disabled, or stopped hubs run beforeStart in
+// place without forcing a hub launch.
+func (m *HubManager) RestartWith(beforeStart func() error) error {
+	m.restartMu.Lock()
+	defer m.restartMu.Unlock()
+
+	m.mu.Lock()
+	disabled := m.Disabled
+	isExternal := m.isExternal
+	cmd := m.cmd
+	cancel := m.cancel
+	doneChan := m.processDone
+	shouldRestart := !disabled && !isExternal && (m.isRunning || m.ownHubAliveLocked())
+	if shouldRestart {
+		m.isRunning = false
+		m.stopping = true
+		m.csrfToken = ""
+		m.setStatusLocked(HubStatusStopped, "")
+	}
+	m.mu.Unlock()
+
+	if !shouldRestart {
+		if beforeStart != nil {
+			return beforeStart()
+		}
+		return nil
+	}
+
+	terminateHubProcess(cmd, cancel, doneChan)
+	if doneChan != nil {
+		select {
+		case <-doneChan:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
+
+	m.mu.Lock()
+	if m.cmd == cmd {
+		m.cmd = nil
+		m.processDone = nil
+	}
+	m.mu.Unlock()
+
+	var beforeErr error
+	if beforeStart != nil {
+		beforeErr = beforeStart()
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- m.Start()
+	}()
+	var startErr error
+	select {
+	case startErr = <-errCh:
+	case <-time.After(20 * time.Second):
+	}
+	if beforeErr != nil {
+		return beforeErr
+	}
+	return startErr
+}
+
+// terminateHubProcess sends SIGTERM to the hub process group, waits up to a second for it to exit, then SIGKILLs it.
+func terminateHubProcess(cmd *exec.Cmd, cancel context.CancelFunc, doneChan <-chan struct{}) {
+	if cancel != nil {
+		if runtime.GOOS == "windows" {
+			defer cancel()
+		} else {
+			cancel()
+		}
+	}
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+
+	pid := cmd.Process.Pid
+	fmt.Printf("🛑 Stopping AGY Hub process tree (PID %d)...\n", pid)
+
+	pgid := askHubTreeToStop(cmd, pid)
+
+	waitDone := func(d time.Duration) bool {
+		if doneChan == nil {
+			return false
+		}
+		select {
+		case <-doneChan:
+			return true
+		case <-time.After(d):
+			return false
+		}
+	}
+
+	if waitDone(1000 * time.Millisecond) {
+		fmt.Println("✅ AGY Hub stopped cleanly.")
+		return
+	}
+
+	killHubTree(cmd, pid, pgid)
+	fmt.Println("⚠️  AGY Hub force terminated.")
 }
 
 // Restart restarts only the agy --hub process on HubPort while keeping the bridge server and other agents online.
@@ -840,6 +1085,40 @@ func (m *HubManager) Diagnostics() Diagnostics {
 		d.Running = m.isHubReady()
 	}
 	return d
+}
+
+// DebugInfo is the supervisor's state for the app's Troubleshoot page: Diagnostics plus who runs the hub (this bridge
+// or one it found already listening), the agy file it patches and whether it holds the hub's CSRF value (not the value).
+type DebugInfo struct {
+	Diagnostics
+	Port        string `json:"port"`
+	Disabled    bool   `json:"disabled"`
+	OwnPid      int    `json:"own_pid"`
+	CsrfPresent bool   `json:"csrf_present"`
+	AgyBin      string `json:"agy_bin"`
+	PatchTarget string `json:"patch_target"`
+	PatchingOn  bool   `json:"patching_on"`
+}
+
+func (m *HubManager) DebugInfo() DebugInfo {
+	d := DebugInfo{Diagnostics: m.Diagnostics(), Port: m.HubPort, Disabled: m.Disabled}
+	m.mu.Lock()
+	if m.cmd != nil && m.cmd.Process != nil && !m.isExternal && m.ownHubAliveLocked() {
+		d.OwnPid = m.cmd.Process.Pid
+	}
+	d.CsrfPresent = m.csrfToken != ""
+	d.AgyBin = m.AgyBinPath
+	d.PatchingOn = m.SecurityToken != ""
+	m.mu.Unlock()
+	d.PatchTarget = ResolvePatchTarget(d.AgyBin)
+	return d
+}
+
+// CurrentCsrf is the hub's CSRF value this bridge holds ("" when it has none), for the Troubleshoot page's test request.
+func (m *HubManager) CurrentCsrf() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.csrfToken
 }
 
 func (m *HubManager) dumpRecentLogs() {

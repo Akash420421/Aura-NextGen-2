@@ -28,10 +28,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gemini-server/pkg/androiddns"
+	"gemini-server/pkg/attention"
+	"gemini-server/pkg/procgroup"
 )
 
 const (
@@ -163,6 +164,8 @@ type Manager struct {
 	pendingIDs map[string]string          // gen:rawID → key
 	reqCounter int64
 	threads    map[string]time.Time // subscribed thread id → last activity
+	// attnFinal: each working thread's last answer so far, for the attention feed (attention.go)
+	attnFinal map[string]string
 
 	verMu      sync.Mutex
 	verBin     string
@@ -173,6 +176,14 @@ type Manager struct {
 	job   *installJob
 
 	reaperOnce sync.Once
+
+	// custom providers (providers.go)
+	provMu       sync.Mutex
+	provCache    *providersFile
+	catalogFresh map[string]bool   // provider id → its model catalog was written by this run
+	threadProv   map[string]string // thread id → custom provider id it runs on ("" = Codex's own provider)
+	// DescribeModels (set by main) fills in what a custom endpoint's model list leaves out, from the models.dev catalog.
+	DescribeModels func(ctx context.Context, entries []map[string]interface{}) []ModelCaps
 }
 
 func NewManager(homeDir, workspaceDir, binPath string) *Manager {
@@ -189,6 +200,8 @@ func NewManager(homeDir, workspaceDir, binPath string) *Manager {
 		pending:      make(map[string]*PendingRequest),
 		pendingIDs:   make(map[string]string),
 		threads:      make(map[string]time.Time),
+		catalogFresh: make(map[string]bool),
+		threadProv:   make(map[string]string),
 	}
 }
 
@@ -268,8 +281,14 @@ func (m *Manager) ResolveBinary() (string, error) {
 			return c, nil
 		}
 	}
-	return "", errors.New("codex not found (tap Install in the app, or pass --codex-bin)")
+	if m.termuxNative() {
+		return "", fmt.Errorf("%w (install it with `pkg install codex`, or pass --codex-bin)", errNotInstalled)
+	}
+	return "", fmt.Errorf("%w (tap Install in the app, or pass --codex-bin)", errNotInstalled)
 }
+
+// errNotInstalled: ResolveBinary found no codex. A start that failed with it is stale once codex is there.
+var errNotInstalled = errors.New("codex not found")
 
 func realBinaryPath(bin string) string {
 	if real, err := filepath.EvalSymlinks(bin); err == nil && real != "" {
@@ -295,6 +314,7 @@ func codeModeHostPath(bin string) string {
 // bridge's IPv4-first loopback proxy otherwise).
 func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, bin, args...)
+	procgroup.HideConsole(cmd)
 	rawEnv := os.Environ()
 	env := make([]string, 0, len(rawEnv)+12)
 	hasTmp := false
@@ -688,7 +708,7 @@ func (m *Manager) start() (*process, error) {
 		dir = m.HomeDir
 	}
 	cmd.Dir = dir
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Setup(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -780,6 +800,7 @@ func (m *Manager) onExit(p *process) {
 		}
 	}
 	m.threads = make(map[string]time.Time)
+	m.attnFinal = nil
 	m.evMu.Unlock()
 
 	errText := ""
@@ -789,6 +810,7 @@ func (m *Manager) onExit(p *process) {
 			errText += ": " + strings.Join(logs, " | ")
 		}
 	}
+	attention.Default().AgentGone(attention.Codex, errText)
 	m.broadcastState("exited", errText)
 }
 
@@ -803,11 +825,11 @@ func (m *Manager) stopProcess(p *process) {
 	case <-time.After(1500 * time.Millisecond):
 	}
 	pgid := p.cmd.Process.Pid
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	procgroup.Terminate(pgid, false)
 	select {
 	case <-p.exited:
 	case <-time.After(3 * time.Second):
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		procgroup.Terminate(pgid, true)
 		<-p.exited
 	}
 }
@@ -882,15 +904,12 @@ func (m *Manager) Call(ctx context.Context, method string, params json.RawMessag
 	}
 	_ = json.Unmarshal(params, &head)
 	if needsSubscription[method] && head.ThreadID != "" && !m.subscribed(head.ThreadID) {
-		if _, err := m.call(ctx, p, "thread/resume", map[string]interface{}{"threadId": head.ThreadID, "excludeTurns": true}); err != nil {
+		resume, _ := json.Marshal(map[string]interface{}{"threadId": head.ThreadID, "excludeTurns": true})
+		if _, err := m.callProv(ctx, p, "thread/resume", resume); err != nil {
 			return nil, err
 		}
 	}
-	var prm interface{}
-	if len(params) > 0 && string(params) != "null" {
-		prm = params
-	}
-	res, err := m.call(ctx, p, method, prm)
+	res, err := m.callProv(ctx, p, method, params)
 	if err == nil && head.ThreadID != "" {
 		switch method {
 		// these end the bridge's subscription (app-server unloads the thread once it is idle)
@@ -987,6 +1006,7 @@ func (m *Manager) onServerRequest(p *process, msg wireMessage, line []byte) {
 		m.threads[tid] = time.Now()
 	}
 	req.Seq = m.appendLocked(line, key)
+	m.attnRequestLocked(req)
 	m.evMu.Unlock()
 }
 
@@ -1019,6 +1039,7 @@ func (m *Manager) onNotification(p *process, msg wireMessage, line []byte) {
 			m.threads[tid] = time.Now()
 		}
 	}
+	m.attnNotificationLocked(msg.Method, tid, msg.Params, key)
 	m.appendLocked(line, key)
 }
 
@@ -1053,6 +1074,7 @@ func (m *Manager) ReplyRequest(key string, result json.RawMessage, rpcErr *RPCEr
 	if !ok {
 		return errors.New("this request was already answered or has expired")
 	}
+	attention.Default().RemoveWaiting(attention.Codex, "", key)
 	m.mu.Lock()
 	p := m.proc
 	m.mu.Unlock()

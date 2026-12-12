@@ -93,7 +93,27 @@ object LocalServerManager {
         }
     }
 
-    private fun ensureBridgeBinary(context: Context) {
+    private val BUNDLED_SCRIPTS = setOf("backup_bootstrap", "backup_chats", "restore_chats", "backup_projects", "restore_projects", "git_clone")
+
+    internal fun ensureBundledScript(context: Context, name: String) {
+        if (name !in BUNDLED_SCRIPTS) return
+        try {
+            val bytes = openBinAsset(context, name).use { it.readBytes() }
+            val binDir = LocalEnvironmentManager.getBinDir(context)
+            val target = File(binDir, name)
+            if (target.isFile && target.length() == bytes.size.toLong() && target.readBytes().contentEquals(bytes)) return
+            if (!binDir.exists()) binDir.mkdirs()
+            extractAssetToBin(context, binDir, name)
+        } catch (e: Exception) {
+            Log.w(TAG, "$name asset not refreshed", e)
+        }
+    }
+
+    private val bridgeUnpackLock = Any()
+
+    internal fun ensureBridgeBinary(context: Context) = synchronized(bridgeUnpackLock) { unpackBridgeIfNeeded(context) }
+
+    private fun unpackBridgeIfNeeded(context: Context) {
         val binDir = LocalEnvironmentManager.getBinDir(context)
         val bridgeFile = File(binDir, "agy_ide_bridge")
         val backupFile = File(binDir, "backup_bootstrap")
@@ -209,7 +229,7 @@ object LocalServerManager {
         }
     }
 
-    private fun resolveServerCommand(context: Context): String? {
+    fun resolveServerCommand(context: Context): String? {
         val authPrefs = AuthPreferences(context)
         val bridgeCmd =
             authPrefs.getAgyBridgeBinaryPathSync().trim().ifBlank { AuthPreferences.DEFAULT_BRIDGE_BINARY_PATH }
@@ -383,6 +403,8 @@ object LocalServerManager {
         // the bridge starts Claude Code through the app's launcher (--claude-bin)
         LocalEnvironmentManager.ensureGlibcEnvironment(appContext)
         LocalEnvironmentManager.ensureClaudeWrapper(appContext)
+        // `rish` (Shizuku) in the terminal, and the local server's port/key it reads
+        com.example.gemini.data.adb.DeviceAccess.ensureTerminalCommands(appContext)
 
         val command = resolveServerCommand(appContext)
         if (command == null) {

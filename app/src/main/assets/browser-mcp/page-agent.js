@@ -10,7 +10,7 @@
  */
 (function () {
   'use strict';
-  var VERSION = 11;
+  var VERSION = 12;
   var prev = window.__antigemAgent;
   if (prev && prev.version === VERSION) return true;
   var store = prev && prev._store ? prev._store : { byRef: new Map(), byEl: new WeakMap(), next: 0 };
@@ -1062,8 +1062,9 @@
     return lines.join('\n');
   }
 
-  function pageText(maxChars, includeHidden) {
+  function pageText(maxChars, includeHidden, format) {
     var max = Math.max(500, Math.min(maxChars || 50000, 400000));
+    if (format === 'links') return pageLinks(max, includeHidden);
     var picks = ['article', 'main', '[role=main]', '[class*=articleBody]', '[class*=article-body]', '[class*=post-content]', '[class*=entry-content]', '[class*=content-body]', '#content', '.content'];
     var root = null;
     for (var i = 0; i < picks.length && !root; i++) {
@@ -1072,6 +1073,7 @@
       if (best && bestLen >= 200) root = best;
     }
     var source = root ? root.localName + (root.id ? '#' + root.id : '') : 'body';
+    if (format === 'markdown') return pageMarkdown(root, source, max, includeHidden);
     var norm = function (el) { return (el && el.innerText || '').replace(/[^\S\n]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); };
     var read = function (el) { return includeHidden ? allText(el) : norm(el); };
     var text = read(root || document.body);
@@ -1090,6 +1092,201 @@
       notes.push('[text cut at ' + max + ' of ' + full + ' characters. Pass a larger max_chars to read more.]');
     }
     return { ok: true, text: 'Title: ' + (document.title || '(no title)') + '\nURL: ' + location.href + '\nFrom: ' + source + (includeHidden ? ' (including hidden text)' : '') + '\n\n' + text + (notes.length ? '\n\n' + notes.join('\n') : '') };
+  }
+
+  // ---- Markdown and links (browser_get_page_text format=markdown|links): built only when asked ----
+
+  var MD_SKIP = /^(script|style|noscript|template|svg|canvas|iframe|frame|object|embed|video|audio|map|select|textarea|input|button|head|meta|link|base|dialog|datalist)$/;
+  // Only left out when the whole body is read: an article or main element has none of the site's menus
+  var MD_BODY_SKIP = /^(nav|footer|aside)$/;
+  var MD_BLOCK = /^(p|div|section|article|main|header|footer|aside|nav|figure|figcaption|form|fieldset|details|address|center|hgroup|legend)$/;
+
+  function mdHidden(el, st) {
+    if (el.hidden || el.getAttribute('aria-hidden') === 'true') return true;
+    if (!st) return false;
+    if (st.display === 'none' || st.visibility === 'hidden') return true;
+    // checkVisibility also sees closed <details> and content-visibility; display:contents has no box but shows its children
+    return st.display !== 'contents' && !!el.checkVisibility && !el.checkVisibility();
+  }
+
+  // Markdown is built with two private marks so tidying never breaks it: \u0001 is one space of list indentation
+  // (tidying strips ordinary spaces at line starts) and \u0002N\u0002 stands for code block N until the end.
+  var MD_PAD = '\u0001';
+
+  /** One space between words, none around line ends, at most one blank line (tight: none). */
+  function mdTidy(s, tight) {
+    return String(s).replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n')
+      .replace(tight ? /\n{2,}/g : /\n{3,}/g, tight ? '\n' : '\n\n').replace(/^\n+|\n+$/g, '');
+  }
+
+  function mdLine(s) { return mdTidy(s).replace(/\s*\n+\s*/g, ' ').trim(); }
+
+  /** Wraps inline text in a mark (**, *, ~~), keeping the spaces around it outside the mark. */
+  function mdWrap(s, mark) {
+    var m = /^(\s*)([\s\S]*?)(\s*)$/.exec(s);
+    return m[2] ? m[1] + mark + m[2].replace(/\s*\n+\s*/g, ' ') + mark + m[3] : s;
+  }
+
+  /** A URL that cannot end a Markdown link early: spaces and parentheses escaped. */
+  function mdUrl(u) { return String(u).replace(/[()\s]/g, function (ch) { return '%' + ('0' + ch.charCodeAt(0).toString(16).toUpperCase()).slice(-2); }); }
+
+  function mdConvert(root, includeHidden) {
+    var codes = [];
+
+    // Links on this site are written as paths (#part on this page): the header's URL resolves them, and they cost fewer tokens
+    var here = location.href.split('#')[0];
+    function abs(u) {
+      try {
+        var url = new URL(u, location.href);
+        if (url.origin !== location.origin || !/^https?:$/.test(url.protocol)) return url.href;
+        if (url.href.split('#')[0] === here && url.hash) return url.hash;
+        return url.pathname + url.search + url.hash;
+      } catch (e) { return u; }
+    }
+
+    function kids(el, c) {
+      var list = el.shadowRoot ? el.shadowRoot.childNodes : el.childNodes, out = '';
+      for (var i = 0; i < list.length; i++) out += node(list[i], c);
+      return out;
+    }
+
+    function list(el, c) {
+      var ordered = el.localName === 'ol', n = parseInt(el.getAttribute('start'), 10) || 1, lines = [];
+      for (var i = 0; i < el.children.length; i++) {
+        var li = el.children[i];
+        if (li.localName !== 'li') { var other = mdTidy(node(li, c), true); if (other) lines.push(other); continue; }
+        if (!includeHidden && mdHidden(li, styleOf(li))) continue;
+        var body = mdTidy(kids(li, c), true);
+        if (!body) continue;
+        var marker = ordered ? (n++) + '. ' : '- ';
+        lines.push(marker + body.split('\n').join('\n' + new Array(marker.length + 1).join(MD_PAD)));
+      }
+      return lines.join('\n');
+    }
+
+    function table(el, c) {
+      var rows = [], width = 0;
+      for (var r = 0; r < el.rows.length; r++) {
+        var row = el.rows[r], cells = [];
+        if (!includeHidden && mdHidden(row, styleOf(row))) continue;
+        for (var k = 0; k < row.cells.length; k++) cells.push(mdLine(kids(row.cells[k], c)).replace(/\|/g, '\\|'));
+        if (!cells.join('')) continue;
+        width = Math.max(width, cells.length);
+        rows.push(cells);
+      }
+      if (!rows.length) return '';
+      var line = function (cells) { var all = cells.slice(); while (all.length < width) all.push(''); return '| ' + all.join(' | ') + ' |'; };
+      var sep = []; for (var w = 0; w < width; w++) sep.push('---');
+      return [line(rows[0]), '| ' + sep.join(' | ') + ' |'].concat(rows.slice(1).map(line)).join('\n');
+    }
+
+    function node(n, c) {
+      if (n.nodeType === 3) return n.nodeValue.replace(/[\s\u0001\u0002]+/g, ' ');
+      if (n.nodeType !== 1) return '';
+      var tag = n.localName;
+      if (MD_SKIP.test(tag)) return '';
+      if (c.body && (MD_BODY_SKIP.test(tag) || n.getAttribute('role') === 'navigation')) return '';
+      var st = includeHidden ? null : styleOf(n);
+      if (!includeHidden && mdHidden(n, st)) return '';
+      var t;
+      switch (tag) {
+        case 'slot':
+          var assigned = n.assignedNodes ? n.assignedNodes({ flatten: true }) : [];
+          if (!assigned.length) return kids(n, c);
+          t = ''; for (var i = 0; i < assigned.length; i++) t += node(assigned[i], c);
+          return t;
+        case 'br': return '\n';
+        case 'hr': return '\n\n---\n\n';
+        case 'h1': case 'h2': case 'h3': case 'h4': case 'h5': case 'h6':
+          t = mdLine(kids(n, c));
+          return t ? '\n\n' + new Array(+tag.charAt(1) + 1).join('#') + ' ' + t + '\n\n' : '';
+        case 'a':
+          var href = n.getAttribute('href');
+          t = mdLine(kids(n, c)) || clip(n.getAttribute('aria-label') || n.getAttribute('title') || '', 100);
+          if (!t) return '';
+          if (!href || href === '#' || /^\s*javascript:/i.test(href)) return t;
+          return '[' + t.replace(/[\[\]]/g, '\\$&') + '](' + mdUrl(abs(href)) + ')';
+        case 'strong': case 'b': return mdWrap(kids(n, c), '**');
+        case 'em': case 'i': return mdWrap(kids(n, c), '*');
+        case 'del': case 's': case 'strike': return mdWrap(kids(n, c), '~~');
+        case 'code': case 'kbd': case 'samp':
+          t = n.textContent.replace(/\s+/g, ' ');
+          return t.trim() ? '`' + t.replace(/`/g, 'ˋ') + '`' : '';
+        case 'pre':
+          var codeEl = n.querySelector('code') || n;
+          var cls = (codeEl.className || '') + ' ' + (n.className || '') + ' ' + (n.getAttribute('data-language') || '');
+          var lang = (cls.match(/(?:lang|language)-([\w+#.-]+)|brush:\s*([\w+#.-]+)/) || []).slice(1).filter(Boolean)[0] ||
+            (n.getAttribute('data-language') || '').trim();
+          t = (includeHidden ? n.textContent : n.innerText || n.textContent).replace(/\r\n?/g, '\n').replace(/^\n+|\s+$/g, '');
+          if (!t) return '';
+          codes.push({ lang: lang, text: t.replace(/```/g, '``​`') });
+          return '\n\n\u0002' + (codes.length - 1) + '\u0002\n\n';
+        case 'blockquote':
+          t = mdTidy(kids(n, c));
+          return t ? '\n\n' + t.split('\n').map(function (l) { return '> ' + l; }).join('\n') + '\n\n' : '';
+        case 'ul': case 'ol': t = list(n, c); return t ? '\n\n' + t + '\n\n' : '';
+        case 'li': t = mdTidy(kids(n, c), true); return t ? '\n- ' + t.split('\n').join('\n' + MD_PAD + MD_PAD) + '\n' : '';
+        case 'table': t = table(n, c); return t ? '\n\n' + t + '\n\n' : '';
+        case 'img':
+          var alt = (n.getAttribute('alt') || '').replace(/\s+/g, ' ').trim();
+          if (!alt) return '';
+          var src = n.currentSrc || n.getAttribute('src') || '';
+          return !src || /^data:/i.test(src) ? alt : '![' + alt.replace(/[\[\]]/g, '') + '](' + mdUrl(abs(src)) + ')';
+        case 'dt': t = mdLine(kids(n, c)); return t ? '\n\n**' + t + '**\n' : '';
+        case 'dd': t = mdTidy(kids(n, c), true); return t ? '\n' + t + '\n\n' : '';
+        case 'summary': t = mdLine(kids(n, c)); return t ? '\n\n**' + t + '**\n\n' : '';
+      }
+      t = kids(n, c);
+      var block = MD_BLOCK.test(tag) || (st && st.display && !/^(inline|contents)/.test(st.display));
+      return block ? '\n\n' + t + '\n\n' : t;
+    }
+
+    var out = mdTidy(kids(root, { body: root === document.body }));
+    // Code blocks on a line of their own become fenced blocks with that line's indentation; inside a table cell or
+    // a heading they stay inline code
+    out = out.replace(/^((?:[\u0001> ]|[-*] |\d+\. )*)\u0002(\d+)\u0002$/gm, function (all, pad, i) {
+      var code = codes[+i], cont = pad.replace(/[^\u0001> ]/g, ' ');
+      return pad + '```' + code.lang + '\n' + code.text.split('\n').map(function (l) { return cont + l; }).join('\n') + '\n' + cont + '```';
+    }).replace(/\u0002(\d+)\u0002/g, function (all, i) { return '`' + codes[+i].text.replace(/\s+/g, ' ').replace(/`/g, 'ˋ') + '`'; });
+    return out.replace(/\u0001/g, ' ');
+  }
+
+  function pageMarkdown(root, source, max, includeHidden) {
+    var text = mdConvert(root || document.body, includeHidden);
+    if (root && text.length < 200) { source = 'body'; text = mdConvert(document.body, includeHidden); }
+    if (!text) return { ok: false, code: 'no_text', error: 'The page has no text yet: it may still be loading, or show only images, video or a canvas. Take a screenshot instead.' };
+    var notes = [], full = text.length;
+    if (text.length > max) {
+      var cut = text.lastIndexOf('\n\n', max);
+      if (cut < max / 2) cut = text.lastIndexOf('\n', max);
+      text = text.slice(0, cut > 0 ? cut : max);
+      if ((text.match(/\n```/g) || []).length % 2) text += '\n```';
+      notes.push('[Markdown cut at ' + max + ' of ' + full + ' characters. Pass a larger max_chars to read more.]');
+    }
+    return { ok: true, text: 'Title: ' + (document.title || '(no title)') + '\nURL: ' + location.href + '\nFrom: ' + source + (includeHidden ? ' (including hidden text)' : '') + ' (Markdown; links on this site are paths)\n\n' + text + (notes.length ? '\n\n' + notes.join('\n') : '') };
+  }
+
+  function pageLinks(max, includeHidden) {
+    var all = document.querySelectorAll('a[href], area[href]'), seen = {}, lines = [], hidden = 0, size = 0, cutAt = -1;
+    for (var i = 0; i < all.length; i++) {
+      var a = all[i], href = a.href;
+      if (!href || /^javascript:/i.test(href) || seen[href]) continue;
+      if (!includeHidden && a.localName === 'a' && mdHidden(a, styleOf(a))) { hidden++; continue; }
+      seen[href] = 1;
+      var img = a.querySelector && a.querySelector('img[alt]');
+      var text = clip(a.innerText || a.textContent || '', 120) || clip(a.getAttribute('aria-label') || a.getAttribute('title') || (img && img.alt) || a.getAttribute('alt') || '', 120);
+      var area = a.closest && a.closest('nav,header,footer,aside');
+      var line = '- [' + (text ? text.replace(/[\[\]]/g, '\\$&') : '(no text)') + '](' + href + ')' + (area ? ' (' + area.localName + ')' : '');
+      if (cutAt < 0 && size + line.length + 1 > max) cutAt = lines.length;
+      lines.push(line);
+      size += line.length + 1;
+    }
+    if (!lines.length) return { ok: false, code: 'no_links', error: 'The page has no links' + (hidden ? ' that are shown (' + hidden + ' hidden ones; pass include_hidden=true to list them)' : '') + '. It may still be loading.' };
+    var notes = [];
+    if (hidden) notes.push('[' + hidden + ' more links are hidden (closed menus, collapsed sections). Pass include_hidden=true to list them too.]');
+    var total = lines.length;
+    if (cutAt >= 0) { lines = lines.slice(0, cutAt); notes.push('[Listed ' + cutAt + ' of ' + total + ' links (max_chars). Pass a larger max_chars to list more.]'); }
+    return { ok: true, text: 'Title: ' + (document.title || '(no title)') + '\nURL: ' + location.href + '\nLinks: ' + total + ' (each once, in page order; (nav), (header), (footer) or (aside) says where it sits)\n\n' + lines.join('\n') + (notes.length ? '\n\n' + notes.join('\n') : '') };
   }
 
   function submitElement(ref) {

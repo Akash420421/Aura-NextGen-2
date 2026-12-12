@@ -40,6 +40,7 @@ plugins {
 android {
     namespace = "com.example.gemini"
     compileSdk = 36
+    ndkVersion = libs.versions.androidNdk.get()
     defaultConfig {
         applicationId = "com.aura.ai"
         minSdk = 24
@@ -138,6 +139,8 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+        // Backports java.nio.file / java.time APIs (e.g. StandardOpenOption) down to minSdk 24
+        isCoreLibraryDesugaringEnabled = true
     }
     lint {
         checkReleaseBuilds = false
@@ -193,6 +196,9 @@ dependencies {
   implementation(libs.androidx.activity.compose)
   implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
   implementation("androidx.work:work-runtime-ktx:2.10.0")
+  // Home-screen widgets (chats, quick actions, one chat, scripts)
+  implementation("androidx.glance:glance-appwidget:1.2.0")
+  implementation("androidx.glance:glance-material3:1.2.0")
 
   // Arch Components
   implementation(libs.androidx.lifecycle.runtime.compose)
@@ -221,6 +227,10 @@ dependencies {
   implementation("io.coil-kt:coil-compose:2.7.0")
   implementation("io.coil-kt:coil-svg:2.7.0")
 
+  // Shizuku (Settings → ADB Connect → Shizuku): shell-user commands without adb pairing
+  implementation("dev.rikka.shizuku:api:13.1.5")
+  implementation("dev.rikka.shizuku:provider:13.1.5")
+
   // Native Android JLaTeXMath / LaTeX Renderer (Pure Android Canvas, Zero WebViews)
   implementation("io.noties.markwon:ext-latex:4.6.2")
   implementation("ru.noties:jlatexmath-android:0.2.0")
@@ -239,9 +249,10 @@ dependencies {
   // Archive and Compression Utilities (Supports tar, xz, ar, deb extraction)
   implementation("org.apache.commons:commons-compress:1.26.1")
   implementation("org.tukaani:xz:1.9")
+  coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
-  // Termux Terminal Emulator with Native PTY Support (Terminal View is compiled from source)
-  implementation("com.github.termux.termux-app:terminal-emulator:v0.118.1")
+  // Termux Terminal Emulator with 16 KB-aligned Native PTY Support
+  implementation(project(":termux-terminal-emulator"))
   implementation("com.google.guava:listenablefuture:1.0")
 
   // Local tests: jUnit, coroutines, Android runner
@@ -472,6 +483,175 @@ val generateChangelog = tasks.register<GenerateChangelogTask>("generateChangelog
     outputDir.set(layout.buildDirectory.dir("generated/changelog/kotlin"))
 }
 
+// Settings search index: scans searchableSetting(...) / SearchableSetting(...) calls at build time so search has zero
+// runtime reflection overhead.
+abstract class GenerateSettingsIndexTask : DefaultTask() {
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val sources: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val outputDir: DirectoryProperty
+
+    private class Row(
+        val id: String,
+        val section: String,
+        val title: String,
+        val hint: String?,
+        val keywords: String,
+        val page: String?,
+        val jarvis: String?
+    )
+
+    private fun kotlinString(s: String) = "\"" + s
+        .replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
+        .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t") + "\""
+
+    /** Splits the arguments of a call whose "(" immediately precedes [from]. */
+    private fun splitArgs(t: String, from: Int): List<String>? {
+        val args = ArrayList<String>()
+        var depth = 0
+        var i = from
+        var argStart = from
+        while (i < t.length) {
+            val c = t[i]
+            when {
+                c == '"' -> {
+                    i++
+                    while (i < t.length && t[i] != '"') {
+                        if (t[i] == '\\') i++
+                        i++
+                    }
+                }
+                c == '\'' -> {
+                    i++
+                    while (i < t.length && t[i] != '\'') {
+                        if (t[i] == '\\') i++
+                        i++
+                    }
+                }
+                c == '/' && i + 1 < t.length && t[i + 1] == '/' -> {
+                    while (i < t.length && t[i] != '\n') i++
+                }
+                c == '(' || c == '[' || c == '{' -> depth++
+                c == ')' || c == ']' || c == '}' -> {
+                    if (depth == 0) {
+                        val last = t.substring(argStart, i).trim()
+                        if (last.isNotEmpty()) args += last
+                        return args
+                    }
+                    depth--
+                }
+                c == ',' && depth == 0 -> {
+                    args += t.substring(argStart, i).trim()
+                    argStart = i + 1
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    @TaskAction
+    fun generate() {
+        val start = Regex("""(?<![\w$])(searchableSetting|SearchableSetting)\s*\(""")
+        val sectionRe = Regex("""^(?:[\w.]*\.)?SettingsSection\.([A-Z][A-Z0-9_]*)$""")
+        val literalRe = Regex("""^"((?:[^"\\$]|\\.)*)"$""")
+        val names = listOf("section", "title", "hint", "keywords", "page", "jarvis")
+        val rows = LinkedHashMap<String, Row>()
+        sources.files
+            .filter { it.isFile && it.name.endsWith(".kt") && it.name != "SettingsSearchApi.kt" }
+            .sortedBy { it.path }
+            .forEach { f ->
+                val text = f.readText()
+                if (!text.contains("earchableSetting")) return@forEach
+                for (m in start.findAll(text)) {
+                    val lineStart = text.lastIndexOf('\n', m.range.first) + 1
+                    val before = text.substring(lineStart, m.range.first).trimStart()
+                    if (before.startsWith("//") || before.startsWith("*") || before.startsWith("/*") ||
+                        Regex("""\bfun\b""").containsMatchIn(before)
+                    ) continue
+                    val line = text.substring(0, m.range.first).count { it == '\n' } + 1
+                    val where = "src/main/java/${f.path.substringAfter("/src/main/java/")}:$line"
+                    fun fail(msg: String): Nothing = throw GradleException("Settings search index, $where: $msg")
+                    val args = splitArgs(text, m.range.last + 1) ?: fail("the call never closes")
+                    val values = HashMap<String, String>()
+                    var pos = 0
+                    for (a in args) {
+                        val named = Regex("""^([a-zA-Z]+)\s*=(?!=)\s*(.+)$""", RegexOption.DOT_MATCHES_ALL).find(a)
+                        if (named != null && named.groupValues[1] in names) values[named.groupValues[1]] = named.groupValues[2].trim()
+                        else if (named != null && named.groupValues[1] == "content") continue
+                        else if (a.startsWith("{")) continue
+                        else {
+                            if (pos >= names.size) fail("too many arguments")
+                            values[names[pos++]] = a
+                        }
+                    }
+                    val section = values["section"]?.let { sectionRe.find(it)?.groupValues?.get(1) }
+                        ?: fail("the first argument must be SettingsSection.X (found: ${values["section"]})")
+                    fun unescapeLiteral(raw: String) = raw
+                        .replace("\\\"", "\"")
+                        .replace("\\\\", "\\")
+                        .replace("\\n", "\n")
+                        .replace("\\t", "\t")
+                    fun literal(name: String): String? = values[name]?.let {
+                        if (it == "null") null
+                        else literalRe.find(it)?.groupValues?.get(1)?.let(::unescapeLiteral)
+                            ?: fail("$name must be a plain string literal (found: $it)")
+                    }
+                    val title = literal("title") ?: fail("title must be a plain string literal (found: ${values["title"]})")
+                    val hint = literal("hint")
+                    val keywords = literal("keywords").orEmpty().replace('\t', ' ').replace('\n', ' ')
+                    val page = literal("page")
+                    val jarvis = literal("jarvis")
+                    val slug = title.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_').ifEmpty { "item_${rows.size}" }
+                    val id = section + (page?.let { ":$it" } ?: "") + "/" + slug
+                    rows.putIfAbsent(id, Row(id, section, title, hint, keywords, page, jarvis))
+                }
+            }
+
+        val list = rows.values.toList()
+        val out = StringBuilder()
+        out.append("package com.example.gemini.ui.settings.search\n\n")
+        out.append("import com.example.gemini.ui.settings.SettingsSection\n\n")
+        out.append("/** Written by the generateSettingsIndex build task from searchableSetting(...)/SearchableSetting(...) calls. Don't edit. */\n")
+        out.append("internal object GeneratedSettingsIndex {\n")
+        out.append("    const val COUNT = ${list.size}\n\n")
+        val data = list.joinToString("\n") { r -> listOf(r.id, r.page.orEmpty(), r.keywords, r.jarvis.orEmpty()).joinToString("\t") }
+        val chunks = data.chunked(16000).ifEmpty { listOf("") }
+        chunks.forEachIndexed { i, c -> out.append("    private const val D$i = ${kotlinString(c)}\n") }
+        out.append("\n    /** One line per row: id, page, keywords, Jarvis key (tab-separated, empty = none). */\n")
+        out.append("    val DATA: String get() = ${chunks.indices.joinToString(" + ") { "D$it" }}\n")
+
+        fun whenFun(name: String, type: String, default: String, value: (Row) -> String) {
+            val parts = list.indices.chunked(400)
+            out.append("\n    fun $name(i: Int): $type = when (i / 400) {\n")
+            parts.forEachIndexed { p, _ -> out.append("        $p -> ${name}$p(i)\n") }
+            out.append("        else -> $default\n    }\n")
+            parts.forEachIndexed { p, idx ->
+                out.append("\n    private fun ${name}$p(i: Int): $type = when (i) {\n")
+                idx.forEach { i -> out.append("        $i -> ${value(list[i])}\n") }
+                out.append("        else -> $default\n    }\n")
+            }
+        }
+        whenFun("section", "SettingsSection", "SettingsSection.MAIN") { "SettingsSection.${it.section}" }
+        whenFun("title", "String", "\"\"") { kotlinString(it.title) }
+        whenFun("hint", "String?", "null") { it.hint?.let(::kotlinString) ?: "null" }
+        out.append("}\n")
+
+        val source = out.toString()
+        val file = outputDir.get().asFile.resolve("com/example/gemini/ui/settings/search/GeneratedSettingsIndex.kt")
+        file.parentFile.mkdirs()
+        if (!file.exists() || file.readText() != source) file.writeText(source)
+        logger.info("Settings search index: ${list.size} rows")
+    }
+}
+
+val generateSettingsIndex = tasks.register<GenerateSettingsIndexTask>("generateSettingsIndex") {
+    sources.from(fileTree("src/main/java") { include("**/*.kt") })
+    outputDir.set(layout.buildDirectory.dir("generated/settingsIndex/kotlin"))
+}
+
 androidComponents {
     beforeVariants { variantBuilder ->
         if (isAiStudioContainer && variantBuilder.flavorName != "termux") {
@@ -480,6 +660,7 @@ androidComponents {
     }
     onVariants { variant ->
         variant.sources.kotlin?.addGeneratedSourceDirectory(generateChangelog, GenerateChangelogTask::outputDir)
+        variant.sources.kotlin?.addGeneratedSourceDirectory(generateSettingsIndex, GenerateSettingsIndexTask::outputDir)
     }
 }
 

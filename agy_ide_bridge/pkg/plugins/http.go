@@ -20,9 +20,11 @@ import (
 //	POST /restore {folder}    undo the last install (the app calls this when the new version fails to load)
 //	POST /remove {id, delete_data}
 //	POST /set-enabled {id, enabled}
+//	POST /approve {id}         the user approved the plugin's current files (home folders only run approved plugins)
 //	POST /rename {id, folder}
 //	GET  /export?id=          → plugin ZIP
 //	POST /repo/list {repo}    → listing
+//	POST /repo/details {repo, path} → who made it, where from, permissions, tools and skills (details.go)
 //	POST /repo/install {repo, path, folder, update_id, as_new} → {plugin, replaced}
 //	GET  /repo/progress?folder= → {active, phase, bytes_done, bytes_total, files_done, files_total} of that running install
 //	GET  /drafts               → {projects}   (developer MCP drafts in ~/extension-projects)
@@ -118,7 +120,26 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.installs.Store(req.Folder, t)
 		defer m.installs.Delete(req.Folder)
 		pkg := filepath.Join(stage, "pkg")
-		if err := m.downloadFolder(repo, p, pkg, t); err != nil {
+		// everything from one commit (and recorded), or from the branch as before when it can't be resolved
+		commit := m.commitOf(repo)
+		at := repo
+		if commit != "" {
+			at.Ref = commit
+		}
+		upstream := ""
+		if strings.HasPrefix(p, "community/") {
+			// a community plugin: from its author's repository at the reviewed commit, every file checked (community.go)
+			entry, err := m.communityEntryAt(at, p)
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			if err := m.downloadCommunity(entry, pkg, t); err != nil {
+				fail(w, err)
+				return
+			}
+			upstream = entry.Source.Repo + "@" + entry.Source.Commit
+		} else if err := m.downloadFolder(at, p, pkg, t); err != nil {
 			fail(w, err)
 			return
 		}
@@ -127,7 +148,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, fmt.Errorf("%s in %s has no manifest.json", p, repo.slug()))
 			return
 		}
-		m.respondInstall(w, pkg, req.Folder, req.UpdateID, req.AsNew, &Source{repo.slug(), repo.Ref, p})
+		m.respondInstall(w, pkg, req.Folder, req.UpdateID, req.AsNew, &Source{repo.slug(), repo.Ref, p, commit, upstream})
 	case "/repo/list":
 		var req struct{ Repo string }
 		if !decode(w, r, &req) {
@@ -144,6 +165,27 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, listing)
+	case "/repo/details":
+		var req struct{ Repo, Path string }
+		if !decode(w, r, &req) {
+			return
+		}
+		repo, err := ParseRepo(req.Repo)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		p := strings.Trim(req.Path, "/")
+		if !validPath(p) {
+			fail(w, fmt.Errorf("invalid plugin path %q", req.Path))
+			return
+		}
+		details, err := m.repoDetails(repo, p)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, details)
 	case "/commit", "/restore":
 		var req struct{ Folder string }
 		if !decode(w, r, &req) {
@@ -188,6 +230,19 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		m.mu.Lock()
 		p, err := m.setEnabled(req.ID, req.Enabled)
+		m.mu.Unlock()
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"plugin": p})
+	case "/approve":
+		var req struct{ ID string }
+		if !decode(w, r, &req) {
+			return
+		}
+		m.mu.Lock()
+		p, err := m.approve(req.ID)
 		m.mu.Unlock()
 		if err != nil {
 			fail(w, err)

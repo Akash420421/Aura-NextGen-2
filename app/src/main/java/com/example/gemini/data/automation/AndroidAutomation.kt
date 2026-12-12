@@ -17,11 +17,16 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.DisplayMetrics
 import android.util.Log
+import android.view.Display
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction
 import com.example.gemini.data.adb.AdbConnectManager
+import com.example.gemini.data.adb.DeviceAccess
 import com.example.gemini.data.live.DeviceControlHelper
+import com.example.gemini.data.vscreen.VScreen
+import com.example.gemini.data.vscreen.VScreenNotice
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
@@ -30,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * android_automation_mcp: lets the model see and drive the phone through the accessibility service,
- * with a few adb-only extras (keys, install, uninstall, force stop, shell). Served by AndroidLocalBridgeServer at /android.
+ * with a few extras that use whichever device access is picked in Settings → ADB Connect: ADB, Shizuku or root
+ * ([DeviceAccess]). Served by AndroidLocalBridgeServer at /android.
  */
 object AndroidAutomation {
 
@@ -39,15 +45,39 @@ object AndroidAutomation {
         "Then act on element ids, visible text, or screen-pixel coordinates (android_tap, android_double_tap, android_type_text, android_scroll, android_scroll_to_text, " +
         "android_swipe, android_drag, android_pinch, android_multi_path_gesture, android_node_action, android_clipboard, android_recent_notifications). " +
         "Ids are only valid for the latest tree, so read it again after the screen changes. " +
-        "For anything the tools don't cover, use android_adb_shell (or adb in the terminal). Ask the user before anything destructive or " +
+        "For anything the tools don't cover, use android_adb_shell (ADB, Shizuku or root). In the terminal: `adb shell …` (ADB), `rish -c '…'` (Shizuku, as the shell user), `su -c '…'` (Root). Ask the user before anything destructive or " +
         "outward-facing: uninstalling, deleting, sending messages, payments, changing security settings. " +
-        "If a tool says a permission or ADB is missing, tell the user exactly what to do and stop."
+        "If a tool says a permission, ADB, Shizuku or root is missing, tell the user exactly what to do and stop."
 
-    private const val ADB_NEEDED = "This needs ADB. Ask the user to open Aura AI → Settings → ADB Connect and connect " +
-        "(pair once, with Wireless debugging on), then try again."
+    private const val VIRTUAL_INSTRUCTIONS = " A virtual screen is enabled: apps you open run on a hidden second screen, so the user " +
+        "can keep using their phone. Screen tools target it by default (screen: \"virtual\"); use screen: \"main\" only to look at " +
+        "or act on what the user has on their own screen. Coordinates are pixels of the targeted screen (android_screenshot and " +
+        "android_virtual_screen status give its size). It has no home screen: open apps with android_launch_app. Move an app to " +
+        "the main screen (android_virtual_screen move_app) only when the user asks. Screens that block screenshots show black, " +
+        "so use the UI tree there."
+
+    /** The instructions for the MCP's initialize: the virtual screen part only while it is turned on. */
+    fun instructions(context: Context): String = INSTRUCTIONS + if (VScreen.isEnabled(context)) VIRTUAL_INSTRUCTIONS else ""
+
+    private const val ADB_NEEDED = "This needs shell access (ADB, Shizuku or root). Ask the user to open Aura AI → Settings → ADB Connect and connect or pick Shizuku/Root, then try again."
 
     /** Elements of the latest android_get_ui_tree, by id. */
     private val elements = ConcurrentHashMap<String, AccessibilityNodeInfo>()
+    /** The display each element of the latest tree is on (0 = the phone's screen). */
+    private val elementDisplay = ConcurrentHashMap<String, Int>()
+
+    /** Which screen a tool works on: the phone's own (0) or the virtual screen's display. */
+    private class Target(val displayId: Int) {
+        val virtual get() = displayId != Display.DEFAULT_DISPLAY
+    }
+    private val MAIN = Target(Display.DEFAULT_DISPLAY)
+
+    /** Tools that read or touch the screen: they get the `screen` argument while the virtual screen is turned on. */
+    private val screenTools = setOf(
+        "android_get_ui_tree", "android_screenshot", "android_tap", "android_double_tap", "android_type_text", "android_scroll",
+        "android_swipe", "android_drag", "android_pinch", "android_multi_path_gesture",
+        "android_global_action", "android_launch_app", "android_open_intent", "android_wait_for", "android_press_key"
+    )
 
     // ---------------- readiness ----------------
 
@@ -94,21 +124,24 @@ object AndroidAutomation {
         runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 
-    /** Turns the accessibility service on through adb, which also works when Android blocks it as a restricted setting. */
-    suspend fun enableViaAdb(context: Context): Result<Unit> {
-        val device = AdbConnectManager.ensureConnected() ?: return Result.failure(IllegalStateException("ADB is not connected"))
+    /** Turns the accessibility service on as the shell user or root (the picked ADB / Shizuku / root access), which also works when Android blocks it as a restricted setting. */
+    suspend fun enableViaShell(context: Context): Result<Unit> {
+        DeviceAccess.notReadyMessage()?.let { return Result.failure(IllegalStateException(it)) }
         val name = component(context).flattenToString()
-        val current = AdbConnectManager.deviceShell(device, "settings get secure enabled_accessibility_services").output.trim()
-        val services = current.split(':').filter { it.isNotBlank() && it != "null" }.toMutableList()
+        val read = DeviceAccess.shell("settings get secure enabled_accessibility_services")
+        if (read.exitCode != 0) return Result.failure(IllegalStateException(read.output.ifBlank { "Couldn't read settings" }))
+        val services = read.output.trim().split(':').filter { it.isNotBlank() && it != "null" }.toMutableList()
         if (services.none { it.equals(name, true) }) services += name
-        AdbConnectManager.deviceShell(device, "settings put secure enabled_accessibility_services ${services.joinToString(":")}")
-        AdbConnectManager.deviceShell(device, "settings put secure accessibility_enabled 1")
+        DeviceAccess.shell("settings put secure enabled_accessibility_services ${services.joinToString(":")}")
+        DeviceAccess.shell("settings put secure accessibility_enabled 1")
         repeat(20) {
             if (isServiceRunning()) return Result.success(Unit)
             delay(250)
         }
         return if (isServiceEnabledInSettings(context)) Result.success(Unit) else Result.failure(IllegalStateException("Android didn't accept the change"))
     }
+
+    suspend fun enableViaAdb(context: Context): Result<Unit> = enableViaShell(context)
 
     // ---------------- tool list ----------------
 
@@ -129,7 +162,29 @@ object AndroidAutomation {
 
     private val elementId = "element_id" to prop("string", "Element id from the latest android_get_ui_tree, e.g. e12")
 
-    fun tools(): JSONArray = JSONArray().apply {
+    /** The tool list; with [context], the virtual screen's `screen` argument and tool while it is turned on. */
+    fun tools(context: Context? = null): JSONArray {
+        val list = baseTools()
+        if (context == null || !VScreen.isEnabled(context)) return list
+        val screen = prop("string", "Which screen: virtual (the hidden screen where apps you open run; default) or main (what the user sees)", listOf("virtual", "main"))
+        for (i in 0 until list.length()) {
+            val t = list.getJSONObject(i)
+            if (t.getString("name") in screenTools) t.getJSONObject("inputSchema").getJSONObject("properties").put("screen", screen)
+        }
+        list.put(tool("android_virtual_screen",
+            "The virtual screen: a hidden second screen where the apps you open run, so the user can keep using their phone. " +
+                "start (optional; any screen tool starts it), stop (closes the apps on it), status (size, apps on it, whether the user is watching), " +
+                "move_app (moves an app between the virtual screen and the user's main screen when the user asks).",
+            listOf("action"),
+            "action" to prop("string", "What to do", listOf("start", "stop", "status", "move_app")),
+            "package" to prop("string", "Package name for move_app"),
+            "to" to prop("string", "Where to move the app in move_app", listOf("virtual", "main")),
+            "size" to prop("string", "Screen size preset for start (usually leave out; only when asked)", listOf("phone", "tablet"))
+        ))
+        return list
+    }
+
+    private fun baseTools(): JSONArray = JSONArray().apply {
         put(tool("android_get_status", "Phone state: screen size, app in front, screen on/locked, and whether screenshots and ADB are available."))
         put(tool("android_get_device_info",
             "Device details: battery (level, charging, temperature, health), device and Android build, RAM, storage, CPU, display, " +
@@ -286,22 +341,22 @@ object AndroidAutomation {
             "stream" to prop("string", "Stream: 'music' (default), 'ring', 'alarm', 'notification', 'call', or 'all'"),
             "command" to prop("string", "Optional natural English/Hindi/Hinglish volume command")
         ))
-        put(tool("android_press_key", "Press a hardware or keyboard key, e.g. ENTER, DEL, VOLUME_UP, POWER, MEDIA_PLAY_PAUSE, or a key code number. BACK, HOME and APP_SWITCH work without ADB; other keys need ADB.",
+        put(tool("android_press_key", "Press a hardware or keyboard key, e.g. ENTER, DEL, VOLUME_UP, POWER, MEDIA_PLAY_PAUSE, or a key code number. BACK, HOME and APP_SWITCH always work; other keys need shell access (ADB, Shizuku or root).",
             listOf("key"),
             "key" to prop("string", "Key name (KEYCODE_ prefix optional) or key code")
         ))
-        put(tool("android_install_apk", "Install an APK file from the terminal's storage. Needs ADB.", listOf("path"),
+        put(tool("android_install_apk", "Install an APK file from the terminal's storage. Needs shell access (ADB, Shizuku or root).", listOf("path"),
             "path" to prop("string", "APK path, absolute or relative to the terminal home")
         ))
-        put(tool("android_uninstall_app", "Uninstall an app. With ADB it's removed directly; without, Android's uninstall dialog opens and you must tap OK. Always ask the user first.",
+        put(tool("android_uninstall_app", "Uninstall an app. With shell access (ADB, Shizuku or root) it's removed directly; without, Android's uninstall dialog opens and you must tap OK. Always ask the user first.",
             listOf("package"),
             "package" to prop("string", "Package name"),
-            "keep_data" to prop("boolean", "Keep the app's data and cache (ADB only)")
+            "keep_data" to prop("boolean", "Keep the app's data and cache (shell access only)")
         ))
-        put(tool("android_force_stop_app", "Force-stop an app. Needs ADB.", listOf("package"),
+        put(tool("android_force_stop_app", "Force-stop an app. Needs shell access (ADB, Shizuku or root).", listOf("package"),
             "package" to prop("string", "Package name")
         ))
-        put(tool("android_adb_shell", "Run a command in `adb shell` on this phone (shell user: pm, am, settings, dumpsys, input, cmd, svc, wm…). Needs ADB.",
+        put(tool("android_adb_shell", "Run a shell command on this phone (pm, am, settings, dumpsys, input, cmd, svc, wm…) through the access the user picked in Aura AI: ADB or Shizuku run it as the shell user, Root as root. android_get_status says which one.",
             listOf("command"),
             "command" to prop("string", "Shell command"),
             "timeout_seconds" to prop("integer", "Default 30, max 300")
@@ -322,6 +377,16 @@ object AndroidAutomation {
         }
         notReadyMessage(context)?.let { return error(it) }
         val svc = AutomationAccessibilityService.instance ?: return error(notReadyMessage(context) ?: "Accessibility service not running")
+        val virtualOn = VScreen.isEnabled(context)
+        if (name == "android_virtual_screen" && !virtualOn) {
+            return error("The virtual screen is turned off. The user can turn it on in Aura AI → Settings → Android Automation → Virtual screen.")
+        }
+        // screen tools work on the virtual screen while it is turned on, unless screen = main
+        val t = if (virtualOn && name in screenTools && !args.optString("screen").equals("main", true)) {
+            val s = VScreen.ensureRunning(context).getOrElse { return error(it.message ?: "The virtual screen couldn't start.") }
+            VScreen.markUsed()
+            Target(s.displayId)
+        } else MAIN
         return runCatching {
             when (name) {
                 "android_get_status" -> status(context, svc)
@@ -330,21 +395,19 @@ object AndroidAutomation {
                     includeAllWindows = args.optBoolean("all_windows", false),
                     maxBlocks = args.optInt("max_blocks", 250).coerceIn(10, 1000)
                 ).toFormattedString())
-                "android_get_ui_tree" -> text(uiTree(svc, args.optString("filter").ifBlank { null }, args.optBoolean("all_windows"), args.optInt("max_elements", 300).coerceIn(10, 2000)))
-                "android_screenshot" -> screenshot(context, svc, args.optInt("max_width", 1080).coerceIn(200, 4000), args.optInt("quality", 70).coerceIn(10, 100))
-                "android_tap" -> tap(svc, args)
+                "android_get_ui_tree" -> text(uiTree(svc, args.optString("filter").ifBlank { null }, args.optBoolean("all_windows"), args.optInt("max_elements", 300).coerceIn(10, 2000), t))
+                "android_screenshot" -> screenshot(context, svc, args.optInt("max_width", 1080).coerceIn(200, 4000), args.optInt("quality", 70).coerceIn(10, 100), t)
+                "android_tap" -> tap(svc, args, t)
                 "android_double_tap" -> doubleTap(svc, args)
-                "android_type_text" -> typeText(svc, args)
-                "android_scroll" -> scroll(context, svc, args)
+                "android_type_text" -> typeText(svc, args, t)
+                "android_scroll" -> scroll(context, svc, args, t)
                 "android_scroll_to_text" -> scrollToText(svc, args)
                 "android_swipe" -> {
-                    val path = Path().apply {
-                        moveTo(args.getDouble("x1").toFloat(), args.getDouble("y1").toFloat())
-                        lineTo(args.getDouble("x2").toFloat(), args.getDouble("y2").toFloat())
-                    }
-                    if (!svc.gesture(path, args.optLong("duration_ms", 300))) return error("The swipe was cancelled (the screen may be off or locked).")
-                    svc.awaitIdle()
-                    text("Swiped. ${foreground(svc)}")
+                    val x1 = args.getDouble("x1").toFloat(); val y1 = args.getDouble("y1").toFloat()
+                    val x2 = args.getDouble("x2").toFloat(); val y2 = args.getDouble("y2").toFloat()
+                    if (!swipeOn(svc, t, x1, y1, x2, y2, args.optLong("duration_ms", 300))) return error("The swipe was cancelled (the screen may be off or locked).")
+                    svc.awaitIdle(displayId = t.displayId)
+                    text("Swiped. ${foreground(svc, t)}")
                 }
                 "android_drag" -> drag(svc, args)
                 "android_pinch" -> pinch(svc, args)
@@ -352,7 +415,7 @@ object AndroidAutomation {
                 "android_node_action" -> nodeAction(svc, args)
                 "android_clipboard" -> clipboardAction(svc, args)
                 "android_recent_notifications" -> recentNotifications(args)
-                "android_global_action" -> globalAction(svc, args.getString("action"))
+                "android_global_action" -> globalAction(svc, args.getString("action"), t)
                 "android_clear_recent_apps" -> {
                     val mode = args.optString("mode", "clear_all")
                     val res = svc.executeRecentsAction(clearAll = true, mode = mode)
@@ -367,34 +430,37 @@ object AndroidAutomation {
                     else error("Failed: ${res.message}")
                 }
                 "android_list_apps" -> listApps(context, args.optString("filter"))
-                "android_launch_app" -> launchApp(context, svc, args)
-                "android_open_intent" -> openIntent(svc, args)
-                "android_wait_for" -> waitFor(svc, args)
-                "android_press_key" -> pressKey(svc, args.getString("key"))
-                "android_install_apk" -> withAdb { d ->
-                    val out = AdbConnectManager.runAdb(d, "install -r ${AdbConnectManager.shellQuote(args.getString("path"))}", 240).output.trim()
-                    if (out.contains("Success")) text("Installed.\n$out") else error(out.ifBlank { "adb install failed" })
+                "android_launch_app" -> launchApp(context, svc, args, t)
+                "android_open_intent" -> openIntent(context, svc, args, t)
+                "android_wait_for" -> waitFor(svc, args, t)
+                "android_press_key" -> pressKey(svc, args.getString("key"), t)
+                "android_virtual_screen" -> virtualScreen(context, svc, args)
+                "android_install_apk" -> withDeviceAccess {
+                    val out = DeviceAccess.installApk(args.getString("path")).output.trim()
+                    if (out.contains("Success")) text("Installed.\n$out") else error(out.ifBlank { "install failed" })
                 }
                 "android_uninstall_app" -> uninstall(context, svc, args)
-                "android_force_stop_app" -> withAdb { d ->
+                "android_force_stop_app" -> withDeviceAccess {
                     val pkg = packageArg(args)
-                    AdbConnectManager.deviceShell(d, "am force-stop $pkg")
+                    DeviceAccess.shell("am force-stop $pkg")
                     text("Force-stopped $pkg.")
                 }
-                "android_adb_shell" -> withAdb { d ->
+                "android_adb_shell" -> withDeviceAccess {
                     val seconds = args.optInt("timeout_seconds", 30).coerceIn(1, 300)
-                    val result = AdbConnectManager.deviceShell(d, args.getString("command"), seconds)
+                    val result = DeviceAccess.shell(args.getString("command"), seconds)
                     val out = result.output.ifBlank { "(no output)" }.let { if (it.length > 60_000) it.take(60_000) + "\n…(truncated)" else it }
                     if (result.exitCode == 0) text(out) else error("Exit code ${result.exitCode}\n$out")
                 }
                 else -> error("Unknown tool $name")
             }
         }.getOrElse { error("$name failed: ${it.message ?: it.javaClass.simpleName}") }
+            .also { if (t.virtual) VScreenNotice.update(context, frontPackage(svc, t)) }
     }
 
-    private suspend fun withAdb(block: suspend (AdbConnectManager.Device) -> JSONObject): JSONObject {
-        val device = AdbConnectManager.ensureConnected() ?: return error(ADB_NEEDED)
-        return block(device)
+    /** Runs [block] when the picked device access (ADB, Shizuku or root) can run commands now; else says why not. */
+    private suspend fun withDeviceAccess(block: suspend () -> JSONObject): JSONObject {
+        DeviceAccess.notReadyMessage()?.let { return error(it) }
+        return block()
     }
 
     private fun packageArg(args: JSONObject): String {
@@ -410,9 +476,147 @@ object AndroidAutomation {
         return metrics.widthPixels to metrics.heightPixels
     }
 
-    private fun foreground(svc: AutomationAccessibilityService): String {
-        val pkg = svc.getForegroundAppRootNode()?.packageName ?: svc.rootInActiveWindow?.packageName ?: svc.foregroundPackage
+    private fun foreground(svc: AutomationAccessibilityService, t: Target = MAIN): String {
+        if (t.virtual) return "In front on the virtual screen: ${frontPackage(svc, t) ?: "nothing (no app open there)"}"
+        val pkg = mainRoot(svc)?.packageName ?: svc.getForegroundAppRootNode()?.packageName ?: svc.foregroundPackage
         return "In front: ${pkg ?: "unknown"}"
+    }
+
+    /**
+     * The phone's own screen's active window. While the virtual screen runs, Android's "active window" can be on it
+     * (the display used last), so then it's taken from display 0's windows.
+     */
+    private fun mainRoot(svc: AutomationAccessibilityService): AccessibilityNodeInfo? {
+        if (!VScreen.state.value.running || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return svc.getForegroundAppRootNode() ?: svc.rootInActiveWindow
+        }
+        val windows = windowsOn(svc, Display.DEFAULT_DISPLAY)
+        val w = windows.firstOrNull { it.isActive } ?: windows.firstOrNull { it.isFocused }
+            ?: windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+        return w?.root ?: svc.getForegroundAppRootNode() ?: svc.rootInActiveWindow?.takeIf { it.window?.displayId == Display.DEFAULT_DISPLAY }
+    }
+
+    private fun frontPackage(svc: AutomationAccessibilityService, t: Target): String? =
+        if (!t.virtual) (mainRoot(svc)?.packageName?.toString() ?: svc.foregroundPackage)
+        else topAppRoot(svc, t.displayId)?.packageName?.toString() ?: svc.foregroundPackage(t.displayId)
+
+    /** Windows on [displayId], top first (Android 11+). */
+    private fun windowsOn(svc: AutomationAccessibilityService, displayId: Int): List<android.view.accessibility.AccessibilityWindowInfo> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return emptyList()
+        return svc.windowsOnAllDisplays.get(displayId).orEmpty().sortedByDescending { it.layer }
+    }
+
+    /** The topmost app window's content on [displayId]. */
+    private fun topAppRoot(svc: AutomationAccessibilityService, displayId: Int): AccessibilityNodeInfo? {
+        val windows = windowsOn(svc, displayId)
+        return windows.firstOrNull { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }?.root
+            ?: windows.firstNotNullOfOrNull { it.root }
+    }
+
+    /** Size of the targeted screen in its pixels. */
+    private fun screenSize(context: Context, t: Target): Pair<Int, Int> {
+        if (!t.virtual) return screenSize(context)
+        val s = VScreen.state.value
+        return s.logicalWidth to s.logicalHeight
+    }
+
+    /** A swipe (or, with equal points, a touch held for [ms]) on the targeted screen. */
+    private suspend fun swipeOn(svc: AutomationAccessibilityService, t: Target, x1: Float, y1: Float, x2: Float, y2: Float, ms: Long): Boolean {
+        if (t.virtual) {
+            runCatching { return VScreen.swipe(x1, y1, x2, y2, ms) }
+            // helper gone: accessibility can still touch that display
+        }
+        return svc.gesture(Path().apply { moveTo(x1, y1); lineTo(x2, y2) }, ms, t.displayId)
+    }
+
+    private fun virtualStatus(svc: AutomationAccessibilityService): JSONObject = JSONObject().apply {
+        val s = VScreen.state.value
+        put("running", s.running)
+        if (s.running) {
+            put("display_id", s.displayId)
+            put("size_px", "${s.logicalWidth}x${s.logicalHeight}")
+            put("density_dpi", s.dpi)
+            put("foreground_package", frontPackage(svc, Target(s.displayId)) ?: JSONObject.NULL)
+            put("trusted", s.trusted)
+            put("keyboard_hidden", s.imeHidden)
+            put("through", "${s.mode?.label} (${if (s.helperUid == 0) "root" else "shell"})")
+            put("idle_seconds", ((System.currentTimeMillis() - VScreen.lastUsedAt) / 1000).coerceAtLeast(0))
+            put("user_watching", VScreen.previewVisible.value)
+        } else s.message?.let { put("last_message", it) }
+        if (Build.VERSION.SDK_INT < 34) put("note", "Android 11–13: the keyboard or focus may sometimes jump to the user's screen.")
+    }
+
+    private suspend fun virtualScreen(context: Context, svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+        when (args.getString("action")) {
+            "start" -> {
+                val size = VScreen.Size.of(args.optString("size").lowercase())
+                val s = VScreen.ensureRunning(context, size).getOrElse { return error(it.message ?: "The virtual screen couldn't start.") }
+                VScreen.markUsed()
+                return text(JSONObject().put("started", true).put("virtual_screen", virtualStatus(svc)).toString(2) +
+                    if (size != null && s.width != VScreen.pixelsFor(context, size).first) "\n(It was already running at another size; stop it first to change the size.)" else "")
+            }
+            "stop" -> {
+                if (!VScreen.state.value.running) return text("The virtual screen isn't running.")
+                VScreen.stop()
+                return text("Stopped. Apps that were on it are closed.")
+            }
+            "status" -> {
+                val st = virtualStatus(svc)
+                if (VScreen.state.value.running) runCatching {
+                    val id = VScreen.state.value.displayId
+                    st.put("apps", JSONArray(VScreen.tasks().filter { it.displayId == id }.map { JSONObject().put("package", it.pkg).put("task_id", it.taskId).put("activity", it.activity) }))
+                }
+                return text(st.toString(2))
+            }
+            "move_app" -> {
+                val pkg = packageArg(args)
+                val toMain = when (args.optString("to").lowercase()) {
+                    "main" -> true
+                    "virtual" -> false
+                    else -> return error("Give to: virtual or main.")
+                }
+                if (!toMain && VScreen.isOwnPackage(pkg)) return error("Aura AI itself can't go onto the virtual screen.")
+                val s = VScreen.ensureRunning(context).getOrElse { return error(it.message ?: "The virtual screen couldn't start.") }
+                VScreen.markUsed()
+                val target = if (toMain) Display.DEFAULT_DISPLAY else s.displayId
+                val task = VScreen.tasks().firstOrNull { it.pkg == pkg && it.displayId != target }
+                    ?: return error(if (VScreen.tasks().any { it.pkg == pkg }) "$pkg is already on the ${if (toMain) "main" else "virtual"} screen." else "$pkg isn't running. Open it with android_launch_app.")
+                if (!VScreen.moveTask(task.taskId, target)) return error("Android didn't move $pkg.")
+                delay(400)
+                val now = VScreen.tasks().firstOrNull { it.taskId == task.taskId }
+                if (now != null && now.displayId != target) return error("$pkg moved itself back: it refuses to run on the ${if (toMain) "main" else "virtual"} screen.")
+                return text("Moved $pkg to the ${if (toMain) "user's main screen" else "virtual screen"}.")
+            }
+            else -> return error("Unknown action. Use start, stop, status or move_app.")
+        }
+    }
+
+    private suspend fun launchVirtual(svc: AutomationAccessibilityService, t: Target, intent: Intent, pkg: String?): JSONObject {
+        if (VScreen.isOwnPackage(pkg)) return error("Aura AI itself can't be opened on the virtual screen.")
+        val note = if (pkg != null && VScreen.pullOver(pkg)) " It was open on the user's screen and is now on the virtual screen." else ""
+        val code = VScreen.launch(intent)
+        if (code < 0) return error("Android refused to start it on the virtual screen (result $code).")
+        val end = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < end && (pkg == null || topAppRoot(svc, t.displayId)?.packageName?.toString() != pkg)) delay(150)
+        svc.awaitIdle(400, 3_000, t.displayId)
+        if (pkg != null && !VScreen.keepOnVirtual(pkg)) return error("$pkg refuses to run on the virtual screen and is now on the user's screen.")
+        svc.awaitIdle(300, 2_000, t.displayId)
+        return text("Opened ${pkg ?: "it"} on the virtual screen.$note ${foreground(svc, t)}")
+    }
+
+    enum class TypeResult { OK, NO_SERVICE, NOT_RUNNING, NO_FIELD, REFUSED }
+
+    /** The preview's text box: puts [text] into the focused field on the virtual screen (it has no keyboard). */
+    fun typeOnVirtual(text: String): TypeResult {
+        val svc = AutomationAccessibilityService.instance ?: return TypeResult.NO_SERVICE
+        val s = VScreen.state.value
+        if (!s.running) return TypeResult.NOT_RUNNING
+        val field = windowsOn(svc, s.displayId).firstNotNullOfOrNull { w -> w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+            ?.takeIf { it.isEditable } ?: return TypeResult.NO_FIELD
+        val ok = field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
+        })
+        return if (ok) TypeResult.OK else TypeResult.REFUSED
     }
 
     private fun setVolumeTool(context: Context, args: JSONObject): JSONObject {
@@ -476,10 +680,11 @@ object AndroidAutomation {
             put("screen_on", power.isInteractive)
             put("locked", keyguard.isKeyguardLocked)
             put("keyboard_visible", svc.isKeyboardVisible())
-            put("foreground_package", svc.getForegroundAppRootNode()?.packageName ?: svc.rootInActiveWindow?.packageName ?: svc.foregroundPackage ?: JSONObject.NULL)
+            put("foreground_package", mainRoot(svc)?.packageName ?: svc.getForegroundAppRootNode()?.packageName ?: svc.rootInActiveWindow?.packageName ?: svc.foregroundPackage ?: JSONObject.NULL)
             put("foreground_activity", svc.foregroundClass ?: JSONObject.NULL)
             put("screenshots", if (canTakeScreenshots()) "yes" else if (adb != null) "via ADB" else "no (needs Android 11+ or ADB)")
             put("adb", adb?.serial ?: "not connected (adb-only tools will fail)")
+            if (VScreen.isEnabled(context)) put("virtual_screen", virtualStatus(svc))
         }.toString(2))
     }
 
@@ -700,6 +905,7 @@ object AndroidAutomation {
             put("local_time", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.US).format(java.util.Date()))
             put("uptime", android.os.SystemClock.elapsedRealtime().let { "%dd %02dh %02dm".format(it / 86_400_000, it / 3_600_000 % 24, it / 60_000 % 60) })
             put("adb", AdbConnectManager.state.value.connectedDevice?.serial ?: "not connected")
+            put("shell_access", DeviceAccess.describe())
         })
 
         if (info.length() == 0) info.put("error", "No known sections in \"$sections\". Use battery, device, memory, storage, display, network, audio, system.")
@@ -708,11 +914,18 @@ object AndroidAutomation {
 
     // ---------------- UI tree ----------------
 
-    private fun uiTree(svc: AutomationAccessibilityService, filter: String?, allWindows: Boolean, max: Int): String {
+    private fun uiTree(svc: AutomationAccessibilityService, filter: String?, allWindows: Boolean, max: Int, t: Target = MAIN): String {
         elements.clear()
-        val roots = if (allWindows) svc.windows.mapNotNull { w -> w.root?.let { "${w.title ?: it.packageName} (${windowType(w.type)})" to it } }
-        else listOfNotNull((svc.getForegroundAppRootNode() ?: svc.rootInActiveWindow)?.let { "${it.packageName}" to it })
-        if (roots.isEmpty()) return "No window content available (the screen may be off, or showing a secure lock screen)."
+        elementDisplay.clear()
+        val roots = if (t.virtual) {
+            var windows = windowsOn(svc, t.displayId)
+            repeat(8) { if (windows.isEmpty()) { Thread.sleep(150); windows = windowsOn(svc, t.displayId) } }
+            if (allWindows) windows.mapNotNull { w -> w.root?.let { "${w.title ?: it.packageName} (${windowType(w.type)})" to it } }
+            else listOfNotNull(topAppRoot(svc, t.displayId)?.let { "${it.packageName}" to it })
+        } else if (allWindows) svc.windows.mapNotNull { w -> w.root?.let { "${w.title ?: it.packageName} (${windowType(w.type)})" to it } }
+        else listOfNotNull(mainRoot(svc)?.let { "${it.packageName}" to it })
+        if (roots.isEmpty()) return if (t.virtual) "Nothing on the virtual screen yet: open an app with android_launch_app. (If one is open, its content isn't readable: try android_screenshot.)"
+            else "No window content available (the screen may be off, or showing a secure lock screen)."
         val out = StringBuilder()
         var count = 0
         var truncated = false
@@ -731,6 +944,7 @@ object AndroidAutomation {
                 if (count >= max) { truncated = true; return }
                 val id = "e${++count}"
                 elements[id] = node
+                elementDisplay[id] = t.displayId
                 node.getBoundsInScreen(rect)
                 out.append("  ".repeat(depth)).append('[').append(id).append("] ").append(node.className?.toString()?.substringAfterLast('.') ?: "View")
                 if (label.isNotEmpty()) out.append(" \"").append(label.take(120).replace('\n', ' ')).append('"')
@@ -760,6 +974,7 @@ object AndroidAutomation {
             }
         }
 
+        if (t.virtual) out.append("Virtual screen ").append(screenSizeText()).append('\n')
         roots.forEach { (title, root) ->
             out.append("Window: ").append(title).append('\n')
             walk(root, 1)
@@ -768,6 +983,8 @@ object AndroidAutomation {
         if (truncated) out.append("…more elements not shown; use filter or max_elements.\n")
         return out.toString()
     }
+
+    private fun screenSizeText(): String = VScreen.state.value.let { "${it.logicalWidth}x${it.logicalHeight} px" }
 
     private fun windowType(type: Int) = when (type) {
         android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION -> "app"
@@ -784,8 +1001,8 @@ object AndroidAutomation {
 
     // ---------------- actions ----------------
 
-    private suspend fun tapAt(svc: AutomationAccessibilityService, x: Float, y: Float, long: Boolean): Boolean =
-        svc.gesture(Path().apply { moveTo(x, y) }, if (long) 700 else 60)
+    private suspend fun tapAt(svc: AutomationAccessibilityService, x: Float, y: Float, long: Boolean, t: Target = MAIN): Boolean =
+        swipeOn(svc, t, x, y, x, y, if (long) 700 else 60)
 
     private fun findNodeByText(svc: AutomationAccessibilityService, target: String): AccessibilityNodeInfo? {
         val roots = svc.windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
@@ -851,7 +1068,7 @@ object AndroidAutomation {
         return null
     }
 
-    private suspend fun tap(svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun tap(svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val long = args.optBoolean("long_press")
         val (id, node) = element(args)
         val what: String
@@ -862,7 +1079,7 @@ object AndroidAutomation {
             if (target?.performAction(action) != true) {
                 // Not clickable through accessibility (custom views, games): touch its center instead
                 val r = Rect().also { node.getBoundsInScreen(it) }
-                if (!tapAt(svc, r.exactCenterX(), r.exactCenterY(), long)) return error("Couldn't tap $id (the screen may be off or locked).")
+                if (!tapAt(svc, r.exactCenterX(), r.exactCenterY(), long, Target(elementDisplay[id] ?: t.displayId))) return error("Couldn't tap $id (the screen may be off or locked).")
             }
             what = id
         } else if (args.has("text") || args.has("element_id_or_text") || args.has("label")) {
@@ -874,23 +1091,46 @@ object AndroidAutomation {
             val clickable = generateSequence(matchedNode) { it.parent }.firstOrNull { if (long) it.isLongClickable else it.isClickable }
             if (clickable?.performAction(action) != true) {
                 val r = Rect().also { matchedNode.getBoundsInScreen(it) }
-                if (!tapAt(svc, r.exactCenterX(), r.exactCenterY(), long)) return error("Couldn't tap '$query' (the screen may be off or locked).")
+                if (!tapAt(svc, r.exactCenterX(), r.exactCenterY(), long, t)) return error("Couldn't tap '$query' (the screen may be off or locked).")
             }
             what = "'$query'"
         } else {
             if (!args.has("x") || !args.has("y")) return error("Give element_id, text, or x and y.")
             val x = args.getDouble("x").toFloat()
             val y = args.getDouble("y").toFloat()
-            if (!tapAt(svc, x, y, long)) return error("The tap was cancelled (the screen may be off or locked).")
+            if (!tapAt(svc, x, y, long, t)) return error("The tap was cancelled (the screen may be off or locked).")
             what = "${x.toInt()},${y.toInt()}"
         }
-        svc.awaitIdle()
-        return text("${if (long) "Long-pressed" else "Tapped"} $what. ${foreground(svc)}")
+        svc.awaitIdle(displayId = t.displayId)
+        return text("${if (long) "Long-pressed" else "Tapped"} $what. ${foreground(svc, t)}")
     }
 
-    private suspend fun typeText(svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun typeText(svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val (id, node) = element(args)
         if (id != null && node == null) return staleElement(id)
+        if (t.virtual) {
+            val focusRoot = windowsOn(svc, t.displayId).firstNotNullOfOrNull { w -> w.root?.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }
+            val target = node ?: focusRoot ?: return error("No text field is focused. Tap one first, or pass its element_id.")
+            if (!target.isEditable) return error("${id ?: "The focused element"} is not a text field.")
+            val showingHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && target.isShowingHintText
+            val existing = if (args.optBoolean("append") && !showingHint) target.text?.toString().orEmpty() else ""
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            val ok = target.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, existing + args.getString("text"))
+            })
+            if (!ok) return error("The field didn't accept text. Try tapping it first, or android_adb_shell with `input text`.")
+            var note = ""
+            if (args.optBoolean("submit")) {
+                val submitted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && target.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
+                note = when {
+                    submitted -> " Submitted."
+                    runCatching { VScreen.key(KeyEvent.KEYCODE_ENTER) }.getOrDefault(false) -> " Pressed enter."
+                    else -> " Couldn't press enter; tap the send/search button instead."
+                }
+            }
+            svc.awaitIdle(displayId = t.displayId)
+            return text("Typed.$note ${foreground(svc, t)}")
+        }
         val text = args.getString("text")
         val submit = args.optBoolean("submit", false)
         val append = args.optBoolean("append", false)
@@ -918,7 +1158,7 @@ object AndroidAutomation {
         }
     }
 
-    private suspend fun scroll(context: Context, svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun scroll(context: Context, svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val direction = args.getString("direction").lowercase()
         val (id, node) = element(args)
         if (id != null) {
@@ -934,7 +1174,7 @@ object AndroidAutomation {
                 val generic = if (direction == "down" || direction == "right") AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 val ok = scrollable.performAction(specific.id) || scrollable.performAction(generic)
                 if (ok) {
-                    svc.awaitIdle()
+                    svc.awaitIdle(displayId = t.displayId)
                     return text("Scrolled $direction.")
                 }
             }
@@ -949,13 +1189,12 @@ object AndroidAutomation {
                 "right" -> -span to 0f
                 else -> span to 0f
             }
-            val nodePath = Path().apply { moveTo(ncx - ndx, ncy - ndy); lineTo(ncx + ndx, ncy + ndy) }
-            if (svc.gesture(nodePath, 350)) {
-                svc.awaitIdle()
+            if (swipeOn(svc, t, ncx - ndx, ncy - ndy, ncx + ndx, ncy + ndy, 350)) {
+                svc.awaitIdle(displayId = t.displayId)
                 return text("Scrolled $direction.")
             }
         }
-        val (w, h) = screenSize(context)
+        val (w, h) = screenSize(context, t)
         val d = args.optDouble("distance", 0.5).coerceIn(0.1, 0.9).toFloat()
         val cx = w / 2f
         val cy = h / 2f
@@ -966,9 +1205,8 @@ object AndroidAutomation {
             "right" -> -w * d / 2 to 0f
             else -> w * d / 2 to 0f
         }
-        val path = Path().apply { moveTo(cx - dx, cy - dy); lineTo(cx + dx, cy + dy) }
-        if (!svc.gesture(path, 350)) return error("The swipe was cancelled (the screen may be off or locked).")
-        svc.awaitIdle()
+        if (!swipeOn(svc, t, cx - dx, cy - dy, cx + dx, cy + dy, 350)) return error("The swipe was cancelled (the screen may be off or locked).")
+        svc.awaitIdle(displayId = t.displayId)
         return text("Scrolled $direction.")
     }
 
@@ -1113,7 +1351,15 @@ object AndroidAutomation {
         return text(readRecentNotificationsJson(limit, maxAgeSec).toString(2))
     }
 
-    private suspend fun globalAction(svc: AutomationAccessibilityService, action: String): JSONObject {
+    private suspend fun globalAction(svc: AutomationAccessibilityService, action: String, t: Target = MAIN): JSONObject {
+        if (t.virtual) when (action) {
+            "back" -> {
+                if (!VScreen.key(KeyEvent.KEYCODE_BACK)) return error("Back didn't reach the virtual screen.")
+                svc.awaitIdle(displayId = t.displayId)
+                return text("Done: back on the virtual screen. ${foreground(svc, t)}")
+            }
+            "home" -> return error("The virtual screen has no home screen; open another app with android_launch_app, or close everything with android_virtual_screen stop.")
+        }
         val code = when (action) {
             "back" -> AccessibilityService.GLOBAL_ACTION_BACK
             "home" -> AccessibilityService.GLOBAL_ACTION_HOME
@@ -1132,7 +1378,7 @@ object AndroidAutomation {
         }
         if (!svc.performGlobalAction(code)) return error("Android refused $action.")
         svc.awaitIdle()
-        return text("Done: $action. ${foreground(svc)}")
+        return text("Done: $action${if (t.virtual) " (always on the user's main screen)" else ""}. ${foreground(svc)}")
     }
 
     private fun launchableApps(context: Context): List<Pair<String, String>> {
@@ -1150,11 +1396,11 @@ object AndroidAutomation {
         return text(apps.take(500).joinToString("\n") { "${it.first} — ${it.second}" })
     }
 
-    private suspend fun launchApp(context: Context, svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun launchApp(context: Context, svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val name = args.optString("name").trim().ifBlank { args.optString("app").trim() }
         val rawPkg = args.optString("package").trim()
 
-        if (name.equals("aura", true) || name.equals("aura ai", true) || name.equals("antigem", true)) {
+        if (!t.virtual && (name.equals("aura", true) || name.equals("aura ai", true) || name.equals("antigem", true))) {
             val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
@@ -1190,17 +1436,24 @@ object AndroidAutomation {
         }
         val intent = context.packageManager.getLaunchIntentForPackage(pkg)
             ?: return error("$pkg isn't installed or can't be opened.")
+        if (t.virtual) return launchVirtual(svc, t, intent, pkg)
         // Started from the accessibility service, which Android lets open activities from the background
         svc.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         svc.awaitIdle(500, 4_000)
         return text("Opened $pkg. ${foreground(svc)}")
     }
 
-    private suspend fun openIntent(svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun openIntent(context: Context, svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val intent = Intent(args.optString("action").ifBlank { Intent.ACTION_VIEW })
         args.optString("uri").ifBlank { null }?.let { intent.data = Uri.parse(it) }
         args.optString("package").ifBlank { null }?.let { intent.setPackage(it) }
         if (intent.action == Intent.ACTION_VIEW && intent.data == null) return error("ACTION_VIEW needs a uri.")
+        if (t.virtual) {
+            @Suppress("DEPRECATION")
+            val resolved = context.packageManager.resolveActivity(intent, 0)?.activityInfo?.packageName?.takeIf { it != "android" }
+            if (resolved == null && context.packageManager.queryIntentActivities(intent, 0).isEmpty()) return error("No app can handle that intent.")
+            return launchVirtual(svc, t, intent, intent.`package` ?: resolved)
+        }
         return try {
             svc.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             svc.awaitIdle(500, 4_000)
@@ -1210,39 +1463,52 @@ object AndroidAutomation {
         }
     }
 
-    private suspend fun waitFor(svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
+    private suspend fun waitFor(svc: AutomationAccessibilityService, args: JSONObject, t: Target = MAIN): JSONObject {
         val timeout = args.optLong("timeout_ms", 5_000).coerceIn(100, 30_000)
         val wanted = args.optString("text").ifBlank { null }
         if (wanted == null) {
-            svc.awaitIdle(500, timeout)
-            return text("The screen is idle. ${foreground(svc)}")
+            svc.awaitIdle(500, timeout, t.displayId)
+            return text("The screen is idle. ${foreground(svc, t)}")
         }
         val gone = args.optBoolean("gone")
         val end = System.currentTimeMillis() + timeout
         while (System.currentTimeMillis() < end) {
-            val found = svc.windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
-                .any { root -> root.findAccessibilityNodeInfosByText(wanted).any { it.isVisibleToUser } }
+            val roots = if (t.virtual) windowsOn(svc, t.displayId).mapNotNull { it.root }
+                else svc.windows.mapNotNull { it.root }.ifEmpty { listOfNotNull(svc.rootInActiveWindow) }
+            val found = roots.any { root -> root.findAccessibilityNodeInfosByText(wanted).any { it.isVisibleToUser } }
             if (found != gone) return text(if (gone) "\"$wanted\" is gone." else "\"$wanted\" is on screen.")
             delay(300)
         }
         return error("Timed out after ${timeout}ms: \"$wanted\" ${if (gone) "is still on screen" else "never appeared"}.")
     }
 
-    private suspend fun pressKey(svc: AutomationAccessibilityService, key: String): JSONObject {
+    private val phoneKeys = Regex("^(VOLUME_.*|POWER|SLEEP|WAKEUP|MEDIA_.*|CAMERA|BRIGHTNESS_.*|MUTE|HEADSETHOOK|CALL|ENDCALL|NOTIFICATION|APP_SWITCH|ASSIST|VOICE_ASSIST|SOFT_SLEEP)$")
+
+    private suspend fun pressKey(svc: AutomationAccessibilityService, key: String, t: Target = MAIN): JSONObject {
         val name = key.trim().uppercase().removePrefix("KEYCODE_")
         if (!Regex("^[A-Z0-9_]+$").matches(name)) return error("Invalid key \"$key\".")
-        val device = AdbConnectManager.ensureConnected()
-        if (device == null) {
+        if (t.virtual) {
+            val code = name.toIntOrNull() ?: KeyEvent.keyCodeFromString("KEYCODE_$name")
+            if (code == KeyEvent.KEYCODE_UNKNOWN) return error("Unknown key \"$key\".")
+            if (code == KeyEvent.KEYCODE_HOME) return error("The virtual screen has no home screen; open another app with android_launch_app.")
+            if (!phoneKeys.matches(KeyEvent.keyCodeToString(code).removePrefix("KEYCODE_"))) {
+                if (!VScreen.key(code)) return error("$name didn't reach the virtual screen.")
+                svc.awaitIdle(displayId = t.displayId)
+                return text("Pressed $name on the virtual screen. ${foreground(svc, t)}")
+            }
+        }
+        val notReady = DeviceAccess.notReadyMessage()
+        if (notReady != null) {
             val global = when (name) {
                 "BACK", "4" -> AccessibilityService.GLOBAL_ACTION_BACK
                 "HOME", "3" -> AccessibilityService.GLOBAL_ACTION_HOME
                 "APP_SWITCH", "187" -> AccessibilityService.GLOBAL_ACTION_RECENTS
-                else -> return error("Pressing $name needs ADB. ${ADB_NEEDED.substringAfter("This needs ADB. ")}")
+                else -> return error("Pressing $name needs shell access (ADB, Shizuku or root). $notReady")
             }
             svc.performGlobalAction(global)
         } else {
             val code = if (name.all(Char::isDigit)) name else "KEYCODE_$name"
-            val result = AdbConnectManager.deviceShell(device, "input keyevent $code", 15)
+            val result = DeviceAccess.shell("input keyevent $code", 15)
             if (result.exitCode != 0) return error(result.output.ifBlank { "input keyevent failed" })
         }
         svc.awaitIdle()
@@ -1252,38 +1518,49 @@ object AndroidAutomation {
     private suspend fun uninstall(context: Context, svc: AutomationAccessibilityService, args: JSONObject): JSONObject {
         val pkg = packageArg(args)
         if (pkg == context.packageName) return error("Refusing to uninstall Aura AI itself.")
-        val device = AdbConnectManager.ensureConnected()
-        if (device != null) {
+        if (DeviceAccess.notReadyMessage() == null) {
             val keep = if (args.optBoolean("keep_data")) "-k " else ""
-            val out = AdbConnectManager.deviceShell(device, "pm uninstall $keep$pkg", 60).output.trim()
+            val out = DeviceAccess.shell("pm uninstall $keep$pkg", 60).output.trim()
             return if (out.contains("Success")) text("Uninstalled $pkg.") else error(out.ifBlank { "pm uninstall failed" })
         }
         @Suppress("DEPRECATION")
         svc.startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:$pkg")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         svc.awaitIdle(500, 3_000)
-        return text("ADB isn't connected, so Android's uninstall dialog is open for $pkg. Read the UI tree and tap OK/Uninstall to confirm.")
+        return text("There's no shell access (ADB, Shizuku or root), so Android's uninstall dialog is open for $pkg. Read the UI tree and tap OK/Uninstall to confirm.")
     }
 
     // ---------------- screenshot ----------------
 
-    private suspend fun screenshot(context: Context, svc: AutomationAccessibilityService, maxWidth: Int, quality: Int): JSONObject {
-        val bitmap: Bitmap = if (canTakeScreenshots()) {
+    private suspend fun screenshot(context: Context, svc: AutomationAccessibilityService, maxWidth: Int, quality: Int, t: Target = MAIN): JSONObject {
+        val bitmap: Bitmap = if (t.virtual) {
+            VScreen.screenshot() ?: (if (canTakeScreenshots()) svc.screenshot(t.displayId).getOrNull() else null)
+                ?: return error("No picture of the virtual screen yet. Try again in a moment.")
+        } else if (canTakeScreenshots()) {
             svc.screenshot().getOrElse { return error("Screenshot failed: ${it.message}") }
         } else {
-            val device = AdbConnectManager.ensureConnected()
-                ?: return error("Screenshots need Android 11+ or ADB. ${ADB_NEEDED.substringAfter("This needs ADB. ")}")
-            val b64 = AdbConnectManager.runAdb(device, "exec-out screencap -p | base64 | tr -d '\\n'", 30).output.trim()
-            val bytes = runCatching { Base64.decode(b64, Base64.DEFAULT) }.getOrNull()
-            bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: return error("adb screencap failed")
+            DeviceAccess.notReadyMessage()?.let { return error("Screenshots need Android 11+ or shell access. $it") }
+            val bytes = DeviceAccess.screencapPng()
+            bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) } ?: return error("screencap failed")
         }
-        val (screenW, screenH) = screenSize(context)
+        val (screenW, screenH) = screenSize(context, t)
         val scaled = if (bitmap.width > maxWidth) Bitmap.createScaledBitmap(bitmap, maxWidth, bitmap.height * maxWidth / bitmap.width, true) else bitmap
         val jpeg = ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, quality, it) }.toByteArray()
         val factor = screenW.toFloat() / scaled.width
-        val note = if (factor in 0.99f..1.01f) "Screenshot ${scaled.width}x${scaled.height}; image pixels are screen pixels."
-            else "Screenshot ${scaled.width}x${scaled.height} of a ${screenW}x$screenH screen: multiply image coordinates by ${"%.3f".format(factor)} for android_tap/android_swipe."
+        val which = if (t.virtual) "virtual screen" else "screen"
+        var note = if (factor in 0.99f..1.01f) "Screenshot of the $which, ${scaled.width}x${scaled.height}; image pixels are screen pixels."
+            else "Screenshot ${scaled.width}x${scaled.height} of a ${screenW}x$screenH $which: multiply image coordinates by ${"%.3f".format(factor)} for android_tap/android_swipe."
+        if (t.virtual && allBlack(scaled)) note += " It's all black: the app there blocks screenshots (or nothing is open). Use android_get_ui_tree."
         return JSONObject().put("content", JSONArray()
             .put(JSONObject().put("type", "image").put("data", Base64.encodeToString(jpeg, Base64.NO_WRAP)).put("mimeType", "image/jpeg"))
-            .put(JSONObject().put("type", "text").put("text", "$note ${foreground(svc)}")))
+            .put(JSONObject().put("type", "text").put("text", "$note ${foreground(svc, t)}")))
+    }
+
+    /** Every sampled pixel black (a secure app's frame, or an empty display). */
+    private fun allBlack(b: Bitmap): Boolean {
+        for (yi in 1..15) for (xi in 1..15) {
+            val p = b.getPixel(b.width * xi / 16, b.height * yi / 16)
+            if (((p shr 16) and 0xFF) > 12 || ((p shr 8) and 0xFF) > 12 || (p and 0xFF) > 12) return false
+        }
+        return true
     }
 }

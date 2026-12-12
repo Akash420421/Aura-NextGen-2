@@ -76,6 +76,9 @@ class AgyVoiceCallService : Service() {
                     runCatching { getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(st)) }
                 }
         }
+        // the Voice call tile shows the call; the floating call window follows it
+        VoiceCallTileService.refresh(this)
+        com.example.gemini.ui.voice.AgyVoiceBubble.attach(this)
         return START_NOT_STICKY
     }
 

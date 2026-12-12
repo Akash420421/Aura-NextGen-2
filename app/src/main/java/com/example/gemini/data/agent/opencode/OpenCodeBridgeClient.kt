@@ -2,6 +2,7 @@ package com.example.gemini.data.agent.opencode
 
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.data.remote.AgyBridgeService
+import com.example.gemini.ui.chat.ChatPerf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -44,7 +45,9 @@ data class OpenCodeCustomModel(
     val max_output_tokens: Long? = null,
     val reasoning: Boolean = false,
     val no_tools: Boolean = false,
-    val images: Boolean = false
+    val images: Boolean = false,
+    /** Fetched models only: where the bridge found what the model can do ("endpoint", "ollama", "models.dev"); never saved. */
+    val detected: String? = null
 )
 
 @Serializable
@@ -135,11 +138,23 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
             method == "POST" || method == "PUT" || method == "PATCH" -> "{}".toRequestBody(jsonType)
             else -> null
         }
+        val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
         val text = execute(Request.Builder().url(url("/x$path")).method(method, rb).build())
-        if (text.isBlank()) JsonNull else OpenCodeJson.parseToJsonElement(text)
+        if (!ChatPerf.on) return@runCatching if (text.isBlank()) JsonNull else OpenCodeJson.parseToJsonElement(text)
+        val perfFetched = System.nanoTime()
+        val parsed = if (text.isBlank()) JsonNull else OpenCodeJson.parseToJsonElement(text)
+        ChatPerf.net("opencode $method ${path.substringBefore('?')}", text.length.toLong(), (perfFetched - perfStart) / 1_000_000, (System.nanoTime() - perfFetched) / 1_000_000)
+        parsed
     }
 
     suspend fun get(path: String) = api("GET", path)
+
+    /** [get], with the size of the answer in chars (a chat's messages are read in pages up to a size). */
+    suspend fun getSized(path: String): Result<Pair<JsonElement, Int>> = runCatching {
+        val text = execute(Request.Builder().url(url("/x$path")).get().build())
+        (if (text.isBlank()) JsonNull else OpenCodeJson.parseToJsonElement(text)) to text.length
+    }
+
     suspend fun post(path: String, body: JsonElement? = null) = api("POST", path, body)
 
     /**
@@ -289,10 +304,21 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
         if (o.bool("success") == false) error(o.str("error") ?: "Could not list the MCP servers")
         val saved = o.o("servers") ?: JsonObject(emptyMap())
         val live = o.o("status").a("data").orEmpty().mapNotNull { it.obj() }.associateBy { it.str("name").orEmpty() }
-        (saved.keys + live.keys).filter { it.isNotBlank() }.distinct().sorted().map { name ->
+        // turned off in the app: OpenCode leaves them out of its live list, the bridge names them
+        val off = o.a("off").orEmpty().mapNotNull { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }.toSet()
+        (saved.keys + live.keys + off).filter { it.isNotBlank() }.distinct().sorted().map { name ->
             val st = live[name]?.o("status")
-            McpServer(name, name in saved.keys, saved[name]?.obj(), st.str("status"), st.str("error"))
+            if (name in off) McpServer(name, name in saved.keys, saved[name]?.obj(), "disabled", null)
+            else McpServer(name, name in saved.keys, saved[name]?.obj(), st.str("status"), st.str("error"))
         }
+    }
+
+    /** Turns server [name] off or on for every OpenCode chat (an OpenCode policy; works for the user's own config's servers too). */
+    suspend fun setMcpEnabled(name: String, enabled: Boolean): Result<Unit> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject { put("enabled", kotlinx.serialization.json.JsonPrimitive(enabled)) }
+        val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/mcp/" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")))
+            .patch(OpenCodeJson.encodeToString(JsonElement.serializer(), body).toRequestBody(jsonType)).build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not change the MCP server")
     }
 
     /** Adds (or replaces) a local MCP server (a command OpenCode starts) for every OpenCode chat. */
@@ -310,6 +336,16 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
     suspend fun removeMcp(name: String): Result<Unit> = runCatching {
         val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/mcp/$name")).delete().build())).obj()
         if (o.bool("success") != true) error(o.str("error") ?: "Could not remove the MCP server")
+    }
+
+    /**
+     * Teams: hidden `crew-…` agents (a member's persona and tool rules), extra MCP servers and tool patterns denied to every
+     * other chat (the bridge's /api/opencode/crew; a null value removes an entry). The bridge rewrites the config and reloads.
+     */
+    suspend fun crew(change: JsonObject): Result<Unit> = runCatching {
+        val o = OpenCodeJson.parseToJsonElement(execute(Request.Builder().url(url("/crew"))
+            .post(OpenCodeJson.encodeToString(JsonElement.serializer(), change).toRequestBody(jsonType)).build())).obj()
+        if (o.bool("success") != true) error(o.str("error") ?: "Could not set up the team member")
     }
 
     /** Adds (or replaces) a remote MCP server for every OpenCode chat. */

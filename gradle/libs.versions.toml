@@ -1,5 +1,6 @@
 [versions]
 androidGradlePlugin = "9.0.1"
+androidNdk = "27.1.12297006"
 androidxCore = "1.18.0"
 androidxCoreSplashscreen = "1.0.1"
 androidxLifecycle = "2.10.0"
@@ -54,6 +55,7 @@ androidx-lifecycle-viewmodel-navigation3 = { module = "androidx.lifecycle:lifecy
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }
+android-library = { id = "com.android.library", version.ref = "androidGradlePlugin" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 wire = { id = "com.squareup.wire", version.ref = "wire" }

@@ -77,6 +77,11 @@ object RemoteServerManager {
     private data class Target(val host: String, val port: Int, val user: String, val pass: String)
 
     private suspend fun target(context: Context): Target? {
+        // Connect to PC: the paired PC at the address that answers now, logged in with this phone's key
+        AuthPreferences.pcOverride?.let { pc ->
+            val host = com.example.gemini.data.pc.PcConnect.prepareConnect() ?: pc.host
+            return Target(host, pc.sshPort, pc.user, "")
+        }
         val prefs = AuthPreferences(context)
         val host = prefs.termuxSshHost.firstOrNull().orEmpty().trim()
         val port = prefs.termuxSshPort.firstOrNull() ?: 22
@@ -142,7 +147,9 @@ object RemoteServerManager {
         _ssh.value = SshState(false, "Connecting to ${t.user}@${t.host}:${t.port}…")
         val s = SshSessionFactory.open(t.host, t.port, t.user, t.pass, connectTimeoutMs = 12_000, keepAliveMs = 20_000)
         control = s
-        _ssh.value = SshState(true, "Connected to ${t.user}@${t.host}")
+        // a paired PC: its bridge token may have changed since (read over this login)
+        if (AuthPreferences.pcOverride != null) com.example.gemini.data.pc.PcConnect.afterConnect(s)
+        _ssh.value = SshState(true, "Connected to " + (AuthPreferences.pcOverride?.pcName ?: "${t.user}@${t.host}"))
         AdbTunnel.onNewSession()
         syncTunnels(s)
         s
@@ -162,13 +169,21 @@ object RemoteServerManager {
         _ssh.value = SshState(false, "Not connected")
     }
 
-    internal fun friendly(e: Throwable): String {
+    /** A readable SSH error. [pc]: Connect to PC (a changed host key means pairing again, not Settings > Server). */
+    internal fun friendly(e: Throwable, pc: Boolean = AuthPreferences.pcOverride != null): String {
         val m = e.message.orEmpty()
         return when {
             m.contains("Auth fail", true) || m.contains("Auth cancel", true) ->
                 "SSH login failed. Check the user and password, or the private key."
-            m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) ->
-                "The server's SSH host key changed. If you reinstalled the server, use \"Forget saved host key\" in Settings > Server."
+            m.contains("HostKey has been changed", true) || m.contains("reject HostKey", true) -> {
+                val fp = SshSessionFactory.lastChangedFingerprint
+                when {
+                    pc && fp != null -> "The PC's SSH host key changed ($fp). Pair with this PC again in Settings › Connect to PC."
+                    pc -> "The PC's SSH host key changed. Pair with this PC again in Settings › Connect to PC."
+                    fp != null -> "The server's SSH host key changed ($fp). If you reinstalled the server, use \"Forget saved host key\" in Settings > Server."
+                    else -> "The server's SSH host key changed. If you reinstalled the server, use \"Forget saved host key\" in Settings > Server."
+                }
+            }
             m.contains("timeout", true) || m.contains("timed out", true) ->
                 "SSH connection timed out. Check the host, the SSH port and the firewall."
             m.contains("refused", true) -> "SSH connection refused. Is sshd running on that port?"
@@ -242,6 +257,8 @@ object RemoteServerManager {
         try {
             s.setPortForwardingR("127.0.0.1", remotePort, "127.0.0.1", localPort)
             active += "server 127.0.0.1:$remotePort → phone :$localPort (phone tools)"
+            // sshd with "GatewayPorts yes" binds it on every interface anyway: say so (only the phone tools key is left)
+            if (listensOnAllInterfaces(s, remotePort)) active += "⚠ server port $remotePort is open to the server's whole network (sshd has GatewayPorts yes): anyone who can reach the server can try your phone's tools. Set GatewayPorts no (or clientspecified) in /etc/ssh/sshd_config."
         } catch (e: Exception) {
             Log.w(TAG, "Reverse forward $remotePort failed: ${e.message}")
             active += "port $remotePort not forwarded (${e.message?.take(60)})"
@@ -259,6 +276,15 @@ object RemoteServerManager {
         }
         _tunnels.value = active
     }
+
+    /** Whether [port] on the server listens on 0.0.0.0 / [::] / * (not just loopback). False when it can't tell. */
+    private fun listensOnAllInterfaces(s: Session, port: Int): Boolean = runCatching {
+        val out = exec(s, "(ss -ltnH 2>/dev/null || netstat -ltn 2>/dev/null) | grep -E '[:.]$port[[:space:]]' ; true", 8_000).second
+        out.lines().any { line ->
+            val local = line.trim().split(Regex("\\s+")).firstOrNull { it.endsWith(":$port") || it.endsWith(".$port") } ?: return@any false
+            local.startsWith("0.0.0.0:") || local.startsWith("*:") || local.startsWith("[::]:") || local.startsWith(":::") || local.startsWith(":$port") || local == "*.$port"
+        }
+    }.getOrDefault(false)
 
     /** Re-opens the forwards, e.g. after the phone's MCP server rebound to another port. */
     fun resyncTunnels() {
@@ -446,25 +472,34 @@ object RemoteServerManager {
         val p = plan(context)
         val tz = java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 1000
         val enabledAgents = com.example.gemini.data.agent.AgentPreferences.enabledSync(context)
+        val claudeEnabled = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
         val agyEnabled = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
         val core = buildString {
-            append(q(bin)).append(" -f --token ").append(AuthPreferences.currentSecurityToken)
+            append(q(bin)).append(" -f")
             append(" -p ").append(p.bridgePort)
             append(" --hub-port ").append(p.hubPort)
             append(" --bind ").append(q(p.bind))
             append(" --tz-offset ").append(tz)
             if (agyEnabled && agyPath != null) append(" --bin ").append(q(agyPath))
-            if (claudePath != null) append(" --claude-bin ").append(q(claudePath))
+            if (claudeEnabled && claudePath != null) append(" --claude-bin ").append(q(claudePath))
             if (com.example.gemini.domain.model.AgentKind.OPENCODE in enabledAgents && openCodePath != null) append(" --opencode-bin ").append(q(openCodePath))
             if (com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents && codexPath != null) append(" --codex-bin ").append(q(codexPath))
             append(com.example.gemini.data.agent.AgentPreferences.bridgeFlags(context))
         }
         val log = "$installDir/bridge.log"
         val pathExport = "export PATH=\"\$HOME/.local/bin:\$HOME/.gemini/bin:\$HOME/.antigravity/bin:/usr/local/bin:\$PATH\"; "
+        val privateFiles = listOf(
+            ".gemini/config/mcp_config.json", ".gemini/antigravity/mcp_config.json", ".claude.json",
+            ".codex/config.toml", ".config/opencode/opencode.json", ".config/opencode/opencode.jsonc",
+            ".config/opencode/config.json"
+        ).joinToString(" ") { "\"${'$'}HOME/$it\"" }
         return """
             export PATH="${'$'}HOME/.local/bin:${'$'}HOME/.gemini/bin:${'$'}HOME/.antigravity/bin:/usr/local/bin:${'$'}PATH"
             mkdir -p ${q(installDir)}
-            : > ${q(log)}
+            ( umask 077; : > ${q(log)} )
+            chmod 600 ${q(log)}
+            chmod 700 "${'$'}HOME/.antigem_bridge" 2>/dev/null
+            for f in $privateFiles; do [ -f "${'$'}f" ] && chmod 600 "${'$'}f" 2>/dev/null; done
             cd "${'$'}HOME"
             tmux kill-session -t $TMUX_SESSION 2>/dev/null
             if command -v tmux >/dev/null 2>&1; then
@@ -536,6 +571,7 @@ object RemoteServerManager {
         runCatching { exec(s, "tail -n 12 ${q(bin.substringBeforeLast('/') + "/bridge.log")} 2>/dev/null | sed 's/\\x1b\\[[0-9;]*[A-Za-z]//g'", 8_000).second }.getOrDefault("")
 
     private suspend fun startInternal(context: Context, force: Boolean) = opLock.withLock {
+        if (AuthPreferences.pcOverride != null) { attachToPc(); return@withLock }
         withContext(Dispatchers.IO) {
             LocalServerManager.publishRemoteStatus(LocalServerStatus.Starting)
             try {
@@ -572,6 +608,7 @@ object RemoteServerManager {
                 val claudePath = agentPathOrNull(s, expandHome(effectiveClaudeBin(prefs), home))
                 val openCodePath = agentPathOrNull(s, expandHome(effectiveOpenCodeBin(prefs), home))
                 val codexPath = agentPathOrNull(s, expandHome(effectiveCodexBin(prefs), home))
+                writePrivateFile(s, tokenDir(home), TOKEN_FILE, AuthPreferences.currentSecurityToken.toByteArray())
 
                 // Never launch over an old copy: graceful on a restart, only leftovers on a plain start
                 _detail.value = if (force) "Stopping the old bridge…" else "Starting the bridge…"
@@ -619,7 +656,50 @@ object RemoteServerManager {
         }
     }
 
+    /**
+     * Connect to PC: the bridge on the PC belongs to Aura AI in VS Code. Only connect (SSH, tunnels, token) and check
+     * that it answers; never install, start or stop anything there.
+     */
+    private suspend fun attachToPc() {
+        val pc = AuthPreferences.pcOverride ?: return
+        LocalServerManager.publishRemoteStatus(LocalServerStatus.Starting)
+        try {
+            _detail.value = "Connecting to ${pc.pcName}…"
+            val s = session()
+            syncTunnels(s)
+            _detail.value = "Checking Aura AI on ${pc.pcName}…"
+            var up = false
+            for (i in 0 until 12) {
+                if (bridgeReachable()) { up = true; break }
+                delay(500)
+            }
+            _detail.value = ""
+            if (up) {
+                LocalServerManager.publishRemoteStatus(LocalServerStatus.Running())
+            } else {
+                LocalServerManager.publishRemoteStatus(LocalServerStatus.Error(
+                    "Connected to ${pc.pcName}, but the bridge is not running there. Open VS Code with Aura AI on the PC " +
+                        "(if it was stopped, press ▶ in its side bar), then tap Retry."
+                ))
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _detail.value = ""
+            Log.e(TAG, "connect to PC failed", e)
+            LocalServerManager.publishRemoteStatus(LocalServerStatus.Error("Cannot connect to ${pc.pcName}: ${friendly(e)}"))
+        }
+    }
+
     private suspend fun stopInternal() = opLock.withLock {
+        // Connect to PC: "stop" only disconnects; the PC's bridge keeps running for VS Code
+        if (AuthPreferences.pcOverride != null) {
+            LocalServerManager.publishRemoteStatus(LocalServerStatus.Stopping)
+            disconnect()
+            AgyBridgeService.instance.notifyLocalStopped()
+            LocalServerManager.publishRemoteStatus(LocalServerStatus.Stopped(exitCode = 0))
+            return@withLock
+        }
         withContext(Dispatchers.IO) {
             LocalServerManager.publishRemoteStatus(LocalServerStatus.Stopping)
             try {
@@ -735,25 +815,49 @@ object RemoteServerManager {
         }
     }
 
-    private fun extensionHostHealthy(s: Session, node: String, port: Int, deviceId: String): Boolean {
-        val script = "fetch('http://127.0.0.1:$port/health',{method:'POST',headers:{'x-device-id':'$deviceId','content-type':'application/json'},body:'{}'})" +
+    private fun writePrivateFile(s: Session, dir: String, name: String, bytes: ByteArray) {
+        val path = "$dir/$name"
+        val tmp = "$path.tmp"
+        val ch = s.openChannel("exec") as ChannelExec
+        ch.setCommand("sh -c ${q("umask 077 && mkdir -p ${q(dir)} && chmod 700 ${q(dir)} && cat > ${q(tmp)} && chmod 600 ${q(tmp)} && mv -f ${q(tmp)} ${q(path)}")} 2>&1")
+        val output = ch.inputStream
+        val stdin = ch.outputStream
+        ch.connect(15_000)
+        try {
+            stdin.write(bytes); stdin.flush(); stdin.close()
+            var waited = 0
+            while (!ch.isClosed && waited < 20_000) { Thread.sleep(50); waited += 50 }
+            if (!ch.isClosed) throw IllegalStateException("Could not write $path on the server (timed out).")
+            if (ch.exitStatus != 0) {
+                val msg = runCatching { output.readBytes().toString(Charsets.UTF_8).trim() }.getOrDefault("")
+                throw IllegalStateException("Could not write $path on the server. $msg".trim())
+            }
+        } finally {
+            ch.disconnect()
+        }
+    }
+
+    private fun tokenDir(home: String) = "$home/.antigem_bridge"
+    private const val TOKEN_FILE = "csrf_token.txt"
+    private const val DEVICE_KEY_FILE = "phone_tools_key.txt"
+
+    private fun deviceKeyEnv(keyFile: String) = "AGY_DEVICE_ID=\"\$(cat ${q(keyFile)})\" "
+
+    private fun extensionHostHealthy(s: Session, node: String, port: Int, keyFile: String): Boolean {
+        val script = "fetch('http://127.0.0.1:$port/health',{method:'POST',headers:{'x-device-id':process.env.AGY_DEVICE_ID||'','content-type':'application/json'},body:'{}'})" +
             ".then(r=>r.text()).then(t=>console.log(t)).catch(()=>{})"
-        val (_, out) = exec(s, "${q(node)} -e ${q(script)}", 10_000)
+        val (_, out) = exec(s, "${deviceKeyEnv(keyFile)}${q(node)} -e ${q(script)}", 10_000)
         return out.replace(" ", "").contains("\"ready\":true")
     }
 
-    /**
-     * Browser plugins (the Node.js "extension host") run on the server, next to the plugin folders the bridge manages
-     * there. This installs the runtime (only Node's built-in modules), starts it in tmux and leaves the app talking to
-     * it through the local forward; the host reaches the phone's browser/MCP server through the reverse tunnel.
-     * Throws a readable message when Node.js is missing on the server.
-     */
     suspend fun ensureExtensionHost(context: Context) = extLock.withLock { withContext(Dispatchers.IO) {
         extensionHostReady = false
+        if (AuthPreferences.pcOverride != null) {
+            throw IllegalStateException("Browser plugins don't run on a connected PC. Switch back to this phone (side bar → PC icon) to use them.")
+        }
         appContext = context.applicationContext
         val hostPort = com.example.gemini.ui.browser.BrowserExtensionManager.instance.hostPort()
         val mcpPort = AndroidLocalBridgeServer.DEFAULT_PORT
-        val deviceId = android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID).orEmpty()
         val s = session()
 
         // Node.js: PATH of a non-interactive SSH login is short, so look in the usual places too
@@ -775,6 +879,8 @@ object RemoteServerManager {
         val runtimeDir = "$base/browser-runtime"
         val rootDir = "$base/browser-extensions"
         exec(s, "mkdir -p ${q(runtimeDir)} ${q(rootDir)}")
+        writePrivateFile(s, tokenDir(home), DEVICE_KEY_FILE, LocalServerAuth.key(context).toByteArray())
+        val keyFile = "${tokenDir(home)}/$DEVICE_KEY_FILE"
 
         // runtime files: upload what differs
         _detail.value = "Installing the browser-plugin host…"
@@ -789,25 +895,21 @@ object RemoteServerManager {
             }
         }
 
-        if (!changed && extensionHostHealthy(s, node, hostPort, deviceId)) {
+        val oldArgv = exec(s, "pgrep -f ${q("[e]xtension-host.mjs --serve --port $hostPort .*--device-id")} >/dev/null 2>&1 && echo yes || echo no", 8_000)
+            .second.trim().endsWith("yes")
+        if (!changed && !oldArgv && extensionHostHealthy(s, node, hostPort, keyFile)) {
             _detail.value = ""
             syncTunnels(s)
             extensionHostReady = true
             return@withContext
         }
 
-        // plugin folders that exist now (the bridge puts installs in ~/extensions)
-        val roots = exec(
-            s,
-            "for d in \"\$HOME/extensions\" \"\$HOME/projects/antiGem/extensions\" \"\$HOME/.antigem/extensions\"; do [ -d \"\$d\" ] && echo \"\$d\"; done; true"
-        ).second.lines().filter { it.startsWith("/") }
+        // Keep local-mode extra roots only if present? Wait: ANT loads ~/extensions via bridge approve
         val log = "$base/extension-host.log"
         val core = buildString {
             append(q(node)).append(" --experimental-vm-modules ").append(q("$runtimeDir/extension-host.mjs"))
             append(" --serve --port ").append(hostPort)
             append(" --root ").append(q(rootDir))
-            roots.forEach { append(" --extra-root ").append(q(it)) }
-            append(" --device-id ").append(q(deviceId))
             append(" --bridge-url http://127.0.0.1:").append(mcpPort)
         }
         _detail.value = "Starting the browser-plugin host…"
@@ -819,9 +921,9 @@ object RemoteServerManager {
             export OPENSSL_CONF="${'$'}{PREFIX:-/dev/null}/etc/tls/openssl.cnf"
             [ ! -r "${'$'}OPENSSL_CONF" ] && export OPENSSL_CONF=/dev/null
             if command -v tmux >/dev/null 2>&1; then
-              tmux new-session -d -s $EXT_TMUX ${q("$core 2>&1 | tee -a ${q(log)}")}
+              tmux new-session -d -s $EXT_TMUX ${q("sh -c " + q("${deviceKeyEnv(keyFile)}$core 2>&1 | tee -a ${q(log)}"))}
             else
-              nohup setsid $core >> ${q(log)} 2>&1 < /dev/null &
+              ${deviceKeyEnv(keyFile)}nohup setsid $core >> ${q(log)} 2>&1 < /dev/null &
             fi
             true
         """.trimIndent()
@@ -830,7 +932,7 @@ object RemoteServerManager {
 
         var up = false
         for (i in 0 until 60) {
-            if (extensionHostHealthy(s, node, hostPort, deviceId)) { up = true; break }
+            if (extensionHostHealthy(s, node, hostPort, keyFile)) { up = true; break }
             delay(500)
         }
         _detail.value = ""

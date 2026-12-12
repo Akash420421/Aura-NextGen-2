@@ -1,5 +1,10 @@
 package com.example.gemini.ui.ide
 
+import com.example.gemini.ui.components.terminalKeySemantics
+import com.example.gemini.ui.components.SelectTextSheet
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.components.addReadOutputA11yAction
+import com.example.gemini.ui.components.rememberTalkBackOn
 import android.content.Context
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -59,10 +64,15 @@ fun IdeExecutionRunnerSheet(
     var currentTerminalView by remember { mutableStateOf<TerminalView?>(null) }
     var ctrlState by remember { mutableStateOf(IdeKeyModifierState.OFF) }
     var altState by remember { mutableStateOf(IdeKeyModifierState.OFF) }
+    // TalkBack's "Read terminal output": the whole output as selectable text
+    var a11yTranscript by remember { mutableStateOf<String?>(null) }
+    // taller keys while TalkBack is on
+    val talkBackOn = rememberTalkBackOn()
 
-    // Remote mode: the command runs on the server, in its own tmux session reached over SSH
-    val remoteRun = com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode
-    val runSessionName = remember(sessionKey) { "antigem-run-" + UUID.randomUUID().toString().take(8) }
+    // Remote mode: the command runs on the server, in its own tmux session reached over SSH (a PC in use only when it
+    // allows a shell for this phone; otherwise here)
+    val remoteRun = com.example.gemini.data.preferences.AuthPreferences.remoteShell
+    val runSessionName = remember(sessionKey) { "aura-run-" + UUID.randomUUID().toString().take(8) }
 
     val ptySession = remember(sessionKey) {
         val displayCmd = request.command
@@ -271,7 +281,7 @@ fun IdeExecutionRunnerSheet(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .background(com.example.gemini.theme.AppColors.terminalBg)
+                    .background(com.example.gemini.theme.ThemeTerminal.bg)
                     .padding(horizontal = 4.dp, vertical = 2.dp)
             ) {
                 key(sessionKey) {
@@ -281,6 +291,7 @@ fun IdeExecutionRunnerSheet(
                                 setTextSize(terminalTextSize)
                                 isFocusable = true
                                 isFocusableInTouchMode = true
+                                addReadOutputA11yAction { a11yTranscript = it }
 
                                 setTerminalViewClient(object : TerminalViewClient {
                                     override fun onScale(scale: Float): Float {
@@ -407,17 +418,17 @@ fun IdeExecutionRunnerSheet(
                         .padding(horizontal = 4.dp, vertical = 3.dp),
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    IdeTermKey(label = "ESC", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "ESC", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_ESCAPE, "\u001B")
                     }
-                    IdeTermKey(label = "TAB", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "TAB", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_TAB, "\t")
                     }
                     IdeTermKey(
                         label = "CTRL",
                         isActive = ctrlState != IdeKeyModifierState.OFF,
                         isLocked = ctrlState == IdeKeyModifierState.LOCKED,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
                         onClick = {
                             ctrlState = if (ctrlState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF
                         },
@@ -429,7 +440,7 @@ fun IdeExecutionRunnerSheet(
                         label = "ALT",
                         isActive = altState != IdeKeyModifierState.OFF,
                         isLocked = altState == IdeKeyModifierState.LOCKED,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn),
                         onClick = {
                             altState = if (altState == IdeKeyModifierState.OFF) IdeKeyModifierState.ONE_SHOT else IdeKeyModifierState.OFF
                         },
@@ -437,48 +448,31 @@ fun IdeExecutionRunnerSheet(
                             altState = if (altState == IdeKeyModifierState.LOCKED) IdeKeyModifierState.OFF else IdeKeyModifierState.LOCKED
                         }
                     )
-                    IdeTermKey(label = "↑", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "↑", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_UP, "\u001B[A")
                     }
-                    IdeTermKey(label = "↓", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "↓", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_DOWN, "\u001B[B")
                     }
-                    IdeTermKey(label = "←", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "←", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_LEFT, "\u001B[D")
                     }
-                    IdeTermKey(label = "→", modifier = Modifier.weight(1f)) {
+                    IdeTermKey(label = "→", modifier = Modifier.weight(1f).a11yMinTouchTarget(talkBackOn)) {
                         sendKeyToTerminal(KeyEvent.KEYCODE_DPAD_RIGHT, "\u001B[C")
                     }
                 }
             }
         }
+
+        // TalkBack's "Read terminal output" (the terminal's actions menu)
+        a11yTranscript?.let { text ->
+            SelectTextSheet(content = text, title = "Terminal output", plainText = true, onDismiss = { a11yTranscript = null })
+        }
     }
 }
 
-/**
- * LocalPtySession.close() only kills the shell, so anything the command started (servers, background jobs) would keep
- * running. The process tree is read from /proc before the shell dies, since its children are re-parented after.
- */
-private fun closeWithChildren(session: LocalPtySession) {
-    val rootPid = runCatching { session.terminalSession.pid }.getOrDefault(0)
-    if (rootPid > 0) {
-        val children = mutableMapOf<Int, MutableList<Int>>()
-        java.io.File("/proc").listFiles()?.forEach { dir ->
-            val pid = dir.name.toIntOrNull() ?: return@forEach
-            val stat = runCatching { java.io.File(dir, "stat").readText() }.getOrNull() ?: return@forEach
-            val ppid = stat.substringAfterLast(')').trim().split(' ').getOrNull(1)?.toIntOrNull() ?: return@forEach
-            children.getOrPut(ppid) { mutableListOf() }.add(pid)
-        }
-        val queue = ArrayDeque(listOf(rootPid))
-        while (queue.isNotEmpty()) {
-            children[queue.removeFirst()]?.forEach { pid ->
-                runCatching { android.os.Process.sendSignal(pid, 9) }
-                queue.addLast(pid)
-            }
-        }
-    }
-    session.close()
-}
+/** Kills the command and everything it started (see RunManager.killTree). */
+private fun closeWithChildren(session: LocalPtySession) = com.example.gemini.data.run.RunManager.killTree(session)
 
 @Composable
 private fun IdeTermKey(
@@ -535,6 +529,8 @@ private fun IdeTermKey(
 
     Surface(
         modifier = keyModifier
+            // TalkBack: the key's full name, a double-tap presses it, CTRL / ALT say their state
+            .terminalKeySemantics(label, isActive, isLocked, currentOnClick, currentOnLongClick)
             .height(32.dp)
             .clip(RoundedCornerShape(6.dp)),
         color = backgroundColor,

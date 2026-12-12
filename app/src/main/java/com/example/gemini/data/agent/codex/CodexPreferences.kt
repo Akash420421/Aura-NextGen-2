@@ -36,6 +36,13 @@ class CodexPreferences(context: Context) {
         _effort.value = effort
     }
 
+    /** The model picker's provider chip last picked ("" = All). */
+    fun pickerProvider(): String = prefs.getString(KEY_PICKER_PROVIDER, "").orEmpty()
+
+    fun setPickerProvider(id: String) {
+        prefs.edit().putString(KEY_PICKER_PROVIDER, id).apply()
+    }
+
     fun setPermissionMode(mode: String) {
         prefs.edit().putString(KEY_MODE, mode).apply()
         _permissionMode.value = mode
@@ -45,6 +52,7 @@ class CodexPreferences(context: Context) {
         private const val KEY_MODEL = "model"
         private const val KEY_EFFORT = "effort"
         private const val KEY_MODE = "permission_mode"
+        private const val KEY_PICKER_PROVIDER = "picker_provider"
 
         /** Reads the project; asks before any change or command that needs more. */
         const val MODE_READ_ONLY = "read-only"

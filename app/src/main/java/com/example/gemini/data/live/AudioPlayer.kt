@@ -16,7 +16,7 @@ class AudioPlayer(
 ) {
     companion object {
         private const val TAG = "AudioPlayer"
-        const val SAMPLE_RATE = VoiceConfig.PLAYBACK_SAMPLE_RATE
+        const val SAMPLE_RATE = VoiceConfig.PLAYBACK_OUTPUT_SAMPLE_RATE
         const val CHANNEL_CONFIG = AudioFormat.CHANNEL_OUT_MONO
         const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
     }
@@ -31,6 +31,8 @@ class AudioPlayer(
     private val bytesPlayedInTurn = AtomicLong(0L)
     @Volatile
     private var currentGain: Float = VoiceConfig.FULL_PLAYBACK_GAIN
+    @Volatile
+    private var lastVoiceSample: Int = 0
     private var playbackThread: Thread? = null
 
     init {
@@ -39,9 +41,9 @@ class AudioPlayer(
 
     private fun initAudioTrack() {
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        // 96,000 bytes = 2 full seconds of 24kHz 16-bit mono PCM headroom.
-        // Guarantees zero buffer underruns across network jitter.
-        val bufferSize = maxOf(minBufferSize * 8, 96000)
+        // 192,000 bytes = 2 full seconds of 48kHz 16-bit mono PCM headroom (upsampled from 24kHz).
+        // Guarantees zero buffer underruns across network jitter and keeps hardware voip_rx AEC active.
+        val bufferSize = maxOf(minBufferSize * 8, 192000)
 
         // USAGE_VOICE_COMMUNICATION lets Android hardware AEC pair playback reference with VOICE_COMMUNICATION mic.
         val attributes = AudioAttributes.Builder()
@@ -72,11 +74,12 @@ class AudioPlayer(
 
     fun resetTurnProgress() {
         bytesPlayedInTurn.set(0L)
+        lastVoiceSample = 0
     }
 
     fun getTurnPlaybackDurationMs(): Long {
-        // 24000 samples/s * 2 bytes/sample = 48 bytes per ms
-        return bytesPlayedInTurn.get() / 48L
+        // 48000 samples/s * 2 bytes/sample = 96 bytes per ms
+        return bytesPlayedInTurn.get() / 96L
     }
 
     fun setDuckGain(gain: Float) {
@@ -232,9 +235,11 @@ class AudioPlayer(
 
     fun enqueueAudio(pcmData: ByteArray) {
         if (pcmData.size >= 16) {
-            val validLen = pcmData.size and 1.inv()
-            val aligned = if (validLen == pcmData.size) pcmData else pcmData.copyOf(validLen)
-            audioQueue.offer(aligned)
+            val (upsampled, nextLast) = AudioUtils.upsample24kTo48k(pcmData, lastVoiceSample)
+            lastVoiceSample = nextLast
+            if (upsampled.isNotEmpty()) {
+                audioQueue.offer(upsampled)
+            }
         }
     }
 
@@ -244,6 +249,7 @@ class AudioPlayer(
     fun flush() {
         val droppedChunks = audioQueue.size
         audioQueue.clear()
+        lastVoiceSample = 0
         isPaused.set(false)
         isTurnComplete.set(true)
         currentGain = VoiceConfig.FULL_PLAYBACK_GAIN
@@ -281,6 +287,7 @@ class AudioPlayer(
     fun release() {
         isRunning.set(false)
         isPaused.set(false)
+        lastVoiceSample = 0
         playbackThread?.interrupt()
         playbackThread = null
         audioQueue.clear()

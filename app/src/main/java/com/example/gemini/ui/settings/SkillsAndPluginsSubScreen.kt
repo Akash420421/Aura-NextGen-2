@@ -21,6 +21,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,8 +38,19 @@ import coil.compose.AsyncImage
 import com.example.gemini.data.remote.dto.BuildWithGooglePluginItemDto
 import com.example.gemini.data.remote.dto.InstalledPluginDto
 import com.example.gemini.data.remote.dto.SkillDefinitionDto
+import com.example.gemini.data.skills.AgentSkillDto
+import com.example.gemini.data.skills.AgentSkillsClient
+import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.theme.*
+import com.example.gemini.ui.components.AgyAccent
+import com.example.gemini.ui.components.AppToastHelper
+import com.example.gemini.ui.components.ChatToastType
+import com.example.gemini.ui.components.LocalTalkBackOn
 import com.example.gemini.ui.components.MarkdownContent
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.settings.search.SearchableSetting
+import com.example.gemini.ui.settings.search.searchableSetting
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,6 +78,8 @@ fun SkillsAndPluginsSubScreen(
 ) {
     var selectedTab by remember { mutableIntStateOf(0) } // 0: Skills, 1: Installed Plugins, 2: Google Marketplace
     var selectedSkillForDetail by remember { mutableStateOf<SkillDefinitionDto?>(null) }
+    var showSkillsFromGitHub by remember { mutableStateOf(false) }
+    var showPluginFromGitHub by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         onRefreshSkills()
@@ -91,8 +110,8 @@ fun SkillsAndPluginsSubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.Warning, contentDescription = null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                        Text(text = errorMessage, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
-                        IconButton(onClick = onClearStatus, modifier = Modifier.size(24.dp)) {
+                        Text(text = errorMessage, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                        IconButton(onClick = onClearStatus, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
                         }
                     }
@@ -114,8 +133,8 @@ fun SkillsAndPluginsSubScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(Icons.Default.CheckCircle, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(18.dp))
-                        Text(text = statusMessage, fontSize = 12.5.sp, color = QuotaGreen, modifier = Modifier.weight(1f))
-                        IconButton(onClick = onClearStatus, modifier = Modifier.size(24.dp)) {
+                        Text(text = statusMessage, fontSize = 12.5.sp, color = QuotaGreen, modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite })
+                        IconButton(onClick = onClearStatus, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)) {
                             Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(16.dp))
                         }
                     }
@@ -152,6 +171,7 @@ fun SkillsAndPluginsSubScreen(
                 Tab(
                     selected = selectedTab == 2,
                     onClick = { selectedTab = 2 },
+                    modifier = Modifier.searchableSetting(SettingsSection.SKILLS_PLUGINS, "Store", keywords = "google official plugins catalog marketplace"),
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -163,27 +183,43 @@ fun SkillsAndPluginsSubScreen(
 
             // Tab Content
             when (selectedTab) {
-                0 -> SkillsTabView(
-                    skills = skills,
-                    isLoading = isSkillsLoading,
-                    filterScope = skillsFilterScope,
-                    onSetScope = onSetSkillsFilterScope,
-                    onRefresh = onRefreshSkills,
-                    onSkillClick = { selectedSkillForDetail = it }
-                )
-                1 -> InstalledPluginsTabView(
-                    plugins = installedPlugins,
-                    isLoading = isInstalledPluginsLoading,
-                    deletingPluginId = deletingPluginId,
-                    onRefresh = onRefreshInstalledPlugins,
-                    onDeletePlugin = onDeletePlugin,
-                    onSkillClick = { skillName ->
-                        val matching = skills.find { it.name.equals(skillName, ignoreCase = true) }
-                        if (matching != null) {
-                            selectedSkillForDetail = matching
-                        }
+                0 -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SearchableSetting(SettingsSection.SKILLS_PLUGINS, "Add skills from GitHub", hint = "Pick skills from any repository; update or remove the ones you added", keywords = "repository install skill") {
+                        GitHubActionRow(
+                            "Add skills from GitHub", "Pick skills from any repository; update or remove the ones you added",
+                            "From GitHub", AgyAccent
+                        ) { showSkillsFromGitHub = true }
                     }
-                )
+                    SkillsTabView(
+                        skills = skills,
+                        isLoading = isSkillsLoading,
+                        filterScope = skillsFilterScope,
+                        onSetScope = onSetSkillsFilterScope,
+                        onRefresh = onRefreshSkills,
+                        onSkillClick = { selectedSkillForDetail = it }
+                    )
+                }
+                1 -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SearchableSetting(SettingsSection.SKILLS_PLUGINS, "Install a plugin from GitHub", hint = "Expert or Claude Code plugins, with agy's own installer", keywords = "repository plugin add") {
+                        GitHubActionRow(
+                            "Install a plugin from GitHub", "Expert or Claude Code plugins, with agy's own installer",
+                            "From GitHub", AgyAccent
+                        ) { showPluginFromGitHub = true }
+                    }
+                    InstalledPluginsTabView(
+                        plugins = installedPlugins,
+                        isLoading = isInstalledPluginsLoading,
+                        deletingPluginId = deletingPluginId,
+                        onRefresh = onRefreshInstalledPlugins,
+                        onDeletePlugin = onDeletePlugin,
+                        onSkillClick = { skillName ->
+                            val matching = skills.find { it.name.equals(skillName, ignoreCase = true) }
+                            if (matching != null) {
+                                selectedSkillForDetail = matching
+                            }
+                        }
+                    )
+                }
                 2 -> GooglePluginsStoreTabView(
                     catalog = googlePlugins,
                     isLoading = isGooglePluginsLoading,
@@ -194,6 +230,20 @@ fun SkillsAndPluginsSubScreen(
                 )
             }
         }
+    }
+
+    if (showSkillsFromGitHub) {
+        AgentSkillsDialog(AgentKind.AGY, AgyAccent, "Expert skills") {
+            showSkillsFromGitHub = false
+            onRefreshSkills()
+        }
+    }
+    if (showPluginFromGitHub) {
+        AgyGitHubPluginDialog(
+            accent = AgyAccent,
+            onInstalled = { onRefreshInstalledPlugins(); onRefreshSkills() },
+            onDismiss = { showPluginFromGitHub = false }
+        )
     }
 
     // Detail Dialog for Skill Markdown
@@ -217,6 +267,37 @@ private fun SkillsTabView(
     onRefresh: () -> Unit,
     onSkillClick: (SkillDefinitionDto) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var userDir by remember { mutableStateOf("") }
+    var userSkills by remember { mutableStateOf<List<AgentSkillDto>>(emptyList()) }
+    var toggling by remember { mutableStateOf<String?>(null) }
+    suspend fun loadUserSkills() {
+        AgentSkillsClient.list(AgentKind.AGY).onSuccess { userDir = it.dir; userSkills = it.skills }
+    }
+    LaunchedEffect(skills) { loadUserSkills() }
+    val prefix = userDir.trimEnd('/').let { if (it.isBlank()) "" else "$it/" }
+    fun idOf(path: String): String? {
+        val p = path.removePrefix("file://")
+        return if (prefix.isNotEmpty() && p.startsWith(prefix)) p.removePrefix(prefix).substringBefore('/').takeIf { it.isNotBlank() } else null
+    }
+    val userIds = userSkills.map { it.id }.toSet()
+    val offIds = userSkills.filter { !it.enabled }.map { it.id }.toSet()
+    val shown = skills.filter { s -> idOf(s.path)?.let { it !in offIds } ?: true }
+    val offSkills = if (filterScope == "WORKSPACE") emptyList() else userSkills.filter { !it.enabled }
+    fun toggle(id: String, name: String, on: Boolean) {
+        toggling = id
+        scope.launch {
+            AgentSkillsClient.setEnabled(AgentKind.AGY, id, on)
+                .onSuccess {
+                    AppToastHelper.showToast(if (on) "$name turned on: start a new chat to use it" else "$name turned off: new chats won't load it", ChatToastType.SUCCESS)
+                }
+                .onFailure { AppToastHelper.showToast("Could not change $name: ${it.message.orEmpty()}", ChatToastType.ERROR) }
+            loadUserSkills()
+            toggling = null
+            onRefresh()
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -254,20 +335,20 @@ private fun SkillsTabView(
                 )
             }
 
-            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = "Loading…" }, strokeWidth = 2.dp, color = GeminiBlue)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(18.dp))
                 }
             }
         }
 
-        if (isLoading && skills.isEmpty()) {
+        if (isLoading && skills.isEmpty() && offSkills.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = GeminiBlue)
+                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Loading…" }, color = GeminiBlue)
             }
-        } else if (skills.isEmpty()) {
+        } else if (shown.isEmpty() && offSkills.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
                     text = if (filterScope == "WORKSPACE") "No workspace-scoped skills (.agents/skills/) found for active project." else "No skills discovered.",
@@ -285,8 +366,20 @@ private fun SkillsTabView(
                 userScrollEnabled = bounce.userScrollEnabled,
                 overscrollEffect = bounce.overscrollEffect
             ) {
-                items(skills, key = { it.path.ifBlank { it.name } }) { skill ->
-                    SkillItemCard(skill = skill, onClick = { onSkillClick(skill) })
+                items(shown.distinctBy { it.path.ifBlank { it.name } }, key = { it.path.ifBlank { it.name } }) { skill ->
+                    val id = idOf(skill.path)?.takeIf { it in userIds }
+                    SkillItemCard(
+                        skill = skill, onClick = { onSkillClick(skill) },
+                        enabled = if (id != null) true else null, busy = id != null && toggling == id,
+                        onToggle = id?.let { i -> { on: Boolean -> toggle(i, skill.name, on) } }
+                    )
+                }
+                items(offSkills, key = { "off_" + it.id }) { s ->
+                    SkillItemCard(
+                        skill = SkillDefinitionDto(path = s.path + "/SKILL.md", name = s.id, displayName = s.name, description = s.description),
+                        onClick = {}, enabled = false, busy = toggling == s.id,
+                        onToggle = { on -> toggle(s.id, s.name, on) }
+                    )
                 }
             }
         }
@@ -296,7 +389,10 @@ private fun SkillsTabView(
 @Composable
 private fun SkillItemCard(
     skill: SkillDefinitionDto,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    enabled: Boolean? = null,
+    busy: Boolean = false,
+    onToggle: ((Boolean) -> Unit)? = null
 ) {
     val categoryColor = when (skill.discoveryCategory) {
         "DISCOVERY_CATEGORY_BUILTIN" -> ClaudeTerracotta
@@ -396,7 +492,20 @@ private fun SkillItemCard(
                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
+                if (onToggle != null && enabled != null) {
+                    Spacer(Modifier.width(6.dp))
+                    if (busy) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = "Working…" }, strokeWidth = 2.dp, color = AgyAccent)
+                    else Switch(
+                        checked = enabled, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedTrackColor = AgyAccent),
+                        modifier = Modifier.semantics { contentDescription = "/${skill.name}" }
+                    )
+                }
             }
+
+            if (enabled == false) Text(
+                "Off: kept aside, Expert doesn't load it",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            )
 
             Text(
                 text = skill.description.ifBlank { "Agent capability instructions and workflows" },
@@ -421,7 +530,7 @@ private fun SkillItemCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                if (enabled != false) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("View SKILL.md", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
                     Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 }
@@ -441,6 +550,10 @@ private fun InstalledPluginsTabView(
     onDeletePlugin: (String, String) -> Unit,
     onSkillClick: (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var states by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var toggling by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(plugins) { AgentSkillsClient.agyPluginStates().onSuccess { states = it } }
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -454,11 +567,12 @@ private fun InstalledPluginsTabView(
                 text = "Installed Bundles & Extensions",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                modifier = Modifier.semantics { heading() }
             )
-            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = "Loading…" }, strokeWidth = 2.dp, color = GeminiBlue)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(18.dp))
                 }
@@ -467,7 +581,7 @@ private fun InstalledPluginsTabView(
 
         if (isLoading && plugins.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = GeminiBlue)
+                CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Loading…" }, color = GeminiBlue)
             }
         } else if (plugins.isEmpty()) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -483,12 +597,27 @@ private fun InstalledPluginsTabView(
                 userScrollEnabled = bounce.userScrollEnabled,
                 overscrollEffect = bounce.overscrollEffect
             ) {
-                items(plugins, key = { it.name }) { plugin ->
+                items(plugins.distinctBy { it.name }, key = { it.name }) { plugin ->
+                    val title = plugin.displayName.ifBlank { plugin.name }
                     InstalledPluginCard(
                         plugin = plugin,
                         isDeleting = deletingPluginId == plugin.name,
-                        onDelete = { onDeletePlugin(plugin.name, plugin.displayName.ifBlank { plugin.name }) },
-                        onSkillClick = onSkillClick
+                        onDelete = { onDeletePlugin(plugin.name, title) },
+                        onSkillClick = onSkillClick,
+                        enabled = states[plugin.name] != false,
+                        toggling = toggling == plugin.name,
+                        onToggle = { on ->
+                            toggling = plugin.name
+                            scope.launch {
+                                AgentSkillsClient.setAgyPluginEnabled(plugin.name, on)
+                                    .onSuccess {
+                                        AppToastHelper.showToast(if (on) "$title turned on: start a new chat to use it" else "$title turned off: new chats won't load it", ChatToastType.SUCCESS)
+                                    }
+                                    .onFailure { AppToastHelper.showToast("Could not change $title: ${it.message.orEmpty()}", ChatToastType.ERROR) }
+                                AgentSkillsClient.agyPluginStates().onSuccess { states = it }
+                                toggling = null
+                            }
+                        }
                     )
                 }
             }
@@ -501,7 +630,10 @@ private fun InstalledPluginCard(
     plugin: InstalledPluginDto,
     isDeleting: Boolean,
     onDelete: () -> Unit,
-    onSkillClick: (String) -> Unit
+    onSkillClick: (String) -> Unit,
+    enabled: Boolean = true,
+    toggling: Boolean = false,
+    onToggle: ((Boolean) -> Unit)? = null
 ) {
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
@@ -620,14 +752,22 @@ private fun InstalledPluginCard(
                     }
                 }
 
+                if (onToggle != null) {
+                    if (toggling) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = "Working…" }, strokeWidth = 2.dp, color = AgyAccent)
+                    else Switch(
+                        checked = enabled, onCheckedChange = onToggle, enabled = !isDeleting, colors = SwitchDefaults.colors(checkedTrackColor = AgyAccent),
+                        modifier = Modifier.semantics { contentDescription = plugin.displayName.ifBlank { plugin.name } }
+                    )
+                }
+
                 IconButton(
                     onClick = { showDeleteConfirmDialog = true },
                     enabled = !isDeleting,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)
                 ) {
                     if (isDeleting) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(16.dp).semantics { contentDescription = "Removing…" },
                             strokeWidth = 2.dp,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -698,11 +838,12 @@ private fun GooglePluginsStoreTabView(
                 text = "Official 'Build with Google' Plugins",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
+                modifier = Modifier.semantics { heading() }
             )
-            IconButton(onClick = onRefresh, modifier = Modifier.size(32.dp)) {
+            IconButton(onClick = onRefresh, modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(32.dp)) {
                 if (isLoading) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = GeminiBlue)
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp).semantics { contentDescription = "Loading…" }, strokeWidth = 2.dp, color = GeminiBlue)
                 } else {
                     Icon(Icons.Default.Refresh, contentDescription = "Refresh", modifier = Modifier.size(18.dp))
                 }
@@ -727,7 +868,7 @@ private fun GooglePluginsStoreTabView(
                 userScrollEnabled = bounce.userScrollEnabled,
                 overscrollEffect = bounce.overscrollEffect
             ) {
-                items(catalog, key = { it.plugin?.uid ?: "" }) { item ->
+                items(catalog.distinctBy { it.plugin?.uid ?: "" }, key = { it.plugin?.uid ?: "" }) { item ->
                     val p = item.plugin ?: return@items
                     val isInstalled = installedPlugins.any { it.name.equals(p.uid, ignoreCase = true) }
                     val isInstalling = installingPluginId == p.uid
@@ -831,10 +972,10 @@ private fun GoogleCatalogPluginCard(
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = GeminiBlue),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        modifier = Modifier.height(32.dp)
+                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(32.dp)
                     ) {
                         if (isInstalling) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp).semantics { contentDescription = "Installing…" }, strokeWidth = 2.dp, color = Color.White)
                         } else {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))

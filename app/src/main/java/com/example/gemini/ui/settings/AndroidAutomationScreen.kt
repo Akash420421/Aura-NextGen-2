@@ -24,6 +24,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gemini.data.adb.AdbConnectManager
+import com.example.gemini.data.adb.DeviceAccess
+import com.example.gemini.data.adb.RootShell
+import com.example.gemini.data.adb.ShizukuShell
 import com.example.gemini.data.automation.AndroidAutomation
 import com.example.gemini.data.automation.AutomationAccessibilityService
 import com.example.gemini.theme.QuotaGreen
@@ -38,8 +41,11 @@ import kotlinx.coroutines.launch
 fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbConnect: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    LaunchedEffect(Unit) { AdbConnectManager.init(context); AdbConnectManager.refresh() }
+    LaunchedEffect(Unit) { AdbConnectManager.init(context); DeviceAccess.init(context); AdbConnectManager.refresh() }
     val adb by AdbConnectManager.state.collectAsState()
+    val accessMode by DeviceAccess.mode.collectAsState()
+    val shizuku by ShizukuShell.status.collectAsState()
+    val root by RootShell.state.collectAsState()
 
     val serviceConnected by AutomationAccessibilityService.isConnected.collectAsState()
     val activePkg by AutomationAccessibilityService.activePackage.collectAsState()
@@ -55,6 +61,22 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
     var adbError by remember { mutableStateOf<String?>(null) }
     var screenPreview by remember { mutableStateOf<String?>(null) }
     val adbDevice = adb.connectedDevice
+    LaunchedEffect(Unit) {
+        while (true) {
+            ShizukuShell.refresh()
+            delay(2000)
+        }
+    }
+    val accessReady = when (accessMode) {
+        DeviceAccess.Mode.ADB -> adbDevice != null
+        DeviceAccess.Mode.SHIZUKU -> shizuku.ready
+        DeviceAccess.Mode.ROOT -> root.check == RootShell.Check.GRANTED
+    }
+    val accessDetail = when (accessMode) {
+        DeviceAccess.Mode.ADB -> adbDevice?.serial
+        DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) "as ${shizuku.userLabel}" else null
+        DeviceAccess.Mode.ROOT -> if (accessReady) "su" else null
+    }
 
     Column(
         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
@@ -108,16 +130,16 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
             if (!running) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { AndroidAutomation.openAccessibilitySettings(context) }) { Text("Open Accessibility") }
-                    if (adbDevice != null) OutlinedButton(
+                    if (accessReady) OutlinedButton(
                         enabled = !enablingViaAdb,
                         onClick = {
                             enablingViaAdb = true; adbError = null
                             scope.launch {
-                                AndroidAutomation.enableViaAdb(context).onFailure { adbError = it.message }
+                                AndroidAutomation.enableViaShell(context).onFailure { adbError = it.message }
                                 enablingViaAdb = false
                             }
                         }
-                    ) { Text(if (enablingViaAdb) "Turning on…" else "Turn on with ADB") }
+                    ) { Text(if (enablingViaAdb) "Turning on…" else "Turn on with ${accessMode.label}") }
                 }
                 adbError?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
                 Surface(shape = RoundedCornerShape(10.dp), color = Amber.copy(alpha = 0.1f)) {
@@ -186,22 +208,27 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
             )
         }
 
-        // 3. ADB (optional)
-        StepCard(3, "ADB (optional)", if (adbDevice != null) "Connected" else "Optional", cardBg, cardBorder,
-            badgeColor = if (adbDevice != null) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)) {
-            Hint("Adds what accessibility can't do: pressing any key, installing, uninstalling and force-stopping apps, and running adb shell commands.")
-            CheckRow("ADB connected", adbDevice != null)
-            adbDevice?.let { Text(it.serial, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
-            if (adbDevice == null) OutlinedButton(onClick = onOpenAdbConnect) { Text("Open ADB Connect") }
+        // 3. Shell access (optional): ADB, Shizuku or root, picked in ADB Connect
+        StepCard(3, "Shell access (optional)", if (accessReady) "Ready" else "Optional", cardBg, cardBorder,
+            badgeColor = if (accessReady) QuotaGreen else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)) {
+            Hint("Adds what accessibility can't do: pressing any key, installing, uninstalling and force-stopping apps, and running shell commands. Uses whichever mode is picked in ADB Connect (ADB, Shizuku or Root).")
+            CheckRow("${accessMode.label} ready", accessReady)
+            accessDetail?.let { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp) }
+            if (!accessReady) OutlinedButton(onClick = onOpenAdbConnect) { Text("Open ADB Connect") }
+        }
+
+        // 4. Virtual screen (Android 11+): apps the AI opens run on a hidden second screen
+        if (com.example.gemini.data.vscreen.VScreen.isSupported()) {
+            com.example.gemini.ui.vscreen.VScreenSettingsCard(cardBg, cardBorder, accessReady)
         }
 
         // Next step
         Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Then add the MCP", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-                Hint("In Settings → MCP Servers (Antigravity) or Claude Code → MCP servers, tap the \"Android Automation\" preset. " +
+                Hint("In Settings → MCP Servers (Expert) or Claude Code → MCP servers, tap the \"Android\" preset. " +
                     "Until the accessibility service is allowed here, the server refuses to connect and the agent is told what's missing.")
-                Text(AndroidAutomation.tools().let { t -> (0 until t.length()).joinToString(" · ") { t.getJSONObject(it).getString("name").removePrefix("android_") } },
+                Text(AndroidAutomation.tools(context).let { t -> (0 until t.length()).joinToString(" · ") { t.getJSONObject(it).getString("name").removePrefix("android_") } },
                     fontFamily = FontFamily.Monospace, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
             }
         }

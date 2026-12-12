@@ -263,6 +263,8 @@ object JarvisPreferences {
     /** Keep the screen on: "off", "active" (while Jarvis listens, works, speaks or a task runs) or "always" (while Jarvis is on). */
     val keepScreenOn = pref("keep_screen_on", "always")
     val haptics = pref("haptics", true)
+    /** The user's own picture instead of the robot face ([JarvisAvatar]); off = the robot. The pictures stay when off. */
+    val avatarEnabled = pref("avatar_enabled", false)
     val showTranscript = pref("show_transcript", true)
     /** A small card shows what Jarvis is doing while it works. */
     val showActivity = pref("show_activity", true)
@@ -347,6 +349,7 @@ object JarvisPreferences {
         if (autopilotMaxNudges.value < 8) autopilotMaxNudges.set(8)
         if (!carryOver.value) carryOver.set(true)
         if (!contextInPrompt.value) contextInPrompt.set(true)
+        JarvisAvatar.init(context)
     }
 
     @Synchronized

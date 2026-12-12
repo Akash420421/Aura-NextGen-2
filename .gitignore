@@ -41,6 +41,7 @@ app/src/main/assets/bin/agy_ide_bridge_linux_arm64
 app/src/main/assets/bin/backup_bootstrap
 app/src/main/assets/bin/backup_chats
 app/src/main/assets/bin/restore_chats
+termux-terminal-emulator-build/build/
 # Python Cache & Bytecode
 __pycache__/
 *.py[cod]

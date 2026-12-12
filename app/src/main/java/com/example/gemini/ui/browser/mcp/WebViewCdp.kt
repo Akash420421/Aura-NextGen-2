@@ -346,6 +346,8 @@ object BrowserCdp {
 
     fun isAttached(tabId: String) = sessions[tabId]?.closed == false
 
+    fun targetIdOf(tabId: String): String? = sessions[tabId]?.takeIf { !it.closed }?.targetId
+
     fun network(tabId: String): NetworkLog? = logs[tabId]
 
     /** This tab's DevTools connection, opening one if needed; null when unavailable (then callers use the fallbacks). */
@@ -357,11 +359,13 @@ object BrowserCdp {
             sessions[tab.id]?.takeIf { !it.closed }?.let { return@withLock it }
             val opened = runCatching { connect(tab) }.onFailure { Log.w(TAG, "DevTools unavailable for tab ${tab.id}: ${it.message}") }.getOrNull()
             if (opened == null) failedAt[tab.id] = System.currentTimeMillis() else failedAt.remove(tab.id)
+            if (opened == null && sessions.isEmpty()) com.example.gemini.ui.browser.WebDebug.drop("cdp")
             opened
         }
     }
 
     private suspend fun connect(tab: BrowserTabSession): CdpSession? {
+        withContext(Dispatchers.Main) { com.example.gemini.ui.browser.WebDebug.hold("cdp") }
         val manager = BrowserSessionManager.instance
         repeat(2) {
             // The same tag the extension host uses to tell WebViews apart; a navigation can wipe it, hence the retry
@@ -406,6 +410,7 @@ object BrowserCdp {
     fun release(tabId: String) {
         sessions.remove(tabId)?.close()
         failedAt.remove(tabId)
+        if (sessions.isEmpty()) com.example.gemini.ui.browser.WebDebug.drop("cdp")
     }
 
     /** Closes the tab's connection off the main thread, then runs [then] on the main thread. */

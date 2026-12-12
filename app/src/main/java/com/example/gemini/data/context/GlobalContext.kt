@@ -38,9 +38,10 @@ object GlobalContext {
     )
 
     private const val MAX_REMEMBERED_CHATS = 600
+    private const val RESTARTED = "restart"
 
     private var sp: SharedPreferences? = null
-    private var filesDir: String = "/data/data/com.termux/files"
+    private var filesDir: String = "/data/data/${BuildConfig.APPLICATION_ID}/files"
 
     private val _builtInEnabled = MutableStateFlow(true)
     val builtInEnabled: StateFlow<Boolean> = _builtInEnabled.asStateFlow()
@@ -55,6 +56,7 @@ object GlobalContext {
         if (sp != null) return
         val p = context.applicationContext.getSharedPreferences("global_context", Context.MODE_PRIVATE)
         filesDir = context.applicationContext.filesDir.absolutePath
+        com.example.gemini.data.render.RenderBundle.init(context)
         _builtInEnabled.value = p.getBoolean("builtin_enabled", true)
         _entries.value = runCatching {
             val arr = JSONArray(p.getString("entries", "[]"))
@@ -107,6 +109,19 @@ object GlobalContext {
 
     // ------------------------------------------------------------------ the built-in text
 
+    enum class RunPlace { AURA, SERVER, PC }
+
+    val runPlace: RunPlace
+        get() = when {
+            AuthPreferences.pcOverride != null -> RunPlace.PC
+            AuthPreferences.isRemoteEndpoint() -> RunPlace.SERVER
+            else -> RunPlace.AURA
+        }
+
+    /** The agents can read files in the app's own folder when running directly on this phone. */
+    val canReadAppFiles: Boolean
+        get() = runPlace == RunPlace.AURA
+
     /** Termux build with the bridge on this phone: the agent runs in Termux, not on a server. */
     val runsInTermux: Boolean
         get() = BuildConfig.FLAVOR.startsWith("termux") && !AuthPreferences.isRemoteEndpoint()
@@ -154,6 +169,7 @@ object GlobalContext {
     fun firstMessageBody(): String? {
         val parts = mutableListOf<String>()
         if (_builtInEnabled.value) parts += builtInText()
+        com.example.gemini.data.render.RenderBundle.promptSection(canReadFiles = canReadAppFiles)?.let { parts += it }
         val own = active().filter { !it.everyMessage }
         if (own.isNotEmpty()) parts += "## The user's own instructions\n" + entriesBlock(own)
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
@@ -231,17 +247,19 @@ object GlobalContext {
      * [hasEarlierMessages]: the chat already has messages. Returns the prompt and, when the first-message context was
      * included, its fingerprint (record it with [markSent] once the chat id is known).
      */
-    fun wrap(chatId: String?, hasEarlierMessages: Boolean, text: String): Pair<String, String?> {
+    fun wrap(chatId: String?, hasEarlierMessages: Boolean, text: String, after: Boolean = false): Pair<String, String?> {
         val first = firstMessageBody()
         val fp = fingerprint()
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
         val isCasualGreeting = known == null && isCasualNonProjectText(text)
-        val sendFirst = first != null && !isCasualGreeting && (!hasEarlierMessages || known != fp)
+        val fresh = !hasEarlierMessages || known == RESTARTED
+        val sendFirst = first != null && !isCasualGreeting && (fresh || known != fp)
         val every = if (isCasualGreeting) null else everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
         if (!sendFirst && every == null) {
             return if (isCasualGreeting && _builtInEnabled.value) {
                 val light = "[Aura app context: You are Aura, a friendly, concise AI assistant. Reply naturally to greetings without running shell commands, reading files or SKILL.md, or pitching plugins.]"
-                (PromptExpansion.hidden(light) + text) to null
+                val w = if (after) text + "\n\n" + PromptExpansion.hidden(light) else PromptExpansion.hidden(light) + text
+                w to null
             } else {
                 text to null
             }
@@ -250,19 +268,20 @@ object GlobalContext {
             if (sendFirst) {
                 append(
                     when {
-                        !hasEarlierMessages -> "[Aura app context: from the app the user chats through, not written by the user. Follow it for this whole chat; it is not repeated.]"
+                        fresh -> "[Aura app context: from the app the user chats through, not written by the user. Follow it for this whole chat; it is not repeated.]"
                         known != null -> "[Aura app context, updated: it replaces the earlier copy in this chat. Follow it from now on.]"
                         else -> "[Aura app context: from the app the user chats through. Follow it from now on in this chat.]"
                     }
                 ).append("\n\n").append(first)
             }
             if (every != null) {
-                if (isNotEmpty()) append("\n\n")
+                if (sendFirst) append("\n\n")
                 append(every)
             }
         }
         if (sendFirst && !chatId.isNullOrBlank()) markSent(chatId, fp)
-        return (PromptExpansion.hidden(note) + text) to (if (sendFirst) fp else null)
+        val wrapped = if (after) text + "\n\n" + PromptExpansion.hidden(note) else PromptExpansion.hidden(note) + text
+        return wrapped to (if (sendFirst) fp else null)
     }
 
     fun markSent(chatId: String, fp: String) {
@@ -273,6 +292,11 @@ object GlobalContext {
             while (sent.size > MAX_REMEMBERED_CHATS) sent.remove(sent.keys.first())
         }
         persistSent()
+    }
+
+    fun restart(chatId: String?) {
+        if (chatId.isNullOrBlank()) return
+        markSent(chatId, RESTARTED)
     }
 
     /** The chat lost its first-message context (compacted, first message edited): send it again with the next message. */

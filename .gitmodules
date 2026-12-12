@@ -1,0 +1,3 @@
+[submodule "termux-terminal-emulator"]
+	path = termux-terminal-emulator
+	url = https://github.com/termux/termux-app.git

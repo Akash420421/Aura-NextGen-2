@@ -148,6 +148,15 @@ object TermuxDaemonManager {
         _activeTabPath.value = path
     }
 
+    /** Size and change time of each open file when it was last read: the IDE re-reads a file only when they change. */
+    private val diskStamps = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, Long>>()
+
+    fun setDiskStamp(path: String, size: Long, modTime: Long) {
+        diskStamps[path] = size to modTime
+    }
+
+    fun diskStamp(path: String): Pair<Long, Long>? = diskStamps[path]
+
     fun setOpenTabs(tabs: List<OpenTab>) {
         _openTabs.value = tabs
     }
@@ -233,6 +242,7 @@ object TermuxDaemonManager {
         if (_activeTabPath.value == path) {
             _activeTabPath.value = updated.firstOrNull()?.path
         }
+        diskStamps.remove(path)
     }
 
     fun renameTab(oldPath: String, newPath: String, newName: String) {
@@ -244,6 +254,7 @@ object TermuxDaemonManager {
         if (_activeTabPath.value == oldPath) {
             _activeTabPath.value = newPath
         }
+        diskStamps.remove(oldPath)?.let { diskStamps[newPath] = it }
     }
 
     fun openOrSelectTab(path: String, name: String, content: String, hash: String = "", isReadOnly: Boolean = false, isExternal: Boolean = false) {

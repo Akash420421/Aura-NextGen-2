@@ -38,6 +38,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,6 +55,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +74,8 @@ import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.components.AppToastHelper
 import com.example.gemini.ui.components.ChatToastType
 import com.example.gemini.ui.components.CodexAccent
+import com.example.gemini.ui.settings.SettingsSection
+import com.example.gemini.ui.settings.search.searchableSetting
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -126,6 +132,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
     val loading by backend.mcpLoading.collectAsState()
     val error by backend.mcpError.collectAsState()
     var draft by remember { mutableStateOf<McpDraft?>(null) }
+    var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
     var choosePlugin by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
 
@@ -134,9 +141,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
     }
     LaunchedEffect(Unit) { reload() }
 
-    val deviceId = remember(context) {
-        runCatching { android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID) }.getOrNull().orEmpty()
-    }
+    val deviceId = remember(context) { com.example.gemini.data.remote.LocalServerAuth.key(context) }
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     val bridge = com.example.gemini.data.remote.AndroidLocalBridgeServer
     fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = lines(deviceHeaders))
@@ -154,6 +159,11 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
         CodexMcpPreset("Aura Skills & Docs", "Skills, slash commands, context & Docs", Icons.Outlined.EditNote, ClaudeTerracotta, local(bridge.AURA_CONTROL_MCP_NAME, "/aura_control")),
         CodexMcpPreset("Stitch", "Google Stitch UI design · API key", Icons.Outlined.Palette, com.example.gemini.theme.AppColors.accentPink,
             McpDraft(name = "stitch", url = "https://stitch.googleapis.com/mcp", headers = "X-Goog-Api-Key: ")),
+    ) + listOfNotNull(
+        if (com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context))
+            CodexMcpPreset("REA", "Reverse engineering · APK & native", Icons.Outlined.BugReport, com.example.gemini.theme.AppColors.accentPink, null)
+        else null
+    ) + listOf(
         CodexMcpPreset("Custom server", "Any remote (HTTP) or local (command) server", Icons.Outlined.Add, CodexAccent, McpDraft())
     )
     // REA servers: local servers running the rea-mcp launcher (name → env)
@@ -202,7 +212,12 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                 else IconButton(onClick = { reload() }) { Icon(Icons.Outlined.Refresh, "Refresh") }
             }
             Spacer(Modifier.height(10.dp))
-            Text("Quick presets", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+            Text(
+                "Quick presets", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                modifier = Modifier.searchableSetting(
+                    SettingsSection.CODEX_PAGE, "Quick presets", keywords = "add mcp server browser terminal", page = "MCP"
+                )
+            )
             Spacer(Modifier.height(6.dp))
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 presets.chunked(2).forEach { row ->
@@ -266,6 +281,25 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                             Text(cleanErr, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
+                    // off: Codex keeps it in its config but starts it in no chat (`enabled = false`)
+                    if (toggling == srv.name) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
+                    else Switch(
+                        checked = srv.status != "disabled",
+                        onCheckedChange = { on ->
+                            toggling = srv.name
+                            scope.launch {
+                                backend.setMcpEnabled(srv.name, on)
+                                    .onSuccess { AppToastHelper.showToast(if (on) "${srv.name} turned on: new chats start it" else "${srv.name} turned off: new chats won't start it", ChatToastType.SUCCESS) }
+                                    .onFailure { AppToastHelper.showToast("Could not change ${srv.name}: ${it.message.orEmpty()}", ChatToastType.ERROR) }
+                                reload()
+                                toggling = null
+                            }
+                        },
+                        enabled = toggling == null,
+                        colors = SwitchDefaults.colors(checkedTrackColor = CodexAccent),
+                        // TalkBack: which one this turns on or off
+                        modifier = Modifier.semantics { contentDescription = srv.name }
+                    )
                     TextButton(onClick = {
                         draft = if (c.str("url") == null) McpDraft(
                             name = srv.name, remote = false,

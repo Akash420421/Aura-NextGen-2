@@ -19,7 +19,9 @@ sealed interface ChatTurn {
         val viaVoice: Boolean = false,
         /** What the voice said while handing the request to the agent (voice calls only). */
         val voiceLine: String? = null,
-        val rawText: String? = null
+        val rawText: String? = null,
+        /** The app's id of the message when this app sent it (its `client_msg:` tag): its project checkpoint key. */
+        val clientMessageId: String? = null
     ) : ChatTurn {
         override val key: String get() = "user_turn_$stepIndex"
     }
@@ -30,7 +32,9 @@ sealed interface ChatTurn {
         val isStreaming: Boolean = false,
         val tokenUsage: TokenUsage? = null,
         /** The model that generated the turn (generator_model enum name, matching AiModel.id). */
-        val modelId: String? = null
+        val modelId: String? = null,
+        /** When the reply's first step was made (its message's time, the same on every load); null: not known. */
+        val createdAt: Long? = null
     ) : ChatTurn {
         override val key: String get() = "assistant_turn_$turnId"
     }
@@ -79,9 +83,23 @@ sealed interface TurnBlock {
     data class SystemNotice(
         override val stepIndex: Int,
         val title: String = "",
-        val content: String
+        val content: String,
+        /** A reply that came from another chat (a subagent's): its card links there. */
+        val linkedConversationId: String? = null
     ) : TurnBlock {
         override val key: String get() = "notice_$stepIndex"
+    }
+
+    /** Antigravity checkpoint (compaction): its summary replaced the earlier steps in the chat. */
+    data class Checkpoint(
+        override val stepIndex: Int,
+        val number: Int,
+        val stepCount: Int,
+        val summary: String,
+        val fallback: Boolean,
+        val createdAt: Long? = null
+    ) : TurnBlock {
+        override val key: String get() = "checkpoint_$stepIndex"
     }
 
     data class ErrorNotice(

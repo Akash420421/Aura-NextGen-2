@@ -1,0 +1,285 @@
+package com.example.gemini.ui.teams
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.outlined.MoreVert
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.gemini.data.teams.Member
+import com.example.gemini.data.teams.TeamCore
+import com.example.gemini.data.teams.TeamSession
+import com.example.gemini.data.teams.health.MemberHealth
+import com.example.gemini.ui.chat.ChatViewModel
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import com.example.gemini.ui.components.mergedIntoRow
+import com.example.gemini.ui.components.toggleRowSemantics
+
+/** A member's page: face and state, Message, and the tabs Chats · Activity · Growth. */
+@Composable
+fun MemberPage(
+    vm: ChatViewModel, memberId: String, onBack: () -> Unit, onEdit: () -> Unit,
+    onOpenChat: (TeamSession) -> Unit, onNewChat: (Member) -> Unit, onDeleted: () -> Unit
+) {
+    val members by TeamCore.members.collectAsState()
+    val version by TeamCore.version.collectAsState()
+    val m = members.firstOrNull { it.id == memberId }
+    if (m == null) {
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+    val h = remember(m, version) { MemberHealth.check(vm, m) }
+    val working = remember(m.id, version) { TeamCore.isWorking(m.id) }
+    val scope = rememberCoroutineScope()
+    var tab by rememberSaveable { mutableStateOf(0) }
+    val pager = rememberPagerState(initialPage = tab) { 3 }
+    LaunchedEffect(pager.currentPage) { tab = pager.currentPage }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var confirmReset by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize()) {
+            TeamsTopBar(title = m.name, onBack = onBack) {
+                var menu by remember { mutableStateOf(false) }
+                IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, contentDescription = "More") }
+                DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                    DropdownMenuItem(text = { Text("Edit") }, onClick = { menu = false; onEdit() })
+                    DropdownMenuItem(text = { Text("Praise") }, onClick = {
+                        menu = false
+                        com.example.gemini.data.teams.growth.Growth.praise(m.id)
+                        com.example.gemini.ui.components.AppToastHelper.showToast("${m.name} gets your praise in the next turn", com.example.gemini.ui.components.ChatToastType.SUCCESS)
+                    })
+                    DropdownMenuItem(text = { Text("Reset growth") }, onClick = { menu = false; confirmReset = true })
+                    DropdownMenuItem(text = { Text(if (m.paused) "Resume" else "Pause") }, onClick = {
+                        menu = false
+                        TeamCore.updateMember(m.copy(paused = !m.paused))
+                    })
+                    DropdownMenuItem(text = { Text("Delete") }, onClick = { menu = false; confirmDelete = true })
+                }
+            }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                MemberFace(m, 64.dp, faceStateOf(m.id, m.paused, working, h.ok))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(listOf(m.role, MemberHealth.agentName(m.agentKind)).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodyMedium)
+                    val model = listOf(h.model.ifBlank { "default model" }, h.effort).filter { it.isNotBlank() }.joinToString(" · ")
+                    Text(model + if (h.onBackup) " (backup model)" else "", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        when {
+                            m.paused -> "Paused"
+                            working -> TeamCore.stateLine(m.id).replaceFirstChar { it.uppercase() }
+                            !h.ok -> "Can't work: ${h.reason}"
+                            else -> "Ready"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (!h.ok && !m.paused) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            if (!h.ok && !m.paused && h.fix == MemberHealth.Fix.PICK_MODEL) {
+                OutlinedButton(onClick = onEdit, modifier = Modifier.padding(horizontal = 16.dp)) { Text("Pick another model") }
+            }
+            if (m.about.isNotBlank()) Text(m.about, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+            TabRow(selectedTabIndex = pager.currentPage) {
+                listOf("Chats", "Activity", "Growth").forEachIndexed { i, label ->
+                    Tab(selected = pager.currentPage == i, onClick = { scope.launch { pager.animateScrollToPage(i) } }, text = { Text(label) })
+                }
+            }
+            HorizontalPager(state = pager, modifier = Modifier.weight(1f).fillMaxWidth()) { page ->
+                when (page) {
+                    0 -> MemberChats(m, version, onOpenChat)
+                    1 -> MemberActivity(m, version)
+                    else -> MemberGrowth(m, version, visible = pager.currentPage == 2)
+                }
+            }
+        }
+        ExtendedFloatingActionButton(
+            onClick = { onNewChat(m) },
+            icon = { Icon(Icons.AutoMirrored.Outlined.Chat, contentDescription = null) },
+            text = { Text("Message") },
+            modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
+        )
+    }
+    if (confirmReset) AlertDialog(
+        onDismissRequest = { confirmReset = false },
+        title = { Text("Reset ${m.name}'s growth?") },
+        text = { Text("Lessons and notes about people are emptied; memory is kept. Undo in the history brings them back.") },
+        confirmButton = { Button(onClick = { confirmReset = false; com.example.gemini.data.teams.growth.Growth.resetGrowth(m.id) }) { Text("Reset") } },
+        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } }
+    )
+    if (confirmDelete) AlertDialog(
+        onDismissRequest = { confirmDelete = false },
+        title = { Text("Delete ${m.name}?") },
+        text = { Text("Its personality, memory and notes are deleted. Its chats stay in ${MemberHealth.agentName(m.agentKind)}, out of the chat list.") },
+        confirmButton = {
+            Button(onClick = {
+                confirmDelete = false
+                scope.launch { TeamCore.deleteMember(m.id); onDeleted() }
+            }) { Text("Delete") }
+        },
+        dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun MemberChats(m: Member, version: Long, onOpenChat: (TeamSession) -> Unit) {
+    val topics = remember(m.id, version) { TeamCore.dmTopics(m.id) }
+    if (topics.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text("No chats with ${m.name} yet. Tap Message.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+        items(topics, key = { it.id }) { s -> TopicRow(m, s, showName = false) { onOpenChat(s) } }
+    }
+}
+
+@Composable
+private fun MemberActivity(m: Member, version: Long) {
+    val lines = remember(m.id, version) { TeamCore.lifeOf(m.id) }
+    if (lines.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+            Text("Nothing yet. What ${m.name} does shows here.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
+    val fmt = remember { SimpleDateFormat("EEE HH:mm", Locale.getDefault()) }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items(lines, key = { it.seq }) { l ->
+            Column {
+                Text("${fmt.format(Date(l.at))} · ${l.place}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(l.text, style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+/**
+ * Growth (docs/teams/05-growth.md): learning switches, feedback waiting for the next turn, the member's lessons, notes about
+ * people and memory (editable), and the history of every change with Undo.
+ */
+@Composable
+private fun MemberGrowth(m: Member, version: Long, visible: Boolean) {
+    val g = com.example.gemini.data.teams.growth.Growth
+    val self = remember(m.id, version) { TeamCore.readFile(m.id, "SELF.md") }
+    val people = remember(m.id, version) { TeamCore.readFile(m.id, "PEOPLE.md") }
+    val memory = remember(m.id, version) { TeamCore.readFile(m.id, "MEMORY.md") }
+    val waiting = remember(m.id, version) { g.pendingFeedback(m.id).size }
+    val history = remember(m.id, version) { g.history(m.id) }
+    // opening the tab clears the "new lesson" mark on the Teams page
+    LaunchedEffect(m.id, visible, version) { if (visible) g.markGrowthSeen(m.id) }
+    val fmt = remember { SimpleDateFormat("d MMM HH:mm", Locale.getDefault()) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 8.dp, 16.dp, 96.dp)) {
+        SwitchRow("Learns from feedback", "Your 👍 / 👎, corrections and reviews reach ${m.name} in the next turn, with a nudge to save lasting lessons.", m.growth) {
+            TeamCore.updateMember(m.copy(growth = it))
+        }
+        SwitchRow("Ask me before keeping a lesson", "New lessons wait in Needs you until you keep them.", m.askBeforeSelf) {
+            TeamCore.updateMember(m.copy(askBeforeSelf = it))
+        }
+        if (waiting > 0 && m.growth) Text((if ((waiting).toInt() == 1) "$waiting feedback item waits for the next turn" else "$waiting feedback items wait for the next turn"), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(vertical = 4.dp))
+        EditableBlock("Lessons", self, "Habits and lessons ${m.name} picks up over time.") { TeamCore.writeFile(m.id, "SELF.md", it) }
+        EditableBlock("About people", people, "What ${m.name} noted about colleagues and you.") { TeamCore.writeFile(m.id, "PEOPLE.md", it) }
+        EditableBlock("Memory", memory, "Facts ${m.name} saved for itself.") { TeamCore.writeFile(m.id, "MEMORY.md", it) }
+        Text("History", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp))
+        if (history.isEmpty()) Text("No changes yet.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        history.forEach { row ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.Top) {
+                Column(Modifier.weight(1f)) {
+                    val op = when (row.op) { "add" -> "Added"; "forget" -> "Forgot"; else -> "Reset" }
+                    Text("${fmt.format(Date(row.at))} · $op · ${g.fileLabel(row.file)}", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    (row.after ?: row.before)?.takeIf { row.op != "reset" }?.let { Text(it.removePrefix("- "), style = MaterialTheme.typography.bodyMedium) }
+                    row.because?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                }
+                if (row.undoneAt != null) Text("Undone", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 8.dp, top = 12.dp))
+                else TextButton(onClick = {
+                    g.undo(row.id).onFailure {
+                        com.example.gemini.ui.components.AppToastHelper.showToast("Couldn't undo: ${it.message ?: ""}", com.example.gemini.ui.components.ChatToastType.ERROR)
+                    }
+                }) { Text("Undo") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    // TalkBack: the row is one item that toggles (A11y.kt)
+    Row(Modifier.fillMaxWidth().toggleRowSemantics(checked, onChange).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.mergedIntoRow())
+    }
+}
+
+/** A file the user can read and edit in place (the member reads it in every turn). */
+@Composable
+private fun EditableBlock(title: String, text: String, empty: String, onSave: (String) -> Unit) {
+    var editing by remember(title) { mutableStateOf(false) }
+    var draft by remember(title, text) { mutableStateOf(text) }
+    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (!editing) TextButton(onClick = { draft = text; editing = true }) { Text("Edit") }
+    }
+    if (editing) {
+        OutlinedTextField(value = draft, onValueChange = { draft = it }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = { editing = false }) { Text("Cancel") }
+            TextButton(onClick = { onSave(draft.trim().let { if (it.isEmpty()) "" else it + "\n" }); editing = false }) { Text("Save") }
+        }
+    } else if (text.isBlank()) Text(empty, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    else SelectionContainer { Text(text.trim(), style = MaterialTheme.typography.bodyMedium) }
+}

@@ -124,10 +124,29 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import com.example.gemini.ui.cloud.cloudProjectsSection
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import com.example.gemini.ui.components.LocalTalkBackOn
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.components.feedselect.FeedSelectionLayer
+import com.example.gemini.ui.components.feedselect.LocalFeedIsland
+import com.example.gemini.ui.components.feedselect.LocalFeedItem
+import com.example.gemini.ui.components.feedselect.rememberFeedSelectionState
+import com.example.gemini.ui.components.feedPlainText
+import com.example.gemini.ui.components.isFeedText
+import com.example.gemini.ui.components.rememberTalkBackOn
 
 enum class ScrollDirection { UP, DOWN }
 
@@ -177,13 +196,30 @@ fun ChatScreen(
     val jarvisConversations by viewModel.jarvisConversations.collectAsState()
     val jarvisEnabled by com.example.gemini.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
     val currentConv by viewModel.currentConversation.collectAsState()
+    // a Claude Code subagent's transcript: it can only be read
+    val isReadOnlyChat = currentConv?.readOnly == true
+    // subagents of the chat on screen (and theirs), newest first: the agents chip of the Claude strip
+    val chatSubagents = remember(conversations, currentConv?.id) {
+        val root = currentConv?.id
+        if (root == null) emptyList() else {
+            val byParent = conversations.filter { it.parentConversationId != null }.groupBy { it.parentConversationId }
+            val seen = HashSet<String>()
+            val out = ArrayList<com.example.gemini.domain.model.Conversation>()
+            fun collect(id: String) {
+                byParent[id].orEmpty().forEach { c -> if (seen.add(c.id)) { out.add(c); collect(c.id) } }
+            }
+            collect(root)
+            out.sortedByDescending { it.createdAt }
+        }
+    }
     val newChatAgent by viewModel.newChatAgent.collectAsState()
     val isClaudeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.CLAUDE
     val isOpenCodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.OPENCODE
     val isCodexChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.CODEX
     val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
+    val isDshChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.DSH
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -201,7 +237,7 @@ fun ChatScreen(
     }
     val codexBackend = viewModel.codexBackend
     val codexPending by codexBackend.pendingApprovals.collectAsState()
-    val codexState by codexBackend.state.collectAsState()
+    val codexState by codexBackend.chatState.collectAsState()
     val codexStatus by codexBackend.status.collectAsState()
     val codexAccount by codexBackend.account.collectAsState()
     val codexModelsError by codexBackend.modelsError.collectAsState()
@@ -214,8 +250,17 @@ fun ChatScreen(
     val directApiProviders by directApiBackend.prefs.providers.collectAsState()
     val directApiModelCount = directApiBackend.availableModels.collectAsState().value.size
     var openApiKeySettings by remember { mutableStateOf(false) }
+    val dshBackend = viewModel.dshBackend
+    val dshPending by dshBackend.pendingApprovals.collectAsState()
+    val dshState by dshBackend.state.collectAsState()
+    val dshStatus by dshBackend.status.collectAsState()
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
+            com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
+        }
+    }
+    LaunchedEffect(Unit) {
+        dshBackend.toasts.collect {
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
         }
     }
@@ -243,7 +288,12 @@ fun ChatScreen(
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
         }
     }
-    val messages by viewModel.messages.collectAsState()
+    val readingOlder = remember { mutableStateOf(false) }
+    val feedSource = viewModel.screenFeed
+    val screenFeedState = remember(feedSource) { pacedMessages(feedSource) { readingOlder.value } }
+        .collectAsState(initial = feedSource.value)
+    val messages by remember(screenFeedState) { derivedStateOf(referentialEqualityPolicy()) { screenFeedState.value.messages } }
+    val isLoadingConversation by remember(screenFeedState) { derivedStateOf { screenFeedState.value.loading } }
     val artifacts by viewModel.artifacts.collectAsState()
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
@@ -265,6 +315,10 @@ fun ChatScreen(
     val isDevModeEnabled by viewModel.isDevModeEnabled.collectAsState()
     val chatFontScale by viewModel.chatFontScale.collectAsState(initial = 1.0f)
     val claudeCompacting by claudeBackend.isCompacting.collectAsState()
+    // Antigravity: a /compact the user sent is running; the chat's context window reading (/context, its chip)
+    val agyCompacting by viewModel.agyBackend.isCompacting.collectAsState()
+    val agyContextUsage by viewModel.agyBackend.contextUsage.collectAsState()
+    var showAgyContext by remember { mutableStateOf(false) }
     val bridgeStatusMessage by viewModel.bridgeStatusMessage.collectAsState()
     val isServerOnline by viewModel.isServerOnline.collectAsState()
     val isReconnecting by viewModel.isReconnecting.collectAsState()
@@ -304,7 +358,13 @@ fun ChatScreen(
     val projectsList by viewModel.projectsList.collectAsState()
     val isProjectsLoading by viewModel.isProjectsLoading.collectAsState()
     val groupChatsByWorkspace by viewModel.groupChatsByWorkspace.collectAsState()
+    val groupAgentSteps by viewModel.groupAgentSteps.collectAsState()
+    val groupStepsMin by viewModel.groupStepsMin.collectAsState()
+    val showMessageStats by viewModel.showMessageStats.collectAsState()
     val showArchivedChats by viewModel.showArchivedChats.collectAsState()
+    LaunchedEffect(Unit) { com.example.gemini.data.pc.PcConnect.init(context) }
+    val pcConnectEnabled by com.example.gemini.data.pc.PcConnect.enabled.collectAsState()
+    val talkBackOn = rememberTalkBackOn()
     val floatingSwitcherOrientation by viewModel.floatingSwitcherOrientation.collectAsState()
     val floatingSwitcherItems by viewModel.floatingSwitcherItems.collectAsState()
     val chatHeaderItems by viewModel.chatHeaderItems.collectAsState()
@@ -447,6 +507,13 @@ fun ChatScreen(
         showSettingsDialog = true
         com.example.gemini.data.jarvis.JarvisController.consumeSettingsRequest()
     }
+    val screenSettingsRequest by viewModel.requestedSettingsSection.collectAsState()
+    LaunchedEffect(screenSettingsRequest) {
+        val name = screenSettingsRequest ?: return@LaunchedEffect
+        requestedSettingsSection = runCatching { com.example.gemini.ui.settings.SettingsSection.valueOf(name) }.getOrNull()
+        showSettingsDialog = true
+        viewModel.consumeRequestedSettingsSection()
+    }
 
     // Antigravity cloud agents (Remote Agents): cloud projects, through the hub
     LaunchedEffect(Unit) { com.example.gemini.data.agent.agy.AgyCloud.init(context) }
@@ -516,6 +583,26 @@ fun ChatScreen(
     // the voice agent moved the call to another chat (it started a new one): show that chat
     LaunchedEffect(Unit) {
         com.example.gemini.data.voice.AgyVoiceCall.conversationMoved.collect { id -> viewModel.selectConversation(id) }
+    }
+    val startVoiceCallNow by rememberUpdatedState(onStartVoiceCall)
+    LaunchedEffect(Unit) {
+        com.example.gemini.data.voice.VoiceCallLauncher.pending.collect { at ->
+            if (at == 0L) return@collect
+            val serverUp = kotlinx.coroutines.withTimeoutOrNull(90_000) {
+                viewModel.systemConnectionState.firstOrNull { it.canSend }
+            } != null
+            if (!com.example.gemini.data.voice.VoiceCallLauncher.consumePending()) return@collect
+            when {
+                com.example.gemini.data.voice.AgyVoiceCall.state.value.active -> com.example.gemini.data.voice.AgyVoiceCall.setMinimized(false)
+                !serverUp -> com.example.gemini.ui.components.AppToastHelper.showToast(
+                    "Start the server to call Antigravity.", com.example.gemini.ui.components.ChatToastType.ERROR
+                )
+                else -> {
+                    viewModel.openLastCallChat()
+                    startVoiceCallNow()
+                }
+            }
+        }
     }
     // the model picked for the chat changed during the call: the agent plans with it from now on
     LaunchedEffect(agyPickedModel, voiceCall.inCall) {
@@ -741,7 +828,17 @@ fun ChatScreen(
             }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, apiKeyEntry)
+    val dshEntry = if (com.example.gemini.domain.model.AgentKind.DSH in enabledAgents) {
+        com.example.gemini.ui.agents.dshStatusEntry(
+            state = dshState,
+            status = dshStatus,
+            serverRestarting = serverRestarting,
+            onSetup = { com.example.gemini.ui.dsh.openDshSettings(com.example.gemini.ui.dsh.DshSettingsPage.SERVER) },
+            onRestartServer = restartLocalServer,
+            onRetry = { viewModel.dshBackend.retryConnections() }
+        )
+    } else null
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, apiKeyEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -884,6 +981,16 @@ fun ChatScreen(
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
     }
+    if (!isInFloatingWindow) {
+        val runHandoff by com.example.gemini.data.run.RunPanel.chatHandoff.collectAsState()
+        LaunchedEffect(runHandoff) {
+            val handed = runHandoff ?: return@LaunchedEffect
+            com.example.gemini.data.run.RunPanel.chatHandoff.value = null
+            val cur = inputState.text.toString()
+            inputState.setTextAndPlaceCursorAtEnd(if (cur.isBlank()) handed else "$cur\n\n$handed")
+            runCatching { chatInputFocusRequester.requestFocus() }
+        }
+    }
     // The `/` and `@` popups depend only on the command / mention being typed, so ordinary typing doesn't redraw this screen
     val slashTrigger by remember {
         derivedStateOf {
@@ -905,11 +1012,30 @@ fun ChatScreen(
         }
     }
     var pendingMessageAction by remember { mutableStateOf<PendingMessageAction?>(null) }
+    // Project checkpoints: the open chat's restore points, the "go back" sheet, and the one-time "track this project?"
+    val messageCheckpoints by viewModel.messageCheckpoints.collectAsState()
+    val checkpointSettings by com.example.gemini.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
+    var restoreSheetFor by remember { mutableStateOf<Pair<ChatMessage, com.example.gemini.data.checkpoint.CheckpointSummary>?>(null) }
+    var trackProjectAsk by remember { mutableStateOf<com.example.gemini.data.checkpoint.CheckpointProjectState?>(null) }
+    val askedTrackProjects = remember { mutableSetOf<String>() }
+    val newChatProjectPath = com.example.gemini.data.checkpoint.ProjectCheckpoints.pathOf(currentConv?.workspaceUri)
+    val newChatEmpty = messages.isEmpty()
+    LaunchedEffect(newChatProjectPath, newChatEmpty, checkpointSettings?.mode, currentConv?.isCloud) {
+        val path = newChatProjectPath ?: return@LaunchedEffect
+        if (!newChatEmpty || currentConv?.isCloud == true) return@LaunchedEffect
+        if (checkpointSettings?.mode != com.example.gemini.data.checkpoint.CheckpointSettings.MODE_SELECTED) return@LaunchedEffect
+        if (path in askedTrackProjects) return@LaunchedEffect
+        delay(400)
+        val st = com.example.gemini.data.checkpoint.ProjectCheckpoints.projectState(path).getOrNull() ?: return@LaunchedEffect
+        if (st.shouldAsk) {
+            askedTrackProjects.add(path)
+            trackProjectAsk = st
+        }
+    }
     val thinkingPref by viewModel.thinkingPreference.collectAsState()
     val terminatedToolDialogState by viewModel.terminatedToolDialog.collectAsState()
     val isConversationsLoading by viewModel.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by viewModel.hasReceivedInitialSync.collectAsState()
-    val isLoadingConversation by viewModel.isLoadingConversation.collectAsState()
     val mcpServers by viewModel.mcpServers.collectAsState()
     val isMcpLoading by viewModel.isMcpLoading.collectAsState()
     val isMcpRefreshing by viewModel.isMcpRefreshing.collectAsState()
@@ -936,16 +1062,20 @@ fun ChatScreen(
     val pluginActionStatusMessage by viewModel.pluginActionStatusMessage.collectAsState()
     val pluginActionErrorMessage by viewModel.pluginActionErrorMessage.collectAsState()
 
-    var allSlashCommands by remember { mutableStateOf(com.example.gemini.data.remote.SlashCommandsCache.getCachedSync()) }
+    val allSlashCommands by com.example.gemini.data.remote.SlashCommandsCache.commands.collectAsState()
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
+    val dshSlashCommands by dshBackend.slashCommands.collectAsState()
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
+
+    LaunchedEffect(currentConv?.id, selectedModelId, agyHubUrl, systemConnectionState.isHubOnline) {
+        if (isAgyChat && systemConnectionState.isHubOnline) {
+            com.example.gemini.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
+        }
+    }
 
     LaunchedEffect(agyHubUrl, systemConnectionState) {
         if (systemConnectionState.isHubOnline) {
-            val fetched = com.example.gemini.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
-            if (fetched.isNotEmpty()) {
-                allSlashCommands = fetched
-            }
+            com.example.gemini.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
             val curId = currentConv?.id
             val isExisting = currentConv != null && currentConv?.title != "New Chat" && conversations.any { it.id == currentConv?.id }
             if (!curId.isNullOrBlank() && curId != "new" && isExisting && messages.isEmpty()) {
@@ -1103,48 +1233,89 @@ fun ChatScreen(
     }
     val convKeyForSteps = currentConv?.id ?: "empty"
     var expandedStepGroups by remember(convKeyForSteps) { mutableStateOf(emptySet<String>()) }
-    var feedMessages by remember(convKeyForSteps) { mutableStateOf(messages) }
-    var lastFeedUpdateMs by remember(convKeyForSteps) { mutableStateOf(0L) }
-    LaunchedEffect(messages, isActivelyRunning, convKeyForSteps) {
-        val countChanged = feedMessages.size != messages.size
-        val now = android.os.SystemClock.uptimeMillis()
-        val elapsed = now - lastFeedUpdateMs
-        if (!isActivelyRunning || countChanged || elapsed >= 90L) {
-            feedMessages = messages
-            lastFeedUpdateMs = now
-        } else {
-            kotlinx.coroutines.delay(90L - elapsed)
-            feedMessages = messages
-            lastFeedUpdateMs = android.os.SystemClock.uptimeMillis()
-        }
+    val convKey = currentConv?.id ?: "empty"
+
+    val feedWindow = remember(convKey) { FeedWindow.stateFor(convKey) }
+    SideEffect { FeedWindow.current = feedWindow }
+    val rowTopId = feedWindow.topFor(messages)
+    val olderOnServer = messages.isNotEmpty() && viewModel.hasOlderToLoad(convKey)
+    val feedInput = remember(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer) {
+        FeedInput(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer)
     }
-    val rawFeedItems = remember(feedMessages, selectedModelId, modelNameOf, voiceCallItems) {
-        // the date and model dividers are always on
-        ChatFeedCache.buildFeedItems(feedMessages, selectedModelId, dividers = true, modelName = modelNameOf, voiceCalls = voiceCallItems)
+    val latestFeedInput by rememberUpdatedState(feedInput)
+    var builtFeed by remember { mutableStateOf<FeedSnapshot?>(null) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { latestFeedInput }
+            .conflate()
+            .collect { input ->
+                val built = withContext(Dispatchers.Default) {
+                    try {
+                        FeedSnapshot.build(input)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e("ChatScreen", "Could not build the chat's rows", e)
+                        null
+                    }
+                }
+                if (built != null) builtFeed = built
+            }
     }
-    val feedItems = remember(rawFeedItems, expandedStepGroups, feedMessages) {
-        StepGroups.apply(rawFeedItems, enabled = true, minSteps = 2, expandedKeys = expandedStepGroups, messages = feedMessages)
+    val builtForThisChat = builtFeed?.takeIf { it.convKey == convKey && (it.messages.isNotEmpty() || messages.isEmpty()) }
+    val instantFeed = remember(feedInput, builtForThisChat == null) {
+        if (builtForThisChat == null && (messages.isEmpty() || messages.last().conversationId == convKey) &&
+            ChatFeedCache.allParsed(messages, rowTopId)) FeedSnapshot.build(feedInput) else null
+    }
+    val lastFeed = remember(convKey) { arrayOfNulls<FeedSnapshot>(1) }
+    val freshFeed = builtForThisChat ?: instantFeed
+    if (freshFeed != null && freshFeed.messages.isNotEmpty()) lastFeed[0] = freshFeed
+    val feedSnapshot = freshFeed ?: lastFeed[0]?.takeIf { messages.isNotEmpty() }
+    val rowMessages = feedSnapshot?.messages ?: emptyList()
+    val feedNotReady = feedSnapshot == null && messages.isNotEmpty()
+    val feedItems = remember(feedSnapshot, groupAgentSteps, groupStepsMin, expandedStepGroups) {
+        StepGroups.apply(feedSnapshot?.rows ?: emptyList(), groupAgentSteps, groupStepsMin, expandedKeys = expandedStepGroups, messages = rowMessages)
+    }
+    if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
+
+    val hasFeedItems = feedItems.isNotEmpty()
+    val listState = remember(convKey, hasFeedItems) {
+        LazyListState(firstVisibleItemIndex = if (feedItems.isNotEmpty()) feedItems.size else 0)
     }
 
-    // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
-    val convKey = currentConv?.id ?: "empty"
-    val hasFeedItems = feedItems.isNotEmpty()
-    val initialSavedPos = remember(convKey) { ConversationScrollCache.get(convKey) }
-    val listState = remember(convKey, hasFeedItems) {
-        val savedPos = ConversationScrollCache.get(convKey)
-        if (savedPos != null) {
-            LazyListState(
-                firstVisibleItemIndex = savedPos.index.coerceIn(0, maxOf(0, feedItems.size)),
-                firstVisibleItemScrollOffset = savedPos.offset
-            )
-        } else {
-            val initialIdx = if (feedItems.isNotEmpty()) feedItems.size else 0
-            LazyListState(firstVisibleItemIndex = initialIdx)
+    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect { listState.requestScrollToItem(index, offset) } }
+    val windowMessages by rememberUpdatedState(messages)
+    LaunchedEffect(listState, feedWindow) {
+        val chatId = convKey
+        var askedAtTotal = -1
+        var askedAt = 0L
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
+            if (total == 0 || first > FeedWindow.PREFETCH_ROWS) {
+                askedAtTotal = -1
+                if (first > FeedWindow.PREFETCH_ROWS * 3) feedWindow.dropAnchor()
+                return@collect
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (total == askedAtTotal && now - askedAt < FeedWindow.ASK_AGAIN_MS) {
+                feedWindow.keepInPlace(listState)
+                return@collect
+            }
+            askedAtTotal = total
+            askedAt = now
+            if (feedWindow.hasAbove) {
+                feedWindow.olderStopped = false
+                feedWindow.loadEarlier(windowMessages, listState)
+            } else if (viewModel.hasOlderToLoad(chatId)) {
+                feedWindow.olderStopped = FeedWindow.tooMuchLoaded(windowMessages)
+                if (!feedWindow.olderStopped) {
+                    feedWindow.keepInPlace(listState)
+                    viewModel.loadOlderMessages(chatId)
+                }
+            }
         }
     }
 
     // Determine whether user is scrolled near the bottom (within the last item)
-    val isAtBottom by remember(listState) {
+    val isAtBottomState = remember(listState) {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
             val totalItems = layoutInfo.totalItemsCount
@@ -1158,6 +1329,15 @@ fun ChatScreen(
             }
         }
     }
+    val isAtBottom by isAtBottomState
+
+    val newestMessageFirstRow = remember(feedItems) { firstRowOfNewestMessage(feedItems) }
+    LaunchedEffect(listState, newestMessageFirstRow) {
+        snapshotFlow {
+            val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: Int.MAX_VALUE
+            lastVisible < newestMessageFirstRow
+        }.collect { readingOlder.value = it }
+    }
 
     val isAtTop by remember(listState) {
         derivedStateOf {
@@ -1167,7 +1347,7 @@ fun ChatScreen(
 
     var scrollDirection by remember { mutableStateOf(ScrollDirection.DOWN) }
     var showScrollButton by remember { mutableStateOf(false) }
-    var shouldAutoScroll by remember(convKey) { mutableStateOf(initialSavedPos?.isNearBottom ?: true) }
+    var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -1297,17 +1477,14 @@ fun ChatScreen(
         }
     }
 
-    DisposableEffect(convKey) {
-        onDispose {
-            if (convKey != "empty" && feedItems.isNotEmpty()) {
-                ConversationScrollCache.save(convKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-            }
-        }
-    }
-
-
-
     var userSentMessageTrigger by remember { mutableStateOf(0) }
+    // Antigravity: "Compact now" (context dialog) sends /compact, when the hub has it and the chat is free
+    val agyCompact: (() -> Unit)? = if (isAgyChat && !isActivelyRunning && attachments.isEmpty() &&
+        allSlashCommands.any { it.type == "command" && it.name.equals(com.example.gemini.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true) }
+    ) ({
+        viewModel.sendMessage("/${com.example.gemini.data.remote.SlashCommandsCache.COMPACT}")
+        userSentMessageTrigger++
+    }) else null
 
     val isDarkTheme = com.example.gemini.theme.isAppInDarkTheme()
 
@@ -1319,24 +1496,32 @@ fun ChatScreen(
     }
 
 
-    // Scroll to bottom when user explicitly sends a message (instant)
+    // Scroll to bottom when user explicitly sends a message (instant), and once more when the rows hold the prompt just sent
+    var promptsAtSend by remember(convKey) { mutableStateOf(-1) }
     LaunchedEffect(userSentMessageTrigger) {
-        if (userSentMessageTrigger > 0 && feedItems.isNotEmpty()) {
+        if (userSentMessageTrigger > 0) {
             shouldAutoScroll = true
-            try {
-                listState.scrollToItem(maxOf(0, feedItems.size - 1))
-            } catch (e: Exception) {
-                Log.w("ChatScreen", "Scroll to bottom failed: ${e.message}")
-            }
+            promptsAtSend = rowMessages.count { it.role == MessageRole.USER }
+            if (feedItems.isNotEmpty()) listState.scrollToItem(feedItems.size)
+            delay(3_000)
+            promptsAtSend = -1
+        }
+    }
+    LaunchedEffect(feedSnapshot) {
+        val before = promptsAtSend
+        if (before >= 0 && feedItems.isNotEmpty() &&
+            rowMessages.count { it.role == MessageRole.USER } > before) {
+            promptsAtSend = -1
+            listState.scrollToItem(feedItems.size)
         }
     }
 
     // Smart auto-scroll during streaming & tool execution: follows live stream and tool calls smoothly without getting stuck
-    val lastMsg = messages.lastOrNull()
+    val lastMsg = rowMessages.lastOrNull()
     val lastToolCalls = lastMsg?.toolCalls.orEmpty()
-    val hasActiveImageGen by remember(messages) {
+    val hasActiveImageGen by remember(rowMessages) {
         derivedStateOf {
-            messages.any { msg ->
+            rowMessages.any { msg ->
                 msg.toolCalls.any { tc ->
                     (tc.toolType == ToolType.GENERATE_IMAGE || tc.name.contains("image", ignoreCase = true)) &&
                         tc.status == "RUNNING"
@@ -1345,6 +1530,18 @@ fun ChatScreen(
         }
     }
     val isRunningOrStreaming = isActivelyRunning || (lastMsg?.isStreaming == true) || hasActiveImageGen
+
+    // Memory stays bounded when an idle chat stays at its end
+    val trimIdle by rememberUpdatedState(!isRunningOrStreaming)
+    LaunchedEffect(listState, feedWindow) {
+        val chatId = convKey
+        snapshotFlow { isAtBottomState.value && trimIdle }.collectLatest { idleAtEnd ->
+            if (!idleAtEnd) return@collectLatest
+            delay(FeedWindow.TRIM_AFTER_MS)
+            feedWindow.shrink(windowMessages)
+            viewModel.trimOpenChat(chatId)
+        }
+    }
 
     // The end of a turn is one step: the working row stays until the reply's footer (tokens, actions) exists, then
     // the two cross-fade in place while the end of the chat stays pinned (no animated scroll afterwards)
@@ -1371,19 +1568,27 @@ fun ChatScreen(
         }
     }
     val holdingTail = tailFinishing && lastIsAssistantWithText && !footerShown
-
-    // Auto-scroll follows streaming and new output smoothly only when user is near the bottom
-    LaunchedEffect(feedItems.size, isRunningOrStreaming) {
-        if (shouldAutoScroll && isAtBottom && !isUserDragging && feedItems.isNotEmpty()) {
-            try {
-                listState.scrollToItem(maxOf(0, feedItems.size - 1))
-            } catch (_: Exception) {}
+    var tailCatchUp by remember(convKey) { mutableStateOf(false) }
+    LaunchedEffect(convKey) {
+        snapshotFlow { ChatTails.handOvers.intValue }.drop(1).collectLatest {
+            tailCatchUp = true
+            delay(2_000)
+            tailCatchUp = false
         }
     }
+
+    FollowTail(
+        listState = listState,
+        rows = feedItems,
+        working = isRunningOrStreaming || tailFinishing || tailCatchUp,
+        shouldAutoScroll = { shouldAutoScroll },
+        isUserDragging = { isUserDragging }
+    )
 
     // One unified loading indicator: suppress the bottom Thinking... row when a live streaming Thought row
     // or non-dev image-generation skeleton is already rendering in the feed.
     val waitingForUser = (isClaudeChat && claudePending.isNotEmpty()) || (isOpenCodeChat && openCodePending.isNotEmpty()) || (isCodexChat && codexPending.isNotEmpty()) ||
+        (isDshChat && dshPending.isNotEmpty()) ||
         lastToolCalls.any { it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE" }
     val hasActiveStreamingThought = feedItems.any { item ->
         item is ChatFeedItem.AssistantBlock &&
@@ -1426,6 +1631,12 @@ fun ChatScreen(
                 selectedModelId.isNotBlank() -> selectedModelId
                 else -> "Choose model"
             },
+            family = com.example.gemini.domain.model.ModelFamily.OTHER
+        )
+    } else if (isDshChat) {
+        enabledModels.find { it.id == selectedModelId } ?: AiModel(
+            id = selectedModelId.ifBlank { "default" },
+            displayName = if (selectedModelId.isNotBlank()) selectedModelId else "Choose model",
             family = com.example.gemini.domain.model.ModelFamily.OTHER
         )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
@@ -1471,9 +1682,6 @@ fun ChatScreen(
     val openJarvisLinkedChat: (String) -> Unit = { targetId ->
         val currentId = currentConv?.id
         if (!currentId.isNullOrBlank() && !currentId.equals(targetId, ignoreCase = true)) {
-            if (feedItems.isNotEmpty()) {
-                ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-            }
             conversationBackStack.add(currentId)
         }
         viewModel.selectConversation(targetId)
@@ -1484,10 +1692,6 @@ fun ChatScreen(
             // Jarvis chats are not in `conversations` (listed apart, under Jarvis) but are valid places to go back to
             if (conversations.isEmpty() || conversations.any { it.id.equals(prevId, ignoreCase = true) } ||
                 jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) } || prevId in jarvisManagers.keys) {
-                val currentId = currentConv?.id
-                if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                    ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                }
                 viewModel.selectConversation(prevId)
                 break
             }
@@ -1559,7 +1763,7 @@ fun ChatScreen(
             },
             onShowDetails = { rawUrl ->
                 val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
-                val cleanPath = decoded.removePrefix("file://").substringBefore("#")
+                val cleanPath = resolveChatFileLink(decoded.removePrefix("file://").substringBefore("#"), currentConv?.workspaceUri)
                 activeFileDetailsPath = cleanPath
             },
             onOpenConversation = { convId ->
@@ -1568,10 +1772,8 @@ fun ChatScreen(
                 if (target != null) {
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && !currentId.equals(target.id, ignoreCase = true)) {
-                        if (feedItems.isNotEmpty()) {
-                            ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                        }
                         conversationBackStack.add(currentId)
+                        com.example.gemini.ui.components.ChatViewStash.save(currentId, expandedStepGroups)
                     }
                     viewModel.selectConversation(target.id)
                     if (drawerState.isOpen) {
@@ -1611,6 +1813,7 @@ fun ChatScreen(
 
     CompositionLocalProvider(
         LocalFileLinkHandler provides fileLinkHandler,
+        com.example.gemini.ui.components.LocalChatWorkspace provides currentConv?.workspaceUri?.takeIf { it.isNotBlank() }?.let { com.example.gemini.data.remote.HostFileUri.toPath(it) },
         androidx.compose.ui.platform.LocalUriHandler provides safeUriHandler,
         com.example.gemini.ui.components.LocalSnackbarHostState provides snackbarHostState
     ) {
@@ -1624,10 +1827,6 @@ fun ChatScreen(
                 jarvisEnabled = jarvisEnabled,
                 jarvisConversations = jarvisConversations,
                 onNewJarvisChat = { agent ->
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     val problem = com.example.gemini.data.jarvis.JarvisController.startTextChat(agent)
                     if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
@@ -1644,6 +1843,18 @@ fun ChatScreen(
                 groupByWorkspace = groupChatsByWorkspace,
                 showArchived = showArchivedChats,
                 onToggleShowArchived = { viewModel.setShowArchivedChats(it) },
+                onOpenTeams = if (!isInFloatingWindow) {
+                    {
+                        scope.launch { drawerState.close() }
+                        com.example.gemini.ui.teams.TeamsNav.open()
+                    }
+                } else null,
+                onOpenRun = if (!isInFloatingWindow) {
+                    {
+                        scope.launch { drawerState.close() }
+                        com.example.gemini.data.run.RunPanel.show()
+                    }
+                } else null,
                 onToggleGroupByWorkspace = { viewModel.setGroupChatsByWorkspace(it) },
                 onRetry = { viewModel.retryConnections() },
                 isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
@@ -1654,10 +1865,6 @@ fun ChatScreen(
                     com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = false
                     com.example.gemini.data.live.ChatContextBridge.explicitlySelectedChatId = null
                     focusManager.clearFocus(force = true)
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     auraHomeVoice = false
                     viewModel.selectConversation(id)
@@ -1669,17 +1876,12 @@ fun ChatScreen(
                     com.example.gemini.data.live.ChatContextBridge.explicitlySelectedChatId = null
                     keyboardController?.hide()
                     focusManager.clearFocus(force = true)
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     auraHomeVoice = false
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
                 },
                 onDeleteConversation = { id ->
-                    ConversationScrollCache.clear(id)
                     conversationBackStack.removeAll { it.equals(id, ignoreCase = true) }
                     viewModel.deleteConversation(id)
                 },
@@ -1752,6 +1954,7 @@ fun ChatScreen(
                         openCode = openCodeEntry,
                         codex = codexEntry,
                         codexEmail = codexAccount?.email,
+                        dsh = dshEntry,
                         directApi = apiKeyEntry
                     )
                 },
@@ -1760,6 +1963,7 @@ fun ChatScreen(
                         loadMessages = { id ->
                             if (viewModel.openCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
                             else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
+                            else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
                             else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
@@ -1880,11 +2084,12 @@ fun ChatScreen(
             )
         }
         agyLoginIssue?.let { issue ->
+            val verifyUrl = issue.verificationUrl
             AlertDialog(
                 onDismissRequest = { viewModel.clearAgyLoginIssue() },
                 title = {
                     Text(
-                        text = "Account Verification Required",
+                        text = if (verifyUrl != null) "Account Verification Required" else "Can't Sign In to Antigravity",
                         fontWeight = FontWeight.Bold,
                         fontSize = 17.sp
                     )
@@ -1897,28 +2102,39 @@ fun ChatScreen(
                     )
                 },
                 confirmButton = {
-                    Button(
-                        onClick = {
-                            try {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(issue.verificationUrl)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    if (verifyUrl != null) {
+                        Button(
+                            onClick = {
+                                try {
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(verifyUrl)).apply {
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }
+                                    context.startActivity(intent)
+                                } catch (e: Exception) {
+                                    android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
                                 }
-                                context.startActivity(intent)
-                            } catch (e: Exception) {
-                                android.util.Log.e("ChatScreen", "Failed to open browser: ${e.message}")
-                            }
-                            viewModel.clearAgyLoginIssue()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
-                    ) {
-                        Text("Verify Account", fontWeight = FontWeight.SemiBold)
+                                viewModel.clearAgyLoginIssue()
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        ) {
+                            Text("Verify Account", fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        Button(
+                            onClick = { viewModel.clearAgyLoginIssue() },
+                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        ) {
+                            Text("OK", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 },
-                dismissButton = {
-                    TextButton(onClick = { viewModel.clearAgyLoginIssue() }) {
-                        Text("Cancel")
+                dismissButton = if (verifyUrl != null) {
+                    {
+                        TextButton(onClick = { viewModel.clearAgyLoginIssue() }) {
+                            Text("Cancel")
+                        }
                     }
-                }
+                } else null
             )
         }
         MaterialTheme(
@@ -2179,10 +2395,6 @@ fun ChatScreen(
                                             when (id) {
                                                 "newchat" -> {
                                                     // same as the sidebar's New chat
-                                                    val currentId = currentConv?.id
-                                                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                                                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                                                    }
                                                     conversationBackStack.clear()
                                                     viewModel.startNewChat()
                                                 }
@@ -2269,10 +2481,6 @@ fun ChatScreen(
                                     com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = true
                                     keyboardController?.hide()
                                     focusManager.clearFocus(force = true)
-                                    val currentId = currentConv?.id
-                                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                                    }
                                     conversationBackStack.clear()
                                     viewModel.startNewChat()
                                     auraHomeVoice = false
@@ -2338,7 +2546,7 @@ fun ChatScreen(
                     }
                     val isExistingConversation = currentConv != null && currentConv?.title != "New Chat" &&
                         (conversations.any { it.id == currentConv?.id } || jarvisConversations.any { it.id == currentConv?.id })
-                    val isExistingChat = visibleMessages.isEmpty() && isExistingConversation && isLoadingConversation
+                    val isExistingChat = (visibleMessages.isEmpty() && isExistingConversation && isLoadingConversation) || feedNotReady
                     LaunchedEffect(currentConv?.id, isLoadingConversation, isExistingChat, visibleMessages.size, conversationError) {
                         Log.d("CHAT_OPEN_DEBUG", "🖥️ [ChatScreen Render] convId=${currentConv?.id}, title='${currentConv?.title}', isLoading=$isLoadingConversation, isExisting=$isExistingChat, msgCount=${messages.size}, visibleCount=${visibleMessages.size}, error=$conversationError, isServerStopped=$isServerStopped")
                     }
@@ -2390,7 +2598,7 @@ fun ChatScreen(
                                 onActionDoubleTap = onActionDoubleTapAuraJarvis
                             )
                         } else if (isExistingChat) {
-                            com.example.gemini.ui.components.ConversationLoadingSkeleton()
+                            com.example.gemini.ui.components.ConversationLoadingSkeleton(appearAfterMs = 150)
                         } else if (!conversationError.isNullOrBlank() && visibleMessages.isEmpty() && (isExistingConversation || currentConv != null)) {
                             Column(
                                 modifier = Modifier
@@ -2537,10 +2745,13 @@ fun ChatScreen(
                                     com.example.gemini.ui.components.AgentPicker(
                                         selected = currentConv?.agent ?: newChatAgent,
                                         onSelect = pickAgent,
-                                        modifier = Modifier.padding(bottom = 20.dp),
+                                        modifier = Modifier.padding(bottom = 12.dp),
                                         agents = enabledAgents,
                                         statusColors = agentEntries.associate { it.agent to it.color }
                                     )
+                                    if (!isInFloatingWindow) {
+                                        com.example.gemini.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(bottom = 12.dp))
+                                    }
                                 }
 
                                 if (!isNetworkConnected) {
@@ -2607,7 +2818,12 @@ fun ChatScreen(
                                             showSettingsDialog = true
                                         }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat) null else systemConnectionState.status) {
+                                } else if (com.example.gemini.ui.dsh.isDshChatOnScreen() && com.example.gemini.ui.dsh.dshStateOnScreen() != com.example.gemini.data.agent.dsh.DshState.READY) {
+                                    com.example.gemini.ui.dsh.DshSetupPromptOnScreen(
+                                        entry = agentEntries.firstOrNull { it.agent == com.example.gemini.domain.model.AgentKind.DSH },
+                                        onServerLogs = { showLocalServerOutputDialog = true }
+                                    )
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -2672,12 +2888,33 @@ fun ChatScreen(
                     }
                     } else {
                         val currentDensity = androidx.compose.ui.platform.LocalDensity.current
-                        val customDensity = remember(currentDensity, chatFontScale) {
+                        val appFontScale = com.example.gemini.theme.LocalAppFontScale.current
+                        val customDensity = remember(currentDensity, chatFontScale, appFontScale) {
                             androidx.compose.ui.unit.Density(
                                 density = currentDensity.density,
-                                fontScale = currentDensity.fontScale * chatFontScale
+                                fontScale = currentDensity.fontScale / appFontScale * chatFontScale
                             )
                         }
+                        val chatWebViewCache = remember(convKey) { com.example.gemini.ui.components.ChatWebViewCache() }
+                        DisposableEffect(convKey) { onDispose { chatWebViewCache.dispose() } }
+                        val feedIndex = remember { FeedIndex() }
+                        val feedIsDark = isAppInDarkTheme()
+                        val feedLinkHandler = LocalFileLinkHandler.current
+                        val feedSelection = rememberFeedSelectionState(
+                            indexOf = { key -> feedIndex.indexOf(feedItems, key) },
+                            keyAt = { i -> feedItems.getOrNull(i)?.key },
+                            itemText = { key ->
+                                feedItems.getOrNull(feedIndex.indexOf(feedItems, key))?.let { item ->
+                                    feedItemPlainText(item) { md ->
+                                        com.example.gemini.ui.components.MarkdownTextCache
+                                            .getOrCompute(md, false, feedIsDark, customDensity, feedLinkHandler).annotatedString.text
+                                    }
+                                }
+                            },
+                            replyOf = { key -> feedReplyBounds(feedItems, feedIndex.indexOf(feedItems, key), key) }
+                        )
+                        SideEffect { feedSelection.validate() }
+                        LaunchedEffect(currentConv?.id) { feedSelection.clear() }
 
                         val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                         val imeBottomPadding = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
@@ -2689,11 +2926,20 @@ fun ChatScreen(
 
                         CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalDensity provides customDensity,
-                            com.example.gemini.ui.components.LocalQuestionPanelActive provides true
+                            com.example.gemini.ui.components.LocalQuestionPanelActive provides true,
+                            com.example.gemini.ui.components.LocalChatWebViewCache provides chatWebViewCache
                         ) {
+                                val chatBounce = com.example.gemini.ui.components.rememberBouncyLazyScroll(listState)
+                                FeedSelectionLayer(
+                                    state = feedSelection,
+                                    listState = listState,
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier),
+                                    userScrollEnabled = chatBounce.userScrollEnabled,
+                                    overscrollEffect = chatBounce.overscrollEffect,
                                     verticalArrangement = Arrangement.spacedBy(0.dp),
                                     contentPadding = if (isAuraHome) {
                                         PaddingValues(
@@ -2722,15 +2968,21 @@ fun ChatScreen(
                                                         pendingQueuedMessage = pendingQueuedUserMessage
                                                     )
                                                 } else {
+                                                    // an Antigravity checkpoint is the hub's own summary: read only, with its caption
+                                                    val agyCheckpoint = isAgyChat && feedItem.message.id.startsWith("checkpoint_")
+                                                    val appOwned = isAgyChat && !agyCheckpoint
                                                     ActiveContextSummaryCard(
                                                         summaryText = feedItem.message.content,
-                                                        onEditSummary = { viewModel.updateSummaryMessage(feedItem.message.id, it) },
-                                                        onDeleteSummary = { viewModel.deleteSummaryMessage(feedItem.message.id) }
+                                                        onEditSummary = if (!appOwned) null else ({ viewModel.updateSummaryMessage(feedItem.message.id, it) }),
+                                                        onDeleteSummary = if (!appOwned) null else ({ viewModel.deleteSummaryMessage(feedItem.message.id) }),
+                                                        caption = if (agyCheckpoint) feedItem.message.rawContent else null,
+                                                        markdown = !appOwned
                                                     )
                                                 }
                                             }
                                         }
-                                        is ChatFeedItem.Divider -> Unit
+                                        is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow.olderStopped)
+                                        is ChatFeedItem.Divider -> com.example.gemini.ui.components.WaveDivider(label = feedItem.label)
                                         is ChatFeedItem.VoiceCall -> com.example.gemini.ui.voice.VoiceCallMarker(feedItem) {
                                             if (feedItem.live) com.example.gemini.data.voice.AgyVoiceCall.setMinimized(false)
                                             else openVoiceTranscript = feedItem.record
@@ -2755,24 +3007,31 @@ fun ChatScreen(
                                             }
                                         }
                                         is ChatFeedItem.User -> {
-                                            val willDeleteOutput = messages.lastOrNull()?.id != feedItem.message.id
-                                            UserMessageBubble(
-                                                message = feedItem.message,
-                                                isLastUserMessage = true,
-                                                isDevModeEnabled = isDevModeEnabled,
-                                                onEdit = { targetMsg ->
-                                                    if (willDeleteOutput) {
-                                                        pendingMessageAction = PendingMessageAction(MessageActionType.EDIT, targetMsg)
-                                                    } else {
-                                                        viewModel.revertAndEditLastUserMessage(targetMsg) { restoredText ->
-                                                            inputState.setTextAndPlaceCursorAtEnd(restoredText)
+                                            val willDeleteOutput = rowMessages.lastOrNull()?.id != feedItem.message.id
+                                            CompositionLocalProvider(LocalFeedItem provides feedItem.key) {
+                                                UserMessageBubble(
+                                                    message = feedItem.message,
+                                                    isLastUserMessage = true,
+                                                    isDevModeEnabled = isDevModeEnabled,
+                                                    canEdit = !isReadOnlyChat && !com.example.gemini.ui.dsh.dshChatOnScreenNow(),
+                                                    onEdit = { targetMsg ->
+                                                        if (willDeleteOutput) {
+                                                            pendingMessageAction = PendingMessageAction(MessageActionType.EDIT, targetMsg)
+                                                        } else {
+                                                            viewModel.revertAndEditLastUserMessage(targetMsg) { restoredText ->
+                                                                inputState.setTextAndPlaceCursorAtEnd(restoredText)
+                                                            }
                                                         }
+                                                    },
+                                                    onViewRawPayload = { payloadJson ->
+                                                        showRawPayloadDialog = payloadJson
+                                                    },
+                                                    checkpoint = messageCheckpoints[feedItem.message.id],
+                                                    onRestoreCheckpoint = { msg ->
+                                                        messageCheckpoints[msg.id]?.let { restoreSheetFor = msg to it }
                                                     }
-                                                },
-                                                onViewRawPayload = { payloadJson ->
-                                                    showRawPayloadDialog = payloadJson
-                                                }
-                                            )
+                                                )
+                                            }
                                         }
                                         is ChatFeedItem.AssistantThinking -> {
                                             Column(
@@ -2794,14 +3053,21 @@ fun ChatScreen(
                                                     .padding(horizontal = 16.dp)
                                             ) {
                                                 val isTool = feedItem.block is MarkdownBlock.AgentTool
-                                                MarkdownBlockView(
-                                                    block = feedItem.block,
-                                                    onApproveTool = if (isTool) { { toolCall -> viewModel.approveAndExecuteTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                                    onRejectTool = if (isTool) { { toolCall -> if (toolCall.toolType == ToolType.ASK_CHOICE) viewModel.cancelUserChoices(toolCall, feedItem.messageId) else viewModel.rejectTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                                    onTerminateTool = if (isTool) { { toolCall -> viewModel.terminateRunningTerminalTool(toolCall, feedItem.messageId) } } else null,
-                                                    onSubmitChoices = if (isTool) { { toolCall, responses, summaryPayload -> viewModel.submitUserChoices(toolCall, feedItem.messageId, responses, summaryPayload) } } else null,
-                                                    onSkipChoices = if (isTool) { { toolCall, responses -> viewModel.skipUserChoices(toolCall, feedItem.messageId, responses) } } else null
-                                                )
+                                                val island = feedItem.block is MarkdownBlock.AgentTool
+                                                CompositionLocalProvider(
+                                                    com.example.gemini.ui.components.LocalWebViewSlot provides feedItem.key,
+                                                    LocalFeedItem provides if (island || feedItem.block.isFeedText) feedItem.key else null,
+                                                    LocalFeedIsland provides if (island) feedItem.key else null
+                                                ) {
+                                                    MarkdownBlockView(
+                                                        block = feedItem.block,
+                                                        onApproveTool = if (isTool) { { toolCall -> viewModel.approveAndExecuteTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                                        onRejectTool = if (isTool) { { toolCall -> if (toolCall.toolType == ToolType.ASK_CHOICE) viewModel.cancelUserChoices(toolCall, feedItem.messageId) else viewModel.rejectTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                                        onTerminateTool = if (isTool) { { toolCall -> viewModel.terminateRunningTerminalTool(toolCall, feedItem.messageId) } } else null,
+                                                        onSubmitChoices = if (isTool) { { toolCall, responses, summaryPayload -> viewModel.submitUserChoices(toolCall, feedItem.messageId, responses, summaryPayload) } } else null,
+                                                        onSkipChoices = if (isTool) { { toolCall, responses -> viewModel.skipUserChoices(toolCall, feedItem.messageId, responses) } } else null
+                                                    )
+                                                }
                                             }
                                         }
                                         // with the working animation on, the working row below replaces these dots
@@ -2809,6 +3075,8 @@ fun ChatScreen(
                                         is ChatFeedItem.AssistantFooter -> {
                                             AssistantMessageFooter(
                                                 message = feedItem.message,
+                                                showStats = showMessageStats,
+                                                canRetry = !isReadOnlyChat,
                                                 modifier = Modifier.animateItem(fadeInSpec = tween(220), placementSpec = null, fadeOutSpec = null),
                                                 isDevModeEnabled = isDevModeEnabled,
                                                 onRetry = { targetMsg ->
@@ -2821,34 +3089,37 @@ fun ChatScreen(
                                             )
                                         }
                                         is ChatFeedItem.StreamingMessage -> {
-                                            MessageBubble(
-                                                message = feedItem.message,
-                                                modelId = selectedModelId,
-                                                isDevModeEnabled = isDevModeEnabled,
-                                                onApproveTool = { toolCall, msgId ->
-                                                    viewModel.approveAndExecuteTerminalTool(toolCall, msgId)
-                                                },
-                                                onRejectTool = { toolCall, msgId ->
-                                                    if (toolCall.toolType == ToolType.ASK_CHOICE) {
-                                                        viewModel.cancelUserChoices(toolCall, msgId)
-                                                    } else {
-                                                        viewModel.rejectTerminalTool(toolCall, msgId)
-                                                    }
-                                                },
-                                                onTerminateTool = { toolCall, msgId ->
-                                                    viewModel.terminateRunningTerminalTool(toolCall, msgId)
-                                                },
-                                                onSubmitChoices = { toolCall, msgId, responses, summaryPayload ->
-                                                    viewModel.submitUserChoices(toolCall, msgId, responses, summaryPayload)
-                                                },
-                                                onSkipChoices = { toolCall, msgId, responses ->
-                                                    viewModel.skipUserChoices(toolCall, msgId, responses)
-                                                },
-                                                summarizingModelName = summarizingModelName,
-                                                pendingQueuedUserMessage = pendingQueuedUserMessage,
-                                                onShowArtifacts = { showArtifactsDrawer = true },
-                                                artifactsCount = artifacts.size
-                                            )
+                                            CompositionLocalProvider(LocalFeedItem provides feedItem.key) {
+                                                MessageBubble(
+                                                    message = feedItem.message,
+                                                    modelId = selectedModelId,
+                                                    showStats = showMessageStats,
+                                                    isDevModeEnabled = isDevModeEnabled,
+                                                    onApproveTool = { toolCall, msgId ->
+                                                        viewModel.approveAndExecuteTerminalTool(toolCall, msgId)
+                                                    },
+                                                    onRejectTool = { toolCall, msgId ->
+                                                        if (toolCall.toolType == ToolType.ASK_CHOICE) {
+                                                            viewModel.cancelUserChoices(toolCall, msgId)
+                                                        } else {
+                                                            viewModel.rejectTerminalTool(toolCall, msgId)
+                                                        }
+                                                    },
+                                                    onTerminateTool = { toolCall, msgId ->
+                                                        viewModel.terminateRunningTerminalTool(toolCall, msgId)
+                                                    },
+                                                    onSubmitChoices = { toolCall, msgId, responses, summaryPayload ->
+                                                        viewModel.submitUserChoices(toolCall, msgId, responses, summaryPayload)
+                                                    },
+                                                    onSkipChoices = { toolCall, msgId, responses ->
+                                                        viewModel.skipUserChoices(toolCall, msgId, responses)
+                                                    },
+                                                    summarizingModelName = summarizingModelName,
+                                                    pendingQueuedUserMessage = pendingQueuedUserMessage,
+                                                    onShowArtifacts = { showArtifactsDrawer = true },
+                                                    artifactsCount = artifacts.size
+                                                )
+                                            }
                                         }
                                         }
                                     }
@@ -2856,13 +3127,14 @@ fun ChatScreen(
                                     if (showWorkingRow) {
                                         item(key = "working_spinner", contentType = "working_spinner") {
                                             com.example.gemini.ui.components.AgentWorkingSpinner(
-                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else com.example.gemini.ui.components.AgyAccent,
-                                                compacting = isClaudeChat && claudeCompacting,
+                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
+                                                compacting = (isClaudeChat && claudeCompacting) || (isAgyChat && agyCompacting),
                                                 // leaves in the frame the reply's footer arrives, which fades in in its place
                                                 modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
                                             )
                                         }
                                     }
+                                }
                                 }
                         }
                     }
@@ -2941,6 +3213,21 @@ fun ChatScreen(
                         }
                     }
                 }
+
+                // The user's prompts: the list and the previous / next arrows, opened by the Prompts chip in the agent's chip row
+                PromptNavigator(
+                    listState = listState,
+                    rows = feedItems,
+                    arrowsModifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            bottom = if (isAuraHome) {
+                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp
+                            } else {
+                                12.dp
+                            }
+                        )
+                )
             }
         }
 
@@ -2951,6 +3238,20 @@ fun ChatScreen(
                     val slashIndex = slash?.index ?: -1
                     val isSlashActive = slash != null
                     val slashQuery = slash?.query ?: ""
+
+                    // opening the "/" menu reads the agent's skills again (at most every 10 s), so ones added meanwhile show
+                    var lastSlashRefresh by remember { mutableStateOf(0L) }
+                    LaunchedEffect(isSlashActive) {
+                        if (!isSlashActive) return@LaunchedEffect
+                        val now = System.currentTimeMillis()
+                        if (now - lastSlashRefresh < 10_000) return@LaunchedEffect
+                        lastSlashRefresh = now
+                        when {
+                            isCodexChat -> codexBackend.refreshSkills()
+                            com.example.gemini.ui.dsh.dshChatOnScreenNow() -> viewModel.dshBackend.refreshSkills()
+                            isAgyChat && systemConnectionState.isHubOnline -> com.example.gemini.data.remote.SlashCommandsCache.refresh(agyHubUrl)
+                        }
+                    }
 
                     // `/plu:` browses custom Aura AI plugins and their skills; custom commands join the normal list
                     val customCommands by remember(isSlashActive) {
@@ -2976,16 +3277,20 @@ fun ChatScreen(
                         }
                     }
 
-                    // a Claude command that needs no argument runs on tap (when nothing else is typed and no turn runs)
+                    // a Claude command that needs no argument runs on tap (when nothing else is typed and no turn runs);
+                    // Antigravity's /compact too (its other commands list no arguments, yet most take a task)
                     val slashRunsOnTap = remember(
                         isClaudeChat,
                         isCodexChat,
+                        isDshChat,
+                        isAgyChat,
                         slash?.nothingBefore,
                         isActivelyRunning,
                         attachments.isEmpty()
                     ) {
                         { item: com.example.gemini.data.remote.SlashCommandItem ->
-                            (isClaudeChat || (isCodexChat && item.type == "command")) &&
+                            (isClaudeChat || ((isCodexChat || com.example.gemini.ui.dsh.dshChatOnScreenNow()) && item.type == "command") ||
+                                (isAgyChat && item.type == "command" && item.name.equals(com.example.gemini.data.remote.SlashCommandsCache.COMPACT, ignoreCase = true))) &&
                                 item.type != "app" &&
                                 item.type != "plugin" &&
                                 item.type != "custom" &&
@@ -3011,7 +3316,20 @@ fun ChatScreen(
                                 val before = inputState.text.substring(0, slashIndex)
                                 val appCmd = if (isClaudeChat && item.type == "app") claudeBackend.appCommand(item.command) else null
                                 val codexCmd = if (isCodexChat && item.type == "app") codexBackend.appCommand(item.command) else null
+                                val agyContext = isAgyChat && item.type == "app" && item.name == com.example.gemini.data.remote.SlashCommandsCache.APP_CONTEXT
                                 when {
+                                    item.type == "app" && com.example.gemini.ui.dsh.dshChatOnScreenNow() -> {
+                                        inputState.setTextAndPlaceCursorAtEnd(before)
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        com.example.gemini.ui.dsh.runDshAppCommand(item.command) { showModelSelector = true }
+                                    }
+                                    agyContext -> {
+                                        inputState.setTextAndPlaceCursorAtEnd(before)
+                                        focusManager.clearFocus(force = true)
+                                        keyboardController?.hide()
+                                        showAgyContext = true
+                                    }
                                     codexCmd != null -> {
                                         inputState.setTextAndPlaceCursorAtEnd(before)
                                         focusManager.clearFocus(force = true)
@@ -3296,8 +3614,11 @@ fun ChatScreen(
                 }
 
                 // Agent prompts docked above the input (both agents): permission requests, then questions
-                val approvalItems = remember(pendingApprovals, claudePending, openCodePending, codexPending, isClaudeChat, isOpenCodeChat, isCodexChat) {
-                    if (isCodexChat) {
+                val dshOnScreen = com.example.gemini.ui.dsh.isDshChatOnScreen()
+                val approvalItems = remember(pendingApprovals, claudePending, openCodePending, codexPending, dshPending, isClaudeChat, isOpenCodeChat, isCodexChat, dshOnScreen) {
+                    if (dshOnScreen) {
+                        com.example.gemini.ui.dsh.dshApprovalItems(dshPending, dshBackend, messages)
+                    } else if (isCodexChat) {
                         com.example.gemini.ui.codex.codexApprovalItems(codexPending, codexBackend, messages)
                     } else if (isOpenCodeChat) {
                         com.example.gemini.ui.opencode.openCodeApprovalItems(openCodePending, openCodeBackend)
@@ -3321,7 +3642,9 @@ fun ChatScreen(
                 ) {
                     com.example.gemini.ui.agents.AgentApprovalPanel(
                         items = approvalItems.ifEmpty { lastApprovalItems[0] },
-                        onAllowAll = if (isCodexChat) {
+                        onAllowAll = if (dshOnScreen) {
+                            { dshPending.forEach { dshBackend.approve(it.key) } }
+                        } else if (isCodexChat) {
                             { codexPending.forEach { codexBackend.approve(it.key) } }
                         } else if (isOpenCodeChat) {
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "once") } }
@@ -3330,7 +3653,9 @@ fun ChatScreen(
                         } else {
                             { viewModel.approveAllPendingTools(pendingApprovals) }
                         },
-                        onDenyAll = if (isCodexChat) {
+                        onDenyAll = if (dshOnScreen) {
+                            { dshPending.forEach { dshBackend.deny(it.key) } }
+                        } else if (isCodexChat) {
                             { codexPending.forEach { codexBackend.deny(it.key) } }
                         } else if (isOpenCodeChat) {
                             { openCodePending.forEach { openCodeBackend.replyPermission(it.id, "reject") } }
@@ -3362,7 +3687,12 @@ fun ChatScreen(
                             onRetry = { viewModel.claudeAccount.refreshStatus() }
                         )
                     }
-                    com.example.gemini.ui.claude.ClaudeControlsStrip(claudeBackend, viewModel.claudePrefs)
+                    if (!isReadOnlyChat) com.example.gemini.ui.claude.ClaudeControlsStrip(
+                        claudeBackend,
+                        viewModel.claudePrefs,
+                        subagents = chatSubagents,
+                        onOpenSubagent = { id -> fileLinkHandler.onOpenConversation(id) }
+                    )
                 }
                 if (isOpenCodeChat && !auraHomeVoice) {
                     com.example.gemini.ui.opencode.OpenCodeControlsStrip(
@@ -3389,6 +3719,26 @@ fun ChatScreen(
                             showSettingsDialog = true
                         }
                     )
+                }
+                if (com.example.gemini.ui.dsh.isDshChatOnScreen() && !auraHomeVoice) {
+                    com.example.gemini.ui.dsh.DshControlsStripOnScreen()
+                }
+                // Expert (Antigravity) chat: permission preset, thinking level, context window
+                if (isAgyChat && !auraHomeVoice) {
+                    AgyControlsStrip(
+                        viewModel = viewModel,
+                        isCloud = currentConv?.isCloud == true,
+                        hubOnline = systemConnectionState.isHubOnline,
+                        onOpenPermissionSettings = {
+                            requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.COMMANDS
+                            showSettingsDialog = true
+                        },
+                        onCompact = agyCompact
+                    )
+                }
+                if (!isInFloatingWindow && !auraHomeVoice) {
+                    com.example.gemini.ui.teams.TeamMemberStrip(vm = viewModel, chatId = currentConv?.id)
+                    com.example.gemini.ui.teams.TeamChatMenuDialogs(viewModel)
                 }
 
                 // Jarvis chat: cute floating robot badge for mission & tasks dialog
@@ -3428,11 +3778,18 @@ fun ChatScreen(
                 )
 
                 val chatInputBarComposable = @Composable {
-                    ChatInputBar(
-                        isOnline = if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.OFFLINE && codexState != com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED && codexState != com.example.gemini.data.agent.codex.CodexState.DISABLED && codexState != com.example.gemini.data.agent.codex.CodexState.OUTDATED
+                    if (isReadOnlyChat) {
+                        com.example.gemini.ui.claude.ReadOnlySubagentNote(currentConv?.subagentTypeName)
+                    } else ChatInputBar(
+                        isOnline = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) !com.example.gemini.ui.dsh.dshStateOnScreen().isBlocking
+                            else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.OFFLINE && codexState != com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED && codexState != com.example.gemini.data.agent.codex.CodexState.DISABLED && codexState != com.example.gemini.data.agent.codex.CodexState.OUTDATED
                             else if (isOpenCodeChat) !openCodeState.isBlocking else if (isClaudeChat) !claudeState.isBlocking else systemConnectionState.canSend,
-                        isAuth = if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
-                        offlineMessage = if (isCodexChat) when (codexState) {
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                        offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
+                            com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "DeepSeek Harness is not installed yet. See Settings → DeepSeek Harness."
+                            com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use DeepSeek Harness."
+                            else -> "The server is offline. Start it to send messages."
+                        } else if (isCodexChat) when (codexState) {
                             com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Intelligent CLI is not installed yet. See Settings → Intelligent."
                             com.example.gemini.data.agent.codex.CodexState.DISABLED, com.example.gemini.data.agent.codex.CodexState.OUTDATED -> "Restart the server to use Intelligent."
                             else -> "The server is offline. Start it to send messages."
@@ -3462,10 +3819,23 @@ fun ChatScreen(
                         isStreaming = isActivelyRunning || hasActiveImageGen,
                         isBackgroundActive = isBackgroundActive,
                         onSendMessage = { text ->
+                            if (com.example.gemini.ui.dsh.runDshAppCommand(text) { showModelSelector = true }) {
+                                viewModel.clearDraft(activeConversationKey)
+                                inputState.clearText()
+                                return@ChatInputBar
+                            }
                             val appCmd = if (isClaudeChat && attachments.isEmpty()) claudeBackend.appCommand(text) else null
                             val codexCmd = if (isCodexChat && attachments.isEmpty()) codexBackend.appCommand(text) else null
                             if (codexCmd != null) {
                                 handleCodexCommand(codexCmd)
+                                viewModel.clearDraft(activeConversationKey)
+                                inputState.clearText()
+                                return@ChatInputBar
+                            }
+                            // Antigravity's /context is the app's dialog (the hub has no such command)
+                            if (isAgyChat && attachments.isEmpty() && text.trim().equals("/${com.example.gemini.data.remote.SlashCommandsCache.APP_CONTEXT}", ignoreCase = true) &&
+                                !com.example.gemini.data.remote.SlashCommandsCache.isHubCommand(com.example.gemini.data.remote.SlashCommandsCache.APP_CONTEXT)) {
+                                showAgyContext = true
                                 viewModel.clearDraft(activeConversationKey)
                                 inputState.clearText()
                                 return@ChatInputBar
@@ -3508,9 +3878,9 @@ fun ChatScreen(
                             viewModel.transcribeAudioFile(file, onDone, onError)
                         },
                         isTranscribingAudio = isTranscribingAudio,
-                        speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat) viewModel.codexVoice else viewModel.speechManager,
-                        // Claude and Codex cannot take audio: a voice note becomes text
-                        voiceNotesAsText = isClaudeChat || isCodexChat,
+                        speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
+                        // Claude, Codex and DeepSeek Harness take text: a voice note becomes text
+                        voiceNotesAsText = isClaudeChat || isCodexChat || com.example.gemini.ui.dsh.isDshChatOnScreen(),
                         voiceEnabled = !isOpenCodeChat,
                         cascadeId = activeConversationKey,
                         focusRequester = chatInputFocusRequester,
@@ -3620,37 +3990,33 @@ fun ChatScreen(
                                     } else {
                                         val bridge = com.example.gemini.data.live.ChatContextBridge
                                         if (!bridge.isNewChatDraft && bridge.explicitlySelectedChatId == null && currentConv?.title != "New Chat") {
-                                            val activeId = bridge.activeVoiceConvId
-                                            if (activeId != null && currentConv?.id != activeId) {
-                                                viewModel.selectConversation(activeId)
-                                            }
-                                        }
+                                    val activeId = bridge.activeVoiceConvId
+                                    if (activeId != null && currentConv?.id != activeId) {
+                                        viewModel.selectConversation(activeId)
                                     }
-                                    auraHomeVoice = (mode == "voice")
                                 }
-                            )
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            IconButton(
-                                onClick = {
-                                    com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = true
-                                    keyboardController?.hide()
-                                    focusManager.clearFocus(force = true)
-                                    val currentId = currentConv?.id
-                                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
-                                    }
-                                    conversationBackStack.clear()
-                                    viewModel.startNewChat()
-                                    auraHomeVoice = false
-                                },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                com.example.gemini.ui.components.NewChatIcon(tint = MaterialTheme.colorScheme.onSurface)
                             }
+                            auraHomeVoice = (mode == "voice")
                         }
+                    )
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    IconButton(
+                        onClick = {
+                            com.example.gemini.data.live.ChatContextBridge.isNewChatDraft = true
+                            keyboardController?.hide()
+                            focusManager.clearFocus(force = true)
+                            conversationBackStack.clear()
+                            viewModel.startNewChat()
+                            auraHomeVoice = false
+                        },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        com.example.gemini.ui.components.NewChatIcon(tint = MaterialTheme.colorScheme.onSurface)
                     }
+                }
+            }
 
                     // LAYER 3: Floating Bottom Input / Voice Control Overlay (+ `/` and `@` overlays above composer)
                     Column(
@@ -3833,6 +4199,8 @@ fun ChatScreen(
             openCodeBackend,
             onOpenSettings = { openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.PROVIDERS; showSettingsDialog = true }
         ) { showModelSelector = false }
+    } else if (showModelSelector && com.example.gemini.ui.dsh.isDshChatOnScreen()) {
+        com.example.gemini.ui.dsh.DshModelSheetOnScreen { showModelSelector = false }
     } else if (showModelSelector && isApiKeyChat) {
         com.example.gemini.ui.apikey.ApiKeyModelSheet(
             directApiBackend,
@@ -3915,6 +4283,10 @@ fun ChatScreen(
             onSetContextWindowLimit = { viewModel.setContextWindowLimit(it) },
             onSetSummaryModelId = { viewModel.setSummaryModelId(it) },
             onSetChatFontScale = { viewModel.setChatFontScale(it) },
+            onApplyAppFontScale = { scale ->
+                viewModel.setAppFontScale(scale)
+                com.example.gemini.theme.AppFontScale.restart(context)
+            },
             onSetThemeMode = { viewModel.setThemeMode(it) },
             onSaveServerUrls = { hub, bridge -> viewModel.saveServerUrls(hub, bridge) },
             onSaveTerminalPreferences = { size, cursor, buf, thm -> viewModel.saveTerminalPreferences(size, cursor, buf, thm) },
@@ -4000,6 +4372,12 @@ fun ChatScreen(
             onChangePermissionRuleDecision = { rawRule, newDecision -> viewModel.changeGlobalPermissionGrantDecision(rawRule, newDecision) },
             groupChatsByWorkspace = groupChatsByWorkspace,
             onToggleGroupChatsByWorkspace = { viewModel.setGroupChatsByWorkspace(it) },
+            groupAgentSteps = groupAgentSteps,
+            onToggleGroupAgentSteps = { viewModel.setGroupAgentSteps(it) },
+            groupStepsMin = groupStepsMin,
+            onSetGroupStepsMin = { viewModel.setGroupStepsMin(it) },
+            showMessageStats = showMessageStats,
+            onToggleShowMessageStats = { viewModel.setShowMessageStats(it) },
             isFloatingDiagnosticsEnabled = isFloatingDiagnosticsEnabled,
             onToggleFloatingDiagnostics = { viewModel.setFloatingDiagnosticsEnabled(it) },
             isNetworkInspectorEnabled = isNetworkInspectorEnabled,
@@ -4014,6 +4392,8 @@ fun ChatScreen(
             codex = viewModel.codexBackend,
             initialCodexPage = codexSettingsPage,
             directApi = viewModel.directApiBackend,
+            dsh = dshBackend,
+            initialDshPage = com.example.gemini.ui.dsh.DshScreen.settingsPage,
             initialSection = requestedSettingsSection
                 ?: if (openOpenCodeSettings) com.example.gemini.ui.settings.SettingsSection.OPENCODE
                 else if (openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
@@ -4037,6 +4417,7 @@ fun ChatScreen(
                 openCodexSettings = false
                 codexSettingsPage = null
                 openApiKeySettings = false
+                com.example.gemini.ui.dsh.DshScreen.settingsPage = null
             }
         )
     }
@@ -4050,6 +4431,9 @@ fun ChatScreen(
     }
     if (showClaudeUsage) {
         com.example.gemini.ui.claude.ClaudeUsageDialog(viewModel.claudeAccount, claudeBackend) { showClaudeUsage = false }
+    }
+    if (showAgyContext) {
+        AgyContextDialog(agyContextUsage?.usage, currentModel.contextLimit, agyCompact) { showAgyContext = false }
     }
     if (showClaudeContext) {
         com.example.gemini.ui.claude.ClaudeContextDialog(claudeBackend) { showClaudeContext = false }
@@ -4110,6 +4494,15 @@ fun ChatScreen(
                 scope.launch { drawerState.close() }
                 openApiKeySettings = true
                 showSettingsDialog = true
+            },
+            dsh = dshEntry,
+            dshFacts = listOfNotNull(
+                dshStatus?.version?.takeIf { it.isNotBlank() }?.let { "dsh $it" },
+                dshStatus?.route?.takeIf { it.isNotBlank() }
+            ),
+            onDshSettings = {
+                scope.launch { drawerState.close() }
+                com.example.gemini.ui.dsh.openDshSettings()
             }
         )
     }
@@ -4162,6 +4555,35 @@ fun ChatScreen(
         )
     }
 
+    // Project checkpoints: go back to before a message (files, chat, or both), with a preview
+    restoreSheetFor?.let { (msg, cp) ->
+        val path = com.example.gemini.data.checkpoint.ProjectCheckpoints.pathOf(currentConv?.workspaceUri)
+        if (path == null) {
+            restoreSheetFor = null
+        } else {
+            com.example.gemini.ui.checkpoint.CheckpointRestoreSheet(
+                projectPath = path,
+                checkpoint = cp,
+                onDismiss = { restoreSheetFor = null },
+                onRestoreChat = if (isReadOnlyChat) null else {
+                    {
+                        viewModel.revertAndEditLastUserMessage(msg) { restoredText ->
+                            inputState.setTextAndPlaceCursorAtEnd(restoredText)
+                        }
+                    }
+                },
+                agentBusy = isActivelyRunning,
+                otherRunningChats = remember(path) { viewModel.runningChatsInProject(path) }
+            )
+        }
+    }
+    trackProjectAsk?.let { st ->
+        com.example.gemini.ui.checkpoint.TrackProjectDialog(st) { answer ->
+            trackProjectAsk = null
+            if (answer != null) scope.launch { com.example.gemini.data.checkpoint.ProjectCheckpoints.setDecision(st.path, answer) }
+        }
+    }
+
     // Confirmation Dialog for Edit / Retry when deleting subsequent output
     pendingMessageAction?.let { action ->
         AlertDialog(
@@ -4179,6 +4601,8 @@ fun ChatScreen(
                 Column {
                     Text(
                         text = when {
+                            com.example.gemini.ui.dsh.dshChatOnScreenNow() && action.type != MessageActionType.EDIT ->
+                                "The same question is sent again and the current reply stays above it."
                             isCodexChat && action.type == MessageActionType.EDIT ->
                                 "This chat goes back to right before this message, so you can change it and send again. Everything after it is removed from the chat. Files Codex changed stay as they are."
                             (isClaudeChat || isOpenCodeChat) && action.type == MessageActionType.EDIT ->
@@ -4194,6 +4618,25 @@ fun ChatScreen(
                         lineHeight = 21.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
                     )
+                    val cp = messageCheckpoints[action.message.id]
+                    if (action.type == MessageActionType.EDIT && cp != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .padding(top = 12.dp)
+                                .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) {
+                                    restoreSheetFor = action.message to cp
+                                    pendingMessageAction = null
+                                }
+                                .padding(horizontal = 6.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Outlined.History, null, tint = com.example.gemini.theme.AppColors.info, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text("Put files back too? Use this prompt's restore point", fontSize = 13.5.sp, color = com.example.gemini.theme.AppColors.info)
+                        }
+                    }
                     if ((isClaudeChat || isOpenCodeChat) && action.type == MessageActionType.EDIT) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -4628,9 +5071,9 @@ fun ChatScreen(
     }
 
     if (showProjectPickerDialog) {
-        val currentConvPath = currentConv?.workspaceUri?.removePrefix("file://")?.trimEnd('/') ?: ""
+        val currentConvPath = currentConv?.workspaceUri?.let { com.example.gemini.data.remote.HostFileUri.toPath(it).trimEnd('/') } ?: ""
         val activeProj = if (currentConvPath.isNotBlank()) {
-            usedProjects.find { it.path == currentConvPath } ?: ProjectItem(File(currentConvPath).name, currentConvPath)
+            usedProjects.find { it.path == currentConvPath } ?: ProjectItem(com.example.gemini.data.remote.HostFileUri.name(currentConvPath).ifBlank { File(currentConvPath).name }, currentConvPath)
         } else null
 
         val cloudSelectedId by com.example.gemini.data.agent.agy.AgyCloud.selectedProjectId.collectAsState()
@@ -4841,6 +5284,7 @@ fun ChatScreen(
             onBack = { showImagesGalleryScreen = false }
         )
     }
+    if (pcConnectEnabled) com.example.gemini.ui.pc.PcUnreachablePrompt()
     } // End of Box
     } // End of CompositionLocalProvider
 } // End of fun ChatScreen
@@ -4940,5 +5384,147 @@ private fun flattenFileNodes(nodes: List<com.example.gemini.data.daemon.FileNode
         }
     }
     return result
+}
+
+@Composable
+private fun FollowTail(
+    listState: LazyListState,
+    rows: List<ChatFeedItem>,
+    working: Boolean,
+    shouldAutoScroll: () -> Boolean,
+    isUserDragging: () -> Boolean
+) {
+    // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end
+    if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState)) {
+        SideEffect { listState.requestScrollToItem(rows.size) }
+    }
+}
+
+private const val MESSAGE_PACE_MS = 250L
+
+private fun pacedMessages(
+    source: kotlinx.coroutines.flow.StateFlow<ChatViewModel.ScreenFeed>,
+    slow: () -> Boolean
+): kotlinx.coroutines.flow.Flow<ChatViewModel.ScreenFeed> = kotlinx.coroutines.flow.channelFlow {
+    var sent: ChatViewModel.ScreenFeed? = null
+    var sentAt = 0L
+    var timer: kotlinx.coroutines.Job? = null
+    suspend fun pass(list: ChatViewModel.ScreenFeed) {
+        sent = list
+        sentAt = android.os.SystemClock.uptimeMillis()
+        send(list)
+    }
+    launch {
+        snapshotFlow { slow() }.collect { isSlow ->
+            if (!isSlow) {
+                timer?.cancel()
+                timer = null
+                val newest = source.value
+                if (newest !== sent) pass(newest)
+            }
+        }
+    }
+    source.collect { feed ->
+        val last = sent
+        val list = feed.messages
+        val lastList = last?.messages
+        val urgent = last == null || lastList == null || !slow() || feed.loading != last.loading || list.isEmpty() ||
+            lastList.isEmpty() || list.size < lastList.size || list.first().conversationId != lastList.first().conversationId
+        val wait = MESSAGE_PACE_MS - (android.os.SystemClock.uptimeMillis() - sentAt)
+        if (urgent || wait <= 0) {
+            timer?.cancel()
+            timer = null
+            pass(feed)
+        } else if (timer == null) {
+            timer = launch {
+                delay(wait)
+                timer = null
+                pass(source.value)
+            }
+        }
+    }
+}
+
+private fun firstRowOfNewestMessage(rows: List<ChatFeedItem>): Int {
+    var newest: String? = null
+    var first = rows.size
+    for (i in rows.indices.reversed()) {
+        val id = rows[i].messageIdOrNull() ?: continue
+        if (newest == null) newest = id else if (id != newest) break
+        first = i
+    }
+    return first
+}
+
+private fun ChatFeedItem.messageIdOrNull(): String? = when (this) {
+    is ChatFeedItem.AssistantBlock -> messageId
+    is ChatFeedItem.AssistantThinking -> messageId
+    is ChatFeedItem.AssistantTyping -> messageId
+    is ChatFeedItem.AssistantFooter -> message.id
+    is ChatFeedItem.StreamingMessage -> message.id
+    is ChatFeedItem.User -> message.id
+    is ChatFeedItem.Summary -> message.id
+    is ChatFeedItem.JarvisEvent -> message.id
+    is ChatFeedItem.StepGroup -> steps.firstOrNull()?.messageId
+    else -> null
+}
+
+internal fun resolveChatFileLink(path: String, workspaceUri: String?): String {
+    if (com.example.gemini.data.remote.HostFileUri.isWindowsPath(path)) return com.example.gemini.data.remote.HostFileUri.toPath(path)
+    if (path.startsWith("/") || path.isBlank()) return path
+    val base = workspaceUri?.let { com.example.gemini.data.remote.HostFileUri.toPath(it) }?.trimEnd('/')?.takeIf { it.isNotBlank() } ?: return path
+    val drive = base.takeIf { com.example.gemini.data.remote.HostFileUri.isWindowsPath(it) }?.substringBefore('/')
+    val parts = ArrayDeque((if (drive != null) base.removePrefix(drive) else base).split('/').filter { it.isNotEmpty() })
+    for (seg in if (drive != null) path.split('/', '\\') else path.split('/')) {
+        when (seg) {
+            "", "." -> {}
+            ".." -> if (parts.isNotEmpty()) parts.removeLast()
+            else -> parts.addLast(seg)
+        }
+    }
+    return (drive ?: "") + "/" + parts.joinToString("/")
+}
+
+private class FeedIndex {
+    private var list: List<ChatFeedItem>? = null
+    private var map: HashMap<String, Int> = HashMap()
+
+    fun indexOf(items: List<ChatFeedItem>, key: String): Int {
+        if (items !== list) {
+            map = HashMap<String, Int>(items.size * 2).apply { items.forEachIndexed { i, item -> put(item.key, i) } }
+            list = items
+        }
+        return map[key] ?: -1
+    }
+}
+
+private fun feedItemPlainText(item: ChatFeedItem, format: (String) -> String): String? = when (item) {
+    is ChatFeedItem.User -> item.message.content.trim().takeIf { it.isNotEmpty() }
+    is ChatFeedItem.StreamingMessage -> com.example.gemini.ui.components.MemoryBlocks.strip(item.message.content).takeIf { it.isNotEmpty() }
+    is ChatFeedItem.AssistantBlock -> item.block.feedPlainText(format)
+    else -> null
+}
+
+private fun feedReplyBounds(feedItems: List<ChatFeedItem>, index: Int, key: String): Pair<String, String>? {
+    val item = feedItems.getOrNull(index) ?: return null
+    return when (item) {
+        is ChatFeedItem.User, is ChatFeedItem.StreamingMessage -> key to key
+        is ChatFeedItem.AssistantBlock -> {
+            val msgId = item.messageId
+            fun sameReply(i: Int) = when (val f = feedItems.getOrNull(i)) {
+                is ChatFeedItem.AssistantBlock -> f.messageId == msgId
+                is ChatFeedItem.AssistantThinking -> f.messageId == msgId
+                is ChatFeedItem.StepGroup -> f.steps.firstOrNull()?.messageId == msgId
+                else -> false
+            }
+            var a = index
+            while (sameReply(a - 1)) a--
+            var b = index
+            while (sameReply(b + 1)) b++
+            val texts = (a..b).mapNotNull { i -> (feedItems[i] as? ChatFeedItem.AssistantBlock)?.takeIf { it.block.isFeedText } }
+            if (texts.isEmpty()) key to key else texts.first().key to texts.last().key
+        }
+        else -> null
+    }
 }
 

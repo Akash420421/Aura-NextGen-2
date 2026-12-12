@@ -101,4 +101,26 @@ object AudioUtils {
             high = high
         )
     }
+
+    /**
+     * 2x linear-upsamples 24 kHz 16-bit mono PCM to 48 kHz for Qualcomm/OEM HAL voip_rx AEC compatibility.
+     * Returns the upsampled PCM buffer paired with the last input sample for smooth inter-chunk interpolation.
+     */
+    fun upsample24kTo48k(pcm24k: ByteArray, lastSample: Int = 0): Pair<ByteArray, Int> {
+        val samples = pcm24k.size / 2
+        if (samples <= 0) return ByteArray(0) to lastSample
+        val out = ByteArray(samples * 4)
+        var prev = lastSample
+        for (i in 0 until samples) {
+            val s = ((pcm24k[2 * i + 1].toInt() shl 8) or (pcm24k[2 * i].toInt() and 0xFF)).toShort().toInt()
+            val mid = (prev + s) shr 1
+            val o = i * 4
+            out[o] = (mid and 0xFF).toByte()
+            out[o + 1] = ((mid shr 8) and 0xFF).toByte()
+            out[o + 2] = (s and 0xFF).toByte()
+            out[o + 3] = ((s shr 8) and 0xFF).toByte()
+            prev = s
+        }
+        return out to prev
+    }
 }

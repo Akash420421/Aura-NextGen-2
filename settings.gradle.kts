@@ -32,3 +32,6 @@ plugins {
 
 rootProject.name = "Gemini"
 include(":app")
+// Keep the upstream Termux source and Aura's 16 KB Gradle/NDK configuration in separate directories.
+include(":termux-terminal-emulator")
+project(":termux-terminal-emulator").projectDir = file("termux-terminal-emulator-build")

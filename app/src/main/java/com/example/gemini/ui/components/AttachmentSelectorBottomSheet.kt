@@ -167,6 +167,7 @@ fun AttachmentSelectorBottomSheet(
                     com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
                     com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free Models"
                     com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep Mode"
+                    com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek Harness"
                     com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
                 }
                 val tierSubtitle = when (agentKind) {
@@ -174,6 +175,7 @@ fun AttachmentSelectorBottomSheet(
                     com.example.gemini.domain.model.AgentKind.CODEX -> "Precision logic & verification"
                     com.example.gemini.domain.model.AgentKind.OPENCODE -> "Free cloud & everyday coding"
                     com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep architectural reasoning"
+                    com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek CLI agent"
                     com.example.gemini.domain.model.AgentKind.API_KEY -> "Direct OpenAI, Anthropic, Grok & Gemini keys"
                 }
                 var isTierExpanded by remember { mutableStateOf(false) }

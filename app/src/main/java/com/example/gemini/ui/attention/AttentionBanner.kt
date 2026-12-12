@@ -1,0 +1,242 @@
+package com.example.gemini.ui.attention
+
+import com.example.gemini.data.attention.AgentNotifier
+import com.example.gemini.data.attention.AttentionHub
+import com.example.gemini.ui.components.AppToastHelper
+import com.example.gemini.ui.components.ChatToastType
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.PriorityHigh
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
+
+/**
+ * The in-app banner of [AgentNotifier]: another chat needs you (Approve / Deny or the question's options right here)
+ * or has finished. Nothing is drawn while there is no banner. It stays until the user acts on it: swipe left, right or
+ * up (or the close button) dismisses it, a tap on the card or Open opens the chat.
+ */
+@Composable
+fun AttentionBanner() {
+    val banner by AgentNotifier.banner.collectAsState()
+    // the last banner stays drawn while it slides away (a plain holder: [banner] already recomposes this)
+    val last = remember { arrayOfNulls<AgentNotifier.Banner>(1) }
+    banner?.let { last[0] = it }
+    Box(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.TopCenter) {
+        AnimatedVisibility(
+            visible = banner != null,
+            enter = slideInVertically { -it } + fadeIn(),
+            exit = slideOutVertically { -it } + fadeOut()
+        ) {
+            // a new banner starts from rest (not where the last one was swiped to)
+            last[0]?.let { b -> key(b.key) { BannerCard(b) } }
+        }
+    }
+}
+
+@Composable
+private fun BannerCard(b: AgentNotifier.Banner) {
+    val scope = rememberCoroutineScope()
+    val open = {
+        AgentNotifier.dismissBanner()
+        AttentionHub.openInApp(b.chatId, b.agent)
+    }
+    fun act(action: String, answer: String? = null) {
+        val item = b.item ?: return
+        scope.launch {
+            AttentionHub.answer(b.chatId, item.id, action, answer)
+                .onFailure { AppToastHelper.showToast("Didn't work: ${it.message.orEmpty()}", ChatToastType.ERROR) }
+        }
+    }
+    val accent = when (b.kind) {
+        AgentNotifier.BannerKind.NEEDS -> Color(0xFFF5A524)
+        AgentNotifier.BannerKind.DONE -> Color(0xFF3CB371)
+        AgentNotifier.BannerKind.FAILED -> MaterialTheme.colorScheme.error
+    }
+    val icon = when (b.kind) {
+        AgentNotifier.BannerKind.NEEDS -> Icons.Rounded.NotificationsActive
+        AgentNotifier.BannerKind.DONE -> Icons.Rounded.Check
+        AgentNotifier.BannerKind.FAILED -> Icons.Rounded.PriorityHigh
+    }
+
+    // where the card was dragged to (it follows the finger and fades as it leaves)
+    val dx = remember { Animatable(0f) }
+    val dy = remember { Animatable(0f) }
+    val density = LocalDensity.current
+    val flingPx = with(density) { 700.dp.toPx() }
+    val pullDownPx = with(density) { 14.dp.toPx() }
+    val shape = RoundedCornerShape(20.dp)
+
+    Surface(
+        shape = shape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
+        modifier = Modifier
+            .widthIn(max = 560.dp)
+            .fillMaxWidth()
+            // Swipe: left / right / up dismisses, a short one springs back. Once the finger moves past the touch slop
+            // the drag takes the touch, so the card's tap and its buttons do not fire. Sits before graphicsLayer so the
+            // finger is measured in unmoved coordinates.
+            .pointerInput(b.key) {
+                val tracker = VelocityTracker()
+                var sideways = true
+                fun settle(v: Velocity) {
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val h = size.height.toFloat().coerceAtLeast(1f)
+                    val x = dx.value
+                    val y = dy.value
+                    val outX = sideways && (abs(x) > w * 0.35f || (abs(v.x) > flingPx && sign(v.x) == sign(x)))
+                    val outY = !sideways && (-y > h * 0.4f || (v.y < -flingPx && y < 0f))
+                    scope.launch {
+                        when {
+                            outX -> {
+                                dx.animateTo(sign(x) * w * 1.1f, tween(170))
+                                AgentNotifier.dismissBanner(b.key)
+                            }
+                            outY -> {
+                                dy.animateTo(-h * 1.6f, tween(170))
+                                AgentNotifier.dismissBanner(b.key)
+                            }
+                            else -> {
+                                launch { dx.animateTo(0f, spring()) }
+                                dy.animateTo(0f, spring())
+                            }
+                        }
+                    }
+                }
+                var decided = false
+                detectDragGestures(
+                    onDragStart = {
+                        tracker.resetTracking()
+                        decided = false
+                    },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        tracker.addPointerInputChange(change)
+                        // the first move picks the direction; the card then only moves that way
+                        if (!decided) {
+                            sideways = abs(amount.x) >= abs(amount.y)
+                            decided = true
+                        }
+                        scope.launch {
+                            if (sideways) dx.snapTo(dx.value + amount.x)
+                            else dy.snapTo((dy.value + amount.y).coerceAtMost(pullDownPx)) // barely moves down
+                        }
+                    },
+                    onDragEnd = { settle(tracker.calculateVelocity()) },
+                    onDragCancel = { settle(Velocity.Zero) }
+                )
+            }
+            .graphicsLayer {
+                translationX = dx.value
+                translationY = dy.value
+                val gone = if (size.width > 0f && size.height > 0f) {
+                    maxOf(abs(dx.value) / size.width, -dy.value / size.height)
+                } else 0f
+                alpha = 1f - gone.coerceIn(0f, 1f)
+            }
+            .clip(shape)
+            .clickable(onClick = open)
+    ) {
+        Column {
+            Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        Modifier.size(32.dp).clip(CircleShape).background(accent.copy(alpha = 0.16f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(b.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            b.text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = { AgentNotifier.dismissBanner() }) {
+                        Icon(Icons.Default.Close, contentDescription = "Dismiss", modifier = Modifier.size(18.dp))
+                    }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    val item = b.item
+                    if (b.canAnswer && item != null) {
+                        if (AttentionHub.isYesNo(item)) {
+                            TextButton(onClick = { act("deny") }) { Text(if (item.kind == AttentionHub.PLAN) "Keep planning" else "Deny") }
+                            FilledTonalButton(onClick = { act("approve") }) { Text("Approve") }
+                        } else {
+                            item.options.take(3).forEach { o ->
+                                TextButton(onClick = { act("answer", o) }) { Text(o, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                            }
+                        }
+                    }
+                    TextButton(onClick = open) { Text("Open") }
+                }
+            }
+            // a small handle: the card can be swiped away
+            Box(
+                Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .padding(bottom = 6.dp)
+                    .size(width = 32.dp, height = 4.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f))
+            )
+        }
+    }
+}

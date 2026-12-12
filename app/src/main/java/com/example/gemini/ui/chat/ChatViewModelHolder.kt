@@ -12,6 +12,8 @@ object ChatViewModelHolder : ViewModelStoreOwner {
     @Volatile
     private var instance: ChatViewModel? = null
 
+    fun peek(): ChatViewModel? = instance
+
     fun get(application: Application): ChatViewModel {
         return instance ?: synchronized(this) {
             instance ?: ViewModelProvider(

@@ -41,8 +41,38 @@ data class ToolCall(
     val stepIndex: Int? = null,
     val trajectoryId: String? = null,
     val interactionType: String? = null,
-    val questionnaire: ChoiceQuestionnaire? = null
+    val questionnaire: ChoiceQuestionnaire? = null,
+    /**
+     * This call's output came cut (a preview, or an Antigravity step without its detail).
+     * Opening the card reads that one step/result in full ([ToolDetailRequests]); nothing is read for cards never opened.
+     */
+    val detailPending: Boolean = false,
+    /** Pictures the tool returned (an image read, a screenshot), drawn under the card's header. */
+    val images: List<ChatAttachment> = emptyList(),
+    /** A file edit that made a new file: the card says "Created file" instead of "Edited file". */
+    val createdFile: Boolean = false,
+    /** The chat a subagent call ran in (Claude "agent-<id>", an OpenCode child session, an Antigravity subagent conversation). */
+    val linkedConversationId: String? = null,
+    /** How the call was allowed or denied, when the agent records it ("Allowed · config · classifier"). */
+    val permission: String? = null,
+    /** The file or folder the tool worked on, as a full path (the card shows it shortened under its header). */
+    val filePath: String? = null,
+    /** A file read: the number of the first line of [output] (the card draws line numbers from it). */
+    val firstLine: Int? = null
 )
+
+/**
+ * Cards whose full detail is read only when they are opened ([ToolCall.detailPending]). [ChatViewModel] sets
+ * [handler]; a card calls [request] once it is open and still pending.
+ */
+object ToolDetailRequests {
+    @Volatile
+    var handler: ((ToolCall) -> Unit)? = null
+
+    fun request(toolCall: ToolCall) {
+        if (toolCall.detailPending) handler?.invoke(toolCall)
+    }
+}
 
 @Serializable
 data class TokenUsage(
@@ -55,7 +85,29 @@ data class TokenUsage(
     val isEstimated: Boolean = false,
     val costUsd: Double? = null,
     /** The model that produced the reply, when the agent reports it (Claude). */
-    val model: String? = null
+    val model: String? = null,
+    /** Thinking tokens, when the agent counts them apart (OpenCode; already part of [outputTokens]). */
+    val reasoningTokens: Int = 0,
+    /** Why the model stopped ("end_turn", "tool_use", "max_tokens"…), when known. */
+    val stopReason: String? = null,
+    /** The API requests that made the reply (Claude history). */
+    val requestIds: List<String> = emptyList(),
+    /** The permission mode the prompt was sent in (Claude: "auto", "acceptEdits", "plan"…). */
+    val permissionMode: String? = null,
+    /** What each API call of the reply used, in order, when the reply took more than one. */
+    val apiCalls: List<ApiCallUsage> = emptyList()
+)
+
+/** One API call of a reply: its tokens (input without the cache, output, cache read and written). */
+@Serializable
+data class ApiCallUsage(
+    val input: Int = 0,
+    val output: Int = 0,
+    val cacheRead: Int = 0,
+    val cacheWrite: Int = 0,
+    val requestId: String? = null,
+    /** What the call cost, when the agent says (OpenCode). */
+    val cost: Double? = null
 )
 
 @Serializable
@@ -90,7 +142,11 @@ data class ChatMessage(
     /** A request an Antigravity voice call sent: [content] is what was said (the full prompt is in [rawContent]). */
     val viaVoice: Boolean = false,
     /** What the voice said while handing that request to the agent. */
-    val voiceLine: String? = null
+    val voiceLine: String? = null,
+    /** A user message: the id its project checkpoint was saved under, when the agent's transcript knows it. */
+    val checkpointKey: String? = null,
+    /** A user message whose [content] the chat shows collapsed (hidden parts removed): the text as it was sent. */
+    val sentContent: String? = null
 )
 
 @Serializable
@@ -138,7 +194,9 @@ data class Conversation(
     /** Archived: listed only in the sidebar's archive view. */
     val archived: Boolean = false,
     /** An Antigravity cloud chat (Remote Agents): the cloud project it runs in; null = runs on the hub's machine. */
-    val cloudProjectId: String? = null
+    val cloudProjectId: String? = null,
+    /** Can only be read: no sending, fork or rewind (a Claude Code subagent's transcript). */
+    val readOnly: Boolean = false
 ) {
     val isCloud: Boolean get() = cloudProjectId != null
 }
@@ -175,7 +233,17 @@ data class AiModel(
     val isDefault: Boolean = false,
     val key: String = "",
     val baseName: String = "",
-    val tier: String? = null
+    val tier: String? = null,
+    val supportsImages: Boolean? = null,
+    /** Antigravity: the hub's family of this model when it groups it by thinking level ("gemini-4-hydrogen"), else blank. */
+    val groupKey: String = "",
+    /** That thinking level's id ("xhigh"); [tier] is its name ("Extra High"). */
+    val levelKey: String = "",
+    /**
+     * Antigravity: the most context a chat with this model may use before it is compacted (the hub's `max_token_limit`,
+     * e.g. 256k for a model that takes 1M); 0 = not known.
+     */
+    val contextLimit: Int = 0
 ) {
     companion object {
         val DEFAULT_MODELS = emptyList<AiModel>()

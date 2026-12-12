@@ -26,6 +26,7 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -91,7 +92,8 @@ enum class OpenCodeSettingsPage(val title: String, val subtitle: String) {
     SERVER("Server & install", "Install, update and restart Aura Free"),
     DEFAULTS("Permissions", "What Aura Free asks before acting, and the agent of new chats"),
     PROVIDERS("Providers & Free Models", "Manage Aura Free Zen and OpenRouter keys"),
-    MCP("MCP servers", "Tools Aura Free can call: presets and your own servers")
+    MCP("MCP servers", "Tools Aura Free can call: presets and your own servers"),
+    SKILLS("Skills", "Add skills from GitHub, update or remove them")
 }
 
 /** Settings → OpenCode: one row per page, each with its current state. */
@@ -122,7 +124,8 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
                 row(OpenCodeSettingsPage.DEFAULTS, Icons.Outlined.Tune, openCodeModeLabel(mode)),
                 row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
                     (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) "Free models" else null),
-                row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" })
+                row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
+                row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology)
             )
         )
     )
@@ -136,6 +139,15 @@ fun OpenCodeSettingsScreen(
     onOpenRea: () -> Unit = {},
     onOpenReaGroups: () -> Unit = {}
 ) {
+    if (page == OpenCodeSettingsPage.SKILLS) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            com.example.gemini.ui.settings.AgentSkillsPanel(com.example.gemini.domain.model.AgentKind.OPENCODE, OpenCodeAccent)
+        }
+        return
+    }
     val scope = rememberCoroutineScope()
     val state by backend.state.collectAsState()
     val status by backend.status.collectAsState()

@@ -33,6 +33,7 @@ import com.example.gemini.data.memory.AgentMemory
 import com.example.gemini.data.voice.AgyVoicePreferences
 import com.example.gemini.ui.browser.mcp.LightpandaManager
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import com.example.gemini.ui.settings.search.searchableSetting
 import kotlinx.coroutines.launch
 
 /**
@@ -69,21 +70,39 @@ fun CapabilitiesSubScreen(
             border = cardBorder
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CapabilityToggleRow(
-                    icon = Icons.Outlined.Psychology,
-                    title = "Memory across chats",
-                    subtitle = "Remember preferences, projects, and user details cleanly across conversations.",
-                    checked = memoryOn,
-                    onCheckedChange = { AgentMemory.setEnabled(it) }
-                )
+                Box(
+                    Modifier.searchableSetting(
+                        SettingsSection.CAPABILITIES,
+                        "Memory across chats",
+                        hint = "Remember preferences, projects, and user details cleanly across conversations.",
+                        keywords = "persistent memory context facts"
+                    )
+                ) {
+                    CapabilityToggleRow(
+                        icon = Icons.Outlined.Psychology,
+                        title = "Memory across chats",
+                        subtitle = "Remember preferences, projects, and user details cleanly across conversations.",
+                        checked = memoryOn,
+                        onCheckedChange = { AgentMemory.setEnabled(it) }
+                    )
+                }
                 HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
-                CapabilityToggleRow(
-                    icon = Icons.Outlined.Route,
-                    title = "Plan-First Browser Control",
-                    subtitle = "Build a structured step-by-step browser plan and verify each step before acting.",
-                    checked = planFirstOn,
-                    onCheckedChange = { JarvisPreferences.browserPlanFirst.set(it) }
-                )
+                Box(
+                    Modifier.searchableSetting(
+                        SettingsSection.CAPABILITIES,
+                        "Plan-First Browser Control",
+                        hint = "Build a structured step-by-step browser plan and verify each step before acting.",
+                        keywords = "browser automation web plan verify"
+                    )
+                ) {
+                    CapabilityToggleRow(
+                        icon = Icons.Outlined.Route,
+                        title = "Plan-First Browser Control",
+                        subtitle = "Build a structured step-by-step browser plan and verify each step before acting.",
+                        checked = planFirstOn,
+                        onCheckedChange = { JarvisPreferences.browserPlanFirst.set(it) }
+                    )
+                }
             }
         }
 
@@ -91,7 +110,12 @@ fun CapabilitiesSubScreen(
         Surface(
             shape = RoundedCornerShape(18.dp),
             color = cardBg,
-            border = cardBorder
+            border = cardBorder,
+            modifier = Modifier.searchableSetting(
+                SettingsSection.CAPABILITIES,
+                "Fast Headless Web Engine",
+                keywords = "lightpanda browser headless search scrape mcp"
+            )
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -327,30 +351,46 @@ fun ConnectorsSubScreen(
         Text("Personal Context", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373), modifier = Modifier.padding(start = 6.dp))
         Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CapabilityToggleRow(
-                    icon = Icons.Outlined.LocationOn,
-                    title = "Location Connector",
-                    subtitle = if (hasLocPerm) "Permission granted · Available to assistant" else "Tap to grant Android location permission",
-                    checked = locOn && hasLocPerm,
-                    onCheckedChange = { want ->
-                        if (want && !hasLocPerm) locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-                        else JarvisPreferences.locationConnectorEnabled.set(want)
-                    }
-                )
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
-                CapabilityToggleRow(
-                    icon = Icons.Outlined.CalendarMonth,
-                    title = "Calendar Connector",
-                    subtitle = if (hasCalPerm) "Permission granted · Read/create events" else "Tap to grant Android calendar permission",
-                    checked = calOn && hasCalPerm,
-                    onCheckedChange = { want ->
-                        if (want && !hasCalPerm) {
-                            calLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
-                        } else {
-                            JarvisPreferences.calendarConnectorEnabled.set(want)
+                Box(
+                    Modifier.searchableSetting(
+                        SettingsSection.CONNECTORS,
+                        "Location Connector",
+                        keywords = "gps location permission connector"
+                    )
+                ) {
+                    CapabilityToggleRow(
+                        icon = Icons.Outlined.LocationOn,
+                        title = "Location Connector",
+                        subtitle = if (hasLocPerm) "Permission granted · Available to assistant" else "Tap to grant Android location permission",
+                        checked = locOn && hasLocPerm,
+                        onCheckedChange = { want ->
+                            if (want && !hasLocPerm) locLauncher.launch(Manifest.permission.ACCESS_FINE_LOCATION)
+                            else JarvisPreferences.locationConnectorEnabled.set(want)
                         }
-                    }
-                )
+                    )
+                }
+                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                Box(
+                    Modifier.searchableSetting(
+                        SettingsSection.CONNECTORS,
+                        "Calendar Connector",
+                        keywords = "calendar events schedule permission connector"
+                    )
+                ) {
+                    CapabilityToggleRow(
+                        icon = Icons.Outlined.CalendarMonth,
+                        title = "Calendar Connector",
+                        subtitle = if (hasCalPerm) "Permission granted · Read/create events" else "Tap to grant Android calendar permission",
+                        checked = calOn && hasCalPerm,
+                        onCheckedChange = { want ->
+                            if (want && !hasCalPerm) {
+                                calLauncher.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
+                            } else {
+                                JarvisPreferences.calendarConnectorEnabled.set(want)
+                            }
+                        }
+                    )
+                }
             }
         }
     }
@@ -435,22 +475,42 @@ fun VoiceAndDictationSubScreen(
 
         Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                CapabilityToggleRow(
-                    icon = Icons.Outlined.Vibration,
-                    title = "Shake to Wake Aura Voice",
-                    subtitle = "Two deliberate shakes wake Aura Voice anytime, even in background.",
-                    checked = shakeToWake,
-                    onCheckedChange = { on ->
-                        JarvisPreferences.shakeToWake.set(on)
-                        ShakeWakeDetector.sync(context)
-                        if (on) {
-                            runCatching { com.example.gemini.data.jarvis.JarvisService.start(context) }
+                Box(
+                    Modifier.searchableSetting(
+                        SettingsSection.VOICE_DICTATION,
+                        "Shake to Wake Aura Voice",
+                        hint = "Two deliberate shakes wake Aura Voice anytime, even in background.",
+                        keywords = "shake wake voice gesture"
+                    )
+                ) {
+                    CapabilityToggleRow(
+                        icon = Icons.Outlined.Vibration,
+                        title = "Shake to Wake Aura Voice",
+                        subtitle = "Two deliberate shakes wake Aura Voice anytime, even in background.",
+                        checked = shakeToWake,
+                        onCheckedChange = { on ->
+                            JarvisPreferences.shakeToWake.set(on)
+                            ShakeWakeDetector.sync(context)
+                            if (on) {
+                                runCatching { com.example.gemini.data.jarvis.JarvisService.start(context) }
+                            }
                         }
-                    }
-                )
+                    )
+                }
                 HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Speech Speed (${String.format("%.1f", ttsRate)}x)", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF171717))
+                    Text(
+                        "Speech Speed (${String.format("%.1f", ttsRate)}x)",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color(0xFF171717),
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.VOICE_DICTATION,
+                            "Speech Speed",
+                            keywords = "tts rate voice speed",
+                            jarvis = "jarvis_voice_speed"
+                        )
+                    )
                 }
                 Slider(
                     value = ttsRate,
@@ -459,7 +519,15 @@ fun VoiceAndDictationSubScreen(
                 )
                 HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
                 Row(
-                    modifier = Modifier.fillMaxWidth().clickable { onOpenFullVoiceSettings() }.padding(vertical = 4.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .searchableSetting(
+                            SettingsSection.VOICE_DICTATION,
+                            "Advanced Voice & Live Settings",
+                            keywords = "jarvis gemini live voice language"
+                        )
+                        .clickable { onOpenFullVoiceSettings() }
+                        .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(Icons.Outlined.Tune, null, tint = Color(0xFF171717), modifier = Modifier.size(18.dp))

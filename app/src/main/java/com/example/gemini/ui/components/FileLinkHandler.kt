@@ -52,6 +52,9 @@ val LocalFileLinkHandler = staticCompositionLocalOf {
     FileLinkHandler()
 }
 
+/** Workspace path of the chat on screen, used to shorten file paths on tool cards. */
+val LocalChatWorkspace = compositionLocalOf<String?> { null }
+
 data class FileDetailsInfo(
     val name: String,
     val fullPath: String,

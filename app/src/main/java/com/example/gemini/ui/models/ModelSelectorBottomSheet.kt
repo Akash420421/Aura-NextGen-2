@@ -53,6 +53,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -101,6 +103,9 @@ fun ModelSelectorBottomSheet(
 
     val groups = remember(quotaSummary) { AgyQuotaGroups.groups(quotaSummary) }
     val families = remember(availableModels) { groupModelsByBaseName(availableModels) }
+    val currentLevel = remember(availableModels, selectedModelId) {
+        availableModels.firstOrNull { it.id == selectedModelId }?.let { m -> m.levelKey.ifBlank { m.tier.orEmpty() } }.orEmpty()
+    }
     val sections = remember(groups, families, overrides) {
         if (groups.isEmpty()) {
             listOf(AgySection(null, families))
@@ -112,8 +117,7 @@ fun ModelSelectorBottomSheet(
     }
     // the status bar's height, read once: it does not change while the sheet moves
     val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-    // opens at half height like the Claude Code picker; swipe up (or scroll the list) for the full list
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val sheetState = com.example.gemini.ui.components.rememberSheetStateFullUnderTalkBack()
     val scope = rememberCoroutineScope()
 
     ModalBottomSheet(
@@ -164,19 +168,21 @@ fun ModelSelectorBottomSheet(
                 ) {
                     sections.forEach { section ->
                         val accent = section.group?.let(::agyGroupColor) ?: AgyAccent
-                        item(key = "h_${section.group?.id ?: "_none"}", contentType = "group_header") {
+                        item(key = "h_${section.group?.id ?: "_none"}") {
                             QuotaGroupHeader(
                                 title = section.group?.title ?: "Models",
                                 accent = accent,
                                 count = section.families.size,
-                                windows = section.group?.headerWindows.orEmpty()
+                                windows = section.group?.headerWindows.orEmpty(),
+                                modifier = Modifier.animateItem()
                             )
                         }
-                        items(section.families, key = { "m_${it.baseId}" }, contentType = { "model_card" }) { family ->
-                            val key = remember(family.baseId) { AgyQuotaGroups.modelKey(family.variants.first().model) }
+                        items(section.families, key = { "m_${it.baseId}" }) { family ->
+                            val key = AgyQuotaGroups.modelKey(family.variants.first().model)
                             AgyModelCard(
                                 family = family,
                                 selectedModelId = selectedModelId,
+                                currentLevel = currentLevel,
                                 accent = accent,
                                 editing = editing,
                                 groupControl = if (editing) {
@@ -195,7 +201,7 @@ fun ModelSelectorBottomSheet(
                                     onSelectModel(id)
                                     onDismiss()
                                 },
-                                modifier = Modifier.padding(vertical = 3.dp)
+                                modifier = Modifier.padding(vertical = 3.dp).animateItem()
                             )
                         }
                     }
@@ -240,6 +246,7 @@ private fun NoModelsCard() {
 private fun AgyModelCard(
     family: SubGroupedModel,
     selectedModelId: String,
+    currentLevel: String,
     accent: Color,
     editing: Boolean,
     groupControl: (@Composable () -> Unit)?,
@@ -249,14 +256,17 @@ private fun AgyModelCard(
     val variants = remember(family) { family.variants.sortedBy { tierRank(it.tierLabel) } }
     val active = variants.firstOrNull { it.model.id == selectedModelId }
     val isActive = active != null
-    val borderColor = if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+    val borderColor by animateColorAsState(
+        if (isActive) accent.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f),
+        label = "model_card_border"
+    )
     Surface(
-        onClick = { onSelect((active ?: defaultVariant(variants)).model.id) },
+        onClick = { onSelect((active ?: variantWithLevel(variants, currentLevel) ?: defaultVariant(variants)).model.id) },
         enabled = !editing,
         shape = RoundedCornerShape(14.dp),
         color = com.example.gemini.theme.AppColors.card,
         border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
-        modifier = modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth().semantics { this.selected = isActive }
     ) {
         Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -286,73 +296,19 @@ private fun AgyModelCard(
                 }
             }
             if (variants.size > 1) {
-                Spacer(Modifier.height(10.dp))
-                TierSelector(variants, selectedModelId, accent, enabled = !editing, onSelect = onSelect)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Thinking levels: ${variants.joinToString(" · ") { levelName(it) }}",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             if (groupControl != null) {
                 Spacer(Modifier.height(10.dp))
                 groupControl()
             }
-        }
-    }
-}
-
-/** Low / Medium / High as a fast lightweight pill track without per-card subcomposition lag. */
-@Composable
-private fun TierSelector(
-    variants: List<ModelVariant>,
-    selectedModelId: String,
-    accent: Color,
-    enabled: Boolean,
-    onSelect: (String) -> Unit
-) {
-    val selIdx = variants.indexOfFirst { it.model.id == selectedModelId }
-    val track = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-    Row(
-        Modifier.fillMaxWidth().height(36.dp).clip(RoundedCornerShape(10.dp)).background(track).padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp)
-    ) {
-        variants.forEachIndexed { i, v ->
-            val on = i == selIdx
-            val content = if (on) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
-            Box(
-                Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (on) accent else Color.Transparent)
-                    .clickable(enabled = enabled) { onSelect(v.model.id) },
-                contentAlignment = Alignment.Center
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    val level = tierRank(v.tierLabel).takeIf { it in 1..3 }
-                    if (level != null) {
-                        TierBars(level, content)
-                        Spacer(Modifier.width(6.dp))
-                    }
-                    Text(
-                        v.tierLabel.ifBlank { v.model.displayName },
-                        fontSize = 12.sp,
-                        fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium,
-                        color = content,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-    }
-}
-
-/** Three small bars, [level] of them lit: how much the tier thinks. */
-@Composable
-private fun TierBars(level: Int, color: Color) {
-    Row(horizontalArrangement = Arrangement.spacedBy(1.5.dp), verticalAlignment = Alignment.Bottom) {
-        for (i in 1..3) {
-            Box(
-                Modifier.width(3.dp).height((3 + i * 3).dp).clip(RoundedCornerShape(1.dp))
-                    .background(if (i <= level) color else color.copy(alpha = 0.28f))
-            )
         }
     }
 }
@@ -363,6 +319,19 @@ private fun tierRank(label: String): Int = when (label.lowercase()) {
     "high" -> 3
     else -> 4
 }
+
+private fun levelName(v: ModelVariant): String = when {
+    v.model.levelKey.isNotBlank() -> v.tierLabel.ifBlank { v.model.levelKey }
+    tierRank(v.tierLabel) == 1 -> "Low"
+    tierRank(v.tierLabel) == 2 -> "Medium"
+    tierRank(v.tierLabel) == 3 -> "High"
+    else -> v.tierLabel.ifBlank { v.model.displayName }
+}
+
+private fun variantWithLevel(variants: List<ModelVariant>, level: String): ModelVariant? =
+    level.takeIf { it.isNotBlank() }?.let { l ->
+        variants.firstOrNull { it.model.levelKey.equals(l, ignoreCase = true) } ?: variants.firstOrNull { it.tierLabel.equals(l, ignoreCase = true) }
+    }
 
 /** Tapping a card (not a tier) picks the server's default tier, else Medium, else the first. */
 private fun defaultVariant(variants: List<ModelVariant>): ModelVariant =

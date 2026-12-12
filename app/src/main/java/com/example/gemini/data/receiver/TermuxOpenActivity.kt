@@ -1,9 +1,9 @@
 package com.example.gemini.data.receiver
 
-import android.app.Activity
 import android.os.Bundle
+import com.example.gemini.SafeActivity
 
-open class TermuxOpenActivity : Activity() {
+open class TermuxOpenActivity : SafeActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

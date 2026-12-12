@@ -152,6 +152,7 @@ class AppUpdateManager(private val context: Context) {
         downloadUrl: String,
         onProgress: (Float, Long, Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
+        var targetFile: File? = null
         try {
             val request = Request.Builder()
                 .url(downloadUrl)
@@ -160,6 +161,7 @@ class AppUpdateManager(private val context: Context) {
 
             val response = httpClient.newCall(request).execute()
             if (!response.isSuccessful) {
+                response.close()
                 return@withContext Result.failure(Exception("Download failed: HTTP ${response.code}"))
             }
 
@@ -167,10 +169,21 @@ class AppUpdateManager(private val context: Context) {
             val totalBytes = body.contentLength()
 
             val targetDir = context.externalCacheDir ?: context.cacheDir
-            val targetFile = File(targetDir, "antiGem_update_${System.currentTimeMillis()}.apk")
+            if (totalBytes > 0) {
+                com.example.gemini.data.local.StorageSpace.shortage(
+                    targetDir,
+                    totalBytes * 2 + com.example.gemini.data.local.StorageSpace.MARGIN_BYTES,
+                    "the update"
+                )?.let {
+                    response.close()
+                    return@withContext Result.failure(Exception(it))
+                }
+            }
+            val apkFile = File(targetDir, "antiGem_update_${System.currentTimeMillis()}.apk")
+            targetFile = apkFile
 
             body.byteStream().use { input ->
-                targetFile.outputStream().use { output ->
+                apkFile.outputStream().use { output ->
                     val buffer = ByteArray(32 * 1024)
                     var bytesRead: Int
                     var downloadedBytes = 0L
@@ -192,9 +205,15 @@ class AppUpdateManager(private val context: Context) {
                 }
             }
 
-            Result.success(targetFile)
+            Result.success(apkFile)
         } catch (e: Exception) {
             Log.e(TAG, "Download APK error: ${e.message}", e)
+            if (com.example.gemini.data.local.StorageSpace.isOutOfSpace(e)) {
+                targetFile?.delete()
+                return@withContext Result.failure(
+                    Exception(com.example.gemini.data.local.StorageSpace.outOfSpaceMessage("the update"))
+                )
+            }
             Result.failure(e)
         }
     }

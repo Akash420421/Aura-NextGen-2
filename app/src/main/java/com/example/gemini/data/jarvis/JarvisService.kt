@@ -39,10 +39,24 @@ class JarvisService : Service() {
     private var session: MediaSession? = null
     private var clicks = 0
     private var clickJob: Job? = null
+    private var foreground = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Android's promise comes first: a service started with startForegroundService must reach startForeground in
+        // time (and before it stops), or Android kills the whole app (ForegroundServiceDidNotStartInTimeException).
+        if (!foreground && !enterForeground()) {
+            if (intent?.action == null) {
+                synchronized(lock) { pending = false; stopWhenStarted = false }
+                if (JarvisController.isAttached) {
+                    JarvisController.setHandsFree(false)
+                    JarvisController.showProblem("Hands-free couldn't start: Android doesn't allow starting a microphone service from the background.")
+                }
+            }
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_TALK -> {
                 if (JarvisController.isAttached) JarvisController.onMicPressed()
@@ -58,10 +72,11 @@ class JarvisService : Service() {
                 return START_NOT_STICKY
             }
         }
-        ensureChannel()
-        val n = notification("Hands-free is on", JarvisController.Phase.IDLE)
-        if (Build.VERSION.SDK_INT >= 30) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-        else startForeground(NOTIF_ID, n)
+        val stopNow = synchronized(lock) { pending = false; stopWhenStarted.also { stopWhenStarted = false } }
+        if (stopNow) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         acquireWakeLock()
         startMediaSession()
         ShakeWakeDetector.sync(this)
@@ -87,6 +102,20 @@ class JarvisService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    private fun enterForeground(): Boolean {
+        ensureChannel()
+        val n = notification(if (JarvisPreferences.handsFree.value) "Hands-free is on" else "Jarvis is listening", JarvisController.Phase.IDLE)
+        return try {
+            if (Build.VERSION.SDK_INT >= 30) startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+            else startForeground(NOTIF_ID, n)
+            foreground = true
+            synchronized(lock) { running = true }
+            true
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     /** Headset and Bluetooth buttons reach Jarvis through a media session (works while no music app holds the button). */
@@ -163,8 +192,13 @@ class JarvisService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
-        if (phase == JarvisController.Phase.LISTENING) b.addAction(0, "Send", action(ACTION_SEND, 3))
-        else b.addAction(0, "Talk", action(ACTION_TALK, 1))
+        val talk = if (Build.VERSION.SDK_INT >= 31) action(ACTION_TALK, 1)
+        else PendingIntent.getActivity(this, 1, Intent(this, JarvisTalkActivity::class.java).setAction(JarvisLauncher.ACTION_TALK)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), flags)
+        fun locked(label: String, pi: PendingIntent) =
+            NotificationCompat.Action.Builder(0, label, pi).setAuthenticationRequired(true).build()
+        if (phase == JarvisController.Phase.LISTENING) b.addAction(locked("Send", action(ACTION_SEND, 3)))
+        else b.addAction(locked("Talk", talk))
         b.addAction(0, "Stop", action(ACTION_STOP, 2))
         return b.build()
     }
@@ -177,6 +211,7 @@ class JarvisService : Service() {
         session = null
         runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
         ShakeWakeDetector.stop()
+        if (foreground) synchronized(lock) { running = false }
         super.onDestroy()
     }
 
@@ -187,11 +222,32 @@ class JarvisService : Service() {
         const val ACTION_SEND = "com.example.gemini.jarvis.SEND"
         const val ACTION_STOP = "com.example.gemini.jarvis.STOP"
 
+        private val lock = Any()
+        private var pending = false
+        private var stopWhenStarted = false
+        private var running = false
+
         fun start(context: Context) {
-            ContextCompat.startForegroundService(context, Intent(context, JarvisService::class.java))
+            synchronized(lock) { pending = true; stopWhenStarted = false }
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, JarvisService::class.java))
+            } catch (e: RuntimeException) {
+                synchronized(lock) { pending = false }
+                throw e
+            }
+        }
+
+        val isRunning: Boolean get() = synchronized(lock) { running }
+
+        fun talk(context: Context) {
+            ContextCompat.startForegroundService(context, Intent(context, JarvisService::class.java).setAction(ACTION_TALK))
         }
 
         fun stop(context: Context) {
+            synchronized(lock) {
+                if (pending) { stopWhenStarted = true; return }
+                if (!running) return
+            }
             context.stopService(Intent(context, JarvisService::class.java))
         }
     }

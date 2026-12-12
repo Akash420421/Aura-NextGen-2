@@ -250,6 +250,43 @@ fun codexStatusEntry(
     }
 }
 
+fun dshStatusEntry(
+    state: com.example.gemini.data.agent.dsh.DshState,
+    status: com.example.gemini.data.agent.dsh.DshStatus?,
+    serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit
+): AgentStatusEntry {
+    val color = when (state) {
+        com.example.gemini.data.agent.dsh.DshState.READY -> SystemStatus.READY.dotColor
+        com.example.gemini.data.agent.dsh.DshState.CHECKING -> SystemStatus.STARTING.dotColor
+        com.example.gemini.data.agent.dsh.DshState.OFFLINE, com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> SystemStatus.OFFLINE.dotColor
+        else -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(AgentKind.DSH, "Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
+    }
+    if (state == com.example.gemini.data.agent.dsh.DshState.OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(AgentKind.DSH, "Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
+    }
+    fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
+        AgentKind.DSH, state.label, color, detail, action,
+        pending = state == com.example.gemini.data.agent.dsh.DshState.CHECKING,
+        isReady = state == com.example.gemini.data.agent.dsh.DshState.READY
+    )
+    return when (state) {
+        com.example.gemini.data.agent.dsh.DshState.CHECKING -> entry("Starting… waiting for the server.")
+        com.example.gemini.data.agent.dsh.DshState.READY -> entry(status?.version?.takeIf { it.isNotBlank() }?.let { "dsh $it" })
+        com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> entry("DeepSeek Harness is not installed yet: the server installs it (a minute or two, 0.7 GB).", AgentStatusAction("Install", onSetup))
+        com.example.gemini.data.agent.dsh.DshState.DISABLED -> entry("The server was started with DeepSeek Harness turned off. Restart it to use it.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.dsh.DshState.OUTDATED -> entry("This server has no DeepSeek Harness support yet. Update the app and restart the server.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.dsh.DshState.OFFLINE -> entry("The server is not running.", AgentStatusAction("Start", onRestartServer))
+        com.example.gemini.data.agent.dsh.DshState.ERROR -> entry(status?.error, AgentStatusAction("Retry", onRetry))
+    }
+}
+
 fun apiKeyStatusEntry(
     configuredCount: Int,
     modelCount: Int,
@@ -332,6 +369,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
                 AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
                 AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
+                AgentKind.DSH -> Text("DS", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
@@ -416,9 +454,10 @@ fun AgentStatusIndicator(
     val claude = entries.find { it.agent == AgentKind.CLAUDE }
     val openCode = entries.find { it.agent == AgentKind.OPENCODE }
     val codex = entries.find { it.agent == AgentKind.CODEX }
+    val dsh = entries.find { it.agent == AgentKind.DSH }
     val apiKey = entries.find { it.agent == AgentKind.API_KEY }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex, apiKey).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, apiKey).map { it.color }
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center

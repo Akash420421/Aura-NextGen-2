@@ -112,6 +112,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
+        AgentKind.DSH -> "DeepSeek Harness"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -140,6 +141,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             AgentKind.AGY.name to "Antigravity",
                             AgentKind.OPENCODE.name to "OpenCode",
                             AgentKind.CODEX.name to "Codex",
+                            AgentKind.DSH.name to "DeepSeek Harness",
                             AgentKind.API_KEY.name to "API Key"
                         ),
                         agentName
@@ -153,6 +155,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         AgentKind.CLAUDE -> vm.claudeBackend.availableModels
                         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels
                         AgentKind.CODEX -> vm.codexBackend.availableModels
+                        AgentKind.DSH -> vm.dshBackend.availableModels
                         AgentKind.API_KEY -> vm.directApiBackend.availableModels
                         else -> vm.agyBackend.enabledModels
                     }).collectAsState()
@@ -252,11 +255,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             // Codex keeps them in its own config.toml
                             var codexServers by remember { mutableStateOf<Set<String>>(emptySet()) }
                             val reloadCodexMcp: () -> Unit = { scope.launch { vm.codexBackend.mcpServerNames().onSuccess { codexServers = it } } }
+                            val dshConfig by vm.dshBackend.settings.config.collectAsState()
                             LaunchedEffect(agent) {
                                 when (agent) {
                                     AgentKind.CLAUDE -> vm.claudeConfig.loadMcp(null)
                                     AgentKind.OPENCODE -> reloadOpenCodeMcp()
                                     AgentKind.CODEX -> reloadCodexMcp()
+                                    AgentKind.DSH -> vm.dshBackend.settings.refresh()
                                     AgentKind.AGY -> vm.loadMcpServers()
                                     AgentKind.API_KEY -> Unit
                                 }
@@ -264,12 +269,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             val mcpState = when (agent) {
                                 AgentKind.CLAUDE -> claudeServers.firstOrNull { it.name == name }?.status
                                 AgentKind.AGY -> agyServers.firstOrNull { it.name == name }?.status
-                                AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.API_KEY -> null
+                                AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.API_KEY -> null
                             }
                             val mcpAdded = when (agent) {
                                 AgentKind.CLAUDE -> claudeServers.any { it.name == name }
                                 AgentKind.OPENCODE -> name in openCodeServers
                                 AgentKind.CODEX -> name in codexServers
+                                AgentKind.DSH -> dshConfig?.mcp?.any { it.name == name && !it.disabled } == true
                                 AgentKind.AGY -> agyServers.any { it.name == name }
                                 AgentKind.API_KEY -> true
                             }
@@ -279,6 +285,16 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                 mcpAdded, if (mcpAdded) "Refresh" else "Add"
                             ) {
                                 when (agent) {
+                                    AgentKind.DSH -> {
+                                        val cfg = dshConfig
+                                        if (mcpAdded || cfg == null) vm.dshBackend.settings.refresh()
+                                        else {
+                                            val server = com.example.gemini.data.agent.dsh.DshMcpServer(name = name, transport = "streamable-http", url = url, headers = headers)
+                                            vm.dshBackend.settings.saveMcp(cfg.mcp.filter { it.name != name } + server) { err ->
+                                                Toast.makeText(context, err ?: "Added to DeepSeek Harness", if (err == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    }
                                     AgentKind.CODEX -> {
                                         if (mcpAdded) reloadCodexMcp()
                                         else scope.launch {

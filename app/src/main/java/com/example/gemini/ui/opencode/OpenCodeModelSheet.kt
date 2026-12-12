@@ -1,7 +1,7 @@
 package com.example.gemini.ui.opencode
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -57,6 +58,8 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
     val error by backend.modelsError.collectAsState()
     val zeroModelProviders by backend.connectedProvidersWithZeroModels.collectAsState()
     var query by remember { mutableStateOf("") }
+    // the provider chip last picked (blank = All); a provider that is gone or hidden shows All
+    var filter by remember { mutableStateOf(backend.prefs.pickerProvider()) }
     LaunchedEffect(Unit) { backend.refreshModels() }
 
     ModalBottomSheet(
@@ -75,12 +78,26 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 onRefresh = { backend.refreshModels() }
             )
             Spacer(Modifier.height(10.dp))
+            // one chip per provider (in the list's order), shown once there are two; the search looks inside the picked one
+            val byProvider = models.groupBy { it.id.substringBefore('/') }
+            val chips = if (byProvider.size < 2) emptyList() else {
+                listOf(com.example.gemini.ui.models.ProviderChip("", "All", models.size)) +
+                    byProvider.map { (id, list) -> com.example.gemini.ui.models.ProviderChip(id, list.first().baseName.ifBlank { id }, list.size, list.any { it.id == selected }) }
+            }
+            val shownProvider = filter.takeIf { f -> chips.any { it.key == f } }.orEmpty()
             if (models.size > 8) {
                 OutlinedTextField(
                     value = query, onValueChange = { query = it }, singleLine = true,
                     leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text("Search models or providers") },
                     shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
                 )
+                Spacer(Modifier.height(8.dp))
+            }
+            if (chips.isNotEmpty()) {
+                com.example.gemini.ui.models.ProviderFilterRow(chips, shownProvider, OpenCodeAccent) {
+                    filter = it
+                    backend.prefs.setPickerProvider(it)
+                }
                 Spacer(Modifier.height(8.dp))
             }
             error?.let { Text(it, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(vertical = 6.dp)) }
@@ -108,7 +125,8 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                 }
             }
             val shown = models.filter {
-                query.isBlank() || it.displayName.contains(query, true) || it.id.contains(query, true) || it.description.contains(query, true)
+                (shownProvider.isEmpty() || it.id.substringBefore('/') == shownProvider) &&
+                    (query.isBlank() || it.displayName.contains(query, true) || it.id.contains(query, true) || it.description.contains(query, true))
             }
             val groups = shown.groupBy { it.baseName.ifBlank { it.id.substringBefore('/') } }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
@@ -126,7 +144,7 @@ fun OpenCodeModelSheet(backend: OpenCodeChatBackend, onOpenSettings: () -> Unit,
                             shape = RoundedCornerShape(14.dp),
                             color = if (isOn) OpenCodeAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, if (isOn) OpenCodeAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).clickable {
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(14.dp)).selectable(selected = isOn, role = Role.RadioButton) {
                                 backend.selectModel(m.id)
                                 onDismiss()
                             }

@@ -62,6 +62,8 @@ class AgyConversationService {
                     val removedIds = response.deletes.toMutableSet()
 
                     for ((cid, summaryObj) in response.updates) {
+                        // what the chat waits for and the step it is on, for notifications (idle chats: one map read)
+                        if (!cloud) com.example.gemini.data.attention.AttentionHub.onAgySummary(cid, summaryObj)
                         val annotations = summaryObj.annotations
                         if (annotations != null) lastAnnotations[cid] = annotations else lastAnnotations.remove(cid)
                         val annTitle = annotations?.title?.takeIf { it.isNotBlank() }
@@ -77,25 +79,36 @@ class AgyConversationService {
                         }
 
                         val summary = annTitle ?: rawSummary ?: "Conversation"
+                        val createdTime = summaryObj.created_time?.let { ts ->
+                            ts.seconds * 1000L + (ts.nanos / 1_000_000L)
+                        }
                         val lastModEpoch = summaryObj.last_modified_time?.let { ts ->
                             ts.seconds * 1000L + (ts.nanos / 1_000_000L)
-                        } ?: System.currentTimeMillis()
+                        } ?: if (cloud || summaryObj.cloud) {
+                            // a cloud chat without the time: its start time (0 if none; AgyChatBackend keeps the newest
+                            // time it saw), never "now", which lifted it to the top of the list until the next frame
+                            createdTime ?: 0L
+                        } else System.currentTimeMillis()
 
-                        val createdEpoch = summaryObj.created_time?.let { ts ->
-                            ts.seconds * 1000L + (ts.nanos / 1_000_000L)
-                        } ?: lastModEpoch
+                        val createdEpoch = createdTime ?: lastModEpoch
 
                         val notFullyIdle = summaryObj.not_fully_idle
                         val hasActivity = summaryObj.has_activity
                         val isRunning = status == CascadeRunStatus.CASCADE_RUN_STATUS_RUNNING
 
                         val metaObj = summaryObj.trajectory_metadata
-                        val parentCid = metaObj?.parent_conversation_id?.takeIf { it.isNotBlank() }
-                            ?: summaryObj.fork_parent_conversation_id.takeIf { it.isNotBlank() }
+                        val toolSource = metaObj?.source_metadata?.tool
+                        val parentCid = metaObj?.parent_conversation_id?.takeIf { it.isNotBlank() && it != cid }
+                            ?: toolSource?.conversation_id?.takeIf { it.isNotBlank() && it != cid }
+                            ?: summaryObj.fork_parent_conversation_id.takeIf { it.isNotBlank() && it != cid }
+                            ?: metaObj?.root_conversation_id?.takeIf { it.isNotBlank() && it != cid }
                         val subagentSpec = metaObj?.subagent_spec
                         val subagentRole = subagentSpec?.role?.takeIf { it.isNotBlank() }
+                            ?: toolSource?.title?.takeIf { it.isNotBlank() }
                         val subagentTypeName = subagentSpec?.type_name?.takeIf { it.isNotBlank() }
-                        val nestingDepth = metaObj?.nesting_depth ?: 0
+                            ?: toolSource?.tool_call?.name?.takeIf { it.isNotBlank() }
+                        val nestingDepth = metaObj?.nesting_depth?.takeIf { it > 0 }
+                            ?: if (parentCid != null) 1 else 0
 
                         val wsUri = metaObj?.workspace_uris?.firstOrNull { it.isNotBlank() }
                             ?: summaryObj.workspaces.firstOrNull()?.workspace_folder_absolute_uri?.takeIf { it.isNotBlank() }
@@ -126,6 +139,7 @@ class AgyConversationService {
                             )
                         )
                     }
+                    if (!cloud) com.example.gemini.data.attention.AttentionHub.onAgyRemoved(removedIds)
                     emit(SummariesUpdate(frameList, removedIds))
                 } catch (e: Exception) {
                     Log.e(TAG, "Error processing conversation updates: ${e.message}", e)
@@ -237,6 +251,49 @@ class AgyConversationService {
             res.steps
         }
     }
+
+    /**
+     * The full copy of the step at [stepIndex] (the live stream's PROD_UI verbosity leaves out diffs, file contents and
+     * pictures), read when its card is opened. Tries `/api/agy/step` on the bridge first, falling back to the hub.
+     */
+    suspend fun getFullStepCandidates(cascadeId: String, stepIndex: Int): List<Step> =
+        withContext(Dispatchers.IO) {
+            bridgeStepCandidates(cascadeId, stepIndex)?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
+            val req = GetCascadeTrajectoryStepsRequest(
+                cascade_id = cascadeId,
+                step_offset = stepIndex,
+                trajectory_verbosity = ClientTrajectoryVerbosity.CLIENTTRAJECTORYVERBOSITY_CLIENT_TRAJECTORY_VERBOSITY_UNSPECIFIED
+            )
+            val steps = AgyLanguageService.GetCascadeTrajectorySteps().executeSafely(req).getOrNull()?.steps
+                ?: return@withContext emptyList()
+            listOfNotNull(steps.firstOrNull(), steps.getOrNull(stepIndex)?.takeIf { stepIndex > 0 })
+        }
+
+    /**
+     * The full checkpoint (compaction) at [stepIndex]. The live stream sends a checkpoint step without its summary and
+     * counts, so its row reads them here. Null when it can't be read.
+     */
+    suspend fun getCheckpoint(cascadeId: String, stepIndex: Int): exa.language_server_pb.CortexStepCheckpoint? =
+        withContext(Dispatchers.IO) {
+            val req = GetCascadeTrajectoryStepsRequest(
+                cascade_id = cascadeId,
+                step_offset = stepIndex,
+                trajectory_verbosity = ClientTrajectoryVerbosity.CLIENTTRAJECTORYVERBOSITY_CLIENT_TRAJECTORY_VERBOSITY_UNSPECIFIED
+            )
+            val steps = AgyLanguageService.GetCascadeTrajectorySteps().executeSafely(req).getOrNull()?.steps ?: return@withContext null
+            steps.firstOrNull()?.checkpoint ?: steps.getOrNull(stepIndex)?.checkpoint
+        }
+
+    private fun bridgeStepCandidates(cascadeId: String, stepIndex: Int): List<Step>? = runCatching {
+        val base = AuthPreferences.currentBridgeHttpUrl.trimEnd('/').takeIf { it.isNotBlank() } ?: return null
+        val url = "$base/api/agy/step?cascade=${java.net.URLEncoder.encode(cascadeId, "UTF-8")}&index=$stepIndex"
+        val request = okhttp3.Request.Builder().url(url).get().build()
+        com.example.gemini.data.remote.AgyBridgeService.instance.client.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val bytes = resp.body?.bytes() ?: return null
+            exa.language_server_pb.GetCascadeTrajectoryStepsResponse.ADAPTER.decode(bytes).steps
+        }
+    }.getOrNull()
 
     private fun toModelProto(name: String?): Model? {
         if (name.isNullOrBlank()) return null

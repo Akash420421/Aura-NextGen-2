@@ -376,11 +376,17 @@ object X11DesktopManager {
         appendLog("$ $command")
         val result = shell(command, timeoutSeconds) { line -> if (line.isNotBlank()) appendLog(line) }
         if (result.exitCode != 0) {
-            report("Failed (exit ${result.exitCode}). Check the log, or run \"pkg upgrade\" in the terminal and try again.", isError = true)
+            report(
+                if (ranOutOfSpace()) com.example.gemini.data.local.StorageSpace.outOfSpaceMessage()
+                else "Failed (exit ${result.exitCode}). Check the log, or run \"pkg upgrade\" in the terminal and try again.",
+                isError = true
+            )
         } else {
             appendLog("✓ Done")
         }
     }
+
+    private fun ranOutOfSpace() = _state.value.log.takeLast(40).any(com.example.gemini.data.local.StorageSpace::isOutOfSpaceLine)
 
     private suspend fun shell(command: String, timeoutSeconds: Long, onLine: ((String) -> Unit)? = null): LocalCommandResult =
         LocalEnvironmentManager.executeCommand(

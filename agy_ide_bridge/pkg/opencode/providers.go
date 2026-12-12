@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,8 +21,9 @@ import (
 // the app connects those with a key through OpenCode's own integration API.
 
 const (
-	KindOpenAI    = "openai"    // POST {base}/chat/completions
-	KindAnthropic = "anthropic" // POST {base}/messages
+	KindOpenAI          = "openai"           // POST {base}/chat/completions
+	KindOpenAIResponses = "openai-responses" // POST {base}/responses (gateways that only serve the Responses API)
+	KindAnthropic       = "anthropic"        // POST {base}/messages
 )
 
 var providerIDRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,39}$`)
@@ -106,11 +108,19 @@ func (m *Manager) writeConfig() error {
 	if err != nil {
 		return err
 	}
+	// OpenCode drops a config provider whose id is one it has built in; rename it to a free custom id.
+	if renameBuiltinIDs(list, m.builtinProviderIDs()) {
+		if err := writePrivate(m.providersPath(), list); err != nil {
+			return err
+		}
+	}
 	providers := map[string]interface{}{}
 	for _, p := range list {
 		pkg := "@opencode/ai/providers/openai-compatible"
 		if p.Kind == KindAnthropic {
 			pkg = "@opencode/ai/providers/anthropic-compatible"
+		} else if p.Kind == KindOpenAIResponses {
+			pkg = "@opencode/ai/providers/openai-compatible/responses"
 		}
 		settings := map[string]interface{}{"baseURL": strings.TrimRight(p.BaseURL, "/")}
 		if p.APIKey != "" {
@@ -139,11 +149,13 @@ func (m *Manager) writeConfig() error {
 			if md.Images {
 				input = append(input, "image")
 			}
-			caps := map[string]interface{}{"tools": !md.NoTools, "input": input, "output": []string{"text"}}
-			if md.Reasoning {
-				caps["reasoning"] = true
+			// OpenCode v2 has no "reasoning" capability: one model with it makes OpenCode drop the whole provider. A
+			// reasoning model is told by the field its thinking streams in instead (an Anthropic one sends thinking blocks).
+			// reasoningField is a Chat Completions setting; Responses streams reasoning as its own items
+			entry["capabilities"] = map[string]interface{}{"tools": !md.NoTools, "input": input, "output": []string{"text"}}
+			if md.Reasoning && p.Kind == KindOpenAI {
+				entry["compatibility"] = map[string]interface{}{"reasoningField": reasoningField(p.BaseURL)}
 			}
-			entry["capabilities"] = caps
 			models[md.ID] = entry
 		}
 		entry := map[string]interface{}{
@@ -169,13 +181,107 @@ func (m *Manager) writeConfig() error {
 	if !lmstudioTaken {
 		cfg["disabled_providers"] = []string{"lmstudio"}
 	}
-	if servers, err := m.loadMcp(); err == nil && len(servers) > 0 {
+	servers, mcpErr := m.loadMcp()
+	if mcpErr != nil || servers == nil {
+		servers = map[string]json.RawMessage{}
+	}
+	// Teams members / Crew bots: their hidden agents, the shared team MCP server and the tool patterns denied to every
+	// other chat (crew.go); the user's own server of the same name wins
+	if crew, err := m.loadCrew(); err == nil {
+		mergeCrew(cfg, servers, crew)
+	}
+	if len(servers) > 0 {
 		cfg["mcp"] = map[string]interface{}{"servers": servers}
 	}
 	if instrPath := m.ensureBrowserInstructionsFile(); instrPath != "" {
 		cfg["instructions"] = []string{instrPath}
 	}
+	// skills and MCP servers turned off in the app: OpenCode's policies take a denied one out of every chat
+	var policies []map[string]string
+	for _, kind := range []string{"skill", "mcp"} {
+		for _, id := range m.loadTurnedOff(kind) {
+			policies = append(policies, map[string]string{"action": kind + ".use", "resource": id, "effect": "deny"})
+		}
+	}
+	if len(policies) > 0 {
+		cfg["policies"] = policies
+	}
 	return writePrivate(m.configPath(), cfg)
+}
+
+// Skills and MCP servers turned off in the app, kept in the bridge's config like the custom providers. OpenCode's
+// skill id is the skill's folder name; an MCP server is its name (the user's own config's servers too).
+
+func (m *Manager) turnedOffPath(kind string) string {
+	if kind == "mcp" {
+		return filepath.Join(m.dataDir(), "disabled_mcp.json")
+	}
+	return filepath.Join(m.dataDir(), "disabled_skills.json")
+}
+
+// loadTurnedOff reads the turned-off ids of [kind] (skill | mcp), sorted (the caller holds provMu).
+func (m *Manager) loadTurnedOff(kind string) []string {
+	data, err := os.ReadFile(m.turnedOffPath(kind))
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	if json.Unmarshal(data, &ids) != nil {
+		return nil
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func (m *Manager) turnedOff(kind string) map[string]bool {
+	m.provMu.Lock()
+	defer m.provMu.Unlock()
+	out := map[string]bool{}
+	for _, id := range m.loadTurnedOff(kind) {
+		out[id] = true
+	}
+	return out
+}
+
+// setTurnedOff turns [id] of [kind] off or on for every OpenCode chat; a running server reloads its config.
+func (m *Manager) setTurnedOff(ctx context.Context, kind, id string, off bool) error {
+	m.provMu.Lock()
+	set := map[string]bool{}
+	for _, s := range m.loadTurnedOff(kind) {
+		set[s] = true
+	}
+	if set[id] == off {
+		m.provMu.Unlock()
+		return nil
+	}
+	if off {
+		set[id] = true
+	} else {
+		delete(set, id)
+	}
+	ids := make([]string, 0, len(set))
+	for s := range set {
+		ids = append(ids, s)
+	}
+	sort.Strings(ids)
+	if err := writePrivate(m.turnedOffPath(kind), ids); err != nil {
+		m.provMu.Unlock()
+		return err
+	}
+	m.provMu.Unlock()
+	if err := m.writeConfig(); err != nil {
+		return err
+	}
+	m.reloadQuietly(ctx)
+	return nil
+}
+
+// DisabledSkills is the skill folder names turned off in the app.
+func (m *Manager) DisabledSkills() map[string]bool { return m.turnedOff("skill") }
+
+// SetSkillEnabled turns an OpenCode skill off or on.
+func (m *Manager) SetSkillEnabled(ctx context.Context, id string, enabled bool) error {
+	return m.setTurnedOff(ctx, "skill", id, !enabled)
 }
 
 func (m *Manager) ensureBrowserInstructionsFile() string {
@@ -231,8 +337,8 @@ func validate(p *CustomProvider) error {
 	if p.Kind == "" {
 		p.Kind = KindOpenAI
 	}
-	if p.Kind != KindOpenAI && p.Kind != KindAnthropic {
-		return errors.New(`kind must be "openai" or "anthropic"`)
+	if p.Kind != KindOpenAI && p.Kind != KindOpenAIResponses && p.Kind != KindAnthropic {
+		return errors.New(`kind must be "openai", "openai-responses" or "anthropic"`)
 	}
 	if p.Name == "" {
 		return errors.New("a name is required")
@@ -312,19 +418,15 @@ func (m *Manager) handleCustomProviders(w http.ResponseWriter, r *http.Request, 
 				writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": "the id may only use a-z, 0-9, - and _"})
 				return
 			}
-			base := p.ID
-			for n := 2; ; n++ {
-				taken := false
-				for _, q := range list {
-					if q.ID == p.ID {
-						taken = true
-					}
-				}
-				if !taken {
-					break
-				}
-				p.ID = fmt.Sprintf("%s-%d", base, n)
+			taken := map[string]bool{}
+			for _, q := range list {
+				taken[q.ID] = true
 			}
+			builtin := m.builtinProviderIDs()
+			if builtin[p.ID] {
+				p.ID += "-custom"
+			}
+			p.ID = freeProviderID(p.ID, taken, builtin)
 			list = append(list, p)
 		}
 		if err := m.saveProviders(list); err != nil {
@@ -392,6 +494,9 @@ func (m *Manager) handleFetchModels(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	// the catalog loads while the endpoint answers (downloaded once a day, else read from disk)
+	catalogReady := make(chan *modelCatalog, 1)
+	go func() { catalogReady <- m.loadCatalog(r.Context()) }()
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	hreq, err := http.NewRequestWithContext(ctx, http.MethodGet, base+"/models", nil)
@@ -423,14 +528,7 @@ func (m *Manager) handleFetchModels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var parsed struct {
-		Data []struct {
-			ID            string `json:"id"`
-			Name          string `json:"name"`
-			DisplayName   string `json:"display_name"`
-			ContextLength int64  `json:"context_length"`
-			// Ollama / LM Studio style
-			MaxContext int64 `json:"max_context_length"`
-		} `json:"data"`
+		Data []map[string]interface{} `json:"data"`
 		// Ollama native /api/tags style
 		Models []struct {
 			Name  string `json:"name"`
@@ -441,20 +539,27 @@ func (m *Manager) handleFetchModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": "the endpoint's model list is not JSON"})
 		return
 	}
-	out := []CustomModel{}
+
+	type found struct {
+		md   CustomModel
+		caps caps
+		from []string
+	}
+	var list []*found
 	for _, d := range parsed.Data {
-		if d.ID == "" {
+		id := strings.TrimSpace(strOf(d["id"]))
+		if id == "" {
 			continue
 		}
-		name := d.DisplayName
+		name := strOf(d["display_name"])
 		if name == "" {
-			name = d.Name
+			name = strOf(d["name"])
 		}
-		ctxLen := d.ContextLength
-		if ctxLen == 0 {
-			ctxLen = d.MaxContext
+		f := &found{md: CustomModel{ID: id, Name: name}}
+		if f.caps.fill(endpointCaps(d)) {
+			f.from = append(f.from, "endpoint")
 		}
-		out = append(out, CustomModel{ID: d.ID, Name: name, ContextLength: ctxLen})
+		list = append(list, f)
 	}
 	for _, d := range parsed.Models {
 		id := d.Model
@@ -462,11 +567,58 @@ func (m *Manager) handleFetchModels(w http.ResponseWriter, r *http.Request) {
 			id = d.Name
 		}
 		if id != "" {
-			out = append(out, CustomModel{ID: id, Name: d.Name})
+			list = append(list, &found{md: CustomModel{ID: id, Name: d.Name}})
 		}
+	}
+
+	// Ollama says per model what it can do
+	ollama := req.Kind != KindAnthropic && looksLikeOllama(base, parsed.Data, len(parsed.Models) > 0)
+	if ollama && len(list) > 0 {
+		ids := make([]string, 0, len(list))
+		for _, f := range list {
+			ids = append(ids, f.md.ID)
+		}
+		octx, ocancel := context.WithTimeout(r.Context(), 15*time.Second)
+		shown := ollamaCaps(octx, base, key, ids)
+		ocancel()
+		for _, f := range list {
+			if c, ok := shown[f.md.ID]; ok && f.caps.fill(c) {
+				f.from = append(f.from, "ollama")
+			}
+		}
+	}
+
+	// the rest from the catalog, by model id
+	if cat := <-catalogReady; cat != nil {
+		for _, f := range list {
+			c, ok := cat.lookup(f.md.ID)
+			if !ok {
+				continue
+			}
+			if ollama {
+				// Ollama runs a model with a smaller context than its maximum
+				c.Context, c.Output = 0, 0
+			}
+			if f.caps.fill(c) {
+				f.from = append(f.from, "models.dev")
+			}
+		}
+	}
+
+	out := make([]fetchedModel, 0, len(list))
+	for _, f := range list {
+		f.caps.apply(&f.md)
+		out = append(out, fetchedModel{CustomModel: f.md, Detected: strings.Join(f.from, " + ")})
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "models": out})
+}
+
+// fetchedModel is a listed model with what it can do filled in; Detected names where that came from
+// ("endpoint", "ollama", "models.dev", joined by " + "), empty when nothing is known.
+type fetchedModel struct {
+	CustomModel
+	Detected string `json:"detected,omitempty"`
 }
 
 // ---------------------------------------------------------------- MCP servers added from the app
@@ -561,4 +713,58 @@ func (m *Manager) handleMcp(w http.ResponseWriter, r *http.Request, name string)
 	}
 	m.reloadQuietly(r.Context())
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+}
+
+// reasoningField is where an OpenAI-compatible endpoint streams a model's thinking: OpenRouter sends "reasoning",
+// most others (DeepSeek, Qwen, vLLM, LiteLLM…) "reasoning_content".
+func reasoningField(baseURL string) string {
+	if u, err := url.Parse(baseURL); err == nil && strings.HasSuffix(strings.ToLower(u.Hostname()), "openrouter.ai") {
+		return "reasoning"
+	}
+	return "reasoning_content"
+}
+
+// builtinProviderIDs: the providers OpenCode has built in so custom providers never collide with them.
+func (m *Manager) builtinProviderIDs() map[string]bool {
+	ids := map[string]bool{}
+	for _, id := range []string{
+		"opencode", "openrouter", "openai", "anthropic", "google", "google-vertex", "azure", "amazon-bedrock", "github-copilot",
+		"groq", "mistral", "deepseek", "xai", "togetherai", "fireworks-ai", "cerebras", "deepinfra", "huggingface", "ollama",
+		"lmstudio", "vercel", "zai", "moonshotai", "alibaba", "perplexity", "cohere", "nvidia", "gitlab",
+	} {
+		ids[id] = true
+	}
+	if cat := m.cachedCatalog(); cat != nil {
+		for id := range cat.providers {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
+// freeProviderID returns base, or base-2, base-3... when taken or built in.
+func freeProviderID(base string, taken, builtin map[string]bool) string {
+	id := base
+	for n := 2; taken[id] || builtin[id]; n++ {
+		id = fmt.Sprintf("%s-%d", base, n)
+	}
+	return id
+}
+
+// renameBuiltinIDs gives each provider with a built-in id its own ("openrouter" -> "openrouter-custom").
+func renameBuiltinIDs(list []CustomProvider, builtin map[string]bool) bool {
+	taken := map[string]bool{}
+	for _, p := range list {
+		taken[p.ID] = true
+	}
+	changed := false
+	for i := range list {
+		if builtin[list[i].ID] {
+			id := freeProviderID(list[i].ID+"-custom", taken, builtin)
+			taken[id] = true
+			list[i].ID = id
+			changed = true
+		}
+	}
+	return changed
 }

@@ -17,7 +17,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -104,6 +106,44 @@ fun Modifier.bouncyVerticalScroll(state: ScrollState): Modifier {
     return this
         .bounceWhenNotScrollable(!canScroll, bounce)
         .verticalScroll(state, enabled = canScroll, overscrollEffect = bounce)
+}
+
+/**
+ * [bounceWhenNotScrollable] for a row: while [active] (the row's content fits, so it cannot scroll), a sideways drag
+ * pulls [effect] and letting go springs back or bounces. Up / down drags and taps are left alone.
+ */
+fun Modifier.bounceSidewaysWhenNotScrollable(active: Boolean, effect: BouncyOverscrollEffect): Modifier =
+    if (!active) this else pointerInput(effect) {
+        try {
+            val tracker = VelocityTracker()
+            detectHorizontalDragGestures(
+                onDragStart = { tracker.resetTracking() },
+                onDragEnd = { effect.release(tracker.calculateVelocity()) },
+                onDragCancel = { effect.release(Velocity.Zero) },
+                onHorizontalDrag = { change, dx ->
+                    tracker.addPointerInputChange(change)
+                    change.consume()
+                    effect.applyToScroll(Offset(dx, 0f), NestedScrollSource.UserInput) { Offset.Zero }
+                }
+            )
+        } finally {
+            // taken off in the middle of a drag (the row became scrollable): never leave the content moved
+            effect.settle()
+        }
+    }
+
+/**
+ * `horizontalScroll` with the iOS bounce at both ends, also when the content fits and nothing can scroll (a short row):
+ * a sideways drag then still pulls the whole row and springs back.
+ */
+@Composable
+fun Modifier.bouncyHorizontalScroll(state: ScrollState): Modifier {
+    val bounce = rememberBouncyOverscrollEffect()
+    // derived: recomposes only when the answer changes, not each time an edge flag flips
+    val canScroll by remember(state) { derivedStateOf { state.canScrollForward || state.canScrollBackward } }
+    return this
+        .bounceSidewaysWhenNotScrollable(!canScroll, bounce)
+        .horizontalScroll(state, enabled = canScroll, overscrollEffect = bounce)
 }
 
 /** What a LazyColumn needs for the bounce (see [rememberBouncyLazyScroll]). */

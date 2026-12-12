@@ -2,7 +2,12 @@ package com.example.gemini.data.remote
 
 import android.util.Log
 import com.example.gemini.data.preferences.AuthPreferences
+import com.example.gemini.data.remote.services.AgyChatService
 import com.example.gemini.data.remote.services.AgyProjectService
+import exa.language_server_pb.SlashCommandInfo
+import exa.language_server_pb.SlashCommandType
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -10,117 +15,145 @@ data class SlashCommandItem(
     val name: String,
     val command: String,
     val description: String,
-    val type: String = "skill", // "skill" or "command"
+    val type: String = "skill", // "skill", "command", or "app"
     val pluginName: String? = null,
     val path: String = "",
     /** What the command expects after its name (Claude's `argumentHint`); blank = it runs as is. */
     val argumentHint: String = ""
 )
 
+/**
+ * Antigravity's "/" menu: the commands and skills the hub lists for the open chat (GetSlashCommands, the list the agy
+ * CLI shows), plus `/context`, which the app answers itself. A sent message that starts with one of the hub's commands
+ * goes out as its scope item ([leadingCommands]): the hub runs a command only that way, never from plain text.
+ */
 object SlashCommandsCache {
     private const val TAG = "SlashCommandsCache"
     private val mutex = Mutex()
-    private var inMemoryCache: List<SlashCommandItem>? = null
 
-    // Standard built-in Antigravity slash commands
-    val BUILTIN_COMMANDS = listOf(
-        SlashCommandItem("goal", "/goal", "Run a long-running task overnight and be extra thorough until the goal is achieved", "command"),
-        SlashCommandItem("schedule", "/schedule", "Schedule a one-shot timer or recurring cron job", "command"),
-        SlashCommandItem("browser", "/browser", "Interact with web applications or search and browse the web", "command"),
-        SlashCommandItem("plan", "/plan", "Create an implementation plan before taking action", "command"),
-        SlashCommandItem("grill-me", "/grill-me", "Interactive interview to resolve design decisions and align on approach", "command"),
-        SlashCommandItem("teamwork-preview", "/teamwork-preview", "Coordinate a team of autonomous agents working together", "command"),
-        SlashCommandItem("learn", "/learn", "Persist custom setup and learned behaviors for future tasks", "command"),
-        SlashCommandItem("boost", "/boost", "Deep thinking, strategic planning, and verification for complex tasks", "command"),
-        SlashCommandItem("terminal", "/terminal", "Open terminal session or execute local shell commands", "command"),
-        SlashCommandItem("ide", "/ide", "Open the code editor IDE", "command")
-    )
+    /** What the list is read for: the open chat ([cascadeId] blank while the hub doesn't have it yet), its folder, its model. */
+    data class Request(val cascadeId: String, val workspaceUri: String, val modelEnum: String)
 
-    // Fallback known skills
-    val DEFAULT_SKILLS = listOf(
-        SlashCommandItem("android-cli", "/android-cli", "Android CLI tools, emulator, SDK management, APK building", "skill", "android-cli-plugin"),
-        SlashCommandItem("chrome-extensions", "/chrome-extensions", "Build and publish Chrome Extensions using Manifest V3 best practices", "skill", "modern-web-guidance-plugin"),
-        SlashCommandItem("modern-web-guidance", "/modern-web-guidance", "Search tool for modern web development best practices (HTML/CSS/JS/React/Vue)", "skill", "modern-web-guidance-plugin"),
-        SlashCommandItem("agy-customizations", "/agy-customizations", "Comprehensive guide for skills, rules, plugins, hooks, MCP servers", "skill"),
-        SlashCommandItem("antigravity-guide", "/antigravity-guide", "Comprehensive guide and quick reference for Google Antigravity (AGY CLI, 2.0, IDE, SDK)", "skill"),
-        SlashCommandItem("generative_ui", "/generative_ui", "Render rich interactive HTML widgets inline in chat or as artifacts", "skill"),
-        SlashCommandItem("migrate-workflows", "/migrate-workflows", "Automatically migrate legacy workflows to modern skills", "skill"),
-        SlashCommandItem("permissioned-github", "/permissioned-github", "GitHub integration, PRs, issues, repository operations", "skill")
-    )
+    /** Set by the Antigravity backend: the request for the chat on screen (null: no Antigravity chat to ask for). */
+    @Volatile
+    var requestProvider: (() -> Request?)? = null
+
+    /** `/context` (Antigravity): the app's context window dialog. */
+    const val APP_CONTEXT = "context"
+    /** Antigravity's own `/compact`: summarizes the chat now (alone), or first and then answers the text after it. */
+    const val COMPACT = "compact"
+
+    // the hub's commands by lowercase name, as the hub described them (a sent command carries its info back)
+    @Volatile
+    private var infos: Map<String, SlashCommandInfo> = emptyMap()
+    @Volatile
+    private var loadedFor: Request? = null
+    @Volatile
+    private var loaded = false
+
+    private val appItems
+        get() = listOf(SlashCommandItem(APP_CONTEXT, "/$APP_CONTEXT", "Context window usage and what fills it", "app"))
+
+    private val _commands = MutableStateFlow(appItems)
+    /** Antigravity's "/" menu; updated by every read. */
+    val commands: StateFlow<List<SlashCommandItem>> = _commands
 
     /**
-     * Returns cached slash commands & skills immediately from RAM.
-     * When cache is empty, queries the gRPC AGY Hub API (/exa.language_server_pb.LanguageServerService/GetAllSkills),
-     * merges skills and built-in slash commands, and caches the result in RAM.
+     * The menu for the chat on screen. Read again when the chat (or its folder or model) changed, or with [forceRefresh].
+     * A failed read keeps the last list; with none yet it falls back to the skills (GetAllSkills), and commands are then
+     * sent as typed.
      */
+    @Suppress("UNUSED_PARAMETER")
     suspend fun getCommands(
         hubUrl: String = AuthPreferences.currentHubUrl,
         forceRefresh: Boolean = false
     ): List<SlashCommandItem> {
-        // Fast-path: RAM Cache hit (0ms)
-        if (!forceRefresh && inMemoryCache != null && inMemoryCache!!.isNotEmpty()) {
-            return inMemoryCache!!
-        }
-
+        val request = requestProvider?.invoke()
+        if (!forceRefresh && loaded && request == loadedFor) return _commands.value
         return mutex.withLock {
-            if (!forceRefresh && inMemoryCache != null && inMemoryCache!!.isNotEmpty()) {
-                return@withLock inMemoryCache!!
+            if (!forceRefresh && loaded && request == loadedFor) return@withLock _commands.value
+            // a new chat needs the model; a chat the hub has answers for its own setup
+            val defs = request?.takeIf { it.cascadeId.isNotBlank() || it.modelEnum.isNotBlank() }?.let { r ->
+                AgyChatService.instance.getSlashCommands(r.cascadeId, r.workspaceUri, r.modelEnum)
+                    .onFailure { Log.w(TAG, "GetSlashCommands failed: ${it.message}") }
+                    .getOrNull()
             }
-
-            val items = mutableListOf<SlashCommandItem>()
-            val seenNames = mutableSetOf<String>()
-
-            // 1. Fetch live skills from AGY Hub gRPC API (GetAllSkills)
-            try {
-                val skillResult = AgyProjectService.instance.fetchAllSkills(hubUrl)
-                if (skillResult.isSuccess) {
-                    val hubSkills = skillResult.getOrThrow()
-                    for (s in hubSkills) {
-                        if (seenNames.add(s.name.lowercase())) {
-                            val cleanDesc = s.description.trim().lines().firstOrNull { it.isNotBlank() } ?: s.description.trim()
-                            items.add(
-                                SlashCommandItem(
-                                    name = s.name,
-                                    command = "/${s.name}",
-                                    description = cleanDesc,
-                                    type = "skill",
-                                    pluginName = s.pluginName,
-                                    path = s.path
-                                )
-                            )
-                        }
-                    }
+            if (defs != null) {
+                val byName = LinkedHashMap<String, SlashCommandInfo>()
+                val items = mutableListOf<SlashCommandItem>()
+                for (d in defs) {
+                    val info = d.info ?: continue
+                    val name = info.name.trim().takeIf { it.isNotEmpty() } ?: continue
+                    if (byName.putIfAbsent(name.lowercase(), info) != null) continue
+                    items += SlashCommandItem(
+                        name = name,
+                        command = "/$name",
+                        description = d.description.trim().lines().firstOrNull { it.isNotBlank() }?.trim() ?: d.title,
+                        type = if (info.type == SlashCommandType.SLASH_COMMAND_TYPE_SKILL) "skill" else "command",
+                        pluginName = info.plugin?.let { p -> p.display_name.ifBlank { p.name } }?.takeIf { it.isNotBlank() },
+                        path = info.definition_path,
+                        argumentHint = d.arguments.joinToString(" ") { a -> if (a.required) "<${a.name}>" else "[${a.name}]" }
+                    )
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "GetAllSkills RPC failed: ${e.message}")
-            }
-
-            // 2. Add default fallback skills if not already found
-            for (s in DEFAULT_SKILLS) {
-                if (seenNames.add(s.name.lowercase())) {
-                    items.add(s)
+                if (APP_CONTEXT !in byName) items += appItems
+                infos = byName
+                loaded = true
+                loadedFor = request
+                _commands.value = items.sortedBy { it.name.lowercase() }
+            } else if (!loaded) {
+                val skills = runCatching { AgyProjectService.instance.fetchAllSkills(AuthPreferences.currentHubUrl).getOrNull() }
+                    .getOrNull().orEmpty()
+                val seen = mutableSetOf<String>()
+                val items = skills.filter { seen.add(it.name.lowercase()) }.map { s ->
+                    SlashCommandItem(
+                        name = s.name,
+                        command = "/${s.name}",
+                        description = s.description.trim().lines().firstOrNull { it.isNotBlank() } ?: s.description.trim(),
+                        type = "skill",
+                        pluginName = s.pluginName,
+                        path = s.path
+                    )
                 }
+                _commands.value = (items + appItems).sortedBy { it.name.lowercase() }
             }
-
-            // 3. Add built-in slash commands
-            for (cmd in BUILTIN_COMMANDS) {
-                if (seenNames.add(cmd.name.lowercase())) {
-                    items.add(cmd)
-                }
-            }
-
-            items.sortBy { it.name.lowercase() }
-            inMemoryCache = items
-            items
+            _commands.value
         }
     }
 
-    fun getCachedSync(): List<SlashCommandItem> {
-        return inMemoryCache ?: (DEFAULT_SKILLS + BUILTIN_COMMANDS).sortedBy { it.name.lowercase() }
+    fun getCachedSync(): List<SlashCommandItem> = _commands.value
+
+    /** Asks the hub again (skills or plugins were added or removed, or the "/" menu opened). */
+    suspend fun refresh(hubUrl: String = AuthPreferences.currentHubUrl): List<SlashCommandItem> = getCommands(hubUrl, forceRefresh = true)
+
+    /** The hub listed [name] as a command or skill of the chat on screen. */
+    fun isHubCommand(name: String): Boolean = name.lowercase() in infos
+
+    /**
+     * The hub's commands at the start of [text] and the text after them (`/plan /grill-me fix it` -> plan, grill-me and
+     * "fix it"), the way the agy CLI reads a prompt. Only names the hub listed count, so anything else stays text.
+     * Null when [text] starts with none.
+     */
+    fun leadingCommands(text: String): Pair<List<SlashCommandInfo>, String>? {
+        var rest = text.trimStart()
+        val found = mutableListOf<SlashCommandInfo>()
+        while (rest.startsWith("/")) {
+            val match = LEADING.find(rest) ?: break
+            val info = infos[match.groupValues[1].lowercase()] ?: break
+            found += info
+            rest = rest.substring(match.range.last + 1).trimStart()
+        }
+        return if (found.isEmpty()) null else found to rest
     }
+
+    /** The names of the commands at the start of [text] (see [leadingCommands]); empty when there are none. */
+    fun leadingCommandNames(text: String): List<String> = leadingCommands(text)?.first?.map { it.name.lowercase() }.orEmpty()
 
     fun clearCache() {
-        inMemoryCache = null
+        infos = emptyMap()
+        loadedFor = null
+        loaded = false
+        _commands.value = appItems
     }
-}
 
+    private val LEADING = Regex("^/([A-Za-z0-9][A-Za-z0-9_.:-]*)(?=\\s|$)")
+}

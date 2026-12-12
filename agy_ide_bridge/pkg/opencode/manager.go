@@ -29,11 +29,11 @@ import (
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"gemini-server/pkg/androiddns"
 	"gemini-server/pkg/config"
+	"gemini-server/pkg/procgroup"
 )
 
 // startTimeout: how long a cold `opencode serve` may take to answer (it is a ~250 MB Bun binary; a phone is slow).
@@ -62,6 +62,9 @@ type Manager struct {
 	version    string
 
 	provMu sync.Mutex
+
+	// the models.dev catalog, for what custom endpoints' models can do (capabilities.go)
+	catalog catalogCache
 
 	jobMu sync.Mutex
 	job   *installJob
@@ -117,8 +120,11 @@ func (m *Manager) ResolveBinary() (string, error) {
 			return c, nil
 		}
 	}
-	return "", errors.New("opencode not found (install it with `curl -fsSL https://opencode.ai/v2/install | bash`, or pass --opencode-bin)")
+	return "", fmt.Errorf("%w (install it with `curl -fsSL https://opencode.ai/v2/install | bash`, or pass --opencode-bin)", errNotInstalled)
 }
+
+// errNotInstalled: ResolveBinary found no opencode. A start that failed with it is stale once opencode is there.
+var errNotInstalled = errors.New("opencode not found")
 
 // termuxPrefix is Termux's $PREFIX (…/files/usr), or "" when not on Android.
 func (m *Manager) termuxPrefix() string {
@@ -344,7 +350,7 @@ func (m *Manager) start() error {
 		"OPENCODE_CONFIG="+m.configPath(),
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 	)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	procgroup.Setup(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
@@ -384,6 +390,8 @@ func (m *Manager) start() error {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			resp.Body.Close()
 			if resp.StatusCode == http.StatusOK {
+				// what its sessions wait for and how their runs end, for the app's notifications (attention.go)
+				go m.watchEvents(port, password, exited)
 				return nil
 			}
 		}
@@ -402,11 +410,11 @@ func (m *Manager) Stop() {
 		return
 	}
 	pgid := cmd.Process.Pid
-	_ = syscall.Kill(-pgid, syscall.SIGTERM)
+	procgroup.Terminate(pgid, false)
 	select {
 	case <-exited:
 	case <-time.After(3 * time.Second):
-		_ = syscall.Kill(-pgid, syscall.SIGKILL)
+		procgroup.Terminate(pgid, true)
 		<-exited
 	}
 }
@@ -495,6 +503,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleCredentials(w, r)
 	case path == "/mcp" || strings.HasPrefix(path, "/mcp/"):
 		m.handleMcp(w, r, strings.Trim(strings.TrimPrefix(path, "/mcp"), "/"))
+	case path == "/crew":
+		m.handleCrew(w, r)
 	case path == "/cli/job" || strings.HasPrefix(path, "/cli/"):
 		m.handleInstall(w, r, strings.TrimPrefix(path, "/cli/"))
 	case path == "/custom-providers/fetch-models" && r.Method == http.MethodPost:
@@ -521,7 +531,8 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	m.mu.Lock()
 	running := m.runningLocked() && m.starting == nil
 	starting := m.starting != nil
-	if m.startErr != nil && !running {
+	// "opencode not found" from a start before it was installed is not true any more
+	if m.startErr != nil && !running && !errors.Is(m.startErr, errNotInstalled) {
 		resp["error"] = m.startErr.Error()
 	}
 	if running {
@@ -542,6 +553,9 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, rest string) {
 		return
 	}
 	base, password := m.target()
+	// the app's chat screen asks for previews of big tool outputs in a message list (messages_preview.go): the
+	// parameter is the bridge's, OpenCode never sees it
+	previews := r.Method == http.MethodGet && messageListPath.MatchString(rest) && r.URL.Query().Get("antigem_preview") == "1"
 	rp := &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = base.Scheme
@@ -549,6 +563,13 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, rest string) {
 			pr.Out.URL.Path = "/api" + rest
 			pr.Out.URL.RawPath = ""
 			pr.Out.Host = base.Host
+			if previews {
+				q := pr.Out.URL.Query()
+				q.Del("antigem_preview")
+				pr.Out.URL.RawQuery = q.Encode()
+				// a plain answer, so it can be cut
+				pr.Out.Header.Del("Accept-Encoding")
+			}
 			// none of the bridge's own headers (its secret token header included) reach OpenCode
 			for name := range pr.Out.Header {
 				ln := strings.ToLower(name)
@@ -559,6 +580,12 @@ func (m *Manager) proxy(w http.ResponseWriter, r *http.Request, rest string) {
 			pr.Out.SetBasicAuth("opencode", password)
 		},
 		FlushInterval: -1,
+		ModifyResponse: func(resp *http.Response) error {
+			if previews {
+				return previewResponse(resp)
+			}
+			return nil
+		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
 			if errors.Is(err, context.Canceled) {
 				return

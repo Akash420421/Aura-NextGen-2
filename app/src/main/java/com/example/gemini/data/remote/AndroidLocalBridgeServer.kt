@@ -66,17 +66,18 @@ class AndroidLocalBridgeServer private constructor() {
     // one thread per open request: Flow calls wait up to ~50 s each, so a fixed pool would make parallel calls queue
     private val clientThreadPool = Executors.newCachedThreadPool()
     private var appContext: Context? = null
-    @Volatile
-    private var cachedDeviceId: String = ""
     var boundPort: Int = DEFAULT_PORT
         private set
+    /** Times of the wrong-key requests in the last minute (see the key check in handleClient). */
+    private val authFailures = ArrayDeque<Long>()
+    private val AUTH_FAILURES_PER_MINUTE = 20
+
+    fun bridgeDeviceId(context: Context): String = com.example.gemini.data.remote.LocalServerAuth.key(context)
 
     fun start(context: Context, port: Int = DEFAULT_PORT) {
         if (isRunning) return
         appContext = context.applicationContext
-        cachedDeviceId = try {
-            android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ANDROID_ID) ?: ""
-        } catch (_: Exception) { "" }
+        com.example.gemini.data.remote.LocalServerAuth.key(context) // created now, so the first request does not wait for it
         BrowserSessionManager.instance.init(context)
         LocalTerminalBridge.instance.init(context)
         com.example.gemini.ui.browser.BrowserExtensionManager.instance.init(context)
@@ -99,8 +100,10 @@ class AndroidLocalBridgeServer private constructor() {
                     }
                 }
                 serverSocket = socket ?: ServerSocket(0, 50, bindAddr).also { boundPort = it.localPort }
+                com.example.gemini.data.security.LocalPorts.add(boundPort)
                 isRunning = true
                 Log.i(TAG, "Bridge MCP / REST Server running on http://127.0.0.1:$boundPort")
+                appContext?.let { ctx -> runCatching { com.example.gemini.data.adb.DeviceAccess.ensureTerminalCommands(ctx) } }
                 // a server (Remote mode) reaches this MCP server through an SSH reverse tunnel: point it at the bound port
                 com.example.gemini.data.remote.RemoteServerManager.resyncTunnels()
 
@@ -127,8 +130,8 @@ class AndroidLocalBridgeServer private constructor() {
         Log.i(TAG, "Bridge Server stopped")
     }
 
-    /** One HTTP/1.1 request; [body] is the raw body bytes decoded as UTF-8. */
-    private class HttpRequest(val method: String, val rawPath: String, val headers: Map<String, String>, val body: String)
+    /** One HTTP/1.1 request; [body] is the raw body decoded as UTF-8, [bytes] are the raw body bytes. */
+    private class HttpRequest(val method: String, val rawPath: String, val headers: Map<String, String>, val body: String, val bytes: ByteArray)
 
     /** Remembers whether anything was written, so a failure after a response never writes a second one. */
     private class TrackingOutputStream(private val out: OutputStream) : OutputStream() {
@@ -176,7 +179,7 @@ class AndroidLocalBridgeServer private constructor() {
                 readExactly(input, length.toInt())
             }
         }
-        return HttpRequest(requestLine[0].uppercase(), requestLine[1], headers, String(bodyBytes, Charsets.UTF_8))
+        return HttpRequest(requestLine[0].uppercase(), requestLine[1], headers, String(bodyBytes, Charsets.UTF_8), bodyBytes)
     }
 
     private fun readExactly(input: InputStream, length: Int): ByteArray {
@@ -242,15 +245,18 @@ class AndroidLocalBridgeServer private constructor() {
                 return
             }
 
-            // Verify device ID security header for all non-OPTIONS requests
-            if (cachedDeviceId.length <= 5) {
-                Log.e(TAG, "Bridge server security error: cachedDeviceId is not initialized or invalid")
-                sendResponse(out, 500, "application/json", "{\"error\": \"Server security error: Device ID not initialized or invalid\"}")
-                return
-            }
-
-            val clientDeviceId = headers["x-device-id"]
-            if (clientDeviceId.isNullOrBlank() || clientDeviceId != cachedDeviceId) {
+            // Every non-OPTIONS request needs the local server key (LocalServerAuth) in X-Device-Id
+            val ctx = appContext
+            if (ctx == null || !com.example.gemini.data.remote.LocalServerAuth.matches(ctx, headers["x-device-id"])) {
+                // every caller is 127.0.0.1, so the limit is for all of them together: after many wrong keys in a
+                // minute each further one waits, which makes guessing the key slow (right keys are never delayed)
+                val now = System.currentTimeMillis()
+                val recent = synchronized(authFailures) {
+                    authFailures.addLast(now)
+                    while (authFailures.isNotEmpty() && now - authFailures.first() > 60_000) authFailures.removeFirst()
+                    authFailures.size
+                }
+                if (recent > AUTH_FAILURES_PER_MINUTE) runCatching { Thread.sleep(1_000) }
                 Log.w(TAG, "Blocked unauthorized request to $path (missing or invalid X-Device-Id header)")
                 sendResponse(out, 401, "application/json", "{\"error\": \"Unauthorized: Invalid or missing X-Device-Id header\"}")
                 return
@@ -270,6 +276,11 @@ class AndroidLocalBridgeServer private constructor() {
                     path == "/theme" -> handleMcpHttp(McpEndpoint.THEME, method, body, out)
                     path == "/live_data" -> handleMcpHttp(McpEndpoint.LIVE_DATA, method, body, out)
                     path == "/aura_control" -> handleMcpHttp(McpEndpoint.AURA_CONTROL, method, body, out)
+                    // Teams' member tools: /team (shared entry), /team/s/<token> (a member's own), /team/admin (debug builds)
+                    path == "/team" || path.startsWith("/team/") -> {
+                        val (code, text) = com.example.gemini.data.teams.mcp.TeamMcp.handleHttp(path, method, body)
+                        sendResponse(out, code, "application/json", text)
+                    }
                     path == "/api/health" -> {
                         val res = JSONObject().apply {
                             put("status", "ok")
@@ -285,6 +296,9 @@ class AndroidLocalBridgeServer private constructor() {
                     path.startsWith("/api/terminal/") -> {
                         handleTerminalRest(path.removePrefix("/api/terminal/"), method, body, queryString, out)
                     }
+                    // the terminal's rish (Shizuku): output streamed back, exit code fetched after
+                    path == "/api/device/exec" && method == "POST" -> com.example.gemini.data.adb.DeviceAccess.serveExec(headers, req.bytes, input, out)
+                    path == "/api/device/exit" -> com.example.gemini.data.adb.DeviceAccess.serveExit(queryString, out)
                     else -> {
                         sendResponse(out, 404, "application/json", "{\"error\": \"Not Found\"}")
                     }
@@ -455,13 +469,13 @@ class AndroidLocalBridgeServer private constructor() {
             "initialize" -> {
                 val result = JSONObject().apply {
                     put("protocolVersion", "2024-11-05")
-                    if (endpoint == McpEndpoint.ANDROID) put("instructions", com.example.gemini.data.automation.AndroidAutomation.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.ANDROID) put("instructions", com.example.gemini.data.automation.AndroidAutomation.instructions(appContext!!))
                     if (endpoint == McpEndpoint.NOTES) put("instructions", com.example.gemini.data.notes.NotesMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.JARVIS) put("instructions", com.example.gemini.data.jarvis.JarvisMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.THEME) put("instructions", com.example.gemini.theme.ThemeMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.LIVE_DATA) put("instructions", com.example.gemini.data.web.LiveDataMcp.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.AURA_CONTROL) put("instructions", com.example.gemini.data.skills.AuraControlMcp.INSTRUCTIONS)
-                    if (endpoint == McpEndpoint.BROWSER) put("instructions", com.example.gemini.ui.browser.mcp.BrowserMcp.INSTRUCTIONS)
+                    if (endpoint == McpEndpoint.BROWSER) put("instructions", com.example.gemini.ui.browser.mcp.BrowserMcp.INSTRUCTIONS + (appContext?.let { com.example.gemini.data.rea.ReaManager.browserMcpNote(it) } ?: ""))
                     if (endpoint == McpEndpoint.LIGHTPANDA) put("instructions", com.example.gemini.ui.browser.mcp.LightpandaManager.INSTRUCTIONS)
                     if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) put("instructions", "Start with webview_extension_docs. Read developer-mcp.md and the required API references, create a draft, write files, install or update, discover tools with webview_extension_test, and inspect logs to fix failures. No app source or manual ZIP handling is needed.")
                     put("capabilities", JSONObject().apply {
@@ -518,7 +532,7 @@ class AndroidLocalBridgeServer private constructor() {
 
     private suspend fun getMcpToolsList(endpoint: McpEndpoint): JSONArray {
         if (endpoint == McpEndpoint.EXTENSION_DEVELOPER) return com.example.gemini.ui.browser.WebViewExtensionDeveloper.tools(appContext!!)
-        if (endpoint == McpEndpoint.ANDROID) return com.example.gemini.data.automation.AndroidAutomation.tools()
+        if (endpoint == McpEndpoint.ANDROID) return com.example.gemini.data.automation.AndroidAutomation.tools(appContext!!)
         if (endpoint == McpEndpoint.NOTES) return com.example.gemini.data.notes.NotesMcp.tools()
         if (endpoint == McpEndpoint.JARVIS) return com.example.gemini.data.jarvis.JarvisMcp.tools()
         if (endpoint == McpEndpoint.THEME) return com.example.gemini.theme.ThemeMcp.tools()
@@ -791,7 +805,7 @@ class AndroidLocalBridgeServer private constructor() {
             "devtools" -> {
                 val tab = withContext(Dispatchers.Main) {
                     val found = bManager.tabs.firstOrNull { it.id == bodyJson.optString("tab_id") } ?: throw IllegalArgumentException("Tab not found")
-                    android.webkit.WebView.setWebContentsDebuggingEnabled(true)
+                    com.example.gemini.ui.browser.WebDebug.hold("plugins")
                     if (found.webView == null) bManager.ensureWebViewAttached(appContext!!, found, false)
                     found
                 }

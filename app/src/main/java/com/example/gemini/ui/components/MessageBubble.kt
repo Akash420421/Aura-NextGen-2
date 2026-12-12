@@ -1,9 +1,9 @@
 package com.example.gemini.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.widget.Toast
+import com.example.gemini.data.clipboard.SafeClipboard
+import com.example.gemini.ui.components.feedselect.isInFeedSelection
+import com.example.gemini.ui.components.feedselect.rememberFeedText
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.*
 import androidx.compose.animation.expandVertically
@@ -23,9 +23,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -35,6 +37,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -76,6 +86,8 @@ fun MessageBubble(
     artifactsCount: Int = 0,
     summarizingModelName: String = "AI",
     pendingQueuedUserMessage: String? = null,
+    canRetry: Boolean = true,
+    showStats: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -245,7 +257,7 @@ fun MessageBubble(
             // Assistant response
             Column(modifier = Modifier.fillMaxWidth()) {
                 if (message.content.isNotEmpty() || message.toolCalls.isNotEmpty()) {
-                    SelectionContainer {
+                    val body: @Composable () -> Unit = {
                         MarkdownContent(
                             content = message.content,
                             toolCalls = message.toolCalls,
@@ -256,6 +268,7 @@ fun MessageBubble(
                             onSkipChoices = if (onSkipChoices != null) { toolCall, responses -> onSkipChoices(toolCall, message.id, responses) } else null
                         )
                     }
+                    if (isInFeedSelection()) body() else SelectionContainer { body() }
 
                 } else if (message.isStreaming && !hasActiveRunningTool && message.content.isEmpty() && message.thoughtText.isNullOrEmpty() && message.toolCalls.isEmpty()) {
                     ModelTypingIndicator(modelId = modelId)
@@ -277,12 +290,11 @@ fun MessageBubble(
                         ) {
                             IconButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Copied Response", MemoryBlocks.strip(message.content))
-                                    clipboard.setPrimaryClip(clip)
-                                    Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) {
+                                        Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                                    }
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.ContentCopy,
@@ -292,18 +304,19 @@ fun MessageBubble(
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(4.dp))
-
-                            IconButton(
-                                onClick = { onRetry(message) },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Refresh,
-                                    contentDescription = "Regenerate response",
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            if (canRetry) {
+                                Spacer(modifier = Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = { onRetry(message) },
+                                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Refresh,
+                                        contentDescription = "Regenerate response",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
 
                             val payloadToShow = message.rawContent ?: message.rawPayload
@@ -352,11 +365,19 @@ fun UserMessageBubble(
     onEdit: (ChatMessage) -> Unit = {},
     onRetry: (ChatMessage) -> Unit = {},
     onViewRawPayload: ((String) -> Unit)? = null,
+    canEdit: Boolean = true,
+    checkpoint: com.example.gemini.data.checkpoint.CheckpointSummary? = null,
+    onRestoreCheckpoint: ((ChatMessage) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showUserActions by remember { mutableStateOf(false) }
     var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var showFullPrompt by remember { mutableStateOf(false) }
+    val contextBlocks = remember(message.sentContent) { message.sentContent?.let { countContextBlocks(it) } ?: 0 }
+    if (showFullPrompt) {
+        FullPromptDialog(prompt = fullPromptOf(message), attachmentCount = message.attachments.size, onDismiss = { showFullPrompt = false })
+    }
 
     if (previewImageUrl != null) {
         FullScreenImageDialog(
@@ -428,6 +449,26 @@ fun UserMessageBubble(
                 .bringIntoViewRequester(bubbleBringIntoView)
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
                 .background(Color(0xFFEDECF0))
+                .semantics {
+                    heading()
+                    customActions = buildList {
+                        add(CustomAccessibilityAction("Copy prompt") {
+                            if (SafeClipboard.copy(context, "Copied Prompt", message.content)) {
+                                Toast.makeText(context, "Copied prompt", Toast.LENGTH_SHORT).show()
+                            }
+                            true
+                        })
+                        add(CustomAccessibilityAction("View full prompt") { showFullPrompt = true; true })
+                        if (canEdit) add(CustomAccessibilityAction("Undo and edit prompt") { onEdit(message); true })
+                        if (checkpoint != null && onRestoreCheckpoint != null) {
+                            add(CustomAccessibilityAction("Restore to before this message") { onRestoreCheckpoint(message); true })
+                        }
+                        val payload = message.rawContent ?: message.rawPayload
+                        if (isDevModeEnabled && !payload.isNullOrBlank()) {
+                            add(CustomAccessibilityAction("View Raw Request Payload") { onViewRawPayload?.invoke(payload); true })
+                        }
+                    }
+                }
                 .clickable { showUserActions = !showUserActions }
                 .padding(horizontal = 14.dp, vertical = 10.dp)
         ) {
@@ -482,8 +523,11 @@ fun UserMessageBubble(
                     }
                 }
                 if (hasVisibleText) {
-                    Column {
-                        SelectionContainer {
+                    // Text and its Show more/less toggle measured in one layout pass so toggle visibility never shifts height a frame late
+                    val textOverflows = remember(message.id, displayContent) { booleanArrayOf(false) }
+                    androidx.compose.ui.layout.Layout(content = {
+                        val userFeed = rememberFeedText(0L)
+                        val userText: @Composable () -> Unit = {
                             Text(
                                 text = styledContent,
                                 fontSize = 16.sp,
@@ -492,13 +536,16 @@ fun UserMessageBubble(
                                 maxLines = if (isTextExpanded) Int.MAX_VALUE else 6,
                                 overflow = TextOverflow.Ellipsis,
                                 onTextLayout = {
-                                    if (!isTextExpanded && isTextOverflowing != it.hasVisualOverflow) {
-                                        isTextOverflowing = it.hasVisualOverflow
-                                    }
-                                }
+                                    userFeed?.onTextLayout?.invoke(it)
+                                    if (!isTextExpanded) textOverflows[0] = it.hasVisualOverflow
+                                },
+                                modifier = userFeed?.modifier ?: Modifier
                             )
                         }
-                        if (isTextExpanded || isTextOverflowing) {
+                        Box {
+                            if (isInFeedSelection()) userText() else SelectionContainer { userText() }
+                        }
+                        Column {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 modifier = Modifier
@@ -518,6 +565,16 @@ fun UserMessageBubble(
                                 )
                             }
                         }
+                    }) { measurables, constraints ->
+                        val loose = constraints.copy(minWidth = 0, minHeight = 0)
+                        val text = measurables[0].measure(loose)
+                        val toggle = if (isTextExpanded || textOverflows[0]) measurables[1].measure(loose) else null
+                        val width = maxOf(text.width, toggle?.width ?: 0).coerceIn(constraints.minWidth, constraints.maxWidth)
+                        val height = (text.height + (toggle?.height ?: 0)).coerceIn(constraints.minHeight, constraints.maxHeight)
+                        layout(width, height) {
+                            text.placeRelative(0, 0)
+                            toggle?.placeRelative(0, text.height)
+                        }
                     }
                 }
                 // what the voice said while handing the request to the agent
@@ -534,6 +591,21 @@ fun UserMessageBubble(
         }
         }
 
+        if (checkpoint != null && onRestoreCheckpoint != null) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 5.dp, end = 2.dp)
+                    .clip(RoundedCornerShape(50))
+                    .clickable(role = Role.Button) { onRestoreCheckpoint(message) }
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Icons.Outlined.History, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(14.dp))
+                Text("Checkpoint", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = ClaudeTerracotta)
+            }
+        }
+
         // Action icons shown on tap/press below sent user message
         AnimatedVisibility(
             visible = showUserActions,
@@ -545,16 +617,14 @@ fun UserMessageBubble(
                 horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Copy Prompt
                 IconButton(
                     onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        val clip = ClipData.newPlainText("Copied Prompt", message.content)
-                        clipboard.setPrimaryClip(clip)
-                        Toast.makeText(context, "Copied prompt", Toast.LENGTH_SHORT).show()
+                        if (SafeClipboard.copy(context, "Copied Prompt", message.content)) {
+                            Toast.makeText(context, "Copied prompt", Toast.LENGTH_SHORT).show()
+                        }
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Outlined.ContentCopy,
@@ -564,21 +634,70 @@ fun UserMessageBubble(
                     )
                 }
 
-                // Edit Prompt
                 Spacer(modifier = Modifier.width(4.dp))
                 IconButton(
                     onClick = {
-                        onEdit(message)
+                        showFullPrompt = true
                         showUserActions = false
                     },
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Edit,
-                        contentDescription = "Undo and edit prompt",
-                        tint = ClaudeTerracotta,
-                        modifier = Modifier.size(15.dp)
+                        imageVector = Icons.Outlined.Visibility,
+                        contentDescription = "View full prompt",
+                        tint = if (contextBlocks > 0) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
+                        modifier = Modifier.size(16.dp)
                     )
+                }
+                if (contextBlocks > 0) {
+                    Text(
+                        text = "+$contextBlocks",
+                        fontSize = 10.5.sp,
+                        color = ClaudeTerracotta,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .clickable(role = Role.Button, onClickLabel = "View full prompt") {
+                                showFullPrompt = true
+                                showUserActions = false
+                            }
+                            .padding(horizontal = 3.dp, vertical = 2.dp)
+                    )
+                }
+
+                if (canEdit) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            onEdit(message)
+                            showUserActions = false
+                        },
+                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Edit,
+                            contentDescription = "Undo and edit prompt",
+                            tint = ClaudeTerracotta,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
+                if (checkpoint != null && onRestoreCheckpoint != null) {
+                    Spacer(modifier = Modifier.width(4.dp))
+                    IconButton(
+                        onClick = {
+                            onRestoreCheckpoint(message)
+                            showUserActions = false
+                        },
+                        modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.History,
+                            contentDescription = "Restore to before this message",
+                            tint = ClaudeTerracotta,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 val payloadToShow = message.rawContent ?: message.rawPayload
@@ -612,6 +731,8 @@ fun AssistantMessageFooter(
     onViewRawPayload: ((String) -> Unit)? = null,
     onShowArtifacts: (() -> Unit)? = null,
     artifactsCount: Int = 0,
+    canRetry: Boolean = true,
+    showStats: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -620,7 +741,16 @@ fun AssistantMessageFooter(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 6.dp)
     ) {
-        // Technical Token & Cache Telemetry Pill hidden as requested
+        if (showStats && message.tokenUsage != null) {
+            val payloadToShow = message.rawContent ?: message.rawPayload
+            TokenUsageTelemetryPill(
+                usage = message.tokenUsage,
+                onViewPayload = if (!payloadToShow.isNullOrBlank()) {
+                    { onViewRawPayload?.invoke(payloadToShow) }
+                } else null
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -629,12 +759,11 @@ fun AssistantMessageFooter(
         ) {
             IconButton(
                 onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("Copied Response", MemoryBlocks.strip(message.content))
-                    clipboard.setPrimaryClip(clip)
-                    Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                    if (SafeClipboard.copy(context, "Copied Response", MemoryBlocks.strip(message.content))) {
+                        Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                    }
                 },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.ContentCopy,
@@ -663,13 +792,13 @@ fun AssistantMessageFooter(
                 SelectTextSheet(content = message.content) { showSelectText = false }
             }
 
-            Spacer(modifier = Modifier.width(4.dp))
+            if (canRetry) Spacer(modifier = Modifier.width(4.dp))
 
             // a mistaken tap must not replace the reply: ask first
             var confirmRetry by remember { mutableStateOf(false) }
-            IconButton(
+            if (canRetry) IconButton(
                 onClick = { confirmRetry = true },
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(40.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
@@ -833,6 +962,7 @@ fun TokenUsageTelemetryPill(
     val cacheColor = com.example.gemini.theme.AppColors.warning
     // tap: the reply's full usage and model (the raw payload, when there is one, opens from there)
     var showDetails by remember { mutableStateOf(false) }
+    val showCost by com.example.gemini.data.preferences.ReplyCostSetting.show.collectAsState()
 
     Surface(
         shape = RoundedCornerShape(6.dp),
@@ -883,6 +1013,17 @@ fun TokenUsageTelemetryPill(
                     fontSize = 10.5.sp,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+            if (showCost) usage.costUsd?.takeIf { it > 0 }?.let { cost ->
+                Text(
+                    text = formatCost(cost),
+                    fontSize = 10.5.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                    color = com.example.gemini.theme.AppColors.accentTeal,
                     maxLines = 1,
                     softWrap = false
                 )
@@ -973,31 +1114,40 @@ private fun formatUserDisplayContent(content: String): String {
     return com.example.gemini.data.remote.PromptExpansion.collapse(content).trim()
 }
 
+internal fun attachmentRawUri(attachment: com.example.gemini.domain.model.ChatAttachment): String {
+    val path = attachment.path
+    return when {
+        !attachment.localUri.isNullOrBlank() -> attachment.localUri
+        !attachment.url.isNullOrBlank() -> com.example.gemini.data.preferences.AuthPreferences.rebaseBridgeUrl(attachment.url)
+        path.startsWith("data:image/") || path.startsWith("http://") || path.startsWith("https://") || path.startsWith("content://") -> path
+        path.startsWith("file://") -> path
+        path.isNotBlank() -> "file://$path"
+        !attachment.base64.isNullOrBlank() -> "data:${attachment.mimeType ?: "image/jpeg"};base64,${attachment.base64}"
+        else -> ""
+    }
+}
+
 @Composable
-private fun UserMessageImageItem(
+internal fun UserMessageImageItem(
     attachment: com.example.gemini.domain.model.ChatAttachment,
     modifier: Modifier = Modifier,
-    onImageClick: (String) -> Unit
+    contentScale: ContentScale = ContentScale.Crop,
+    imageModifier: Modifier = Modifier.fillMaxSize(),
+    sizePx: Int? = null,
+    onFailed: (() -> Unit)? = null,
+    onImageClick: ((String) -> Unit)?
 ) {
     val context = LocalContext.current
-    val rawUri = remember(attachment.localUri, attachment.url, attachment.path) {
-        val path = attachment.path
-        when {
-            !attachment.localUri.isNullOrBlank() -> attachment.localUri
-            !attachment.url.isNullOrBlank() -> com.example.gemini.data.preferences.AuthPreferences.rebaseBridgeUrl(attachment.url)
-            path.startsWith("data:image/") || path.startsWith("http://") || path.startsWith("https://") || path.startsWith("content://") -> path
-            path.startsWith("file://") -> path
-            path.isNotBlank() -> "file://$path"
-            else -> ""
-        }
-    }
+    val rawUri = remember(attachment) { attachmentRawUri(attachment).let { if (it.startsWith("data:") && !attachment.base64.isNullOrBlank()) "" else it } }
     val memKey = remember(rawUri) { HubMediaResolver.normalizeKey(rawUri) }
-    val stableCacheKey = remember(attachment.id, attachment.name, attachment.size, attachment.base64, memKey) {
-        computeStableImageMemoryKey(attachment, memKey)
+    val stableCacheKey = remember(attachment.id, attachment.name, attachment.size, attachment.base64, memKey, sizePx) {
+        val base = computeStableImageMemoryKey(attachment, memKey)
+        if (sizePx != null && base.isNotBlank()) "$base@$sizePx" else base
     }
     var resolvedUri by remember(rawUri) {
         mutableStateOf(if (rawUri.isNotBlank()) HubMediaResolver.getResolvedUriSync(context, rawUri) else "")
     }
+    val load = if (onFailed != null) remember(rawUri) { ImageLoadState() } else null
 
     LaunchedEffect(rawUri) {
         if (rawUri.isNotBlank() && !HubMediaResolver.isLocalOrCached(context, rawUri)) {
@@ -1006,9 +1156,9 @@ private fun UserMessageImageItem(
                 resolvedUri = res
             }
         }
+        load?.fetching?.value = false
     }
 
-    // a bridge file needs the authenticated fetch above; Coil alone would be refused
     val finalUri = resolvedUri.ifBlank { if (HubMediaResolver.isBridgeFileUrl(rawUri)) "" else rawUri }
     val coilData: Any? = remember(finalUri, attachment.base64, memKey) {
         val cachedBytes = HubMediaResolver.getImageBytes(memKey)
@@ -1034,15 +1184,19 @@ private fun UserMessageImageItem(
         }
     }
 
-    val imageRequest = remember(context, coilData, stableCacheKey) {
+    val imageRequest = remember(context, coilData, stableCacheKey, sizePx) {
         coilData?.let { data ->
             coil.request.ImageRequest.Builder(context)
                 .data(data)
                 .memoryCacheKey(stableCacheKey.ifBlank { null })
+                .apply { sizePx?.let { size(it) } }
                 .crossfade(false)
                 .listener(
                     onSuccess = { _, _ -> android.util.Log.d("AURA_MEDIA", "AsyncImage: Loaded successfully for ${attachment.name}") },
-                    onError = { _, res -> android.util.Log.e("AURA_MEDIA", "AsyncImage: Failed for ${attachment.name}: ${res.throwable.message}") }
+                    onError = { _, res ->
+                        android.util.Log.e("AURA_MEDIA", "AsyncImage: Failed for ${attachment.name}: ${res.throwable.message}")
+                        load?.failedOn?.value = coilData
+                    }
                 )
                 .build()
         }
@@ -1052,22 +1206,34 @@ private fun UserMessageImageItem(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-            .clickable {
+            .then(if (onImageClick == null) Modifier else Modifier.clickable {
                 when {
                     finalUri.isNotBlank() -> onImageClick(finalUri)
-                    // image kept only as data (e.g. a reopened Claude chat)
                     !attachment.base64.isNullOrBlank() -> onImageClick("data:${attachment.mimeType ?: "image/jpeg"};base64,${attachment.base64}")
                 }
-            }
+            })
     ) {
         if (imageRequest != null) {
             AsyncImage(
                 model = imageRequest,
                 contentDescription = attachment.name,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                contentScale = contentScale,
+                modifier = imageModifier
             )
         }
+    }
+    if (load != null && onFailed != null) ImageFailureWatch(load, coilData, onFailed)
+}
+
+private class ImageLoadState {
+    val fetching = mutableStateOf(true)
+    val failedOn = mutableStateOf<Any?>(null)
+}
+
+@Composable
+private fun ImageFailureWatch(load: ImageLoadState, data: Any?, onFailed: () -> Unit) {
+    if (!load.fetching.value && (data == null || load.failedOn.value == data)) {
+        LaunchedEffect(Unit) { onFailed() }
     }
 }
 
@@ -1274,5 +1440,34 @@ private fun UserMessageDocumentItem(
             }
         }
     }
+}
+
+internal fun countContextBlocks(sent: String): Int {
+    val tag = "<antigem-expansion"
+    var n = 0
+    var at = sent.indexOf(tag)
+    while (at >= 0) {
+        val next = sent.getOrNull(at + tag.length)
+        if (next == null || !(next.isLetterOrDigit() || next == '_')) n++
+        at = sent.indexOf(tag, at + tag.length)
+    }
+    return n
+}
+
+internal fun formatCost(cost: Double): String {
+    val decimals = when {
+        !(cost > 0) || cost >= 0.01 -> 2
+        cost >= 0.0001 -> 4
+        else -> (kotlin.math.ceil(-kotlin.math.log10(cost)).toInt() + 1).coerceIn(6, 12)
+    }
+    return "$" + String.format(java.util.Locale.US, "%.${decimals}f", cost)
+}
+
+internal fun formatCostFull(cost: Double): String {
+    if (!(cost > 0)) return "$0.00"
+    val decimals = (kotlin.math.ceil(-kotlin.math.log10(cost)).toInt() + 1).coerceIn(6, 12)
+    val text = String.format(java.util.Locale.US, "%.${decimals}f", cost).trimEnd('0')
+    val shown = text.length - text.indexOf('.') - 1
+    return "$" + text + "0".repeat((2 - shown).coerceAtLeast(0))
 }
 

@@ -66,6 +66,8 @@ import com.example.gemini.ui.components.AppToastHelper
 import com.example.gemini.ui.components.ChatToastType
 import android.widget.Toast
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -125,6 +127,9 @@ fun ChatHistoryDrawer(
     /** Archive view: only archived chats are listed (otherwise only the others). */
     showArchived: Boolean = false,
     onToggleShowArchived: (Boolean) -> Unit = {},
+    onOpenTeams: (() -> Unit)? = null,
+    onOpenRun: (() -> Unit)? = null,
+    pcButton: (@Composable () -> Unit)? = null,
     onRetry: () -> Unit = {},
     onSelectConversation: (String) -> Unit,
     onNewChat: () -> Unit,
@@ -834,6 +839,22 @@ fun ChatHistoryDrawer(
                             textColor = textPrimary,
                             onClick = { onOpenVoiceSettings?.invoke() }
                         )
+                        if (onOpenTeams != null) {
+                            SidebarNavigationRow(
+                                icon = Icons.Outlined.Groups,
+                                label = "Teams",
+                                textColor = textPrimary,
+                                onClick = { onOpenTeams.invoke() }
+                            )
+                        }
+                        if (onOpenRun != null) {
+                            SidebarNavigationRow(
+                                icon = Icons.Outlined.PlayCircle,
+                                label = "Run",
+                                textColor = textPrimary,
+                                onClick = { onOpenRun.invoke() }
+                            )
+                        }
                     }
                 }
             }
@@ -2018,6 +2039,7 @@ private fun ChatHistoryItemRow(
                 color = Color(0x0F000000),
                 modifier = Modifier.padding(vertical = 4.dp)
             )
+            com.example.gemini.ui.teams.TeamChatMenuItems(conv = conv, onClose = { menuExpanded = false })
             if (claudeActions != null) {
                 DropdownMenuItem(
                     text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
@@ -2077,8 +2099,7 @@ fun SearchChatsDialog(
         val list = mutableListOf("All")
         conversations.forEach { conv ->
             if (conv.workspaceUri.isNotBlank()) {
-                val clean = conv.workspaceUri.removePrefix("file://").trimEnd('/')
-                val name = java.io.File(clean).name.ifBlank { "Workspace" }
+                val name = com.example.gemini.data.remote.HostFileUri.name(conv.workspaceUri).ifBlank { "Workspace" }
                 if (!list.contains(name)) list.add(name)
             }
         }

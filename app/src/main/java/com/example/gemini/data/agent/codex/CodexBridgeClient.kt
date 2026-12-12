@@ -7,6 +7,7 @@ import com.example.gemini.data.agent.opencode.obj
 import com.example.gemini.data.agent.opencode.str
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.data.remote.AgyBridgeService
+import com.example.gemini.ui.chat.ChatPerf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -119,13 +120,22 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     // ---- Codex protocol (relayed)
 
     /** Calls one app-server method; its result (JsonNull when it has none). */
-    suspend fun rpc(method: String, params: JsonElement? = null, timeoutMs: Long? = null): Result<JsonElement> = runCatching {
+    suspend fun rpc(method: String, params: JsonElement? = null, timeoutMs: Long? = null): Result<JsonElement> =
+        rpcSized(method, params, timeoutMs).map { it.first }
+
+    /** [rpc], with the size of the answer in chars (a chat's history is read in pages up to a size). */
+    suspend fun rpcSized(method: String, params: JsonElement? = null, timeoutMs: Long? = null, preview: Boolean = false): Result<Pair<JsonElement, Int>> = runCatching {
         val body = buildJsonObject {
             put("method", method)
             put("params", params ?: JsonObject(emptyMap()))
             timeoutMs?.let { put("timeout_ms", it) }
         }
-        val o = CodexJson.parseToJsonElement(execute(post("/rpc", body))).obj() ?: error("bad answer from the server")
+        val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
+        // preview: big tool outputs of a history page come cut (read whole when a card is opened)
+        val text = execute(post(if (preview) "/rpc?preview=1" else "/rpc", body))
+        val perfFetched = if (ChatPerf.on) System.nanoTime() else 0L
+        val o = CodexJson.parseToJsonElement(text).obj() ?: error("bad answer from the server")
+        if (ChatPerf.on) ChatPerf.net("codex $method", text.length.toLong(), (perfFetched - perfStart) / 1_000_000, (System.nanoTime() - perfFetched) / 1_000_000)
         if (o.bool("success") != true) {
             throw CodexRpcException(
                 o.str("error")?.take(400) ?: "Codex did not answer",
@@ -133,7 +143,7 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
                 unavailable = o.bool("codex_unavailable") == true
             )
         }
-        o["result"] ?: JsonNull
+        (o["result"] ?: JsonNull) to text.length
     }
 
     /** Answers a waiting request (approval, question) with [result]. */
@@ -234,6 +244,54 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
 
     suspend fun cliJob(): Result<CodexCliJob?> = runCatching {
         CodexJson.decodeFromString<CliJobResponse>(execute(Request.Builder().url(url("/cli/job")).get().build())).job
+    }
+
+    // ---- custom providers (the bridge's pkg/codex/providers.go)
+
+    /** The custom providers; [detect] also reads config.toml's own providers (starts Codex if it is not running). */
+    suspend fun providers(detect: Boolean = false): Result<CodexProvidersResponse> = runCatching {
+        CodexJson.decodeFromString<CodexProvidersResponse>(execute(Request.Builder().url(url("/providers" + if (detect) "?detect=1" else "")).get().build()))
+    }
+
+    /** Adds (blank id) or updates [provider]; a blank key keeps the saved one. */
+    suspend fun saveProvider(provider: CodexProvider): Result<CodexProviderResponse> = runCatching {
+        val body = CodexJson.encodeToString(CodexProvider.serializer(), provider).toRequestBody(jsonType)
+        val req = if (provider.id.isBlank()) Request.Builder().url(url("/providers")).post(body).build()
+        else Request.Builder().url(url("/providers/${provider.id}")).put(body).build()
+        CodexJson.decodeFromString<CodexProviderResponse>(execute(req))
+    }
+
+    suspend fun deleteProvider(id: String): Result<Unit> = runCatching {
+        val r = CodexJson.decodeFromString<SimpleResponse>(execute(Request.Builder().url(url("/providers/$id")).delete().build()))
+        if (!r.success) error(r.error ?: "Could not remove the provider")
+    }
+
+    /** One short request to [model] with the form's values (saved or not). */
+    suspend fun testProvider(provider: CodexProvider, model: String): Result<CodexProviderTestResult> = runCatching {
+        val body = JsonObject(CodexJson.encodeToJsonElement(CodexProvider.serializer(), provider).obj().orEmpty() + ("model" to JsonPrimitive(model)))
+        val r = CodexJson.decodeFromString<CodexProviderTestResponse>(execute(post("/providers/_test", body)))
+        r.result ?: error(r.error ?: "No answer")
+    }
+
+    /** The endpoint's model list and what each model can do, with the form's values (saved or not). */
+    suspend fun fetchProviderModels(provider: CodexProvider): Result<CodexFetchModelsResponse> = runCatching {
+        CodexJson.decodeFromString<CodexFetchModelsResponse>(execute(post("/providers/_fetch", CodexJson.encodeToJsonElement(CodexProvider.serializer(), provider))))
+    }
+
+    /** Copies config.toml's provider [id] in; [chatgptDefault] also makes the ChatGPT login Codex's default again. */
+    suspend fun importConfigProvider(id: String, chatgptDefault: Boolean): Result<CodexProviderResponse> = runCatching {
+        CodexJson.decodeFromString<CodexProviderResponse>(execute(post("/providers/import-config", buildJsonObject {
+            put("id", id); put("chatgpt_default", chatgptDefault)
+        })))
+    }
+
+    /** Moves chat [threadId] to the provider of [model] (a copy of the chat on it; the old one is archived). */
+    suspend fun switchThread(threadId: String, model: String): Result<CodexSwitchResponse> = runCatching {
+        val r = CodexJson.decodeFromString<CodexSwitchResponse>(execute(post("/providers/switch", buildJsonObject {
+            put("threadId", threadId); put("model", model)
+        })))
+        if (!r.success) error(r.error ?: "Could not move the chat")
+        r
     }
 
     /** Saves a file on the server (the bridge's `/api/upload`: `<project>/.gemini/attachments`); its path there. */

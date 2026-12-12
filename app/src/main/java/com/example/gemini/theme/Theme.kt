@@ -63,8 +63,16 @@ fun GeminiTheme(
         }
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val platformClipboard = androidx.compose.ui.platform.LocalClipboard.current
+    val safeClipboard = androidx.compose.runtime.remember(context, platformClipboard) {
+        if (platformClipboard is com.example.gemini.data.clipboard.SafeComposeClipboard) platformClipboard
+        else com.example.gemini.data.clipboard.SafeComposeClipboard(context, platformClipboard)
+    }
+
     CompositionLocalProvider(
-        LocalIsDarkTheme provides false
+        LocalIsDarkTheme provides false,
+        androidx.compose.ui.platform.LocalClipboard provides safeClipboard
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

@@ -96,3 +96,19 @@
 -keepclassmembers class * extends com.sun.jna.** { *; }
 -keep class net.java.dev.jna.** { *; }
 -dontwarn java.awt.**
+
+# Virtual screen helper: Shizuku starts the service by name, app_process the main class
+-keep class com.example.gemini.data.vscreen.VScreenService { <init>(...); }
+-keep class com.example.gemini.data.vscreen.VScreenMain { public static void main(java.lang.String[]); }
+
+# Keep CREATOR on every Parcelable (e.g. ViewPager$SavedState)
+-keepclassmembers class * implements android.os.Parcelable {
+    public static final ** CREATOR;
+}
+-keep class androidx.viewpager.widget.ViewPager$SavedState {
+    public static final ** CREATOR;
+}
+
+# Home-screen widgets: keep each GlanceAppWidget and ActionCallback named
+-keep class * extends androidx.glance.appwidget.GlanceAppWidget { <init>(); }
+-keep class * implements androidx.glance.appwidget.action.ActionCallback { <init>(); }

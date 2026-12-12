@@ -1,6 +1,14 @@
 <resources>
     <string name="app_name">Aura AI</string>
     <string name="anti_term_name">Aura Terminal</string>
+    <string name="widget_chats_label">Chats</string>
+    <string name="widget_chats_description">Your newest or pinned chats, live: what\'s working and what\'s done</string>
+    <string name="widget_actions_label">Quick actions</string>
+    <string name="widget_actions_description">One-tap buttons: new chats, Terminal, Browser, Code, Files and more</string>
+    <string name="widget_scripts_label">Scripts</string>
+    <string name="widget_scripts_description">Run your ~/.shortcuts scripts, like Termux:Widget</string>
+    <string name="shortcut_script_label">Aura AI script</string>
+    <string name="controls_scripts_label">Aura AI scripts</string>
     <string name="accessibility_service_name">Aura AI Automation</string>
     <string name="accessibility_service_description">Lets Aura AI read the screen, take screenshots, tap, swipe, type and control apps when you ask it to.</string>
     <string name="copy_text">Copy</string>
@@ -76,6 +84,8 @@
     <string name="pick_agent_free_desc">Free and open-source, 200+ providers</string>
     <string name="pick_agent_apikey_name">API key</string>
     <string name="pick_agent_apikey_desc">Use your own key with any provider</string>
+    <string name="pick_agent_dsh_name">DeepSeek Harness</string>
+    <string name="pick_agent_dsh_desc">DeepSeek CLI coding agent with web &amp; MCP tools</string>
     <string name="pick_agents_state_selected">selected</string>
     <string name="pick_agents_state_unselected">not selected</string>
     <string name="settings_agents_name">Agents</string>

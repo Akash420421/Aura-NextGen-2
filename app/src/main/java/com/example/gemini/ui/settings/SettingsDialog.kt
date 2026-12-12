@@ -34,10 +34,21 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Subject
+import com.example.gemini.ui.components.LocalTalkBackOn
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.components.mergedIntoRow
+import com.example.gemini.ui.components.toggleRowSemantics
+import kotlin.math.roundToInt
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -50,6 +61,18 @@ import com.example.gemini.domain.model.ModelQuota
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.data.local.LocalEnvironmentManager
 import com.example.gemini.theme.*
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.gemini.ui.settings.search.SearchTarget
+import com.example.gemini.ui.settings.search.SearchableSetting
+import com.example.gemini.ui.settings.search.SettingsSearchData
+import com.example.gemini.ui.settings.search.SettingsSearchIndex
+import com.example.gemini.ui.settings.search.SettingsSearchNav
+import com.example.gemini.ui.settings.search.SettingsSearchPill
+import com.example.gemini.ui.settings.search.SettingsSearchScreen
+import com.example.gemini.ui.settings.search.rememberSettingsSearchState
+import com.example.gemini.ui.settings.search.searchableSetting
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -87,7 +110,10 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     MAIN("Settings & Preferences", "Configure your Aura AI experience"),
     THEMES("Themes", "Light and dark mode, and the theme gallery"),
     APPEARANCE("Appearance", "Chat list, header icons and the app switcher"),
+    HOME_SCREEN("Home screen", "Widgets, shortcuts to chats and pages, and scripts"),
+    STEM_RENDERING("STEM & diagrams", "Chemistry, graphs, geometry, simulations & TikZ"),
     SERVERS("Servers & Connectivity", "Configure AGY Hub and IDE Bridge endpoints"),
+    CONNECT_PC("Connect to PC", "Use the agents on your PC over an encrypted tunnel"),
     WEBVIEW_EXTENSIONS("Custom Plugins", "Install and manage plugins: MCP tools and skills"),
     SLASH_COMMANDS("Slash Commands", "Your own / commands and what they expand to"),
     MCP("MCP Servers", "Model Context Protocol tools & integrations"),
@@ -95,16 +121,20 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     TERMINAL("Terminal & Shell", "SSH configuration, local tools, and styling"),
     BACKUPS("Backups & Restore", "Backup rootfs environment and AGY chat histories"),
     DATA_PROTECTION("Data Loss Protection", "Uninstall shield & App Info clear data protection"),
+    PROJECT_CHECKPOINTS("Project checkpoints", "Go back to before any chat edit on git projects"),
     COMMANDS("Commands & Permissions", "Auto-run policy, sandbox mode, and tool approvals"),
     ANTIGRAVITY("Expert", "Tools, skills & plugins, commands & permissions"),
     AGY_CLI("Accounts list", "Manage signed-in accounts"),
     AGY_CLOUD("Cloud sessions", "Cloud workspaces and remote execution"),
+    AGY_VOICE("Voice calls", "The voice call tile and shortcut"),
     CLAUDE("Legacy Agent", "Account, models, permissions, MCP, plugins & memory"),
     CLAUDE_PAGE("Legacy Agent", "Account, models, permissions, MCP, plugins & memory"),
     OPENCODE("Aura Free", "Free models, providers, MCP & approvals"),
     OPENCODE_PAGE("Aura Free", "Free models, providers, MCP & approvals"),
     CODEX("Intelligent", "Account, permissions, MCP, server & install"),
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
+    DSH("DeepSeek Harness", "Install, providers & keys, MCP servers & approvals"),
+    DSH_PAGE("DeepSeek Harness", "Install, providers & keys, MCP servers & approvals"),
     API_KEY("API key", "Use your own key with any provider"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
@@ -114,6 +144,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
     AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
     AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
+    TEAMS("Teams", "AI members and Teams notifications & quiet hours"),
     JARVIS("Aura Voice", "Hands-free voice control of the whole app"),
     JARVIS_PERMISSIONS("System Authorizations", "Permissions & Privacy Control"),
     JARVIS_CONTACTS("Contacts & Quick Dial", "WhatsApp & Call contacts with custom nicknames"),
@@ -141,6 +172,10 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     TERMUX_SUPPORT("Termux Support", "Termux:API and the X11 desktop"),
     TERMUX_API("Termux:API", "How termux-api commands are handled"),
     X11_DESKTOP("X11 Desktop", "Linux desktop apps with Termux:X11"),
+    DEVELOPER("Developer options", "Diagnostics, live logs, runtime info & tools"),
+    DEV_LOGS("Logs", "App log buffer and crash history"),
+    DEV_RUNTIME("Runtime", "Process, memory, build & environment info"),
+    TROUBLESHOOT("Troubleshoot", "Check bridge, hub, agents, network & logs"),
     CHANGELOG("What's new", "Every Aura AI version and what changed"),
     ABOUT("About & Info", "App version, package details, and repository links");
 
@@ -166,14 +201,16 @@ enum class SettingsSection(val title: String, val subtitle: String) {
 
     /** Where Back goes from this section. */
     val parent: SettingsSection get() = when (this) {
-        AGY_CLI, AGY_CLOUD, MCP, SKILLS_PLUGINS, COMMANDS -> ANTIGRAVITY
+        AGY_CLI, AGY_CLOUD, AGY_VOICE, MCP, SKILLS_PLUGINS, COMMANDS -> ANTIGRAVITY
         CLAUDE_PAGE -> CLAUDE
         OPENCODE_PAGE -> OPENCODE
         CODEX_PAGE -> CODEX
+        DSH_PAGE -> DSH
         TERMUX_API, X11_DESKTOP -> TERMUX_SUPPORT
         REA_GROUPS -> REA
         GLOBAL_CONTEXT, AGENT_MEMORY -> AGENTS
         AGENT_HISTORY -> AGENT_MEMORY
+        DIAGNOSTICS, DEV_LOGS, DEV_RUNTIME -> DEVELOPER
         CHANGELOG -> ABOUT
         else -> if (jarvisPage != null) JARVIS else MAIN
     }
@@ -215,6 +252,7 @@ fun SettingsDialog(
     onSetContextWindowLimit: (Int) -> Unit = {},
     onSetSummaryModelId: (String) -> Unit = {},
     onSetChatFontScale: (Float) -> Unit = {},
+    onApplyAppFontScale: (Float) -> Unit = {},
     onSetThemeMode: (String) -> Unit = {},
     onSaveServerUrls: (String, String) -> Unit = { _, _ -> },
     onSaveTerminalPreferences: (Int, String, Int, String) -> Unit = { _, _, _, _ -> },
@@ -275,6 +313,12 @@ fun SettingsDialog(
     defaultApprovalScope: String = "PERMISSION_SCOPE_ONCE",
     groupChatsByWorkspace: Boolean = false,
     onToggleGroupChatsByWorkspace: (Boolean) -> Unit = {},
+    groupAgentSteps: Boolean = true,
+    onToggleGroupAgentSteps: (Boolean) -> Unit = {},
+    groupStepsMin: Int = 2,
+    onSetGroupStepsMin: (Int) -> Unit = {},
+    showMessageStats: Boolean = true,
+    onToggleShowMessageStats: (Boolean) -> Unit = {},
     globalSecuritySettings: com.example.gemini.data.remote.AgyHubClient.GlobalUserSettings? = null,
     globalSettingsError: String? = null,
     isGlobalSettingsLoading: Boolean = false,
@@ -311,6 +355,8 @@ fun SettingsDialog(
     /** Opens on this Codex page (e.g. Server & install from an Install button). */
     initialCodexPage: com.example.gemini.ui.codex.CodexSettingsPage? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
+    dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
+    initialDshPage: com.example.gemini.ui.dsh.DshSettingsPage? = null,
     /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */
     initialSection: SettingsSection? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
@@ -324,11 +370,12 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, claude, openCode, codex) {
+    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage, claude, openCode, codex, dsh) {
         initialSection ?: when {
             initialClaudePage != null && claude != null -> SettingsSection.CLAUDE_PAGE
             initialOpenCodePage != null && openCode != null -> SettingsSection.OPENCODE_PAGE
             initialCodexPage != null && codex != null -> SettingsSection.CODEX_PAGE
+            initialDshPage != null && dsh != null -> SettingsSection.DSH_PAGE
             else -> SettingsSection.MAIN
         }
     }
@@ -349,6 +396,13 @@ fun SettingsDialog(
             if (nav.current != SettingsSection.CODEX_PAGE) nav.push(SettingsSection.CODEX_PAGE)
         }
     }
+    var dshPage by remember { mutableStateOf(initialDshPage ?: com.example.gemini.ui.dsh.DshSettingsPage.SERVER) }
+    LaunchedEffect(initialDshPage) {
+        if (initialDshPage != null && dsh != null) {
+            dshPage = initialDshPage
+            if (nav.current != SettingsSection.DSH_PAGE) nav.push(SettingsSection.DSH_PAGE)
+        }
+    }
     LaunchedEffect(initialSection) {
         if (initialSection != null && nav.current != initialSection) {
             nav.push(initialSection)
@@ -357,9 +411,96 @@ fun SettingsDialog(
     // Hoisted so the main list keeps its position while a sub-section is open
     val mainMenuScrollState = rememberScrollState()
 
+    val searchState = rememberSettingsSearchState()
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    var searchReturn by remember { mutableStateOf<SettingsSection?>(null) }
+    var pushedForSearch by remember { mutableStateOf(false) }
+    remember(context) { com.example.gemini.data.debug.DeveloperOptions.init(context) }
+    val developerOn = com.example.gemini.data.debug.DeveloperOptions.enabled
+    val searchAvailable: (SettingsSection) -> Boolean = { s ->
+        when (s) {
+            SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE ->
+                claude != null && com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
+            SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE ->
+                openCode != null && com.example.gemini.domain.model.AgentKind.OPENCODE in enabledAgents
+            SettingsSection.CODEX, SettingsSection.CODEX_PAGE ->
+                codex != null && com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
+            SettingsSection.DSH, SettingsSection.DSH_PAGE ->
+                dsh != null && com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
+            SettingsSection.API_KEY ->
+                directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
+            SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
+            SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
+                com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
+            SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
+            else -> true
+        }
+    }
+    var searchIndex by remember { mutableStateOf<SettingsSearchIndex?>(null) }
+    val mcpNames = mcpServers.map { it.name }
+    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, dsh, developerOn) {
+        searchIndex = kotlinx.coroutines.withContext(Dispatchers.Default) {
+            runCatching {
+                SettingsSearchData.build(searchAvailable, SettingsSearchData.dynamic(mcpNames))
+            }.getOrNull()
+        }
+    }
+
+    fun goBack() {
+        when {
+            searchOpen -> searchOpen = false
+            searchReturn == nav.current -> {
+                searchReturn = null
+                SettingsSearchNav.backToResults = true
+                searchOpen = true
+                if (pushedForSearch) {
+                    pushedForSearch = false
+                    nav.pop()
+                }
+            }
+            else -> {
+                searchReturn = null
+                pushedForSearch = false
+                nav.popOrDismiss(onDismiss)
+            }
+        }
+    }
+
+    fun openSearchResult(e: com.example.gemini.ui.settings.search.SettingsIndexEntry) {
+        when (e.section) {
+            SettingsSection.CLAUDE_PAGE -> e.page?.let { p ->
+                com.example.gemini.ui.claude.ClaudeSettingsPage.entries.firstOrNull { it.name == p }?.let { claudePage = it }
+            }
+            SettingsSection.OPENCODE_PAGE -> e.page?.let { p ->
+                com.example.gemini.ui.opencode.OpenCodeSettingsPage.entries.firstOrNull { it.name == p }?.let { openCodePage = it }
+            }
+            SettingsSection.CODEX_PAGE -> e.page?.let { p ->
+                com.example.gemini.ui.codex.CodexSettingsPage.entries.firstOrNull { it.name == p }?.let { codexPage = it }
+            }
+            SettingsSection.DSH_PAGE -> e.page?.let { p ->
+                com.example.gemini.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { dshPage = it }
+            }
+            else -> Unit
+        }
+        SettingsSearchNav.target = if (e.kind == com.example.gemini.ui.settings.search.SettingsIndexEntry.Kind.PAGE) null
+            else SearchTarget(e.section, e.title, System.nanoTime())
+        searchOpen = false
+        val before = nav.current
+        nav.push(e.section)
+        pushedForSearch = nav.current != before
+        searchReturn = e.section
+    }
+
+    val pendingTarget = SettingsSearchNav.target
+    LaunchedEffect(pendingTarget?.token) {
+        val t = pendingTarget ?: return@LaunchedEffect
+        delay(4000)
+        SettingsSearchNav.consume(t.token)
+    }
+
     // Intercept system Back button using explicit navigation backstack
     BackHandler(enabled = true) {
-        nav.popOrDismiss(onDismiss)
+        goBack()
     }
 
     DisposableEffect(Unit) {
@@ -379,6 +520,7 @@ fun SettingsDialog(
         modifier = Modifier.fillMaxSize(),
         color = MaterialTheme.colorScheme.background
     ) {
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -393,10 +535,11 @@ fun SettingsDialog(
                     val isClaudePage = currentSection == SettingsSection.CLAUDE_PAGE && claude != null
                     val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
+                    val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
                     Column {
                         Text(
                             text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "DeepSeek Harness · ${dshPage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -406,7 +549,7 @@ fun SettingsDialog(
                         if (currentSection != SettingsSection.MAIN) {
                             Text(
                                 text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else currentSection.subtitle,
+                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else currentSection.subtitle,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 1,
@@ -416,7 +559,7 @@ fun SettingsDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { nav.popOrDismiss(onDismiss) }) {
+                    IconButton(onClick = { goBack() }) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
@@ -425,6 +568,11 @@ fun SettingsDialog(
                     }
                 },
                 actions = {
+                    if (currentSection != SettingsSection.MAIN) {
+                        IconButton(onClick = { searchOpen = true }) {
+                            Icon(Icons.Outlined.Search, "Search settings", tint = MaterialTheme.colorScheme.onSurface)
+                        }
+                    }
                     TextButton(onClick = onDismiss) {
                         Text(
                             text = "Done",
@@ -476,7 +624,9 @@ fun SettingsDialog(
                         claude = claude,
                         openCode = openCode,
                         codex = codex,
+                        dsh = dsh,
                         directApi = directApi,
+                        onSearch = { searchOpen = true },
                         onNavigate = { nav.push(it) }
                     )
 
@@ -489,13 +639,20 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onSetChatFontScale = onSetChatFontScale,
+                        onApplyAppFontScale = onApplyAppFontScale,
                         onToggleGroupChatsByWorkspace = onToggleGroupChatsByWorkspace,
                         onSetFloatingSwitcherOrientation = onSetFloatingSwitcherOrientation,
                         onSetFloatingSwitcherItems = onSetFloatingSwitcherItems,
                         onSetFloatingSwitcherAutoCollapseSec = onSetFloatingSwitcherAutoCollapseSec,
                         onResetFloatingSwitcherPosition = onResetFloatingSwitcherPosition,
                         chatHeaderItems = chatHeaderItems,
-                        onSetChatHeaderItems = onSetChatHeaderItems
+                        onSetChatHeaderItems = onSetChatHeaderItems,
+                        groupAgentSteps = groupAgentSteps,
+                        onToggleGroupAgentSteps = onToggleGroupAgentSteps,
+                        groupStepsMin = groupStepsMin,
+                        onSetGroupStepsMin = onSetGroupStepsMin,
+                        showMessageStats = showMessageStats,
+                        onToggleShowMessageStats = onToggleShowMessageStats
                     )
 
                     SettingsSection.APPEARANCE -> AppearanceSubScreen(
@@ -507,16 +664,25 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onSetChatFontScale = onSetChatFontScale,
+                        onApplyAppFontScale = onApplyAppFontScale,
                         onToggleGroupChatsByWorkspace = onToggleGroupChatsByWorkspace,
                         onSetFloatingSwitcherOrientation = onSetFloatingSwitcherOrientation,
                         onSetFloatingSwitcherItems = onSetFloatingSwitcherItems,
                         onSetFloatingSwitcherAutoCollapseSec = onSetFloatingSwitcherAutoCollapseSec,
                         onResetFloatingSwitcherPosition = onResetFloatingSwitcherPosition,
                         chatHeaderItems = chatHeaderItems,
-                        onSetChatHeaderItems = onSetChatHeaderItems
+                        onSetChatHeaderItems = onSetChatHeaderItems,
+                        groupAgentSteps = groupAgentSteps,
+                        onToggleGroupAgentSteps = onToggleGroupAgentSteps,
+                        groupStepsMin = groupStepsMin,
+                        onSetGroupStepsMin = onSetGroupStepsMin,
+                        showMessageStats = showMessageStats,
+                        onToggleShowMessageStats = onToggleShowMessageStats
                     )
 
-                    SettingsSection.SERVERS -> ServersSubScreen(
+                    SettingsSection.SERVERS -> if (com.example.gemini.data.pc.PcConnect.active() != null) {
+                        com.example.gemini.ui.pc.PcServersNotice(cardBg, cardBorder, onOpenConnectPc = { nav.push(SettingsSection.CONNECT_PC) })
+                    } else ServersSubScreen(
                         currentHubUrl = agyHubUrl,
                         currentBridgeUrl = agyBridgeHttpUrl,
                         isServerOnline = isServerOnline,
@@ -525,6 +691,21 @@ fun SettingsDialog(
                         cardBorder = cardBorder,
                         onSaveServerUrls = onSaveServerUrls
                     )
+
+                    SettingsSection.CONNECT_PC -> com.example.gemini.ui.pc.ConnectPcScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder
+                    )
+
+                    SettingsSection.HOME_SCREEN -> Column(
+                        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)
+                    ) {
+                        com.example.gemini.ui.homescreen.HomeScreenSettingsCard()
+                    }
+
+                    SettingsSection.PROJECT_CHECKPOINTS -> com.example.gemini.ui.checkpoint.ProjectCheckpointsScreen()
+
+                    SettingsSection.STEM_RENDERING -> StemRenderingScreen()
 
                     SettingsSection.WEBVIEW_EXTENSIONS -> WebViewExtensionsScreen(onChanged = onRefreshMcpServers)
 
@@ -667,6 +848,11 @@ fun SettingsDialog(
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
                     SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { nav.push(SettingsSection.AGENT_HISTORY) })
                     SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
+                    SettingsSection.TEAMS -> com.example.gemini.ui.teams.TeamsSettingsContent(
+                        vm = com.example.gemini.ui.chat.ChatViewModelHolder.get(context.applicationContext as android.app.Application),
+                        modifier = Modifier.fillMaxSize(),
+                        onOpenTeams = { com.example.gemini.ui.teams.TeamsNav.open(); onDismiss() }
+                    )
                     SettingsSection.JARVIS -> com.example.gemini.ui.jarvis.JarvisSettingsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -707,6 +893,11 @@ fun SettingsDialog(
                     ) {
                         com.example.gemini.ui.cloud.AgyCloudSettingsCard()
                     }
+                    SettingsSection.AGY_VOICE -> Column(
+                        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)
+                    ) {
+                        com.example.gemini.ui.voice.AgyVoiceCallSettingsCard()
+                    }
                     SettingsSection.CLAUDE -> if (claude != null) {
                         com.example.gemini.ui.claude.ClaudeSettingsGroup(claude, cardBg) { page ->
                             claudePage = page
@@ -734,6 +925,19 @@ fun SettingsDialog(
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
                         com.example.gemini.ui.codex.CodexSettingsScreen(
                             codex, codexPage,
+                            onOpenRea = { nav.push(SettingsSection.REA) },
+                            onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
+                        )
+                    }
+                    SettingsSection.DSH -> if (dsh != null) {
+                        com.example.gemini.ui.dsh.DshSettingsGroup(dsh, cardBg) { page ->
+                            dshPage = page
+                            nav.push(SettingsSection.DSH_PAGE)
+                        }
+                    }
+                    SettingsSection.DSH_PAGE -> if (dsh != null) {
+                        com.example.gemini.ui.dsh.DshSettingsScreen(
+                            dsh, dshPage,
                             onOpenRea = { nav.push(SettingsSection.REA) },
                             onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
                         )
@@ -813,6 +1017,16 @@ fun SettingsDialog(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
+                    SettingsSection.DEVELOPER -> DeveloperOptionsScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        hudOn = isFloatingDiagnosticsEnabled,
+                        onNavigate = { nav.push(it) },
+                        onTurnedOff = { nav.popOrDismiss(onDismiss) },
+                        onCloseSettings = onDismiss
+                    )
+                    SettingsSection.DEV_LOGS -> DeveloperLogScreen(cardBg = cardBg, cardBorder = cardBorder)
+                    SettingsSection.DEV_RUNTIME -> DeveloperRuntimeScreen(cardBg = cardBg, cardBorder = cardBorder)
                     SettingsSection.CAPABILITIES -> CapabilitiesSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
@@ -828,12 +1042,40 @@ fun SettingsDialog(
                         cardBorder = cardBorder,
                         onOpenFullVoiceSettings = { nav.push(SettingsSection.JARVIS) }
                     )
+                    SettingsSection.TROUBLESHOOT -> TroubleshootScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onNavigate = { nav.push(it) }
+                    )
                     SettingsSection.PRIVACY -> PrivacySubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder
                     )
                 }
             }
+        }
+        AnimatedVisibility(
+            visible = searchOpen,
+            enter = fadeIn(tween(160)) + slideInVertically(tween(200)) { it / 24 },
+            exit = fadeOut(tween(140))
+        ) {
+            Column(
+                Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background)
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.imeAnimationTarget)
+            ) {
+                SettingsSearchScreen(
+                    state = searchState,
+                    index = searchIndex,
+                    onOpen = { openSearchResult(it) },
+                    onClose = { searchOpen = false }
+                )
+            }
+        }
         }
     }
     } // ProvideBouncyOverscroll
@@ -857,8 +1099,10 @@ private fun MainSettingsMenu(
     claude: com.example.gemini.ui.claude.ClaudeSettingsDeps? = null,
     openCode: com.example.gemini.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: com.example.gemini.data.agent.codex.CodexChatBackend? = null,
+    dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
+    onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
 ) {
     val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
@@ -867,6 +1111,8 @@ private fun MainSettingsMenu(
     val openCodeState = openCode?.state?.collectAsState()?.value
     val codexOn = com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
     val codexState = codex?.state?.collectAsState()?.value
+    val dshOn = com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
+    val dshState = dsh?.state?.collectAsState()?.value
     val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
     val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
     val c = com.example.gemini.theme.AppColors
@@ -879,6 +1125,46 @@ private fun MainSettingsMenu(
         else -> "Offline" to c.danger
     }
     val jarvisOn by com.example.gemini.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
+    val checkpointSettings by com.example.gemini.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
+    LaunchedEffect(Unit) { com.example.gemini.data.checkpoint.ProjectCheckpoints.refreshSettings() }
+    val checkpointsRow = row(
+        SettingsSection.PROJECT_CHECKPOINTS,
+        Icons.Outlined.History,
+        c.info,
+        when (checkpointSettings?.mode) {
+            com.example.gemini.data.checkpoint.CheckpointSettings.MODE_SELECTED -> "Chosen projects"
+            com.example.gemini.data.checkpoint.CheckpointSettings.MODE_ALL -> "All projects"
+            null -> null
+            else -> "Off"
+        },
+        if (checkpointSettings?.isOn == true) QuotaGreen else null
+    )
+    val pcContext = LocalContext.current
+    LaunchedEffect(Unit) { com.example.gemini.data.pc.PcConnect.init(pcContext) }
+    val pcEnabled by com.example.gemini.data.pc.PcConnect.enabled.collectAsState()
+    val pcList by com.example.gemini.data.pc.PcConnect.pcs.collectAsState()
+    val pcActiveId by com.example.gemini.data.pc.PcConnect.activeId.collectAsState()
+    val pcInUse = pcList.firstOrNull { it.id == pcActiveId }?.takeIf { pcEnabled }
+    val pcRow = row(
+        SettingsSection.CONNECT_PC,
+        Icons.Outlined.Computer,
+        c.accentTeal,
+        when {
+            !pcEnabled -> "Off"
+            pcInUse != null -> pcInUse.name
+            else -> "On"
+        },
+        if (pcInUse != null) QuotaGreen else null
+    )
+    remember { com.example.gemini.data.render.RenderBundle.init(pcContext) }
+    val stemInstalled by com.example.gemini.data.render.RenderBundle.installed.collectAsState()
+    val stemRow = row(
+        SettingsSection.STEM_RENDERING,
+        Icons.Outlined.Science,
+        c.accentTeal,
+        if (stemInstalled) "Installed" else null,
+        if (stemInstalled) QuotaGreen else null
+    )
     val activeMcp = mcpServers.count { it.isEnabled }
     val deviceTools = rememberDeviceToolRows(onNavigate)
     val githubRow = rememberGitHubRow(onNavigate)
@@ -904,6 +1190,7 @@ private fun MainSettingsMenu(
     SettingsCategorizedList(
         scrollState = scrollState,
         cardBg = cardBg,
+        headerContent = onSearch?.let { open -> { SettingsSearchPill(open) } },
         categories = listOf(
             SettingsCategoryGroup(
                 title = "Account",
@@ -919,13 +1206,24 @@ private fun MainSettingsMenu(
                 title = "App",
                 items = listOfNotNull(
                     row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
+                    row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
+                    stemRow,
                     row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor),
+                    pcRow,
                     row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
                     row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
                     row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
                     if (isLocalToolsInstalled && !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode)
                         row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
-                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}")
+                    row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
+                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
+                    if (com.example.gemini.data.debug.DeveloperOptions.enabled) row(
+                        SettingsSection.DEVELOPER,
+                        Icons.Outlined.DeveloperMode,
+                        c.accentIndigo,
+                        if (isFloatingDiagnosticsEnabled) "HUD on" else null,
+                        if (isFloatingDiagnosticsEnabled) QuotaGreen else null
+                    ) else null
                 )
             ),
             SettingsCategoryGroup(
@@ -937,6 +1235,8 @@ private fun MainSettingsMenu(
                         if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
                     if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Bolt, com.example.gemini.ui.components.OpenCodeAccent, openCodeState?.label,
                         if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
+                    if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, com.example.gemini.ui.components.DshAccent, dshState?.label,
+                        if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
                     if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
                     if (directApi != null && directApiOn) row(
                         SettingsSection.API_KEY,
@@ -945,10 +1245,12 @@ private fun MainSettingsMenu(
                         if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
                         if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
                     ) else null,
+                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
                     row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
                         if (jarvisOn) QuotaGreen else null),
                     row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
-                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning)
+                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
+                    checkpointsRow
                 )
             )
         )
@@ -986,11 +1288,14 @@ private fun AntigravitySettingsMenu(
         else -> "Not installed" to c.warning
     }
     val cloudOn by com.example.gemini.data.agent.agy.AgyCloud.enabled.collectAsState()
+    val voiceBubbleOn by com.example.gemini.data.voice.AgyVoicePreferences.bubble.collectAsState()
     SettingsRowList(
         cardBg = cardBg,
         groups = listOf(
             listOf(
-                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) }
+                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                SettingsRowItem(Icons.Outlined.HeadsetMic, GeminiBlue, SettingsSection.AGY_VOICE.title,
+                    if (voiceBubbleOn) "Floating on" else null, if (voiceBubbleOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_VOICE) }
             ),
             listOf(
                 SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
@@ -1126,10 +1431,15 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     val context = LocalContext.current
     LaunchedEffect(Unit) {
         com.example.gemini.data.adb.AdbConnectManager.init(context)
+        com.example.gemini.data.adb.DeviceAccess.init(context)
         com.example.gemini.data.adb.AdbConnectManager.refresh()
+        com.example.gemini.data.adb.ShizukuShell.refresh()
     }
     val adb by com.example.gemini.data.adb.AdbConnectManager.state.collectAsState()
     val connected = adb.connectedDevice
+    val accessMode by com.example.gemini.data.adb.DeviceAccess.mode.collectAsState()
+    val shizuku by com.example.gemini.data.adb.ShizukuShell.status.collectAsState()
+    val root by com.example.gemini.data.adb.RootShell.state.collectAsState()
     var automationAllowed by remember { mutableStateOf(com.example.gemini.data.automation.AndroidAutomation.isServiceRunning()) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -1141,12 +1451,23 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     return DeviceToolRows(
         adb = SettingsRowItem(
             Icons.Outlined.PhonelinkSetup, c.accentTeal, SettingsSection.ADB_CONNECT.title,
-            when {
-                connected != null -> "Connected"
-                adb.adbInstalled == false -> "Not installed"
-                else -> null
+            when (accessMode) {
+                com.example.gemini.data.adb.DeviceAccess.Mode.ADB -> when {
+                    connected != null -> "Connected"
+                    adb.adbInstalled == false -> "Not installed"
+                    else -> null
+                }
+                com.example.gemini.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) "Shizuku" else "Shizuku (not ready)"
+                com.example.gemini.data.adb.DeviceAccess.Mode.ROOT ->
+                    if (root.check == com.example.gemini.data.adb.RootShell.Check.GRANTED) "Root" else "Root (not granted)"
             },
-            if (connected != null) QuotaGreen else if (adb.adbInstalled == false) c.warning else null
+            when (accessMode) {
+                com.example.gemini.data.adb.DeviceAccess.Mode.ADB ->
+                    if (connected != null) QuotaGreen else if (adb.adbInstalled == false) c.warning else null
+                com.example.gemini.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) QuotaGreen else c.warning
+                com.example.gemini.data.adb.DeviceAccess.Mode.ROOT ->
+                    if (root.check == com.example.gemini.data.adb.RootShell.Check.GRANTED) QuotaGreen else c.warning
+            }
         ) { onNavigate(SettingsSection.ADB_CONNECT) },
         automation = SettingsRowItem(
             Icons.Outlined.TouchApp, c.accentAlt, SettingsSection.ANDROID_AUTOMATION.title,
@@ -1524,13 +1845,20 @@ private fun AppearanceSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke,
     onSetChatFontScale: (Float) -> Unit,
+    onApplyAppFontScale: (Float) -> Unit,
     onToggleGroupChatsByWorkspace: (Boolean) -> Unit,
     onSetFloatingSwitcherOrientation: (String) -> Unit,
     onSetFloatingSwitcherItems: (List<String>) -> Unit,
     onSetFloatingSwitcherAutoCollapseSec: (Int) -> Unit,
     onResetFloatingSwitcherPosition: () -> Unit,
     chatHeaderItems: List<String>,
-    onSetChatHeaderItems: (List<String>) -> Unit
+    onSetChatHeaderItems: (List<String>) -> Unit,
+    groupAgentSteps: Boolean,
+    onToggleGroupAgentSteps: (Boolean) -> Unit,
+    groupStepsMin: Int,
+    onSetGroupStepsMin: (Int) -> Unit,
+    showMessageStats: Boolean,
+    onToggleShowMessageStats: (Boolean) -> Unit
 ) {
     Column(
         modifier = Modifier
@@ -1539,12 +1867,99 @@ private fun AppearanceSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // App text size: menus, lists and dialogs (restarts the screen cleanly when applied)
+        val appFontScale = com.example.gemini.theme.LocalAppFontScale.current
+        var pendingAppFontScale by remember(appFontScale) { mutableFloatStateOf(appFontScale) }
+        Column(
+            Modifier.searchableSetting(
+                SettingsSection.APPEARANCE,
+                "App text size",
+                hint = "Settings, lists, menus and dialogs (chat messages have their own slider)",
+                keywords = "font zoom scale bigger smaller"
+            )
+        ) {
+            Text(
+                text = "App Text Size (${(pendingAppFontScale * 100).roundToInt()}%)",
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Settings, lists, menus and dialogs (chat messages have their own scale)",
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = cardBorder
+        ) {
+            Column(modifier = Modifier.padding(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("A", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Slider(
+                        value = pendingAppFontScale,
+                        onValueChange = { pendingAppFontScale = (it * 20).roundToInt() / 20f },
+                        valueRange = com.example.gemini.theme.AppFontScale.MIN..com.example.gemini.theme.AppFontScale.MAX,
+                        steps = 10,
+                        modifier = Modifier.weight(1f),
+                        colors = SliderDefaults.colors(
+                            thumbColor = ClaudeTerracotta,
+                            activeTrackColor = ClaudeTerracotta
+                        )
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text("A", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "This is how the app's text will look.",
+                    fontSize = (14f * pendingAppFontScale / appFontScale).sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { pendingAppFontScale = 1f },
+                        enabled = pendingAppFontScale != 1f
+                    ) {
+                        Text("Reset", color = if (pendingAppFontScale != 1f) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+                    }
+                    Button(
+                        onClick = { onApplyAppFontScale(pendingAppFontScale) },
+                        enabled = pendingAppFontScale != appFontScale,
+                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                    ) {
+                        Text("Apply")
+                    }
+                }
+            }
+        }
+
         // Group Chats By Workspace Switch (Chat Text Scaling slider hidden; Voice control stays active)
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = cardBg,
             border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .searchableSetting(
+                    SettingsSection.APPEARANCE,
+                    "Group Chats by Workspace",
+                    hint = "Categorize chat history in drawer under workspace folders matching repository paths",
+                    keywords = "folders drawer project workspace",
+                    jarvis = "group_chats_by_workspace"
+                )
         ) {
             Row(
                 modifier = Modifier
@@ -1578,6 +1993,196 @@ private fun AppearanceSubScreen(
             }
         }
 
+        // Group Agent Steps Switch: runs of a reply's thinking and tool calls fold into one progress pill
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = cardBg,
+            border = cardBorder,
+            modifier = Modifier.searchableSetting(
+                SettingsSection.APPEARANCE,
+                "Group Agent Steps",
+                hint = "Runs of thinking and tool calls fold into one progress pill",
+                keywords = "fold collapse tool calls pill",
+                jarvis = "group_agent_steps"
+            ).fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().toggleRowSemantics(groupAgentSteps, onToggleGroupAgentSteps),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Group Agent Steps",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Runs of thinking and tool calls fold into one progress pill",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Switch(
+                        checked = groupAgentSteps,
+                        modifier = Modifier.mergedIntoRow(),
+                        onCheckedChange = onToggleGroupAgentSteps,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ClaudeTerracotta
+                        )
+                    )
+                }
+                if (groupAgentSteps) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "Fold after steps in a row",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.APPEARANCE,
+                            "Fold after steps in a row",
+                            keywords = "group agent minimum pill",
+                            jarvis = "group_steps_min"
+                        ).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        (1..6).forEach { n ->
+                            val isSelected = groupStepsMin == n
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .selectable(selected = isSelected, role = Role.RadioButton) { onSetGroupStepsMin(n) },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "$n+",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Message Stats Switch: token, cache and time stats under each reply
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = cardBg,
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column {
+                Row(
+                    modifier = Modifier
+                        .searchableSetting(
+                            SettingsSection.APPEARANCE,
+                            "Show Message Stats",
+                            hint = "Token counts, cache percentage and time under each reply",
+                            keywords = "tokens usage time",
+                            jarvis = "show_message_stats"
+                        )
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                        .toggleRowSemantics(showMessageStats, onToggleShowMessageStats),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Show Message Stats",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Token counts, cache percentage and time under each reply",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Switch(
+                        checked = showMessageStats,
+                        modifier = Modifier.mergedIntoRow(),
+                        onCheckedChange = onToggleShowMessageStats,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ClaudeTerracotta
+                        )
+                    )
+                }
+
+                val showReplyCost by com.example.gemini.data.preferences.ReplyCostSetting.show.collectAsState()
+                val setReplyCost: (Boolean) -> Unit = { com.example.gemini.data.preferences.ReplyCostSetting.set(it) }
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
+                )
+                Row(
+                    modifier = Modifier
+                        .searchableSetting(
+                            SettingsSection.APPEARANCE,
+                            "Show reply cost",
+                            hint = "What each reply cost when the agent reports usage",
+                            keywords = "price money dollars reply"
+                        )
+                        .fillMaxWidth()
+                        .alpha(if (showMessageStats) 1f else 0.45f)
+                        .padding(start = 28.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
+                        .toggleRowSemantics(showReplyCost, setReplyCost, enabled = showMessageStats),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                        Text(
+                            text = "Show reply cost",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "What each reply cost when the agent reports usage",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
+                    }
+                    Switch(
+                        checked = showReplyCost,
+                        enabled = showMessageStats,
+                        modifier = Modifier.mergedIntoRow(),
+                        onCheckedChange = setReplyCost,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ClaudeTerracotta
+                        )
+                    )
+                }
+            }
+        }
+
+        // Jump-to-bottom button: single compact row opening its customization dialog
+        JumpButtonSettingRow(cardBg = cardBg, cardBorder = cardBorder)
+
         // Chat Header Icons Card: shortcut buttons in the chat's top bar, next to the project
         ChatHeaderIconsCard(
             items = chatHeaderItems,
@@ -1591,7 +2196,14 @@ private fun AppearanceSubScreen(
             shape = RoundedCornerShape(14.dp),
             color = cardBg,
             border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .searchableSetting(
+                    SettingsSection.APPEARANCE,
+                    "Floating App Switcher",
+                    hint = "The floating pill across the whole app for switching between Chat, IDE, Terminal, Browser and Notes.",
+                    keywords = "pill dock floating bar orientation collapse"
+                )
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -1843,6 +2455,483 @@ private fun AppearanceSubScreen(
                 }
             }
         }
+    }
+}
+
+/** Compact single-row entry in Appearance settings that opens the jump-to-bottom button customization dialog. */
+@Composable
+private fun JumpButtonSettingRow(
+    cardBg: Color,
+    cardBorder: BorderStroke
+) {
+    val config by com.example.gemini.data.preferences.JumpButtonSetting.config.collectAsState()
+    var showDialog by remember { mutableStateOf(false) }
+
+    val positionLabel = when (config.position) {
+        com.example.gemini.data.preferences.JumpButtonPosition.LEFT -> "Left (${config.sideOffsetDp} dp)"
+        com.example.gemini.data.preferences.JumpButtonPosition.CENTER -> "Center"
+        com.example.gemini.data.preferences.JumpButtonPosition.RIGHT -> "Right (${config.sideOffsetDp} dp)"
+    }
+    val bgPct = (config.defaultOpacity * 100).roundToInt()
+    val idlePct = (config.idleOpacity * 100).roundToInt()
+    val delayText = formatJumpDelay(config.idleDelayMs)
+    val summary = if (config.idleDelayMs > 0L && config.idleOpacity < 1f) {
+        "$positionLabel · $bgPct% · Idle $idlePct% ($delayText) · ${config.bottomOffsetDp} dp"
+    } else {
+        "$positionLabel · $bgPct% · ${config.bottomOffsetDp} dp"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = cardBg,
+        border = cardBorder,
+        modifier = Modifier
+            .searchableSetting(
+                SettingsSection.APPEARANCE,
+                "Jump-to-bottom button",
+                hint = "Customize the floating scroll-down button in chats: placement, gap, opacity, and fade.",
+                keywords = "scroll bottom arrow opacity fade position left right center gap height"
+            )
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(role = Role.Button) { showDialog = true }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(ClaudeTerracotta.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ArrowDownward,
+                    contentDescription = null,
+                    tint = ClaudeTerracotta,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Jump-to-bottom button",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = summary,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+
+    if (showDialog) {
+        JumpButtonSettingsDialog(
+            config = config,
+            onDismiss = { showDialog = false }
+        )
+    }
+}
+
+private fun formatJumpDelay(delayMs: Long): String = when {
+    delayMs <= 0L -> "Never"
+    delayMs % 1000L == 0L -> "${delayMs / 1000L}s"
+    else -> "${delayMs / 1000L}.5s"
+}
+
+@Composable
+private fun JumpButtonSettingsDialog(
+    config: com.example.gemini.data.preferences.JumpButtonConfig,
+    onDismiss: () -> Unit
+) {
+    var previewIdle by remember { mutableStateOf(false) }
+    val idleFadeActive = config.idleOpacity < 1f && config.idleDelayMs > 0L
+    val effectivePreviewIdle = previewIdle && idleFadeActive
+    val previewAlpha by animateFloatAsState(
+        targetValue = if (effectivePreviewIdle) config.idleOpacity else 1f,
+        animationSpec = tween(160),
+        label = "Jump preview alpha"
+    )
+    val defaultConfig = remember { com.example.gemini.data.preferences.JumpButtonConfig() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 420.dp),
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column {
+                    Text(
+                        text = "Jump-to-bottom button",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Customize placement, height, background opacity, and idle fading.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Live Preview",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(false to "Active", true to "Idle").forEach { (idleMode, label) ->
+                                val enabled = !idleMode || idleFadeActive
+                                val selected = effectivePreviewIdle == idleMode
+                                Surface(
+                                    modifier = Modifier
+                                        .alpha(if (enabled) 1f else 0.4f)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(enabled = enabled, role = Role.RadioButton) { previewIdle = idleMode },
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (selected) ClaudeTerracotta.copy(alpha = 0.16f) else Color.Transparent,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                    )
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(108.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "Aura AI connects directly to your agents and streams replies live.",
+                                        fontSize = 11.5.sp,
+                                        lineHeight = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.85f)
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.62f)
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth(0.75f)
+                                            .height(7.dp)
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                                    )
+                                }
+
+                                val previewAlign = when (config.position) {
+                                    com.example.gemini.data.preferences.JumpButtonPosition.LEFT ->
+                                        Modifier.align(Alignment.BottomStart).padding(start = config.sideOffsetDp.dp, bottom = config.bottomOffsetDp.dp)
+                                    com.example.gemini.data.preferences.JumpButtonPosition.CENTER ->
+                                        Modifier.align(Alignment.BottomCenter).padding(bottom = config.bottomOffsetDp.dp)
+                                    com.example.gemini.data.preferences.JumpButtonPosition.RIGHT ->
+                                        Modifier.align(Alignment.BottomEnd).padding(end = config.sideOffsetDp.dp, bottom = config.bottomOffsetDp.dp)
+                                }
+                                Surface(
+                                    modifier = previewAlign
+                                        .size(38.dp)
+                                        .graphicsLayer { alpha = previewAlpha },
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp).copy(alpha = config.defaultOpacity),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+                                ) {
+                                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                        Icon(
+                                            imageVector = Icons.Default.ArrowDownward,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.7f))
+                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.45f)
+                                        .height(8.dp)
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f))
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Position",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val options = listOf(
+                            com.example.gemini.data.preferences.JumpButtonPosition.LEFT to "Left",
+                            com.example.gemini.data.preferences.JumpButtonPosition.CENTER to "Center",
+                            com.example.gemini.data.preferences.JumpButtonPosition.RIGHT to "Right"
+                        )
+                        options.forEach { (pos, label) ->
+                            val selected = config.position == pos
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .selectable(selected = selected, role = Role.RadioButton) {
+                                        com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(position = pos))
+                                    },
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
+                                )
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(vertical = 8.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (config.position != com.example.gemini.data.preferences.JumpButtonPosition.CENTER) {
+                    val sideLabel = if (config.position == com.example.gemini.data.preferences.JumpButtonPosition.LEFT) {
+                        "From left edge"
+                    } else {
+                        "From right edge"
+                    }
+                    JumpSliderControl(
+                        label = sideLabel,
+                        valueText = "${config.sideOffsetDp} dp",
+                        value = config.sideOffsetDp.toFloat(),
+                        valueRange = 0f..48f,
+                        steps = 23,
+                        onValueChange = { v ->
+                            val snapped = ((v / 2f).roundToInt() * 2).coerceIn(0, 48)
+                            com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(sideOffsetDp = snapped))
+                        }
+                    )
+                }
+
+                JumpSliderControl(
+                    label = "Bottom gap",
+                    valueText = "${config.bottomOffsetDp} dp",
+                    value = config.bottomOffsetDp.toFloat(),
+                    valueRange = 0f..48f,
+                    steps = 23,
+                    onValueChange = { v ->
+                        val snapped = ((v / 2f).roundToInt() * 2).coerceIn(0, 48)
+                        com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(bottomOffsetDp = snapped))
+                    }
+                )
+
+                JumpSliderControl(
+                    label = "Background opacity",
+                    valueText = "${(config.defaultOpacity * 100).roundToInt()}%",
+                    value = config.defaultOpacity,
+                    valueRange = 0.5f..1f,
+                    steps = 9,
+                    onValueChange = { v ->
+                        previewIdle = false
+                        val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.5f, 1f)
+                        com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(defaultOpacity = snapped))
+                    }
+                )
+
+                JumpSliderControl(
+                    label = "Idle opacity",
+                    valueText = "${(config.idleOpacity * 100).roundToInt()}%",
+                    value = config.idleOpacity,
+                    valueRange = 0.25f..1f,
+                    steps = 14,
+                    onValueChange = { v ->
+                        val snapped = ((v * 20f).roundToInt() / 20f).coerceIn(0.25f, 1f)
+                        previewIdle = snapped < 1f && config.idleDelayMs > 0L
+                        com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(idleOpacity = snapped))
+                    }
+                )
+
+                val delayEnabled = config.idleOpacity < 1f
+                val delayHalfSeconds = (config.idleDelayMs / 500L).toInt().coerceIn(0, 20)
+                JumpSliderControl(
+                    label = "Fade after",
+                    valueText = formatJumpDelay(config.idleDelayMs),
+                    value = delayHalfSeconds.toFloat(),
+                    valueRange = 0f..20f,
+                    steps = 19,
+                    enabled = delayEnabled,
+                    onValueChange = { v ->
+                        val units = v.roundToInt().coerceIn(0, 20)
+                        val ms = units * 500L
+                        if (ms == 0L) previewIdle = false
+                        com.example.gemini.data.preferences.JumpButtonSetting.update(config.copy(idleDelayMs = ms))
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            previewIdle = false
+                            com.example.gemini.data.preferences.JumpButtonSetting.reset()
+                        },
+                        enabled = config != defaultConfig,
+                        colors = ButtonDefaults.textButtonColors(contentColor = ClaudeTerracotta)
+                    ) {
+                        Text("Reset", fontSize = 12.5.sp)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
+                    ) {
+                        Text("Done", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun JumpSliderControl(
+    label: String,
+    valueText: String,
+    value: Float,
+    valueRange: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    enabled: Boolean = true,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth().alpha(if (enabled) 1f else 0.45f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = valueText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = ClaudeTerracotta
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = valueRange,
+            steps = steps,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().height(32.dp),
+            colors = SliderDefaults.colors(
+                thumbColor = ClaudeTerracotta,
+                activeTrackColor = ClaudeTerracotta
+            )
+        )
     }
 }
 
@@ -7549,7 +8638,14 @@ private fun DiagnosticsSubScreen(
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .searchableSetting(
+                            SettingsSection.DIAGNOSTICS,
+                            "Network Inspector (Live Logs)",
+                            hint = "Inspect IDE Bridge HTTP & AGY Daemon gRPC calls in real-time",
+                            keywords = "okhttp traffic grpc network logs"
+                        ),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -7627,7 +8723,13 @@ private fun DiagnosticsSubScreen(
 
                     // Floating Inspector Bubble toggle
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .searchableSetting(
+                                SettingsSection.DIAGNOSTICS,
+                                "Floating Network Bubble",
+                                keywords = "network bubble overlay inspector"
+                            ),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -7919,6 +9021,41 @@ private fun AboutSubScreen(
         )
     }
 
+    // Developer options: tap the version 7 times (toast counts down from the 3rd tap)
+    var versionTaps by remember { mutableStateOf(0) }
+    var lastVersionTap by remember { mutableStateOf(0L) }
+    val tapToast = remember { arrayOfNulls<Toast>(1) }
+    fun toast(text: String) {
+        tapToast[0]?.cancel()
+        tapToast[0] = Toast.makeText(context, text, Toast.LENGTH_SHORT).also { it.show() }
+    }
+    fun onVersionTap() {
+        val options = com.example.gemini.data.debug.DeveloperOptions
+        if (options.isOn(context)) {
+            toast("Developer options are already on")
+            return
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        versionTaps = if (now - lastVersionTap > 3000) 1 else versionTaps + 1
+        lastVersionTap = now
+        val left = options.TAPS_TO_UNLOCK - versionTaps
+        when {
+            left <= 0 -> {
+                versionTaps = 0
+                coroutineScope.launch {
+                    val inspectorBack = options.unlock(context)
+                    toast(if (inspectorBack) "You are now a developer!\nNetwork inspector came back; restart to record." else "You are now a developer!")
+                }
+            }
+            versionTaps >= 3 -> toast("$left more taps to unlock developer options")
+        }
+    }
+    var iconTaps by remember { mutableStateOf(0) }
+    var lastIconTap by remember { mutableStateOf(0L) }
+    var eggOn by remember { mutableStateOf(false) }
+    val iconSpin = remember { Animatable(0f) }
+
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -7943,7 +9080,24 @@ private fun AboutSubScreen(
                     contentDescription = "Aura AI",
                     modifier = Modifier
                         .size(64.dp)
+                        .graphicsLayer { rotationZ = iconSpin.value }
                         .clip(RoundedCornerShape(16.dp))
+                        .pointerInput(Unit) {
+                            detectTapGestures {
+                                val now = android.os.SystemClock.uptimeMillis()
+                                iconTaps = if (now - lastIconTap > 1500) 1 else iconTaps + 1
+                                lastIconTap = now
+                                if (iconTaps >= 5 && !eggOn) {
+                                    iconTaps = 0
+                                    eggOn = true
+                                    coroutineScope.launch {
+                                        iconSpin.snapTo(0f)
+                                        iconSpin.animateTo(720f, tween(1100))
+                                        iconSpin.snapTo(0f)
+                                    }
+                                }
+                            }
+                        }
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
@@ -7963,6 +9117,8 @@ private fun AboutSubScreen(
                 val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
                 val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
                 Surface(
+                    onClick = { onVersionTap() },
+                    modifier = Modifier.minimumInteractiveComponentSize(),
                     shape = RoundedCornerShape(20.dp),
                     color = variantColor.copy(alpha = 0.12f),
                     border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
@@ -8340,5 +9496,7 @@ private fun AboutSubScreen(
                 }
             }
         }
+    }
+    if (eggOn) GemRainEasterEgg(onDone = { eggOn = false })
     }
 }

@@ -265,6 +265,7 @@ class LocalPtySession(
 
                 LocalEnvironmentManager.ensureGlibcEnvironment(context)
                 LocalEnvironmentManager.ensureClaudeWrapper(context)
+                com.example.gemini.data.adb.DeviceAccess.ensureTerminalCommands(context)
                 LocalEnvironmentManager.ensureTermuxApiDispatcher(context)
 
                 val mayUseLogin = initialCommand.isNullOrBlank() && context.packageName == "com.termux"

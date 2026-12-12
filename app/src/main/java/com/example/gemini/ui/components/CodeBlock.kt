@@ -1,9 +1,6 @@
 package com.example.gemini.ui.components
 
 import android.annotation.SuppressLint
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.Toast
@@ -41,6 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -54,7 +57,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.gemini.data.clipboard.SafeClipboard
 import com.example.gemini.theme.*
+import com.example.gemini.ui.components.feedselect.isInFeedSelection
+import com.example.gemini.ui.components.feedselect.rememberFeedText
 import kotlinx.coroutines.delay
 import java.util.regex.Pattern
 
@@ -73,14 +79,55 @@ private val SynPunctuation: Color get() = AppColors.syntaxPunctuation
  */
 fun isPreviewableCode(code: String, language: String): Boolean {
     val lang = language.lowercase().trim()
-    if (lang in listOf("html", "htm", "svg", "xhtml", "web", "webapp", "xml")) return true
-
     val trimmed = code.trim()
-    return trimmed.startsWith("<!DOCTYPE html", ignoreCase = true) ||
+    val whole = trimmed.startsWith("<!DOCTYPE html", ignoreCase = true) ||
             trimmed.startsWith("<html", ignoreCase = true) ||
             trimmed.startsWith("<svg", ignoreCase = true) ||
             (trimmed.contains("<script", ignoreCase = true) && trimmed.contains("</script>", ignoreCase = true)) ||
             (trimmed.contains("<style", ignoreCase = true) && trimmed.contains("</style>", ignoreCase = true))
+    if (whole) return true
+    if (lang == "svg") return trimmed.contains("<svg", ignoreCase = true)
+    if (lang in listOf("html", "htm", "xhtml", "web", "webapp")) {
+        return trimmed.contains("<body", ignoreCase = true) || trimmed.count { it == '\n' } + 1 >= PREVIEW_MIN_LINES
+    }
+    return false
+}
+
+private class PreviewWebViewClient(private val onLink: (String) -> Unit) : android.webkit.WebViewClient() {
+    override fun shouldOverrideUrlLoading(view: WebView, request: android.webkit.WebResourceRequest): Boolean {
+        val scheme = request.url.scheme?.lowercase()
+        if (scheme != "http" && scheme != "https") return true
+        if (request.isForMainFrame) { onLink(request.url.toString()); return true }
+        return false
+    }
+
+    override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+        ChatWebViewCache.onRendererGone(view)
+        return true
+    }
+}
+
+@Composable
+private fun PreviewLinkDialog(url: String?, onDismiss: () -> Unit) {
+    if (url == null) return
+    val context = LocalContext.current
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Open link?") },
+        text = { Text(url, fontFamily = FontFamily.Monospace, fontSize = 12.sp) },
+        confirmButton = {
+            TextButton(onClick = {
+                onDismiss()
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                }
+            }) { Text("Open") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /**
@@ -165,6 +212,7 @@ fun CodeBlock(
     var selectedTab by remember { mutableStateOf(0) } // 0 = Code, 1 = Preview
     var reloadKey by remember { mutableStateOf(0) }
     var isFullscreen by remember { mutableStateOf(false) }
+    var previewLink by remember { mutableStateOf<String?>(null) }
 
     val codeKey = remember(code, language) {
         "${code.hashCode()}_${language}"
@@ -178,8 +226,21 @@ fun CodeBlock(
         CodeBlockExpansionCache.setExpanded(codeKey, next)
     }
 
-    val cachedCode = remember(code, language) {
-        CodeBlockCache.getOrCompute(code, language)
+    var cachedCode by remember(code, language) {
+        mutableStateOf(
+            CodeBlockCache.getIfPresent(code, language)
+                ?: if (code.length <= CodeBlockCache.ASYNC_HIGHLIGHT_CHARS) CodeBlockCache.getOrCompute(code, language)
+                else CodeBlockCache.plain(code)
+        )
+    }
+    if (code.length > CodeBlockCache.ASYNC_HIGHLIGHT_CHARS) {
+        LaunchedEffect(code, language) {
+            if (CodeBlockCache.getIfPresent(code, language) !== cachedCode) {
+                cachedCode = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    CodeBlockCache.getOrCompute(code, language)
+                }
+            }
+        }
     }
     val lineCount = cachedCode.lineCount
     val isLongCode = cachedCode.isLongCode
@@ -220,7 +281,12 @@ fun CodeBlock(
             // Language Badge + Line count
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.clearAndSetSemantics {
+                    val lines = if (lineCount == 1) "$lineCount line" else "$lineCount lines"
+                    contentDescription = if (language.isBlank()) "Code, $lines" else "$language code, $lines"
+                    heading()
+                }
             ) {
                 Text(
                     text = language.ifEmpty { "code" }.uppercase(),
@@ -349,13 +415,14 @@ fun CodeBlock(
             // Copy Button
             IconButton(
                 onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    val clip = ClipData.newPlainText("Copied Code", code)
-                    clipboard.setPrimaryClip(clip)
-                    isCopied = true
-                    Toast.makeText(context, "Code copied to clipboard", Toast.LENGTH_SHORT).show()
+                    if (SafeClipboard.copy(context, "Copied Code", code)) {
+                        isCopied = true
+                        Toast.makeText(context, "Code copied to clipboard", Toast.LENGTH_SHORT).show()
+                    } else {
+                        Toast.makeText(context, "Could not copy to clipboard", Toast.LENGTH_SHORT).show()
+                    }
                 },
-                modifier = Modifier.size(28.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
             ) {
                 if (isCopied) {
                     Icon(
@@ -418,34 +485,42 @@ fun CodeBlock(
                                 settings.useWideViewPort = true
                                 settings.builtInZoomControls = true
                                 settings.displayZoomControls = false
+                                settings.allowFileAccess = false
+                                settings.allowContentAccess = false
+                                webViewClient = PreviewWebViewClient { previewLink = it }
                                 loadDataWithBaseURL("https://localhost", previewHtml, "text/html", "UTF-8", null)
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
+                    PreviewLinkDialog(previewLink) { previewLink = null }
                 }
             }
         } else {
-            // Ultra-fast windowed syntax-highlighted code rendering (0.5ms layout, zero frame drops)
             val displayText = if (isExpanded || !isLongCode) cachedCode.fullText else cachedCode.previewText
             val horizontalScroll = rememberScrollState()
 
             Box(modifier = Modifier.fillMaxWidth()) {
-                // Rebuilt on expand/collapse so a live selection can't point at swapped-out text
-                key(isExpanded) {
-                    androidx.compose.foundation.text.selection.SelectionContainer {
-                        Text(
-                            text = displayText,
-                            fontFamily = FontFamily.Monospace,
-                            fontSize = 12.5.sp,
-                            lineHeight = 19.sp,
-                            softWrap = false,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(horizontalScroll)
-                                .padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
-                    }
+                val inFeed = isInFeedSelection()
+                val codeFeed = rememberFeedText(0L)
+                val codeText: @Composable () -> Unit = {
+                    Text(
+                        text = displayText,
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = 12.5.sp,
+                        lineHeight = 19.sp,
+                        softWrap = false,
+                        onTextLayout = { codeFeed?.onTextLayout?.invoke(it) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(horizontalScroll)
+                            .padding(horizontal = 14.dp, vertical = 12.dp)
+                            .then(codeFeed?.modifier ?: Modifier)
+                    )
+                }
+                key(isExpanded, inFeed) {
+                    if (inFeed) codeText()
+                    else androidx.compose.foundation.text.selection.SelectionContainer { codeText() }
                 }
             }
 
@@ -586,11 +661,12 @@ fun CodeBlock(
 
                             IconButton(
                                 onClick = {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    val clip = ClipData.newPlainText("Copied Code", code)
-                                    clipboard.setPrimaryClip(clip)
-                                    modalCopied = true
-                                    Toast.makeText(context, "Code copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    if (SafeClipboard.copy(context, "Copied Code", code)) {
+                                        modalCopied = true
+                                        Toast.makeText(context, "Code copied to clipboard", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "Could not copy to clipboard", Toast.LENGTH_SHORT).show()
+                                    }
                                 }
                             ) {
                                 Icon(
@@ -631,11 +707,15 @@ fun CodeBlock(
                                             settings.useWideViewPort = true
                                             settings.builtInZoomControls = true
                                             settings.displayZoomControls = false
+                                            settings.allowFileAccess = false
+                                            settings.allowContentAccess = false
+                                            webViewClient = PreviewWebViewClient { previewLink = it }
                                             loadDataWithBaseURL("https://localhost", previewHtml, "text/html", "UTF-8", null)
                                         }
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
+                                PreviewLinkDialog(previewLink) { previewLink = null }
                             }
                         }
                     } else {
@@ -663,6 +743,7 @@ fun CodeBlock(
                                 modifier = Modifier
                                     .padding(start = 12.dp, end = 10.dp, top = 14.dp, bottom = 14.dp)
                                     .widthIn(min = 28.dp)
+                                    .clearAndSetSemantics { }
                             )
 
                             // Vertical divider line
@@ -697,6 +778,7 @@ fun CodeBlock(
 }
 
 const val CODE_PREVIEW_LINES = 10
+const val PREVIEW_MIN_LINES = 8
 
 data class CachedCodeBlock(
     val fullText: AnnotatedString,
@@ -706,18 +788,44 @@ data class CachedCodeBlock(
 )
 
 object CodeBlockCache {
-    private val cache = android.util.LruCache<Int, CachedCodeBlock>(400)
+    const val ASYNC_HIGHLIGHT_CHARS = 40_000
+    private const val MAX_BYTES = 16 * 1024 * 1024
+    private data class Key(val code: String, val language: String)
+
+    private val cache = object : android.util.LruCache<Key, CachedCodeBlock>(MAX_BYTES) {
+        override fun sizeOf(key: Key, value: CachedCodeBlock): Int = estimateBytes(key, value)
+    }
+
+    private fun estimateBytes(key: Key, value: CachedCodeBlock): Int {
+        val chars = key.code.length.toLong() + value.fullText.length + (if (value.isLongCode) value.previewText.length else 0)
+        val spans = value.fullText.spanStyles.size.toLong() + (if (value.isLongCode) value.previewText.spanStyles.size else 0)
+        return (chars * 2 + spans * 48 + 64).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    }
+
+    private fun keyOf(code: String, language: String) = Key(code, language.lowercase().trim())
 
     fun prewarm(code: String, language: String) {
         getOrCompute(code, language)
     }
 
+    fun getIfPresent(code: String, language: String): CachedCodeBlock? = cache.get(keyOf(code, language))
+
+    fun plain(code: String): CachedCodeBlock = split(AnnotatedString(code))
+
     fun getOrCompute(code: String, language: String): CachedCodeBlock {
-        val t0 = System.nanoTime()
-        val key = code.hashCode() * 31 + language.lowercase().trim().hashCode()
+        val key = keyOf(code, language)
         val hit = cache.get(key)
         if (hit != null) return hit
-        val full = highlightSyntax(code, language.lowercase().trim())
+        val cached = split(highlightSyntax(code, key.language))
+        cache.put(key, cached)
+        return cached
+    }
+
+    fun trim(fraction: Float) {
+        cache.trimToSize((MAX_BYTES * fraction).toInt())
+    }
+
+    private fun split(full: AnnotatedString): CachedCodeBlock {
         val raw = full.text
         var lines = 1
         var endOfPreview = raw.length
@@ -733,9 +841,7 @@ object CodeBlockCache {
         }
         val isLong = lines > CODE_PREVIEW_LINES
         val preview = if (isLong) full.subSequence(0, endOfPreview) else full
-        val cached = CachedCodeBlock(full, preview, lines, isLong)
-        cache.put(key, cached)
-        return cached
+        return CachedCodeBlock(full, preview, lines, isLong)
     }
 }
 

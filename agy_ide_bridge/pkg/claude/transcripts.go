@@ -45,6 +45,10 @@ type SessionSummary struct {
 	Busy       bool   `json:"busy"`
 	SizeBytes  int64  `json:"size_bytes"`
 	Archived   bool   `json:"archived"`
+	// Subagent transcripts (read-only): the chat or subagent that started it, and its agent type (e.g. "Explore").
+	Subagent  bool   `json:"subagent,omitempty"`
+	ParentID  string `json:"parent_id,omitempty"`
+	AgentType string `json:"agent_type,omitempty"`
 }
 
 type transcriptLine struct {
@@ -69,9 +73,14 @@ func (m *Manager) ListSessions() []SessionSummary {
 	live := m.Snapshot()
 	archived := m.ArchivedSessions()
 	out := make([]SessionSummary, 0, len(files))
+	// the same session can have a transcript in two project folders: list it once
+	listed := make(map[string]bool, len(files))
 	for _, f := range files {
 		name := filepath.Base(f)
 		if !sessionFileRe.MatchString(name) {
+			continue
+		}
+		if listed[strings.TrimSuffix(name, ".jsonl")] {
 			continue
 		}
 		fi, err := os.Stat(f)
@@ -93,14 +102,26 @@ func (m *Manager) ListSessions() []SessionSummary {
 			sum.Live = st.Live
 			sum.Busy = st.Busy
 		}
+		listed[sum.ID] = true
 		out = append(out, sum)
 	}
+	// the subagents of the listed chats, nested under them by the app
+	parents := make(map[string]bool, len(out))
+	for _, s := range out {
+		parents[s.ID] = true
+	}
+	out = append(out, m.listSubagents(parents, live)...)
 	// Sessions created in this bridge that have no transcript yet are not listed: the app shows them itself.
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt > out[j].UpdatedAt })
 	return out
 }
 
 func summarize(path string, size int64) (SessionSummary, bool) {
+	return summarizeFile(path, size, false)
+}
+
+// summarizeFile reads a transcript's summary; [sidechain] = a subagent's transcript, where every line is a sidechain.
+func summarizeFile(path string, size int64, sidechain bool) (SessionSummary, bool) {
 	var sum SessionSummary
 	f, err := os.Open(path)
 	if err != nil {
@@ -119,7 +140,7 @@ func summarize(path string, size int64) (SessionSummary, bool) {
 					sum.CreatedAt = t.UnixMilli()
 				}
 			}
-			if firstPrompt == "" && l.Type == "user" && !l.IsMeta && !l.IsSidechain {
+			if firstPrompt == "" && l.Type == "user" && !l.IsMeta && (sidechain || !l.IsSidechain) {
 				firstPrompt = userText(l.Message)
 			}
 		})
@@ -290,36 +311,152 @@ func transcriptCwd(path string) string {
 // maxBytes (0 = whole file). Entries are raw JSON objects in conversation order. With cut, the chain ends at that
 // entry instead of the newest message ("" = no entries): a rewind not followed by a new prompt yet.
 func (m *Manager) History(id string, maxBytes int64, cut *string) ([]json.RawMessage, error) {
-	path := m.FindTranscript(id)
-	if path == "" {
-		return []json.RawMessage{}, nil
-	}
-	data, err := os.ReadFile(path)
+	plan, err := m.planHistory(id, maxBytes, cut)
 	if err != nil {
 		return nil, err
 	}
-	if maxBytes > 0 && int64(len(data)) > maxBytes {
-		data = data[:maxBytes]
+	chain := []json.RawMessage{}
+	err = plan.each(func(raw []byte) error {
+		chain = append(chain, append(json.RawMessage{}, raw...))
+		return nil
+	})
+	return chain, err
+}
+
+// historyPlan is where a session's chain entries are in its transcript: the file is scanned once keeping only
+// positions, and each() reads the entries one at a time, so a long chat (tool results, screenshots) is never held
+// in memory as a whole.
+type historyPlan struct {
+	path  string
+	lines []historySpan
+	// prompts: indexes in lines of the user prompts (a turn starts at each), for paging (see tail)
+	prompts []int
+	// hasMore: tail left older entries out
+	hasMore bool
+	// pageBytes: the bytes of the page tail kept; prevTurnBytes: of the turn right before it (with the chat's start
+	// when that turn is the first): a request for one more page asks for at least their sum
+	pageBytes, prevTurnBytes int64
+}
+
+// tail keeps the newest whole turns of the plan whose lines take up to maxBytes (at least the newest turn), from the
+// entries before the line at file offset beforeOff (beforeOff < 0: from the end). Entries before the first prompt
+// belong to the oldest page. A page always starts at a prompt.
+func (p *historyPlan) tail(maxBytes, beforeOff int64) {
+	end := len(p.lines)
+	if beforeOff >= 0 {
+		end = 0
+		for end < len(p.lines) && p.lines[end].off < beforeOff {
+			end++
+		}
 	}
+	start := 0
+	turnEnd := end
+	var size int64
+	taken := false
+	for k := len(p.prompts) - 1; k >= 0; k-- {
+		at := p.prompts[k]
+		if at >= end {
+			continue
+		}
+		var turn int64
+		for _, l := range p.lines[at:turnEnd] {
+			turn += l.n
+		}
+		if taken && size+turn > maxBytes {
+			break
+		}
+		start, size, taken, turnEnd = at, size+turn, true, at
+		if size >= maxBytes {
+			break
+		}
+	}
+	// the first prompt reached: what comes before it (the chat's start) comes with it
+	if !taken || (len(p.prompts) > 0 && start == p.prompts[0]) {
+		start = 0
+	}
+	p.hasMore = start > 0
+	p.pageBytes, p.prevTurnBytes = 0, 0
+	for _, l := range p.lines[start:end] {
+		p.pageBytes += l.n
+	}
+	if start > 0 {
+		prev := 0
+		for k := len(p.prompts) - 1; k >= 0; k-- {
+			if p.prompts[k] < start {
+				prev = p.prompts[k]
+				break
+			}
+		}
+		// the first turn comes with what is before it (see above)
+		if len(p.prompts) > 0 && prev == p.prompts[0] {
+			prev = 0
+		}
+		for _, l := range p.lines[prev:start] {
+			p.prevTurnBytes += l.n
+		}
+	}
+	p.lines = p.lines[start:end]
+}
+
+// firstOff is the file offset of the first line in the plan (-1: none): the cursor for the next older page.
+func (p *historyPlan) firstOff() int64 {
+	if len(p.lines) == 0 {
+		return -1
+	}
+	return p.lines[0].off
+}
+
+type historySpan struct{ off, n int64 }
+
+// historyHead is the part of a transcript line needed to build the chain (the message itself is not decoded).
+type historyHead struct {
+	Type        string  `json:"type"`
+	UUID        string  `json:"uuid"`
+	ParentUUID  *string `json:"parentUuid"`
+	LogicalUUID *string `json:"logicalParentUuid"`
+	IsSidechain bool    `json:"isSidechain"`
+	IsMeta      bool    `json:"isMeta"`
+}
+
+// planHistory finds the main-chain entries of a session (see History).
+func (m *Manager) planHistory(id string, maxBytes int64, cut *string) (*historyPlan, error) {
+	path := m.FindTranscript(id)
+	// a subagent's own transcript: all of it is a sidechain
+	sidechain := false
+	if path == "" {
+		path = m.findSubagentTranscript(id)
+		sidechain = path != ""
+	}
+	if path == "" {
+		return &historyPlan{}, nil
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
 
 	type entry struct {
-		raw        json.RawMessage
+		span       historySpan
+		wanted     bool
 		parent     string
 		toolResult bool
+		prompt     bool
 	}
 	byUUID := map[string]entry{}
 	var order []string
 	leaf := ""
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64<<10), 256<<20)
-	for sc.Scan() {
-		b := sc.Bytes()
+	var src io.Reader = f
+	if maxBytes > 0 {
+		src = io.LimitReader(f, maxBytes)
+	}
+	err = scanLines(src, func(off int64, b []byte) {
 		if len(b) == 0 || b[0] != '{' {
-			continue
+			return
 		}
-		var l transcriptLine
-		if json.Unmarshal(b, &l) != nil || l.UUID == "" || l.IsSidechain {
-			continue
+		var l historyHead
+		if json.Unmarshal(b, &l) != nil || l.UUID == "" || (l.IsSidechain && !sidechain) {
+			return
 		}
 		// every uuid line is part of the parent chain (attachments, progress, …); only messages are returned
 		wanted := l.Type == "user" || l.Type == "assistant" || l.Type == "system"
@@ -329,10 +466,12 @@ func (m *Manager) History(id string, maxBytes int64, cut *string) ([]json.RawMes
 		} else if l.LogicalUUID != nil {
 			parent = *l.LogicalUUID
 		}
-		e := entry{parent: parent}
+		e := entry{parent: parent, wanted: wanted}
 		if wanted {
-			e.raw = append(json.RawMessage{}, b...)
+			e.span = historySpan{off: off, n: int64(len(b))}
 			e.toolResult = l.Type == "user" && bytes.Contains(b, []byte(`"tool_result"`))
+			// a turn starts at a prompt: a user line that is not a tool result and not one of Claude's meta lines
+			e.prompt = l.Type == "user" && !e.toolResult && !l.IsMeta
 		}
 		if _, dup := byUUID[l.UUID]; !dup {
 			order = append(order, l.UUID)
@@ -341,6 +480,9 @@ func (m *Manager) History(id string, maxBytes int64, cut *string) ([]json.RawMes
 		if l.Type == "user" || l.Type == "assistant" {
 			leaf = l.UUID
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	if cut != nil {
@@ -369,20 +511,95 @@ func (m *Manager) History(id string, maxBytes int64, cut *string) ([]json.RawMes
 		}
 	}
 
-	chain := []json.RawMessage{}
+	plan := &historyPlan{path: path}
 	for _, id := range chainIDs {
-		if e := byUUID[id]; e.raw != nil {
-			chain = append(chain, e.raw)
+		if e := byUUID[id]; e.wanted {
+			if e.prompt {
+				plan.prompts = append(plan.prompts, len(plan.lines))
+			}
+			plan.lines = append(plan.lines, e.span)
 		}
 		for _, sib := range siblingResults[id] {
-			chain = append(chain, byUUID[sib].raw)
+			plan.lines = append(plan.lines, byUUID[sib].span)
 		}
 	}
-	return chain, nil
+	return plan, nil
+}
+
+// each calls fn with every chain entry in order. The slice is only valid during the call.
+func (p *historyPlan) each(fn func(raw []byte) error) error {
+	if len(p.lines) == 0 {
+		return nil
+	}
+	f, err := os.Open(p.path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var buf []byte
+	for _, l := range p.lines {
+		if int64(cap(buf)) < l.n {
+			buf = make([]byte, l.n)
+		}
+		b := buf[:l.n]
+		if _, err := f.ReadAt(b, l.off); err != nil {
+			return err
+		}
+		if err := fn(b); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// scanLines calls fn with each line of r (without its line break) and the line's offset. Lines may be very long
+// (a tool result with a screenshot): only the longest one is buffered at a time.
+func scanLines(r io.Reader, fn func(off int64, line []byte)) error {
+	br := bufio.NewReaderSize(r, 1<<20)
+	var off int64
+	var long []byte
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if err == bufio.ErrBufferFull {
+			long = append(long, chunk...)
+			continue
+		}
+		line := chunk
+		if len(long) > 0 {
+			long = append(long, chunk...)
+			line = long
+		}
+		n := int64(len(line))
+		if n > 0 {
+			body := line
+			if body[len(body)-1] == '\n' {
+				body = body[:len(body)-1]
+			}
+			if len(body) > 0 && body[len(body)-1] == '\r' {
+				body = body[:len(body)-1]
+			}
+			fn(off, body)
+		}
+		off += n
+		if cap(long) > 4<<20 {
+			long = nil // don't keep a huge line's buffer for the rest of the file
+		} else {
+			long = long[:0]
+		}
+		if err == io.EOF {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
 }
 
 // DeleteSession removes a session's transcript and its side folder (subagents, tool results).
 func (m *Manager) DeleteSession(id string) error {
+	if IsSubagentID(id) {
+		return m.deleteSubagent(id)
+	}
 	// a dying CLI flushes its transcript on exit: stop it completely before deleting
 	m.mu.Lock()
 	s := m.sessions[id]
@@ -392,6 +609,7 @@ func (m *Manager) DeleteSession(id string) error {
 		s.KillAndWait(6 * time.Second)
 	}
 	m.removeAttachments(id)
+	m.removeCrewFiles(id)
 	m.clearRewind(id)
 	m.rememberSessionModel(id, "")
 	_ = m.SetSessionArchived(id, false)
@@ -399,12 +617,16 @@ func (m *Manager) DeleteSession(id string) error {
 	if path == "" {
 		return nil
 	}
+	_ = m.forgetSubagentTitles(subagentIDsOf(path))
 	_ = os.RemoveAll(strings.TrimSuffix(path, ".jsonl"))
 	return os.Remove(path)
 }
 
-// RenameSession appends a custom-title entry, the same way the CLI's /rename does.
+// RenameSession appends a custom-title entry, the same way the CLI's /rename does (a subagent: see renameSubagent).
 func (m *Manager) RenameSession(id, title string) error {
+	if IsSubagentID(id) {
+		return m.renameSubagent(id, title)
+	}
 	path := m.FindTranscript(id)
 	if path == "" {
 		return os.ErrNotExist

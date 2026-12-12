@@ -156,7 +156,7 @@ func (m *Manager) handleTurnsMeta(w http.ResponseWriter, r *http.Request) {
 	turns := map[string]*TurnMeta{}
 	if read.Thread.Path != "" {
 		if t, err := readTurnMeta(read.Thread.Path); err == nil {
-			turns = t
+			turns = m.turnsMetaModels(id, t)
 		}
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "turns": turns})

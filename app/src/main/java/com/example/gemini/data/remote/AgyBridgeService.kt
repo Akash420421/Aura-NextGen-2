@@ -106,7 +106,7 @@ sealed class AgyStreamEvent {
 }
 
 class AgyBridgeService(
-    val client: OkHttpClient = OkHttpClient.Builder()
+    val client: OkHttpClient = OkHttpClient.Builder().proxySelector(com.example.gemini.data.remote.core.LocalDirectProxySelector)
         .connectTimeout(if (AuthPreferences.isRemoteEndpoint()) 12 else 5, TimeUnit.SECONDS)
         .readTimeout(if (AuthPreferences.isRemoteEndpoint()) 60 else 30, TimeUnit.SECONDS)
         .writeTimeout(if (AuthPreferences.isRemoteEndpoint()) 60 else 30, TimeUnit.SECONDS)
@@ -127,11 +127,21 @@ class AgyBridgeService(
     companion object {
         const val TAG = "AgyBridgeService"
         val instance by lazy { AgyBridgeService() }
+
+        /**
+         * The bridge's WebSocket endpoint for [base] (the bridge's ws:// address): /ws, the only path the bridge upgrades
+         * (bridges before that also serve /ws). [hubCsrf]: also send the AGY hub's CSRF value in hub_status.
+         */
+        fun wsEndpoint(base: String, hubCsrf: Boolean = false): String {
+            val root = base.substringBefore('?').trimEnd('/')
+            val url = if (root.endsWith("/ws")) root else "$root/ws"
+            return if (hubCsrf) "$url?hub_csrf=1" else url
+        }
     }
 
     // Fast-failing client for health/status checks: 500ms on this phone, a network-grade budget for a remote server
     // (a TLS handshake over mobile data cannot finish in 500ms and would make a healthy server look offline)
-    val fastClient: OkHttpClient = OkHttpClient.Builder()
+    val fastClient: OkHttpClient = OkHttpClient.Builder().proxySelector(com.example.gemini.data.remote.core.LocalDirectProxySelector)
         .connectTimeout(if (AuthPreferences.isRemoteEndpoint()) 8000 else 500, TimeUnit.MILLISECONDS)
         .readTimeout(if (AuthPreferences.isRemoteEndpoint()) 10000 else 1000, TimeUnit.MILLISECONDS)
         .writeTimeout(if (AuthPreferences.isRemoteEndpoint()) 10000 else 1000, TimeUnit.MILLISECONDS)
@@ -149,12 +159,13 @@ class AgyBridgeService(
         }
         .build()
 
-    // Dedicated WebSocket client for live bridge monitoring with 20s heartbeat ping
-    val wsClient: OkHttpClient = OkHttpClient.Builder()
-        .connectTimeout(if (AuthPreferences.isRemoteEndpoint()) 10000 else 3000, TimeUnit.MILLISECONDS)
+    // Dedicated WebSocket client for live bridge monitoring with 1s connect timeout and 1s heartbeat ping
+    // (remote: 10s connect and a 15s heartbeat, so mobile-network hiccups reconnect instead of flapping Offline)
+    val wsClient: OkHttpClient = OkHttpClient.Builder().proxySelector(com.example.gemini.data.remote.core.LocalDirectProxySelector)
+        .connectTimeout(if (AuthPreferences.isRemoteEndpoint()) 10000 else 1000, TimeUnit.MILLISECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
         .writeTimeout(if (AuthPreferences.isRemoteEndpoint()) 10 else 3, TimeUnit.SECONDS)
-        .pingInterval(20, TimeUnit.SECONDS)
+        .pingInterval(if (AuthPreferences.isRemoteEndpoint()) 15 else 1, TimeUnit.SECONDS)
         .retryOnConnectionFailure(false)
         .addInterceptor { chain ->
             val b = chain.request().newBuilder()
@@ -529,12 +540,14 @@ class AgyBridgeService(
             activeHubWs?.cancel()
         } catch (_: Exception) {}
 
-        val request = Request.Builder().url(wsUrl).build()
+        val request = Request.Builder().url(wsEndpoint(wsUrl, hubCsrf = true)).build()
         val wsListener = object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 isBridgeConnected = true
                 _connectionState.value = BridgeConnectionState.CONNECTED_READY
                 recomputeSystemConnectionState()
+                // what every chat waits for, as the bridge knows it now (changes then come on this socket)
+                com.example.gemini.data.attention.AttentionHub.onBridgeConnected()
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
@@ -542,6 +555,7 @@ class AgyBridgeService(
                 try {
                     val root = JSONObject(text)
                     when (root.optString("type")) {
+                        "attention" -> com.example.gemini.data.attention.AttentionHub.onBridgeMessage(root)
                         "auth_login_url" -> {
                             val url = root.optString("url")
                             if (url.isNotBlank()) {
@@ -692,14 +706,16 @@ class AgyBridgeService(
         }
     }
 
+    /** Restores a `.antigem` archive. An existing chat with its id answers HTTP 409 unless [replace] (the user agreed). */
     suspend fun restoreConversationArchive(
         archiveBytes: ByteArray,
-        httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl
+        httpBaseUrl: String = AuthPreferences.currentBridgeHttpUrl,
+        replace: Boolean = false
     ): Result<AgyConversationSummary> = withContext(Dispatchers.IO) {
         try {
             val body = archiveBytes.toRequestBody("application/octet-stream".toMediaType())
             val request = Request.Builder()
-                .url("$httpBaseUrl/api/conversations/restore")
+                .url("$httpBaseUrl/api/conversations/restore" + if (replace) "?replace=1" else "")
                 .post(body)
                 .build()
 
@@ -1070,7 +1086,7 @@ class AgyBridgeService(
             return@callbackFlow
         }
         _connectionState.value = BridgeConnectionState.CONNECTING
-        val request = Request.Builder().url(wsUrl).build()
+        val request = Request.Builder().url(wsEndpoint(wsUrl)).build()
 
         var assignedConversationId = conversationId
         val activeToolsMap = mutableMapOf<String, ToolCall>()
@@ -1336,7 +1352,7 @@ class AgyBridgeService(
             return@callbackFlow
         }
         _connectionState.value = BridgeConnectionState.CONNECTING
-        val request = Request.Builder().url(wsUrl).build()
+        val request = Request.Builder().url(wsEndpoint(wsUrl)).build()
         val activeToolsMap = mutableMapOf<String, ToolCall>()
 
         val wsListener = object : WebSocketListener() {

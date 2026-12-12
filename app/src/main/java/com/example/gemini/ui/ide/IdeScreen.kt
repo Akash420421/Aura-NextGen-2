@@ -67,6 +67,10 @@ import kotlinx.coroutines.launch
 import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import com.example.gemini.data.daemon.FileSaveResult
+import com.example.gemini.data.daemon.FileReadOutcome
+import com.example.gemini.data.files.FileExplorerApi
+import com.example.gemini.data.files.FileKinds
+import com.example.gemini.data.files.IdeFileLauncher
 
 import kotlinx.coroutines.delay
 
@@ -77,6 +81,15 @@ import com.example.gemini.data.ide.RunConfigManager
 import com.example.gemini.data.ide.RunConfiguration
 import com.example.gemini.data.local.LocalTerminalManager
 import com.example.gemini.ui.browser.BrowserSessionManager
+import com.example.gemini.ui.components.mergedIntoRow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import com.example.gemini.ui.components.HideFromTalkBackWhile
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.components.rememberTalkBackOn
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,11 +111,15 @@ fun IdeScreen(
     val openTabs by TermuxDaemonManager.openTabs.collectAsState()
     val activeTabPath by TermuxDaemonManager.activeTabPath.collectAsState()
 
-    var fileTree by remember { mutableStateOf<List<FileNode>>(emptyList()) }
+    val fileTree = remember { IdeFileTreeState() }
+    var openingPath by remember { mutableStateOf<String?>(null) }
+    val openJob = remember { arrayOfNulls<kotlinx.coroutines.Job>(1) }
     var isWordWrap by remember { mutableStateOf(false) }
     var showNewProjectDialog by remember { mutableStateOf(false) }
     var showFileManager by remember { mutableStateOf(false) }
     var saveAsDialogTab by remember { mutableStateOf<OpenTab?>(null) }
+    // the path bar's "Open folder": this folder waits for the user to confirm it as the project
+    var folderToOpen by remember { mutableStateOf<String?>(null) }
     var tabToClose by remember { mutableStateOf<OpenTab?>(null) }
     var conflictDialogTab by remember { mutableStateOf<OpenTab?>(null) }
     var autoUpdateNotification by remember { mutableStateOf<String?>(null) }
@@ -110,17 +127,27 @@ fun IdeScreen(
     var canUndo by remember { mutableStateOf(false) }
     var canRedo by remember { mutableStateOf(false) }
     var showFindBar by remember { mutableStateOf(false) }
+    var showGoToLine by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var isCaseSensitive by remember { mutableStateOf(false) }
     var searchMatchCount by remember { mutableIntStateOf(0) }
     var currentMatchIndex by remember { mutableIntStateOf(-1) }
     val tabListState = rememberLazyListState()
+    // bigger buttons and tab bar while TalkBack is on
+    val talkBackOn = rememberTalkBackOn()
 
     var showRunMenu by remember { mutableStateOf(false) }
     var showAddProfileDialog by remember { mutableStateOf(false) }
     var selectedProfileName by remember { mutableStateOf<String?>(null) }
     var runConfigurations by remember { mutableStateOf<List<RunConfiguration>>(emptyList()) }
-    var runnerSession by remember { mutableStateOf<LocalPtySession?>(null) }
+    // The IDE's run goes through RunManager (so the Run panel shows it too); closing the runner here still stops it
+    var ideRunId by remember { mutableStateOf<String?>(null) }
+    val allRuns by com.example.gemini.data.run.RunManager.runs.collectAsState()
+    val runnerSession: LocalPtySession? = allRuns.find { it.id == ideRunId }?.session
+    fun closeIdeRun() {
+        ideRunId?.let { com.example.gemini.data.run.RunManager.remove(it) }
+        ideRunId = null
+    }
     var runnerHeightFraction by remember { mutableFloatStateOf(0.5f) }
     var isRunnerMaximized by remember { mutableStateOf(true) }
     var lastExecutedProfile by remember { mutableStateOf<RunConfiguration?>(null) }
@@ -138,6 +165,14 @@ fun IdeScreen(
         refreshRunConfigurations()
     }
 
+    // Ready-made commands for the project's kind (Flutter, React Native, Gradle, npm…), as in the Run panel's Suggested
+    var suggestedRuns by remember { mutableStateOf<List<Pair<String, com.example.gemini.data.run.RunTemplate>>>(emptyList()) }
+    LaunchedEffect(activeProject?.path) {
+        val path = activeProject?.path
+        suggestedRuns = if (path.isNullOrBlank()) emptyList() else
+            com.example.gemini.data.run.RunTemplates.detect(context, path).flatMap { g -> g.templates.map { g.kind to it } }
+    }
+
     fun executeRun(profile: RunConfiguration) {
         lastExecutedProfile = profile
         val projectPath = activeProject?.path ?: ""
@@ -150,19 +185,10 @@ fun IdeScreen(
         }
         val resolvedCwd = RunConfigManager.resolveWorkingDir(profile.cwd, activeTabPath, projectPath)
 
-        val escapedCmd = resolvedCmd.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$")
-        val wrappedCmd = "echo -e \"\\033[1;32m▶ $escapedCmd\\033[0m\"; $resolvedCmd"
-
-        runnerSession?.close()
-        runnerSession = LocalPtySession(
-            id = "ide_run_${UUID.randomUUID()}",
-            initialTitle = profile.name,
-            context = context,
-            forceShell = "bash",
-            initialWorkingDir = resolvedCwd,
-            initialCommand = wrappedCmd,
-            execShellAfterCommand = false
-        )
+        closeIdeRun()
+        ideRunId = com.example.gemini.data.run.RunManager.start(
+            context, profile.name, resolvedCmd, resolvedCwd.orEmpty(), origin = "ide"
+        ).id
     }
 
     val findFocusRequester = remember { FocusRequester() }
@@ -198,8 +224,7 @@ fun IdeScreen(
     }
 
     androidx.activity.compose.BackHandler(enabled = isVisible && runnerSession != null) {
-        runnerSession?.close()
-        runnerSession = null
+        closeIdeRun()
     }
 
     androidx.activity.compose.BackHandler(enabled = isVisible && showFindBar && runnerSession == null) {
@@ -221,15 +246,18 @@ fun IdeScreen(
         }
     }
 
-    fun refreshProjectsAndTree() {
+    /** [force]: read the shown folders again even when the bridge says they did not change (the Refresh button). */
+    fun refreshProjectsAndTree(force: Boolean = false) {
+        // the path bar's "~": read once per bridge, again when it reconnects
+        coroutineScope.launch { BridgeHome.load(force) }
         coroutineScope.launch {
             val projs = TermuxDaemonManager.loadProjects(conversations)
             val current = TermuxDaemonManager.activeProject.value
             if (current != null) {
-                fileTree = IdeApiClient.getFileTree(current.path)
+                fileTree.refreshVisible(force)
             } else if (projs.isNotEmpty()) {
+                // the tree follows the active project (LaunchedEffect below)
                 TermuxDaemonManager.setActiveProject(projs.first())
-                fileTree = IdeApiClient.getFileTree(projs.first().path)
             }
         }
     }
@@ -244,33 +272,16 @@ fun IdeScreen(
     // React immediately whenever daemon reconnects in the background
     LaunchedEffect(Unit) {
         TermuxDaemonManager.serverReconnectedEvent.collect {
-            refreshProjectsAndTree()
+            refreshProjectsAndTree(force = true)
         }
     }
 
-    // Periodically poll active tab disk content & file tree in the background while user is in IDE
-    LaunchedEffect(isVisible, activeProject?.path, activeTabPath) {
+    // While the IDE is shown, the open file is checked every 3 s with a stat (size and change time, no download) and
+    // read again only when one of them moved. Switching tabs does not restart the loop.
+    LaunchedEffect(isVisible) {
         if (isVisible) {
             while (true) {
-                if (activeTabPath != null) {
-                    val currentTab = TermuxDaemonManager.openTabs.value.find { it.path == activeTabPath }
-                    if (currentTab != null && !currentTab.isDiff) {
-                        val diskContent = IdeApiClient.readFile(currentTab.path)
-                        if (diskContent != null) {
-                            val res = TermuxDaemonManager.updateTabFromDisk(currentTab.path, diskContent)
-                            if (res == TabDiskUpdateResult.AUTO_UPDATED) {
-                                autoUpdateNotification = "${currentTab.name} reloaded from disk"
-                            }
-                        }
-                    }
-                }
-                val projPath = activeProject?.path
-                if (!projPath.isNullOrBlank()) {
-                    val freshTree = IdeApiClient.getFileTree(projPath)
-                    if (freshTree.isNotEmpty() && freshTree != fileTree) {
-                        fileTree = freshTree
-                    }
-                }
+                checkActiveTabOnDisk()?.let { autoUpdateNotification = it }
                 delay(3000)
             }
         }
@@ -298,29 +309,78 @@ fun IdeScreen(
         }
     }
 
-    LaunchedEffect(activeProject) {
-        if (activeProject != null) {
-            coroutineScope.launch {
-                fileTree = IdeApiClient.getFileTree(activeProject?.path)
-            }
-        }
+    // the project folder is read as soon as a project is active, so the sidebar opens with it ready
+    LaunchedEffect(activeProject?.path) {
+        fileTree.setRoot(activeProject?.path)
     }
 
     val activeTab = openTabs.find { it.path == activeTabPath }
     val activeExt = remember(activeTab?.name) { activeTab?.name?.substringAfterLast('.', "")?.lowercase() ?: "" }
-    val isImageFile = activeExt in listOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico")
+    val isImageFile = activeExt in IdeFileLauncher.VIEWER_IMAGE_EXTS
     val isSvgFile = activeExt == "svg"
     var showSvgSource by remember(activeTabPath) { mutableStateOf(false) }
+    // a Markdown tab opens as source; the top bar's eye button switches it to the rendered preview and back
+    val isMarkdownFile = activeTab != null && FileKinds.of(activeTab.name) == com.example.gemini.data.files.FileKind.MARKDOWN
+    var showMarkdownPreview by remember(activeTabPath) { mutableStateOf(false) }
+    val isMarkdownPreview = isMarkdownFile && showMarkdownPreview
+    // an HTML tab opens as source too; the same eye button shows it as a web page
+    val isHtmlFile = activeTab != null && !activeTab.isDiff && activeExt in HTML_PREVIEW_EXTS
+    var showHtmlPreview by remember(activeTabPath) { mutableStateOf(false) }
+    val isHtmlPreview = isHtmlFile && showHtmlPreview
     var binaryWarningDialog by remember { mutableStateOf<BinaryWarningTab?>(null) }
+    var tooLargeDialog by remember { mutableStateOf<TooLargeFile?>(null) }
 
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
 
+    // The tree's shown folders are checked every 3 s only while the sidebar is open (an unchanged folder costs the
+    // bridge one stat), and right away when it opens.
+    val sidebarOpen = drawerState.targetValue == DrawerValue.Open
+    LaunchedEffect(isVisible, sidebarOpen) {
+        if (isVisible && sidebarOpen) {
+            while (true) {
+                fileTree.refreshVisible()
+                delay(3000)
+            }
+        }
+    }
+    // TalkBack: the code editor (a native View) is out of reach while the sidebar or the full-height run panel covers
+    // it, or the IDE screen is hidden
+    HideFromTalkBackWhile(currentEditorView, !isVisible || sidebarOpen || (runnerSession != null && isRunnerMaximized))
+
+    /** Opens a file through the same size and type checks as everywhere else; a new tap cancels the last open. */
+    fun openInIde(path: String, name: String, size: Long, force: Boolean = false) {
+        openJob[0]?.cancel()
+        openingPath = null
+        openJob[0] = coroutineScope.launch {
+            // most files open in a few ms: the row's spinner only shows for a slow one
+            val spinner = launch {
+                delay(SPINNER_DELAY_MS)
+                openingPath = path
+            }
+            try {
+                when (val r = IdeFileLauncher.open(path, name, size, force)) {
+                    is IdeFileLauncher.Outcome.Opened -> drawerState.close()
+                    is IdeFileLauncher.Outcome.NeedsConfirm -> binaryWarningDialog = BinaryWarningTab(path, name, size, r.mimeType)
+                    is IdeFileLauncher.Outcome.Failed ->
+                        if (r.tooLarge) tooLargeDialog = TooLargeFile(path, name, r.message)
+                        else Toast.makeText(context, r.message, Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                spinner.cancel()
+                // a newer tap owns the spinner now
+                if (openJob[0] === coroutineContext[kotlinx.coroutines.Job]) openingPath = null
+            }
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = isVisible && (drawerState.isOpen || runnerSession == null),
+        // no swipe-to-open over the run panel or the HTML preview (the page gets its own swipes); the menu button still opens it
+        gesturesEnabled = isVisible && (drawerState.isOpen || (runnerSession == null && !isHtmlPreview)),
         drawerContent = {
             ModalDrawerSheet(
-                drawerContainerColor = com.example.gemini.theme.AppColors.editorPanel,
+                // the sidebar's own color, so the sheet's strip right of it and behind the status bar match it
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
                 modifier = Modifier.width(300.dp)
             ) {
                 ProjectSidebar(
@@ -328,6 +388,7 @@ fun IdeScreen(
                     activeProject = activeProject,
                     fileTree = fileTree,
                     activeFilePath = activeTabPath,
+                    openingPath = openingPath,
                     onSelectProject = { proj ->
                         TermuxDaemonManager.setActiveProject(proj)
                         viewModel?.onProjectChanged(proj.path)
@@ -346,30 +407,7 @@ fun IdeScreen(
                         showFileManager = true
                         coroutineScope.launch { drawerState.close() }
                     },
-                    onOpenFile = { node ->
-                        coroutineScope.launch {
-                            val res = IdeApiClient.readFileDetailed(node.path)
-                            if (res == null) {
-                                Toast.makeText(
-                                    context,
-                                    "Cannot open '${node.name}'. IDE Bridge is offline or file is unreachable.",
-                                    Toast.LENGTH_LONG
-                                ).show()
-                            } else {
-                                if (res.category == "binary") {
-                                    binaryWarningDialog = BinaryWarningTab(
-                                        path = node.path,
-                                        name = node.name,
-                                        content = res.content,
-                                        mimeType = res.mimeType
-                                    )
-                                } else {
-                                    TermuxDaemonManager.openOrSelectTab(node.path, node.name, res.content)
-                                    drawerState.close()
-                                }
-                            }
-                        }
-                    },
+                    onOpenFile = { node -> openInIde(node.path, node.name, node.size) },
                     onOpenFileDiff = { filePath, isStaged ->
                         coroutineScope.launch {
                             val projPath = activeProject?.path ?: return@launch
@@ -383,7 +421,7 @@ fun IdeScreen(
                         coroutineScope.launch {
                             val ok = IdeApiClient.createFileOrDir(fullPath, isDir)
                             if (ok) {
-                                fileTree = IdeApiClient.getFileTree(activeProject?.path)
+                                fileTree.reload(parentPathOf(fullPath))
                                 Toast.makeText(context, "Created ${if (isDir) "folder" else "file"} '$name'", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, "Failed to create ${if (isDir) "folder" else "file"}", Toast.LENGTH_SHORT).show()
@@ -396,7 +434,8 @@ fun IdeScreen(
                             if (ok) {
                                 val newName = File(newPath).name
                                 TermuxDaemonManager.renameTab(oldPath, newPath, newName)
-                                fileTree = IdeApiClient.getFileTree(activeProject?.path)
+                                fileTree.forget(oldPath)
+                                fileTree.reload(parentPathOf(oldPath), parentPathOf(newPath))
                                 Toast.makeText(context, "Renamed to '$newName'", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, "Failed to rename", Toast.LENGTH_SHORT).show()
@@ -408,7 +447,8 @@ fun IdeScreen(
                             val ok = IdeApiClient.deleteFileOrDir(path)
                             if (ok) {
                                 TermuxDaemonManager.closeTab(path)
-                                fileTree = IdeApiClient.getFileTree(activeProject?.path)
+                                fileTree.forget(path)
+                                fileTree.reload(parentPathOf(path))
                                 Toast.makeText(context, "Deleted", Toast.LENGTH_SHORT).show()
                             } else {
                                 Toast.makeText(context, "Failed to delete", Toast.LENGTH_SHORT).show()
@@ -424,7 +464,7 @@ fun IdeScreen(
                         )
                         onNavigateToTerminal()
                     },
-                    onRefreshTree = { refreshProjectsAndTree() }
+                    onRefreshTree = { refreshProjectsAndTree(force = true) }
                 )
             }
         }
@@ -446,7 +486,7 @@ fun IdeScreen(
                     },
                     title = {
                         Text(
-                            text = activeProject?.name ?: "antiGem IDE",
+                            text = activeProject?.name ?: "Aura AI IDE",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -455,15 +495,54 @@ fun IdeScreen(
                         )
                     },
                     actions = {
-                        val isTextFile = activeTab != null && (!isImageFile || (isSvgFile && showSvgSource))
+                        val isTextFile = activeTab != null && (!isImageFile || (isSvgFile && showSvgSource)) && !isMarkdownPreview && !isHtmlPreview
                         val isTextEditable = isTextFile && !activeTab.isReadOnly
+                        // a Markdown / HTML preview keeps the editor's buttons in place (greyed out), so the eye button doesn't move
+                        val showEditorButtons = isTextFile || isMarkdownPreview || isHtmlPreview
                         var showMoreOptionsMenu by remember { mutableStateOf(false) }
 
+                        // Markdown Source / Rendered Preview Toggle
+                        if (isMarkdownFile) {
+                            IconButton(
+                                onClick = {
+                                    if (!showMarkdownPreview) showFindBar = false
+                                    showMarkdownPreview = !showMarkdownPreview
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showMarkdownPreview) Icons.Default.Code else Icons.Default.Visibility,
+                                    contentDescription = if (showMarkdownPreview) "Edit Markdown Source" else "Preview Markdown",
+                                    tint = if (showMarkdownPreview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        // HTML Source / Rendered Page Toggle
+                        if (isHtmlFile) {
+                            IconButton(
+                                onClick = {
+                                    if (!showHtmlPreview) showFindBar = false
+                                    showHtmlPreview = !showHtmlPreview
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showHtmlPreview) Icons.Default.Code else Icons.Default.Visibility,
+                                    contentDescription = if (showHtmlPreview) "Edit HTML Source" else "Preview HTML",
+                                    tint = if (showHtmlPreview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
                         // Three-Dot More Options Menu (Word Wrap, Find in file, SVG toggle)
-                        if (isTextFile) {
+                        if (showEditorButtons) {
                             Box {
                                 IconButton(
                                     onClick = { showMoreOptionsMenu = true },
+                                    enabled = isTextFile,
                                     modifier = Modifier.size(36.dp)
                                 ) {
                                     Icon(
@@ -491,12 +570,14 @@ fun IdeScreen(
                                             Checkbox(
                                                 checked = isWordWrap,
                                                 onCheckedChange = { isWordWrap = it },
-                                                modifier = Modifier.size(20.dp)
+                                                // TalkBack: one item (the menu row says the state), not a second stop
+                                                modifier = Modifier.size(20.dp).mergedIntoRow()
                                             )
                                         },
                                         onClick = {
                                             isWordWrap = !isWordWrap
-                                        }
+                                        },
+                                        modifier = Modifier.semantics { role = Role.Checkbox; toggleableState = ToggleableState(isWordWrap) }
                                     )
 
                                     // Find / Search in File
@@ -514,6 +595,24 @@ fun IdeScreen(
                                             showFindBar = true
                                         }
                                     )
+
+                                    // Go to Line (only while the code editor is showing)
+                                    if (currentEditorView != null && !showMarkdownPreview) {
+                                        DropdownMenuItem(
+                                            text = { Text("Go to Line", fontSize = 13.sp) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Default.FormatListNumbered,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreOptionsMenu = false
+                                                showGoToLine = true
+                                            }
+                                        )
+                                    }
 
                                     // SVG Source / Graphic Preview Toggle
                                     if (isSvgFile) {
@@ -541,8 +640,8 @@ fun IdeScreen(
                             }
                         }
 
-                        // Undo & Redo Buttons
-                        if (isTextFile) {
+                        // Undo & Redo Buttons (greyed out in a preview: isTextEditable is false there)
+                        if (showEditorButtons) {
                             IconButton(
                                 onClick = { currentEditorView?.undo() },
                                 enabled = canUndo && isTextEditable,
@@ -654,7 +753,7 @@ fun IdeScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.size(34.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(34.dp)
                                 ) {
                                     Box(
                                         contentAlignment = Alignment.Center,
@@ -684,6 +783,9 @@ fun IdeScreen(
                                         showRunMenu = true
                                     },
                                     modifier = Modifier
+                                        .a11yMinTouchTarget(talkBackOn)
+                                        // TalkBack: "Run configurations, drop-down list" (it opens a menu)
+                                        .semantics { role = Role.DropdownList }
                                         .size(22.dp)
                                         .padding(end = 4.dp)
                                 ) {
@@ -836,7 +938,53 @@ fun IdeScreen(
                                     )
                                 }
 
+                                if (suggestedRuns.isNotEmpty()) {
+                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                    Text(
+                                        text = "SUGGESTED FOR THIS PROJECT",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    )
+                                    suggestedRuns.take(8).forEach { (kind, template) ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Column {
+                                                    Text(template.name, fontSize = 13.sp)
+                                                    Text(
+                                                        text = "$kind · ${template.command}",
+                                                        fontSize = 10.5.sp,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                            },
+                                            leadingIcon = {
+                                                Icon(Icons.Default.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            },
+                                            onClick = {
+                                                showRunMenu = false
+                                                // a sub-folder of the project (React Native's android/) is relative to the project
+                                                executeRun(template.toConfig().copy(cwd = template.cwd?.let { "\${workspaceFolder}/$it" } ?: "\${workspaceFolder}"))
+                                            }
+                                        )
+                                    }
+                                }
+
                                 HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+
+                                DropdownMenuItem(
+                                    text = { Text("Open Run screen", fontSize = 13.sp) },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.PlayCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showRunMenu = false
+                                        com.example.gemini.data.run.RunPanel.show(folder = activeProject?.path)
+                                    }
+                                )
 
                                 DropdownMenuItem(
                                     text = { Text("Add Run Configuration...", fontSize = 13.sp) },
@@ -855,7 +1003,7 @@ fun IdeScreen(
                                 )
 
                                 DropdownMenuItem(
-                                    text = { Text("Edit launch.json in Editor", fontSize = 13.sp) },
+                                    text = { Text("Edit run.json in Editor", fontSize = 13.sp) },
                                     leadingIcon = {
                                         Icon(Icons.Default.Code, contentDescription = null, modifier = Modifier.size(18.dp))
                                     },
@@ -867,7 +1015,7 @@ fun IdeScreen(
                                         } else {
                                             val file = RunConfigManager.getOrCreateLaunchJson(projectPath, activeTabPath)
                                             val content = try { file.readText() } catch (_: Exception) { "{}" }
-                                            TermuxDaemonManager.openOrSelectTab(file.absolutePath, "launch.json", content)
+                                            TermuxDaemonManager.openOrSelectTab(file.absolutePath, "run.json", content)
                                         }
                                     }
                                 )
@@ -880,7 +1028,7 @@ fun IdeScreen(
                             modifier = Modifier.size(36.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Chat,
+                                imageVector = Icons.Default.AutoAwesome,
                                 contentDescription = "AI Chat",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(20.dp)
@@ -910,20 +1058,29 @@ fun IdeScreen(
                     .fillMaxSize()
                     .background(com.example.gemini.theme.AppColors.editorBg)
             ) {
+                // Where the open file is (tap to copy its full path; "Open folder" when it is outside the project)
+                if (activeTab != null) {
+                    ActiveFilePathBar(
+                        tab = activeTab,
+                        projectPath = activeProject?.path,
+                        onOpenFolder = { folderToOpen = it }
+                    )
+                }
+
                 // Open File Tabs Bar
                 if (openTabs.isNotEmpty()) {
                     LazyRow(
                         state = tabListState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(38.dp)
+                            .height(if (talkBackOn) 48.dp else 38.dp) // 48dp tabs while TalkBack is on
                             .background(com.example.gemini.theme.AppColors.editorPanel)
                     ) {
                         items(openTabs) { tab ->
                             val isSelected = tab.path == activeTabPath
                             Row(
                                 modifier = Modifier
-                                    .height(38.dp)
+                                    .height(if (talkBackOn) 48.dp else 38.dp)
                                     .background(if (isSelected) com.example.gemini.theme.AppColors.editorBg else com.example.gemini.theme.AppColors.editorLine)
                                     .clickable { TermuxDaemonManager.setActiveTabPath(tab.path) }
                                     .padding(horizontal = 12.dp),
@@ -940,7 +1097,7 @@ fun IdeScreen(
                                 } else if (tab.isReadOnly) {
                                     Icon(
                                         imageVector = Icons.Default.Lock,
-                                        contentDescription = "Read-Only",
+                                        contentDescription = "Read-only",
                                         tint = com.example.gemini.theme.AppColors.warning.copy(alpha = 0.85f),
                                         modifier = Modifier.size(12.dp)
                                     )
@@ -953,12 +1110,11 @@ fun IdeScreen(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Close Tab",
-                                    tint = Color.Gray,
+                                // the tap area: the icon's own 14dp, 48dp while TalkBack is on (the icon stays 14dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
                                     modifier = Modifier
-                                        .size(14.dp)
+                                        .a11yMinTouchTarget(talkBackOn)
                                         .clickable {
                                             if (tab.isModified) {
                                                 tabToClose = tab
@@ -966,7 +1122,14 @@ fun IdeScreen(
                                                 TermuxDaemonManager.closeTab(tab.path)
                                             }
                                         }
-                                )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Close Tab",
+                                        tint = Color.Gray,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(1.dp))
                         }
@@ -974,7 +1137,7 @@ fun IdeScreen(
                 }
 
                 // Interactive Find in File Bar
-                if (showFindBar && activeTab != null && !isImageFile && !(isSvgFile && !showSvgSource)) {
+                if (showFindBar && activeTab != null && !isImageFile && !(isSvgFile && !showSvgSource) && !isMarkdownPreview && !isHtmlPreview) {
                     LaunchedEffect(Unit) {
                         currentEditorView?.editor?.clearFocus()
                         currentEditorView?.clearFocus()
@@ -1067,7 +1230,7 @@ fun IdeScreen(
                                                 searchMatchCount = 0
                                                 currentMatchIndex = -1
                                             },
-                                            modifier = Modifier.size(24.dp)
+                                            modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.Close,
@@ -1100,7 +1263,7 @@ fun IdeScreen(
                             IconButton(
                                 onClick = { currentEditorView?.findPrevious() },
                                 enabled = searchMatchCount > 0,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(32.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowUp,
@@ -1114,7 +1277,7 @@ fun IdeScreen(
                             IconButton(
                                 onClick = { currentEditorView?.findNext() },
                                 enabled = searchMatchCount > 0,
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(32.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
@@ -1131,7 +1294,7 @@ fun IdeScreen(
                                     isCaseSensitive = newCase
                                     currentEditorView?.search(findQuery, newCase)
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(32.dp)
                             ) {
                                 Text(
                                     text = "Aa",
@@ -1151,7 +1314,7 @@ fun IdeScreen(
                                     currentMatchIndex = -1
                                     keyboardController?.hide()
                                 },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(32.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
@@ -1277,13 +1440,7 @@ fun IdeScreen(
                                     } else {
                                         rawFilePath
                                     }
-                                    val content = IdeApiClient.readFile(fullFilePath) ?: ""
-                                    TermuxDaemonManager.openOrSelectTab(
-                                        path = fullFilePath,
-                                        name = File(fullFilePath).name,
-                                        content = content,
-                                        isReadOnly = false
-                                    )
+                                    openInIde(fullFilePath, File(fullFilePath).name, -1)
                                 }
                             },
                             onOpenHistoricalFile = {
@@ -1340,6 +1497,31 @@ fun IdeScreen(
                                 .weight(1f),
                             onToggleXmlSource = if (isSvgFile) { { showSvgSource = true } } else null
                         )
+                    } else if (isMarkdownPreview) {
+                        // the same renderer as the Markdown viewer, fed the tab's current text (unsaved edits included)
+                        val mdBlocks = remember(activeTab.content) { com.example.gemini.ui.components.parseMarkdownBlocks(activeTab.content) }
+                        androidx.compose.foundation.lazy.LazyColumn(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            items(mdBlocks) { block ->
+                                com.example.gemini.ui.components.MarkdownBlockView(
+                                    block = block,
+                                    modifier = Modifier.padding(vertical = 4.dp)
+                                )
+                            }
+                        }
+                    } else if (isHtmlPreview) {
+                        // the tab's current text (unsaved edits included); its CSS, JS and pictures from its folder
+                        HtmlFilePreview(
+                            path = activeTab.path,
+                            html = activeTab.content,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .weight(1f)
+                        )
                     } else {
                         // the editor follows the app theme's IDE colors (re-applied when the theme changes)
                         val editorThemeColors = com.example.gemini.ui.ide.EditorThemeColors.fromAppTheme()
@@ -1348,6 +1530,8 @@ fun IdeScreen(
                                 factory = { ctx ->
                                     CodeEditorView(ctx).apply {
                                         applyThemeColors(editorThemeColors)
+                                        // the pinch-zoomed size carries over to the next tab
+                                        rememberTextSize()
                                         isWordWrapEnabled = isWordWrap
                                         isReadOnly = activeTab.isReadOnly
                                         setFile(activeTab.name, activeTab.content)
@@ -1433,6 +1617,57 @@ fun IdeScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // Go to Line dialog: moves the editor's cursor only (no text copy, no recomposition of the editor)
+            if (showGoToLine) {
+                val editorView = currentEditorView
+                if (editorView == null) {
+                    showGoToLine = false
+                } else {
+                    val maxLine = remember(editorView) { editorView.lineCount() }
+                    var lineInput by remember { mutableStateOf("") }
+                    val lineNumber = lineInput.toIntOrNull()
+                    val canGo = lineNumber != null && lineNumber >= 1
+                    val goToLine = {
+                        if (lineNumber != null && lineNumber >= 1) {
+                            editorView.goToLine(lineNumber)
+                            showGoToLine = false
+                        }
+                    }
+                    AlertDialog(
+                        onDismissRequest = { showGoToLine = false },
+                        title = { Text("Go to Line", fontWeight = FontWeight.Bold) },
+                        text = {
+                            OutlinedTextField(
+                                value = lineInput,
+                                onValueChange = { v -> lineInput = v.filter { it.isDigit() }.take(9) },
+                                label = { Text("Line number (1–$maxLine)") },
+                                singleLine = true,
+                                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                    keyboardType = androidx.compose.ui.text.input.KeyboardType.Number,
+                                    imeAction = androidx.compose.ui.text.input.ImeAction.Go
+                                ),
+                                keyboardActions = androidx.compose.foundation.text.KeyboardActions(onGo = { goToLine() }),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        },
+                        confirmButton = {
+                            Button(
+                                onClick = { goToLine() },
+                                enabled = canGo,
+                                colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                            ) {
+                                Text("Go")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showGoToLine = false }) {
+                                Text("Cancel")
+                            }
+                        }
+                    )
                 }
             }
 
@@ -1537,6 +1772,52 @@ fun IdeScreen(
                             }
                         ) {
                             Text("Revert to Disk", color = com.example.gemini.theme.AppColors.danger)
+                        }
+                    }
+                )
+            }
+
+            // The open file's folder as the project (the path bar's "Open folder"): the open tabs stay as they are
+            folderToOpen?.let { folder ->
+                val bridgeHome by BridgeHome.home.collectAsState()
+                val folderName = File(folder).name.ifBlank { folder }
+                AlertDialog(
+                    onDismissRequest = { folderToOpen = null },
+                    icon = { Icon(Icons.Default.FolderOpen, contentDescription = null, tint = ClaudeTerracotta) },
+                    title = { Text("Open “$folderName” as the project?", fontWeight = FontWeight.Bold) },
+                    text = {
+                        Column {
+                            Text(
+                                text = remember(folder, bridgeHome) { shortenHome(folder, context, bridgeHome) },
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text("The sidebar, Git and Run will use this folder. Your open tabs stay open.", style = MaterialTheme.typography.bodyMedium)
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                folderToOpen = null
+                                // the project already in the list when there is one (either way Android writes the app's folder)
+                                val proj = allProjects.find { oneDataForm(it.path.trimEnd('/')) == oneDataForm(folder) }
+                                    ?: ProjectItem(folderName, folder)
+                                TermuxDaemonManager.setActiveProject(proj)
+                                viewModel?.onProjectChanged(proj.path)
+                                refreshProjectsAndTree()
+                                // its files, right away
+                                coroutineScope.launch { drawerState.open() }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
+                        ) {
+                            Text("Open")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { folderToOpen = null }) {
+                            Text("Cancel")
                         }
                     }
                 )
@@ -1659,9 +1940,8 @@ fun IdeScreen(
                     confirmButton = {
                         Button(
                             onClick = {
-                                TermuxDaemonManager.openOrSelectTab(tabInfo.path, tabInfo.name, tabInfo.content)
                                 binaryWarningDialog = null
-                                coroutineScope.launch { drawerState.close() }
+                                openInIde(tabInfo.path, tabInfo.name, tabInfo.size, force = true)
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = com.example.gemini.theme.AppColors.warning)
                         ) {
@@ -1672,6 +1952,34 @@ fun IdeScreen(
                         TextButton(onClick = { binaryWarningDialog = null }) {
                             Text("Cancel")
                         }
+                    }
+                )
+            }
+            // Refused for its size: say why, and offer to share it (streamed, never read into memory)
+            tooLargeDialog?.let { info ->
+                AlertDialog(
+                    onDismissRequest = { tooLargeDialog = null },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Default.WarningAmber,
+                            contentDescription = null,
+                            tint = com.example.gemini.theme.AppColors.warning,
+                            modifier = Modifier.size(32.dp)
+                        )
+                    },
+                    title = { Text("File too large", fontWeight = FontWeight.Bold) },
+                    text = { Text(info.message, style = MaterialTheme.typography.bodyMedium) },
+                    confirmButton = {
+                        TextButton(onClick = { tooLargeDialog = null }) { Text("OK") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = {
+                            tooLargeDialog = null
+                            com.example.gemini.ui.components.AppToastHelper.showToast("Preparing file share...", com.example.gemini.ui.components.ChatToastType.INFO)
+                            coroutineScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                FileShareHelper.shareFile(context = context, filePath = info.path, fileName = info.name)
+                            }
+                        }) { Text("Share") }
                     }
                 )
             }
@@ -1718,8 +2026,10 @@ fun IdeScreen(
                         LocalTerminalContent(
                             customSession = session,
                             showFloatingPill = false,
-                            backgroundColor = com.example.gemini.theme.AppColors.terminalBg,
+                            backgroundColor = com.example.gemini.theme.ThemeTerminal.bg,
                             isMaximized = isRunnerMaximized,
+                            // TalkBack: out of reach while the sidebar is drawn over it
+                            coveredForA11y = sidebarOpen,
                             onToggleMaximize = {
                                 if (isRunnerMaximized) {
                                     isRunnerMaximized = false
@@ -1743,13 +2053,11 @@ fun IdeScreen(
                                 }
                             },
                             onRetry = {
-                                session.close()
-                                runnerSession = null
+                                closeIdeRun()
                                 lastExecutedProfile?.let { executeRun(it) }
                             },
                             onClose = {
-                                session.close()
-                                runnerSession = null
+                                closeIdeRun()
                             }
                         )
                     }
@@ -1803,7 +2111,7 @@ private fun AddRunProfileDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Saved into .ide/launch.json in your workspace root.",
+                    text = "Saved into .antigem/run.json in your workspace root.",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -1856,8 +2164,9 @@ private fun AddRunProfileDialog(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.clickable { isDefault = !isDefault }
+                        .semantics { role = Role.Checkbox; toggleableState = ToggleableState(isDefault) }
                 ) {
-                    Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
+                    Checkbox(checked = isDefault, onCheckedChange = { isDefault = it }, modifier = Modifier.mergedIntoRow())
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Set as default run profile", fontSize = 12.5.sp)
                 }
@@ -1902,7 +2211,44 @@ private fun AddRunProfileDialog(
 data class BinaryWarningTab(
     val path: String,
     val name: String,
-    val content: String,
+    val size: Long,
     val mimeType: String
 )
+
+/** A file the IDE refused for its size, with the reason shown to the user. */
+data class TooLargeFile(val path: String, val name: String, val message: String)
+
+/** The folder holding [path] (either slash), or null when there is none. */
+private fun parentPathOf(path: String): String? {
+    val p = path.trimEnd('/', '\\')
+    val i = maxOf(p.lastIndexOf('/'), p.lastIndexOf('\\'))
+    return if (i > 0) p.substring(0, i) else null
+}
+
+/**
+ * Checks the active tab's file on the bridge: read again only when its size or change time moved since the last read,
+ * and never once it grew past what the editor opens. Returns a note for the user, or null.
+ */
+private suspend fun checkActiveTabOnDisk(): String? {
+    val path = TermuxDaemonManager.activeTabPath.value ?: return null
+    val tab = TermuxDaemonManager.openTabs.value.find { it.path == path } ?: return null
+    if (tab.isDiff || tab.isReadOnly || tab.isExternal || IdeFileLauncher.isViewerImage(tab.name)) return null
+    val stat = FileExplorerApi.stat(path).getOrNull()?.takeIf { !it.isDir } ?: return null
+    val last = TermuxDaemonManager.diskStamp(path)
+    if (last == null) {
+        // a tab opened without a stat: this look is the baseline
+        TermuxDaemonManager.setDiskStamp(path, stat.size, stat.modTime)
+        return null
+    }
+    if (last.first == stat.size && last.second == stat.modTime) return null
+    if (stat.size > IdeFileLauncher.MAX_TEXT_BYTES) {
+        TermuxDaemonManager.setDiskStamp(path, stat.size, stat.modTime)
+        return "${tab.name} changed on disk and is now too large to reload (${FileKinds.formatSize(stat.size)})"
+    }
+    val read = IdeApiClient.readFileLimited(path, IdeFileLauncher.MAX_TEXT_BYTES) as? FileReadOutcome.Ok ?: return null
+    TermuxDaemonManager.setDiskStamp(path, stat.size, stat.modTime)
+    return if (TermuxDaemonManager.updateTabFromDisk(path, read.result.content) == TabDiskUpdateResult.AUTO_UPDATED) {
+        "${tab.name} reloaded from disk"
+    } else null
+}
 

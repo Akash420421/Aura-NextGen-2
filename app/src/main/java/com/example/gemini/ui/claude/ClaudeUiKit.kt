@@ -1,8 +1,10 @@
 package com.example.gemini.ui.claude
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -133,7 +135,8 @@ fun UsageBar(label: String, usedFraction: Double, resetText: String?, modifier: 
     }
 }
 
-/** Small pill used in the chat controls strip. */
+/** Small pill used in the chat controls strip; optional [onLongClick] (off by default). */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ControlChip(
     text: String,
@@ -142,6 +145,8 @@ fun ControlChip(
     color: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
     highlighted: Boolean = false,
     maxWidth: Dp = 220.dp,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null
 ) {
     val monoContent = Color(0xFF171717)
@@ -151,7 +156,17 @@ fun ControlChip(
         modifier = modifier
             .widthIn(max = maxWidth)
             .clip(RoundedCornerShape(14.dp))
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier),
+            .then(
+                when {
+                    onClick != null && onLongClick != null -> Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                        onLongClickLabel = onLongClickLabel
+                    )
+                    onClick != null -> Modifier.clickable { onClick() }
+                    else -> Modifier
+                }
+            ),
         shape = RoundedCornerShape(14.dp),
         color = if (highlighted) Color(0xFFF3F3F1) else Color.White,
         shadowElevation = 2.dp,

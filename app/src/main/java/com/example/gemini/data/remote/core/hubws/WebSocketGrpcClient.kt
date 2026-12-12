@@ -1,0 +1,317 @@
+package com.example.gemini.data.remote.core.hubws
+
+import com.squareup.wire.GrpcCall
+import com.squareup.wire.GrpcClient
+import com.squareup.wire.GrpcClientStreamingCall
+import com.squareup.wire.GrpcException
+import com.squareup.wire.GrpcMethod
+import com.squareup.wire.GrpcServerStreamingCall
+import com.squareup.wire.GrpcStatus
+import com.squareup.wire.GrpcStreamingCall
+import com.squareup.wire.MessageSink
+import com.squareup.wire.MessageSource
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.GlobalScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
+import kotlinx.coroutines.channels.SendChannel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import okio.Timeout
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * A Wire [GrpcClient] over the hub's WebSocket ([HubWebSocket]): the generated LanguageServerService client works on
+ * it unchanged, with the same GrpcException statuses as over gRPC (so executeSafely / asFlowSafely and AgyRpcError
+ * behave the same).
+ */
+internal class WebSocketGrpcClient(val socket: HubWebSocket) : GrpcClient() {
+    override fun <S : Any, R : Any> newCall(method: GrpcMethod<S, R>): GrpcCall<S, R> = WsUnaryCall(socket, method)
+    override fun <S : Any, R : Any> newStreamingCall(method: GrpcMethod<S, R>): GrpcStreamingCall<S, R> = WsStreamingCall(socket, method)
+
+    // the generated client (rpcCallStyle = suspending) only uses the two above
+    override fun <S : Any, R : Any> newClientStreamingCall(method: GrpcMethod<S, R>): GrpcClientStreamingCall<S, R> =
+        throw UnsupportedOperationException("client-streaming calls are not possible over the hub's WebSocket")
+    override fun <S : Any, R : Any> newServerStreamingCall(method: GrpcMethod<S, R>): GrpcServerStreamingCall<S, R> =
+        throw UnsupportedOperationException("use newStreamingCall")
+}
+
+/** The timeout of a call in ms, or null when none is set (the default). */
+internal fun Timeout.millisOrNull(): Long? {
+    val fromTimeout = timeoutNanos().takeIf { it > 0 }?.let { TimeUnit.NANOSECONDS.toMillis(it).coerceAtLeast(1) }
+    val fromDeadline = if (hasDeadline()) TimeUnit.NANOSECONDS.toMillis(deadlineNanoTime() - System.nanoTime()).coerceAtLeast(1) else null
+    return listOfNotNull(fromTimeout, fromDeadline).minOrNull()
+}
+
+internal fun Timeout.copyTo(other: Timeout) {
+    other.timeout(timeoutNanos(), TimeUnit.NANOSECONDS)
+    if (hasDeadline()) other.deadlineNanoTime(deadlineNanoTime()) else other.clearDeadline()
+}
+
+private fun error(socket: HubWebSocket, statusCode: Int, code: String?, message: String?): GrpcException =
+    GrpcException(HubWebSocket.statusOf(statusCode, code), message ?: "HTTP $statusCode", null, socket.url)
+
+/** A failed dial (UpgradeFailedException and other IOExceptions) as the GrpcException the callers expect. */
+private fun asGrpc(socket: HubWebSocket, e: Throwable): IOException = when (e) {
+    is GrpcException -> e
+    is IOException -> GrpcException(GrpcStatus.UNAVAILABLE, e.message, null, socket.url)
+    else -> GrpcException(GrpcStatus.UNKNOWN, e.message ?: e.javaClass.simpleName, null, socket.url)
+}
+
+private class WsUnaryCall<S : Any, R : Any>(
+    private val socket: HubWebSocket,
+    override val method: GrpcMethod<S, R>,
+) : GrpcCall<S, R> {
+    override val timeout: Timeout = Timeout()
+    override var requestMetadata: Map<String, String> = mapOf()
+    override var responseMetadata: Map<String, String>? = null
+        private set
+
+    private val executed = AtomicBoolean(false)
+    @Volatile private var canceled = false
+    @Volatile private var onCancel: (() -> Unit)? = null
+
+    override fun cancel() {
+        canceled = true
+        onCancel?.invoke()
+    }
+
+    override fun isCanceled(): Boolean = canceled
+    override fun isExecuted(): Boolean = executed.get()
+
+    override suspend fun execute(request: S): R {
+        check(executed.compareAndSet(false, true)) { "already executed" }
+        if (canceled) throw IOException("Canceled")
+        val timeoutMs = timeout.millisOrNull()
+        return withContext(Dispatchers.IO) {
+            val conn = try { socket.connection() } catch (e: Throwable) { if (e is kotlinx.coroutines.CancellationException) throw e; throw asGrpc(socket, e) }
+            val id = socket.newStreamId()
+            val result = CompletableDeferred<R>()
+            val startedAt = socket.inspectorStart(id, method.path, stream = false)
+            var decoded: R? = null
+            var decodeError: Throwable? = null
+            conn.calls[id] = object : HubWebSocket.CallSink {
+                override fun onData(text: String, start: Int, end: Int) {
+                    try { decoded = HubProtoJson.decode(method.responseAdapter, text, start, end) } catch (e: Throwable) { decodeError = e }
+                }
+
+                override fun onEnd(statusCode: Int, errorCode: String?, errorMessage: String?) {
+                    val status = HubWebSocket.statusOf(statusCode, errorCode)
+                    when {
+                        status != GrpcStatus.OK -> {
+                            socket.inspectorEnd(id, startedAt, statusCode, status, errorMessage ?: "HTTP $statusCode")
+                            result.completeExceptionally(error(socket, statusCode, errorCode, errorMessage))
+                        }
+                        decodeError != null -> {
+                            socket.inspectorEnd(id, startedAt, statusCode, GrpcStatus.INTERNAL, decodeError?.message)
+                            result.completeExceptionally(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${decodeError?.message}", null, socket.url))
+                        }
+                        else -> {
+                            socket.inspectorEnd(id, startedAt, statusCode, GrpcStatus.OK, null)
+                            responseMetadata = emptyMap()
+                            // no data frame = the default message (the hub sends {} for an empty reply)
+                            result.complete(decoded ?: method.responseAdapter.decode(okio.ByteString.EMPTY))
+                        }
+                    }
+                }
+
+                override fun onSocketClosed(error: GrpcException) {
+                    socket.inspectorEnd(id, startedAt, 0, error.grpcStatus, error.grpcMessage)
+                    result.completeExceptionally(error)
+                }
+            }
+            onCancel = {
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                result.completeExceptionally(IOException("Canceled"))
+            }
+            val frame = socket.startFrame(id, method.path, false, HubProtoJson.encode(method.requestAdapter, request), requestMetadata, timeoutMs)
+            socket.sendStart(conn, frame)?.let { conn.calls.remove(id); socket.inspectorEnd(id, startedAt, 0, it.grpcStatus, it.grpcMessage); throw it }
+            if (canceled) onCancel?.invoke()
+            try {
+                if (timeoutMs != null) withTimeout(timeoutMs) { result.await() } else result.await()
+            } catch (e: TimeoutCancellationException) {
+                // like the web UI: the hub is told to stop the call
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                throw GrpcException(GrpcStatus.DEADLINE_EXCEEDED, "the call took longer than ${timeoutMs}ms", null, socket.url)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                throw e
+            } finally {
+                conn.calls.remove(id)
+            }
+        }
+    }
+
+    override fun executeBlocking(request: S): R = runBlocking { execute(request) }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    override fun enqueue(request: S, callback: GrpcCall.Callback<S, R>) {
+        GlobalScope.launch(Dispatchers.IO) {
+            try {
+                callback.onSuccess(this@WsUnaryCall, execute(request))
+            } catch (e: IOException) {
+                callback.onFailure(this@WsUnaryCall, e)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                callback.onFailure(this@WsUnaryCall, IOException("Canceled", e))
+            }
+        }
+    }
+
+    override fun clone(): GrpcCall<S, R> = WsUnaryCall(socket, method).also {
+        timeout.copyTo(it.timeout)
+        it.requestMetadata += requestMetadata
+    }
+}
+
+private class WsStreamingCall<S : Any, R : Any>(
+    private val socket: HubWebSocket,
+    override val method: GrpcMethod<S, R>,
+) : GrpcStreamingCall<S, R> {
+    override val timeout: Timeout = Timeout().apply { clearTimeout(); clearDeadline() }
+    override var requestMetadata: Map<String, String> = mapOf()
+    override var responseMetadata: Map<String, String>? = null
+        private set
+
+    private val executed = AtomicBoolean(false)
+    @Volatile private var canceled = false
+    @Volatile private var job: Job? = null
+    @Volatile private var stop: (() -> Unit)? = null
+
+    override fun cancel() {
+        canceled = true
+        stop?.invoke()
+        job?.cancel()
+    }
+
+    override fun isCanceled(): Boolean = canceled
+    override fun isExecuted(): Boolean = executed.get()
+
+    @Deprecated("Provide a scope, preferably not GlobalScope", replaceWith = ReplaceWith("executeIn(GlobalScope)", "kotlinx.coroutines.GlobalScope"))
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    override fun execute(): Pair<SendChannel<S>, ReceiveChannel<R>> = executeIn(GlobalScope)
+
+    override fun executeIn(scope: CoroutineScope): Pair<SendChannel<S>, ReceiveChannel<R>> {
+        check(executed.compareAndSet(false, true)) { "already executed" }
+        val requests = Channel<S>(1)
+        // the socket's reader thread must never wait on a slow reader: the replies queue up here instead
+        val responses = Channel<R>(Channel.UNLIMITED)
+        val timeoutMs = timeout.millisOrNull()
+
+        job = scope.launch(Dispatchers.IO) {
+            // the one request message the WebSocket carries per call (asFlowSafely sends one and closes)
+            val first = requests.receiveCatching().getOrNull()
+            if (canceled) { responses.close(IOException("Canceled")); return@launch }
+            val conn = try { socket.connection() } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                responses.close(asGrpc(socket, e)); return@launch
+            }
+            val id = socket.newStreamId()
+            val ended = AtomicBoolean(false)
+            val startedAt = socket.inspectorStart(id, method.path, stream = true)
+            var timer: Job? = null
+            fun finish(error: Throwable?, statusCode: Int = 200, status: GrpcStatus = GrpcStatus.OK) {
+                if (!ended.compareAndSet(false, true)) return
+                timer?.cancel()
+                socket.inspectorEnd(id, startedAt, statusCode, status, error?.message)
+                responses.close(error)
+            }
+            conn.calls[id] = object : HubWebSocket.CallSink {
+                override fun onData(text: String, start: Int, end: Int) {
+                    if (ended.get()) return
+                    try {
+                        responses.trySend(HubProtoJson.decode(method.responseAdapter, text, start, end))
+                    } catch (e: Throwable) {
+                        if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                        finish(GrpcException(GrpcStatus.INTERNAL, "unreadable reply from the hub: ${e.message}", null, socket.url), 200, GrpcStatus.INTERNAL)
+                    }
+                }
+
+                override fun onEnd(statusCode: Int, errorCode: String?, errorMessage: String?) {
+                    val status = HubWebSocket.statusOf(statusCode, errorCode)
+                    responseMetadata = emptyMap()
+                    finish(if (status == GrpcStatus.OK) null else error(socket, statusCode, errorCode, errorMessage), statusCode, status)
+                }
+
+                override fun onSocketClosed(error: GrpcException) = finish(error, 0, error.grpcStatus)
+            }
+            stop = {
+                // the reader stopped listening (or the call was cancelled): the hub is told to stop sending
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                finish(IOException("Canceled"), 499, GrpcStatus.CANCELLED)
+            }
+            val payload = if (first != null) HubProtoJson.encode(method.requestAdapter, first) else "{}"
+            val frame = socket.startFrame(id, method.path, true, payload, requestMetadata, timeoutMs)
+            socket.sendStart(conn, frame)?.let { conn.calls.remove(id); finish(it, 0, it.grpcStatus); return@launch }
+            // cancelled, or the reader stopped listening, while the call was being set up
+            if (canceled || responses.isClosedForSend) { stop?.invoke(); return@launch }
+            if (timeoutMs != null) {
+                timer = launch {
+                    delay(timeoutMs)
+                    if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                    finish(GrpcException(GrpcStatus.DEADLINE_EXCEEDED, "the stream took longer than ${timeoutMs}ms", null, socket.url), 0, GrpcStatus.DEADLINE_EXCEEDED)
+                }
+            }
+            // a second request message can't be carried: the call fails rather than silently dropping it
+            val extra = requests.receiveCatching().getOrNull()
+            if (extra != null) {
+                if (conn.calls.remove(id) != null) conn.send(socket.cancelFrame(id))
+                finish(GrpcException(GrpcStatus.UNIMPLEMENTED, "the hub's WebSocket carries one request message per call", null, socket.url), 0, GrpcStatus.UNIMPLEMENTED)
+            }
+        }
+        // cancelled (before or after the call was set up): the hub is told to stop, the reader is not left waiting
+        job?.invokeOnCompletion { cause ->
+            if (cause != null) {
+                stop?.invoke()
+                responses.close(IOException("stream stopped: ${cause.message}", cause))
+            }
+        }
+        responses.invokeOnClose {
+            // closed by the reader (asFlowSafely cancels it when done): stop the call on the hub
+            stop?.invoke()
+            job?.let { j -> if (!j.isCompleted) GlobalScopeHolder.launchCleanup { j.cancel() } }
+        }
+        return requests to responses
+    }
+
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    override fun executeBlocking(): Pair<MessageSink<S>, MessageSource<R>> {
+        val (send, receive) = executeIn(GlobalScope)
+        val sink = object : MessageSink<S> {
+            override fun write(message: S) { runBlocking { send.send(message) } }
+            override fun cancel() { this@WsStreamingCall.cancel() }
+            override fun close() { send.close() }
+        }
+        val source = object : MessageSource<R> {
+            override fun read(): R? = runBlocking {
+                val r = receive.receiveCatching()
+                r.exceptionOrNull()?.let { throw if (it is IOException) it else IOException(it) }
+                r.getOrNull()
+            }
+            override fun close() { receive.cancel() }
+        }
+        return sink to source
+    }
+
+    override fun clone(): GrpcStreamingCall<S, R> = WsStreamingCall(socket, method).also {
+        timeout.copyTo(it.timeout)
+        it.requestMetadata += requestMetadata
+    }
+}
+
+/** Cancels off the closing thread (invokeOnClose may run while the channel's lock is held). */
+private object GlobalScopeHolder {
+    @OptIn(kotlinx.coroutines.DelicateCoroutinesApi::class)
+    fun launchCleanup(block: () -> Unit) {
+        GlobalScope.launch(Dispatchers.IO + NonCancellable) { block() }
+    }
+}

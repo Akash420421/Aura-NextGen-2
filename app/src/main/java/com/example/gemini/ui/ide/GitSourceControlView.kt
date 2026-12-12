@@ -30,6 +30,17 @@ import com.example.gemini.theme.ClaudeTerracotta
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import com.example.gemini.ui.components.mergedIntoRow
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
+import com.example.gemini.ui.components.a11yMinTouchTarget
+import com.example.gemini.ui.components.gitStatusSpokenName
+import com.example.gemini.ui.components.rememberTalkBackOn
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -40,6 +51,8 @@ fun GitSourceControlView(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    // bigger row buttons while TalkBack is on
+    val talkBackOn = rememberTalkBackOn()
 
     var status by remember { mutableStateOf<GitStatusResponse?>(null) }
     var branches by remember { mutableStateOf<List<GitBranchInfo>>(emptyList()) }
@@ -536,7 +549,7 @@ fun GitSourceControlView(
                             actions = {
                                 IconButton(
                                     onClick = { showUnstageAllDialog = true },
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                 ) {
                                     Icon(imageVector = Icons.Default.Remove, contentDescription = "Unstage All", modifier = Modifier.size(14.dp))
                                 }
@@ -557,7 +570,8 @@ fun GitSourceControlView(
                                     }
                                 },
                                 actionIcon = Icons.Default.Remove,
-                                actionDesc = "Unstage"
+                                actionDesc = "Unstage",
+                                talkBackOn = talkBackOn
                             )
                         }
                     }
@@ -576,7 +590,7 @@ fun GitSourceControlView(
                                 Row {
                                     IconButton(
                                         onClick = { showDiscardAllDialog = true },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
                                         Icon(imageVector = Icons.Default.Undo, contentDescription = "Discard All", modifier = Modifier.size(13.dp), tint = com.example.gemini.theme.AppColors.danger)
                                     }
@@ -588,7 +602,7 @@ fun GitSourceControlView(
                                                 refreshGitData()
                                             }
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
                                         Icon(imageVector = Icons.Default.Add, contentDescription = "Stage All", modifier = Modifier.size(14.dp), tint = com.example.gemini.theme.AppColors.success)
                                     }
@@ -613,9 +627,14 @@ fun GitSourceControlView(
                                 actionDesc = "Stage",
                                 onDiscard = {
                                     pendingDiscardFile = file.path
-                                }
+                                },
+                                talkBackOn = talkBackOn
                             )
                         }
+                    }
+
+                    // --- Section: Untracked Files ---
+                    if (untrackedExpanded) {
                     }
                 }
 
@@ -632,7 +651,7 @@ fun GitSourceControlView(
                                 Row {
                                     IconButton(
                                         onClick = { showDiscardAllUntrackedDialog = true },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
                                         Icon(imageVector = Icons.Default.Undo, contentDescription = "Discard All Untracked", modifier = Modifier.size(13.dp), tint = com.example.gemini.theme.AppColors.danger)
                                     }
@@ -644,7 +663,7 @@ fun GitSourceControlView(
                                                 refreshGitData()
                                             }
                                         },
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
                                     ) {
                                         Icon(imageVector = Icons.Default.Add, contentDescription = "Stage All Untracked", modifier = Modifier.size(14.dp), tint = com.example.gemini.theme.AppColors.success)
                                     }
@@ -669,7 +688,9 @@ fun GitSourceControlView(
                                 actionDesc = "Stage",
                                 onDiscard = {
                                     pendingDiscardFile = file.path
-                                }
+                                },
+                                untracked = true,
+                                talkBackOn = talkBackOn
                             )
                         }
                     }
@@ -906,12 +927,14 @@ fun GitSourceControlView(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { configIsGlobal = !configIsGlobal }
+                            .semantics { role = Role.Checkbox; toggleableState = ToggleableState(configIsGlobal) }
                             .padding(vertical = 4.dp)
                     ) {
                         Checkbox(
                             checked = configIsGlobal,
                             onCheckedChange = { configIsGlobal = it },
-                            colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta)
+                            colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
+                            modifier = Modifier.mergedIntoRow()
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Column {
@@ -1478,7 +1501,10 @@ private fun GitFileRow(
     onAction: () -> Unit,
     actionIcon: androidx.compose.ui.graphics.vector.ImageVector,
     actionDesc: String,
-    onDiscard: (() -> Unit)? = null
+    onDiscard: (() -> Unit)? = null,
+    /** A row of the Untracked list: the bridge marks those "U", which elsewhere means a conflict. */
+    untracked: Boolean = false,
+    talkBackOn: Boolean = false
 ) {
     val fileName = remember(file.path) { File(file.path).name }
     val parentDir = remember(file.path) { File(file.path).parent ?: "" }
@@ -1502,7 +1528,9 @@ private fun GitFileRow(
         // Status badge (M, A, D, U)
         Surface(
             shape = RoundedCornerShape(3.dp),
-            color = statusBg
+            color = statusBg,
+            // TalkBack: the status as a word ("Modified"), not the letter
+            modifier = Modifier.clearAndSetSemantics { contentDescription = gitStatusSpokenName(file.status, untracked) }
         ) {
             Text(
                 text = file.status,
@@ -1538,7 +1566,7 @@ private fun GitFileRow(
         if (onDiscard != null) {
             IconButton(
                 onClick = onDiscard,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
             ) {
                 Icon(
                     imageVector = Icons.Default.Undo,
@@ -1551,7 +1579,7 @@ private fun GitFileRow(
 
         IconButton(
             onClick = onAction,
-            modifier = Modifier.size(24.dp)
+            modifier = Modifier.a11yMinTouchTarget(talkBackOn).size(24.dp)
         ) {
             Icon(
                 imageVector = actionIcon,
@@ -1706,7 +1734,12 @@ private fun CommitLogRow(
                                     .padding(vertical = 3.dp, horizontal = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Surface(shape = RoundedCornerShape(3.dp), color = badgeBg) {
+                                Surface(
+                                    shape = RoundedCornerShape(3.dp),
+                                    color = badgeBg,
+                                    // TalkBack: the status as a word ("Renamed"), not "R100"
+                                    modifier = Modifier.clearAndSetSemantics { contentDescription = gitStatusSpokenName(fileChange.status) }
+                                ) {
                                     Text(
                                         text = fileChange.status,
                                         fontSize = 9.sp,

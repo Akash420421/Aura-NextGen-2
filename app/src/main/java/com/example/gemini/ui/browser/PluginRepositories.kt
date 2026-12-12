@@ -22,8 +22,34 @@ data class PluginRepo(val owner: String, val name: String, val ref: String = "")
     val label get() = if (ref.isBlank()) slug else "$slug@$ref"
 }
 
-/** One plugin a repository offers; [version] comes from the index, or from its manifest when the index has none. */
-data class RepoPlugin(val path: String, val id: String, val name: String, val version: String, val description: String, val iconUrl: String)
+/** One plugin a repository offers; [version] comes from the index, or from its manifest when the index has none.
+ * [owner] and [upstream] are set for a community plugin: who made it and the repository it is installed from.
+ * [author] is the manifest's (or index's) author when the listing read it, else blank. */
+data class RepoPlugin(
+    val path: String,
+    val id: String,
+    val name: String,
+    val version: String,
+    val description: String,
+    val iconUrl: String,
+    val owner: String = "",
+    val upstream: String = "",
+    val author: String = ""
+)
+
+/**
+ * What a repository plugin's manifest asks for, read by the IDE bridge before an install (for a community plugin, at
+ * the reviewed commit and checked against its SHA-256). [skills] is null when the file list couldn't be read;
+ * [files] and [bytes] are 0 unless known (community plugins). [upstream] is repo@commit for community plugins.
+ */
+data class RepoPluginDetails(
+    val id: String, val name: String, val version: String, val description: String, val author: String,
+    val homepage: String, val license: String, val owner: String, val upstream: String,
+    val permissions: List<String>, val hostPermissions: List<String>, val sites: List<String>,
+    val tools: List<String>, val skills: List<String>?, val files: Int, val bytes: Long,
+    /** The code on GitHub, its repository's issues, and the author's page (blank when unknown). */
+    val sourceUrl: String = "", val issuesUrl: String = "", val authorUrl: String = ""
+)
 
 data class RepoListing(val title: String, val plugins: List<RepoPlugin>, val fromIndex: Boolean)
 
@@ -59,8 +85,8 @@ object PluginRepositories {
      * repository added later still reaches users who already got the earlier ones. A removed one stays removed.
      */
     private val DEFAULT_REPOS = listOf(
-        "dipeshkrydv/antigem_plugins" to "default_repo_added",
-        "Santoshkurmi/antigem_plugins" to "default_repo_added_santoshkurmi"
+        "antigem/antigem_plugins" to "default_repo_added_santoshkurmi",
+        "dipeshkrydv/antigem_plugins" to "default_repo_added"
     )
     private val NAME = "[A-Za-z0-9_.-]+"
 
@@ -90,6 +116,9 @@ object PluginRepositories {
             prefs.edit().putBoolean(addedKey, true).apply()
             persist()
         }
+        val official = DEFAULT_REPOS.map { it.first.lowercase() }
+        val ordered = repos.sortedBy { repo -> official.indexOf(repo.slug.lowercase()).let { if (it < 0) official.size else it } }
+        if (ordered != repos.toList()) { repos.clear(); repos.addAll(ordered); persist() }
     }
 
     /** Accepts `owner/repo`, `owner/repo@branch`, `https://github.com/owner/repo` and `…/tree/branch` URLs. */
@@ -145,7 +174,8 @@ object PluginRepositories {
         return offered.takeIf { (PluginVersions.compare(it.version, extension.version) ?: 0) > 0 }
     }
 
-    suspend fun install(repo: PluginRepo, plugin: RepoPlugin, folder: String, updateId: String?, asNew: Boolean = false): BrowserExtension = coroutineScope {
+    /** [shown]: what the user approved in the plugin's details dialog, so the confirmation after the download isn't asked again. */
+    suspend fun install(repo: PluginRepo, plugin: RepoPlugin, folder: String, updateId: String?, asNew: Boolean = false, shown: RepoPluginDetails? = null): BrowserExtension = coroutineScope {
         withContext(Dispatchers.Main) { installProgress = RepoInstallProgress("listing", 0, 0, 0, 0) }
         val poller = launch(Dispatchers.IO) {
             while (true) {
@@ -156,7 +186,7 @@ object PluginRepositories {
             }
         }
         try {
-            BrowserExtensionManager.instance.installFromRepo(repo.label, plugin.path, folder, updateId, asNew)
+            BrowserExtensionManager.instance.installFromRepo(repo.label, plugin.path, folder, updateId, asNew, shown)
         } finally {
             poller.cancel()
             withContext(Dispatchers.Main + NonCancellable) { installProgress = null }

@@ -19,9 +19,12 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.DataUsage
 import androidx.compose.material.icons.outlined.Dns
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Button
@@ -59,14 +62,18 @@ import com.example.gemini.data.agent.codex.CodexState
 import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.components.CodexAccent
+import com.example.gemini.ui.components.label
 import kotlinx.coroutines.launch
 
 /** The pages of Settings → Codex (each opens from the Codex row list). */
 enum class CodexSettingsPage(val title: String, val subtitle: String) {
     ACCOUNT("Account", "Sign in with ChatGPT, or sign out"),
     USAGE("Usage limits", "How much of your plan's limits is used, and when they reset"),
+    PROVIDERS("Custom providers", "Other OpenAI-compatible APIs (Sail, OpenRouter, local servers) for Intelligent chats"),
     PERMISSIONS("Permissions", "What Intelligent mode asks before acting in new chats"),
     MCP("MCP servers", "Tools Intelligent mode can call: presets and your own servers"),
+    PLUGINS("Plugins", "Install plugins from Codex' catalog or any GitHub marketplace"),
+    SKILLS("Skills", "Add skills from GitHub, update or remove them"),
     SERVER("Check updates", "Version, updates and restart")
 }
 
@@ -78,6 +85,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
     val account by backend.account.collectAsState()
     val limits by backend.rateLimits.collectAsState()
     val mode by backend.prefs.permissionMode.collectAsState()
+    val providers by backend.providers.collectAsState()
     val cachedMcp by backend.mcpServers.collectAsState()
     var mcp by remember { mutableStateOf<Int?>(null) }
     LaunchedEffect(Unit) {
@@ -95,8 +103,13 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                 row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
                     if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: "Signed in" else state.label,
                     if (ready) CodexAccent else MaterialTheme.colorScheme.error),
+                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
+                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
+                    providers.size.takeIf { it > 0 }?.let { if (it == 1) "1 provider" else "$it providers" }),
                 row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
-                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcpCount?.takeIf { it > 0 }?.let { "$it servers" })
+                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcpCount?.takeIf { it > 0 }?.let { "$it servers" }),
+                row(CodexSettingsPage.PLUGINS, Icons.Outlined.Extension),
+                row(CodexSettingsPage.SKILLS, Icons.Outlined.Psychology)
             ),
             listOf(
                 row(CodexSettingsPage.SERVER, Icons.Outlined.Dns,
@@ -117,6 +130,23 @@ fun CodexSettingsScreen(
 ) {
     if (page == CodexSettingsPage.MCP) {
         CodexMcpPage(backend, onOpenRea, onOpenReaGroups)
+        return
+    }
+    if (page == CodexSettingsPage.PLUGINS) {
+        CodexPluginsPage(backend)
+        return
+    }
+    if (page == CodexSettingsPage.PROVIDERS) {
+        CodexProvidersPage(backend)
+        return
+    }
+    if (page == CodexSettingsPage.SKILLS) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            com.example.gemini.ui.settings.AgentSkillsPanel(AgentKind.CODEX, CodexAccent)
+        }
         return
     }
     val scope = rememberCoroutineScope()
@@ -279,7 +309,14 @@ fun CodexSettingsScreen(
                 }
                 account != null -> {
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(onClick = { backend.logout() }, shape = RoundedCornerShape(12.dp)) { Text("Sign out") }
+                    var confirmSignOut by remember { mutableStateOf(false) }
+                    OutlinedButton(onClick = { confirmSignOut = true }, shape = RoundedCornerShape(12.dp)) { Text("Sign out") }
+                    if (confirmSignOut) {
+                        com.example.gemini.ui.agents.ConfirmSignOutDialog(
+                            AgentKind.CODEX.label(), account?.email,
+                            onConfirm = { backend.logout() }, onDismiss = { confirmSignOut = false }
+                        )
+                    }
                 }
             }
         }
@@ -341,6 +378,10 @@ fun CodexSettingsScreen(
                     .joinToString(" · ").ifBlank { state.label },
                 fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
             )
+            status?.binary?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+            }
             if (state == CodexState.NOT_INSTALLED) {
                 Spacer(Modifier.height(8.dp))
                 Text(

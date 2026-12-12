@@ -2,7 +2,6 @@ package com.example.gemini
 
 import android.content.Intent
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -31,6 +30,7 @@ import com.example.gemini.ui.chat.ChatScreen
 import com.example.gemini.ui.browser.BrowserScreen
 import com.example.gemini.ui.chat.ChatViewModel
 import com.example.gemini.ui.chat.ChatViewModelHolder
+import com.example.gemini.ui.components.hiddenWhileOffscreen
 import com.example.gemini.ui.ide.IdeScreen
 
 enum class AppViewMode {
@@ -39,7 +39,9 @@ enum class AppViewMode {
     TERMINAL,
     BROWSER,
     NOTES,
-    FILES
+    FILES,
+    RUN,
+    TEAMS
 }
 
 private enum class OnboardingStep {
@@ -49,7 +51,7 @@ private enum class OnboardingStep {
     AGENTS
 }
 
-class MainActivity : ComponentActivity() {
+class MainActivity : SafeComponentActivity() {
 
     companion object {
         private var instanceRef: java.lang.ref.WeakReference<MainActivity>? = null
@@ -63,6 +65,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private val chatViewModel: ChatViewModel by lazy { ChatViewModelHolder.get(application) }
+
+    /** The app text size this activity started with (Settings → Appearance → App text size), and the saved one then. */
+    private var appFontScale = 1f
+    private var appFontScaleSaved = 1f
+
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        appFontScaleSaved = com.example.gemini.theme.AppFontScale.read(newBase)
+        appFontScale = com.example.gemini.theme.AppFontScale.applyTo(this, newBase)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -87,6 +99,8 @@ class MainActivity : ComponentActivity() {
             android.webkit.WebView.enableSlowWholeDocumentDraw()
         } catch (_: Exception) {
         }
+        // web data in a spare folder because an old Aura process is stuck closing: says so once
+        runCatching { com.example.gemini.ui.browser.WebViewDataDir.noticeIfSpare(this) }
 
         if (com.example.gemini.ui.components.PermissionUtils.hasNotificationPermission(this)) {
             runCatching { com.example.gemini.data.service.TermuxService.start(this) }
@@ -114,14 +128,48 @@ class MainActivity : ComponentActivity() {
             .onFailure { CrashLogger.recordNonFatal(this, "AndroidLocalBridgeServer.start", it) }
         runCatching { com.example.gemini.data.jarvis.JarvisController.attach(application, chatViewModel) }
             .onFailure { CrashLogger.recordNonFatal(this, "JarvisController.attach", it) }
+        runCatching { com.example.gemini.data.teams.TeamCore.attach(application, chatViewModel) }
+            .onFailure { CrashLogger.recordNonFatal(this, "TeamCore.attach", it) }
         runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AuraLiveVoiceManager.init", it) }
         runCatching { com.example.gemini.data.live.ChatContextBridge.attach(chatViewModel) }
             .onFailure { CrashLogger.recordNonFatal(this, "ChatContextBridge.attach", it) }
         runCatching { com.example.gemini.data.agent.ChatCompletionMonitor.start(application, chatViewModel) }
             .onFailure { CrashLogger.recordNonFatal(this, "ChatCompletionMonitor.start", it) }
+        runCatching { com.example.gemini.data.attention.AgentNotifier.start(application, chatViewModel) }
+            .onFailure { CrashLogger.recordNonFatal(this, "AgentNotifier.start", it) }
+        runCatching { com.example.gemini.data.memory.MemorySync.start(chatViewModel) }
+            .onFailure { CrashLogger.recordNonFatal(this, "MemorySync.start", it) }
         handleIncomingFileIntent(intent)
         handleJarvisIntent(intent)
+        handleVoiceCallIntent(intent)
+        if (savedInstanceState == null) {
+            runCatching { com.example.gemini.data.homescreen.HomeRouter.handle(this, chatViewModel, intent) }
+                .onFailure { CrashLogger.recordNonFatal(this, "HomeRouter.handle", it) }
+        }
+        runCatching { com.example.gemini.data.homescreen.HomeSnapshot.start(application, chatViewModel) }
+            .onFailure { CrashLogger.recordNonFatal(this, "HomeSnapshot.start", it) }
+        lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.example.gemini.data.homescreen.HomeLinks.resignOnce(applicationContext) }
+        }
+        runCatching { com.example.gemini.ui.homescreen.HomeWidgets.publishPreviews(this) }
+        runCatching { com.example.gemini.ui.homescreen.HomeWidgets.redrawOncePerVersion(this) }
+        lifecycle.addObserver(androidx.lifecycle.LifecycleEventObserver { _, event ->
+            when (event) {
+                androidx.lifecycle.Lifecycle.Event.ON_START -> {
+                    com.example.gemini.data.voice.VoiceCallLauncher.setAppVisible(true)
+                    com.example.gemini.data.attention.AttentionHub.setAppVisible(true)
+                }
+                androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                    com.example.gemini.data.voice.VoiceCallLauncher.setAppVisible(false)
+                    com.example.gemini.data.attention.AttentionHub.setAppVisible(false)
+                }
+                else -> Unit
+            }
+        })
+        runCatching { com.example.gemini.data.voice.AgyVoicePreferences.init(this) }
+        runCatching { com.example.gemini.data.voice.VoiceCallLauncher.publishShortcut(this) }
+        runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
 
         setContent {
             val themeMode = "LIGHT"
@@ -137,6 +185,8 @@ class MainActivity : ComponentActivity() {
                     "BROWSER" -> AppViewMode.BROWSER
                     "NOTES" -> AppViewMode.NOTES
                     "FILES" -> AppViewMode.FILES
+                    "RUN" -> AppViewMode.RUN
+                    "TEAMS" -> AppViewMode.TEAMS
                     else -> AppViewMode.CHAT
                 }
             }
@@ -181,6 +231,16 @@ class MainActivity : ComponentActivity() {
                             previousViewMode = currentViewMode
                             currentViewMode = AppViewMode.FILES
                         }
+
+                        "RUN" -> {
+                            previousViewMode = currentViewMode
+                            currentViewMode = AppViewMode.RUN
+                        }
+
+                        "TEAMS" -> {
+                            previousViewMode = currentViewMode
+                            currentViewMode = AppViewMode.TEAMS
+                        }
                     }
                     chatViewModel.consumeRequestedViewMode()
                 }
@@ -198,6 +258,8 @@ class MainActivity : ComponentActivity() {
 
             var pendingUpdateInfo by remember { mutableStateOf<com.example.gemini.data.updater.AppUpdateInfo?>(null) }
             val updateManager = remember { com.example.gemini.data.updater.AppUpdateManager(this@MainActivity) }
+            val settingsResetNotice by com.example.gemini.data.preferences.AuthPreferences.settingsResetNotice.collectAsState()
+            val prefsForNotice = remember { com.example.gemini.data.preferences.AuthPreferences(applicationContext) }
 
             LaunchedEffect(Unit) {
                 updateManager.checkForUpdates().onSuccess { info ->
@@ -272,6 +334,11 @@ class MainActivity : ComponentActivity() {
                 else -> null
             }
 
+            val talkBackOnRoot = com.example.gemini.ui.components.rememberTalkBackOn()
+            CompositionLocalProvider(
+                com.example.gemini.theme.LocalAppFontScale provides appFontScale,
+                com.example.gemini.ui.components.LocalTalkBackOn provides talkBackOnRoot
+            ) {
             GeminiTheme(darkTheme = false) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
@@ -429,6 +496,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else -20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.CHAT)
                                 ) {
                                     ChatScreen(
                                         viewModel = chatViewModel,
@@ -465,6 +533,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else 20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.IDE)
                                 ) {
                                     IdeScreen(
                                         viewModel = chatViewModel,
@@ -496,6 +565,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else 20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.TERMINAL)
                                 ) {
                                     if (currentViewMode == AppViewMode.TERMINAL || (hasEverOpenedTerminal && terminalSessions.isNotEmpty())) {
                                         com.example.gemini.ui.components.LocalTerminalContent(
@@ -516,6 +586,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else 20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.BROWSER)
                                 ) {
                                     BrowserScreen(
                                         isVisible = currentViewMode == AppViewMode.BROWSER,
@@ -535,6 +606,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else 20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.NOTES)
                                 ) {
                                     com.example.gemini.ui.notes.NotesScreen(
                                         isVisible = currentViewMode == AppViewMode.NOTES,
@@ -556,6 +628,7 @@ class MainActivity : ComponentActivity() {
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else 20000f
                                         }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.FILES)
                                 ) {
                                     if (hasEverOpenedFiles) {
                                         com.example.gemini.ui.files.FileExplorer(
@@ -580,6 +653,84 @@ class MainActivity : ComponentActivity() {
                                                 chatViewModel.onProjectChanged(proj.path)
                                                 previousViewMode = currentViewMode
                                                 currentViewMode = AppViewMode.IDE
+                                            }
+                                        )
+                                    }
+                                }
+
+                                // Persistent Run Screen (a folder's commands and their live output; runs keep going on other screens)
+                                var hasEverOpenedRun by remember { mutableStateOf(false) }
+                                if (currentViewMode == AppViewMode.RUN) hasEverOpenedRun = true
+                                LaunchedEffect(currentViewMode) {
+                                    com.example.gemini.data.run.RunPanel.setVisible(currentViewMode == AppViewMode.RUN)
+                                }
+                                LaunchedEffect(Unit) {
+                                    com.example.gemini.data.run.RunPanel.openRequests.collect {
+                                        if (currentViewMode != AppViewMode.RUN) {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.RUN
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val isVisible = currentViewMode == AppViewMode.RUN
+                                            alpha = if (isVisible) 1f else 0f
+                                            translationX = if (isVisible) 0f else 20000f
+                                        }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.RUN)
+                                ) {
+                                    if (hasEverOpenedRun) {
+                                        com.example.gemini.ui.run.RunScreen(
+                                            isVisible = currentViewMode == AppViewMode.RUN,
+                                            onClose = {
+                                                currentViewMode =
+                                                    if (previousViewMode == AppViewMode.RUN) AppViewMode.CHAT else previousViewMode
+                                            },
+                                            onSendToChat = {
+                                                previousViewMode = currentViewMode
+                                                currentViewMode = AppViewMode.CHAT
+                                            }
+                                        )
+                                    }
+                                }
+
+                                // Persistent Teams Screen
+                                var hasEverOpenedTeams by remember { mutableStateOf(false) }
+                                if (currentViewMode == AppViewMode.TEAMS) hasEverOpenedTeams = true
+                                val teamsWanted by com.example.gemini.ui.teams.TeamsNav.pageWanted.collectAsState()
+                                LaunchedEffect(teamsWanted) {
+                                    if (teamsWanted) {
+                                        if (currentViewMode != AppViewMode.TEAMS) {
+                                            previousViewMode = currentViewMode
+                                            currentViewMode = AppViewMode.TEAMS
+                                        }
+                                        com.example.gemini.ui.teams.TeamsNav.pageShown()
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val isVisible = currentViewMode == AppViewMode.TEAMS
+                                            alpha = if (isVisible) 1f else 0f
+                                            translationX = if (isVisible) 0f else 20000f
+                                        }
+                                        .hiddenWhileOffscreen(currentViewMode == AppViewMode.TEAMS)
+                                ) {
+                                    if (hasEverOpenedTeams) {
+                                        com.example.gemini.ui.teams.TeamsScreen(
+                                            vm = chatViewModel,
+                                            isVisible = currentViewMode == AppViewMode.TEAMS,
+                                            onClose = {
+                                                currentViewMode =
+                                                    if (previousViewMode == AppViewMode.TEAMS) AppViewMode.CHAT else previousViewMode
+                                            },
+                                            onShowChat = {
+                                                previousViewMode = currentViewMode
+                                                currentViewMode = AppViewMode.CHAT
                                             }
                                         )
                                     }
@@ -631,6 +782,9 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { showSwitcherToolsInstall = false }
                                     )
                                 }
+
+                                // Commands running bubble host (tap -> Run screen)
+                                com.example.gemini.ui.run.RunBubbleHost(isRunScreen = currentViewMode == AppViewMode.RUN)
 
                                 // the built-in video player, full screen (from chat videos, tapped paths and Files)
                                 com.example.gemini.ui.components.FullscreenVideoHost()
@@ -684,6 +838,15 @@ class MainActivity : ComponentActivity() {
                                 // Jarvis: voice orb (only when Jarvis is turned on in Settings)
                                 com.example.gemini.ui.jarvis.JarvisOverlay()
 
+                                // User-only confirmation prompts & home-screen shortcut icon dialog
+                                com.example.gemini.ui.components.UserConfirmHost()
+                                com.example.gemini.ui.homescreen.ShortcutIconHost(fallback = true)
+
+                                // Developer options -> CPU & processes (nothing at all while it is off)
+                                if (com.example.gemini.data.debug.PerfMeter.enabled) {
+                                    com.example.gemini.ui.components.PerfMeterOverlay()
+                                }
+
                                 // Real-time floating live diagnostics overlay (JVM Threads, OkHttp queues, connections, lag)
                                 if (isFloatingDiagnosticsEnabled) {
                                     com.example.gemini.ui.components.FloatingDiagnosticsOverlay(
@@ -714,18 +877,34 @@ class MainActivity : ComponentActivity() {
                                         onDismiss = { pendingUpdateInfo = null }
                                     )
                                 }
+
+                                if (settingsResetNotice && pendingUpdateInfo == null && !showNetworkInspectorDialog) {
+                                    com.example.gemini.ui.components.SettingsResetNoticeDialog(
+                                        onDismiss = { prefsForNotice.dismissSettingsResetNotice() }
+                                    )
+                                }
+
+                                // Another chat needs you or has finished: a small banner at the top
+                                com.example.gemini.ui.attention.AttentionBanner()
                             }
                         }
                     }
                 }
             }
+            }
         }
+        // Guards Android's copy/paste bar bug (crash in LocalFloatingToolbarPopup)
+        com.example.gemini.ui.components.SafeActionModeLayout.wrapContent(this)
     }
 
 
     override fun onResume() {
         super.onResume()
         instanceRef = java.lang.ref.WeakReference(this)
+        if (com.example.gemini.theme.AppFontScale.read(this) != appFontScaleSaved) {
+            recreate()
+            return
+        }
         com.example.gemini.data.live.ChatContextBridge.isMainActivityResumed = true
         if (com.example.gemini.ui.components.PermissionUtils.hasNotificationPermission(this)) {
             com.example.gemini.data.service.TermuxService.start(this)
@@ -742,19 +921,30 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         handleIncomingFileIntent(intent)
         handleJarvisIntent(intent)
+        handleVoiceCallIntent(intent)
+        com.example.gemini.data.homescreen.HomeRouter.handle(this, chatViewModel, intent)
     }
 
     /** The Jarvis Quick Settings tile opened the app: start listening once the window is in front. */
     private fun handleJarvisIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(com.example.gemini.data.jarvis.JarvisTileService.EXTRA_TALK, false) != true) return
         intent.removeExtra(com.example.gemini.data.jarvis.JarvisTileService.EXTRA_TALK)
+        if (!com.example.gemini.data.security.AppIntentKey.isTrusted(this, intent, com.example.gemini.data.security.AppIntentKey.JARVIS_TALK)) return
         window.decorView.postDelayed({
             if (com.example.gemini.data.jarvis.JarvisController.isAttached) com.example.gemini.data.jarvis.JarvisController.startListening()
         }, 700)
     }
 
+    /** The Voice call tile or shortcut opened the app: the chat screen starts the call once the server is up (signed only). */
+    private fun handleVoiceCallIntent(intent: Intent?) {
+        if (intent?.getBooleanExtra(com.example.gemini.data.voice.VoiceCallLauncher.EXTRA_START_CALL, false) != true) return
+        intent.removeExtra(com.example.gemini.data.voice.VoiceCallLauncher.EXTRA_START_CALL)
+        if (!com.example.gemini.data.security.AppIntentKey.isTrusted(this, intent, com.example.gemini.data.security.AppIntentKey.VOICE_CALL)) return
+        com.example.gemini.data.voice.VoiceCallLauncher.requestStart()
+    }
+
     /**
-     * Files opened with or shared to AntiGem. Shared conversations (.antigem) import directly; everything else (one file,
+     * Files opened with or shared to Aura AI. Shared conversations (.antigem) import directly; everything else (one file,
      * many files, or plain text / code) asks first: open in the code editor, preview, or save to a folder.
      */
     private fun handleIncomingFileIntent(intent: Intent?) {
@@ -763,7 +953,11 @@ class MainActivity : ComponentActivity() {
         if (action != Intent.ACTION_VIEW && action != Intent.ACTION_SEND && action != Intent.ACTION_SEND_MULTIPLE) return
         val share = com.example.gemini.data.files.IncomingShare
         // links (OAuth callbacks, web pages) are not files
-        val uris = share.urisOf(intent).filter { it.scheme == "content" || it.scheme == "file" }
+        val fileUris = share.urisOf(intent).filter { it.scheme == "content" || it.scheme == "file" }
+        // another app can't make Aura AI open its own private files (logins, keys, settings) for it
+        val uris = fileUris.filter { com.example.gemini.data.files.IncomingUriGuard.allowed(this, intent, it) }
+        if (uris.size < fileUris.size) com.example.gemini.data.files.IncomingUriGuard.toastRefused(this)
+        if (fileUris.isNotEmpty() && uris.isEmpty()) return
         if (uris.isEmpty()) {
             if (action == Intent.ACTION_SEND) {
                 val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
@@ -776,7 +970,7 @@ class MainActivity : ComponentActivity() {
             val item = items.first()
             val lower = item.name.lowercase()
             if (lower.endsWith(".antigem")) {
-                chatViewModel.loadSharedConversationFromUri(this, item.uri!!)
+                chatViewModel.loadSharedConversationFromUri(this, item.uri!!, item.name)
                 return
             }
             // exported trajectories can arrive without the .antigem name: peek at the header
@@ -794,7 +988,7 @@ class MainActivity : ComponentActivity() {
                     ""
                 }
                 if (header.contains("\"antigem_trajectory\"")) {
-                    chatViewModel.loadSharedConversationFromUri(this, item.uri!!)
+                    chatViewModel.loadSharedConversationFromUri(this, item.uri!!, item.name)
                     return
                 }
             }

@@ -35,6 +35,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, SavedStateRegistryOwner {
@@ -50,6 +52,12 @@ open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var currentSessionCount: Int = 0
+    /** Run panel / IDE commands still running (they keep this service, and so the app, alive). */
+    private var currentRunCount: Int = 0
+    /** "Working: <chat>" while an agent chat works (changes only when chats start or stop working). */
+    private var workingLine: String? = null
+    /** "Teams: 2 working · 1 needs you" while Teams members work or something waits on the user (docs/teams/02-runtime.md). */
+    private var teamsLine: String? = null
 
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
 
@@ -62,8 +70,23 @@ open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
         const val ACTION_WAKE_UNLOCK = "com.termux.service_wake_unlock"
         const val ACTION_STOP_SERVICE = "com.termux.service_stop"
 
-        fun start(context: Context) {
+        /**
+         * [fromForeground]: called while an Aura AI screen is up. Then a plain startService() is used: onCreate still
+         * makes it a foreground service, but without startForegroundService()'s deadline (5 s on Android 8.x), which a
+         * slow phone misses while the first screen is still being built (the service's onCreate waits behind it on
+         * the main thread) and Android ends the app.
+         */
+        fun start(context: Context, fromForeground: Boolean = false) {
             val intent = Intent(context, com.termux.app.TermuxService::class.java)
+            if (fromForeground) {
+                try {
+                    context.startService(intent)
+                    return
+                } catch (e: IllegalStateException) {
+                    // Android counts the app as in the background after all
+                    Log.w(TAG, "startService refused, using startForegroundService: ${e.message}")
+                }
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
             } else {
@@ -101,7 +124,33 @@ open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
 
         runStartForeground()
         observeTerminalSessions()
+        observeWorkingChats()
+        observeTeams()
         com.example.gemini.data.remote.AndroidLocalBridgeServer.instance.start(this)
+    }
+
+    /** Teams' line: only its text changes this notification (no sound, no new notification), and only when it differs. */
+    private fun observeTeams() {
+        serviceScope.launch {
+            com.example.gemini.data.teams.TeamCore.version
+                .map { runCatching { com.example.gemini.data.teams.TeamCore.statusLine() }.getOrNull() }
+                .distinctUntilChanged()
+                .collect { line ->
+                    if (line == teamsLine) return@collect
+                    teamsLine = line
+                    updateNotification()
+                }
+        }
+    }
+
+    private fun observeWorkingChats() {
+        serviceScope.launch {
+            com.example.gemini.data.attention.AgentNotifier.workingLine.collect { line ->
+                if (line == workingLine) return@collect
+                workingLine = line
+                updateNotification()
+            }
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -150,8 +199,14 @@ open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
 
     private fun observeTerminalSessions() {
         serviceScope.launch {
-            LocalTerminalManager.sessions.collect { sessions ->
-                currentSessionCount = sessions.size
+            kotlinx.coroutines.flow.combine(
+                LocalTerminalManager.sessions,
+                com.example.gemini.data.run.RunManager.runs
+            ) { sessions, runs ->
+                sessions.size to runs.count { it.status == com.example.gemini.data.run.RunStatus.RUNNING }
+            }.collect { (sessions, running) ->
+                currentSessionCount = sessions
+                currentRunCount = running
                 updateNotification()
             }
         }
@@ -184,8 +239,10 @@ open class TermuxService : Service(), LifecycleOwner, ViewModelStoreOwner, Saved
     private fun buildNotification(): Notification {
         val wakeLockHeld = wakeLock != null
 
-        val sessionText = "$currentSessionCount " + if (currentSessionCount == 1) "session" else "sessions"
-        val notificationText = if (wakeLockHeld) "$sessionText (wake lock held)" else sessionText
+        val sessionText = "$currentSessionCount " + (if (currentSessionCount == 1) "session" else "sessions") +
+            (if (currentRunCount > 0) " · $currentRunCount running" else "")
+        val baseText = if (wakeLockHeld) "$sessionText (wake lock held)" else sessionText
+        val notificationText = listOfNotNull(workingLine, teamsLine, baseText).joinToString(" · ")
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP

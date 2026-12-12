@@ -66,6 +66,31 @@ import com.example.gemini.ui.components.accent
 import com.example.gemini.ui.components.label
 import com.example.gemini.ui.drawer.parseProfileAvatarModel
 
+/**
+ * "Sign out of [agentName]?" with Sign out / Cancel, shown before every agent sign-out (a sign-out button can appear right
+ * where Check or Sign in was a moment ago, so a quick extra tap must not sign the user out). [account]: the email, if known.
+ */
+@Composable
+fun ConfirmSignOutDialog(agentName: String, account: String?, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Sign out of $agentName?") },
+        text = {
+            Column {
+                account?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(6.dp))
+                }
+                Text("You will have to sign in to $agentName again to use its models.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = { onDismiss(); onConfirm() }) { Text("Sign out", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
+}
+
 /** Account avatar: the profile picture or initial when signed in, a sign-in glyph otherwise; status badge corner. */
 @Composable
 private fun AccountAvatar(
@@ -157,9 +182,10 @@ fun AccountsButton(
     openCode: AgentStatusEntry? = null,
     codex: AgentStatusEntry? = null,
     codexEmail: String? = null,
+    dsh: AgentStatusEntry? = null,
     directApi: AgentStatusEntry? = null
 ) {
-    val entries = listOfNotNull(agy, claude, openCode, codex, directApi)
+    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, directApi)
     val needsSignIn = entries.any { it.isSignedOut }
     Surface(
         onClick = onClick,
@@ -226,6 +252,9 @@ fun AccountsDialog(
     codexFacts: List<String> = emptyList(),
     onCodexSignOut: () -> Unit = {},
     onCodexSettings: () -> Unit = {},
+    dsh: AgentStatusEntry? = null,
+    dshFacts: List<String> = emptyList(),
+    onDshSettings: () -> Unit = {},
     directApi: AgentStatusEntry? = null,
     directApiFacts: List<String> = emptyList(),
     onDirectApiSettings: () -> Unit = {}
@@ -357,6 +386,24 @@ fun AccountsDialog(
                                     entry.action.onClick()
                                 } else {
                                     onClaudeSettings()
+                                }
+                                onDismiss()
+                            }
+                        )
+                    }
+
+                    dsh?.let { entry ->
+                        SlimTierRow(
+                            entry = entry,
+                            avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 38.dp) },
+                            title = "DeepSeek Harness",
+                            subtitle = if (entry.isReady) dshFacts.joinToString(" · ").ifBlank { "Connected & ready" } else entry.detail ?: "Tap to configure",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
+                            onClick = {
+                                if (!entry.isReady && entry.action != null) {
+                                    entry.action.onClick()
+                                } else {
+                                    onDshSettings()
                                 }
                                 onDismiss()
                             }

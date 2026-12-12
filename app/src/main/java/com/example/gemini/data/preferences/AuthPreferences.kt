@@ -1,18 +1,47 @@
 package com.example.gemini.data.preferences
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 
-private val Context.dataStore by preferencesDataStore(name = "auth_prefs")
+@Volatile
+private var settingsContext: Context? = null
+
+private val Context.dataStore by preferencesDataStore(
+    name = "auth_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { e -> AuthPreferences.rebuildSettings(settingsContext, e) },
+)
 
 class AuthPreferences(private val context: Context) {
+
+    data class PcOverride(
+        val pcId: String,
+        val pcName: String,
+        val host: String,
+        val sshPort: Int,
+        val user: String,
+        val bridgePort: Int,
+        val hubPort: Int,
+        val token: String,
+        val privateKey: String,
+        /** JSch server_host_key list matching the host key pinned at pairing. */
+        val hostKeyAlgorithms: String,
+        /** The PC lets this phone's key open a shell ("Allow terminal from phone" in VS Code): checked at every connect. */
+        val shellAllowed: Boolean = false,
+    ) {
+        val bridgeUrl get() = "http://127.0.0.1:$bridgePort"
+        val hubUrl get() = "http://127.0.0.1:$hubPort"
+    }
 
     companion object {
         val ACCESS_TOKEN = stringPreferencesKey("access_token")
@@ -39,6 +68,7 @@ class AuthPreferences(private val context: Context) {
         val ENABLED_MODELS = androidx.datastore.preferences.core.stringSetPreferencesKey("enabled_models")
         val IS_DEV_MODE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_dev_mode_enabled")
         val CHAT_FONT_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("chat_font_scale")
+        val APP_FONT_SCALE = androidx.datastore.preferences.core.floatPreferencesKey("app_font_scale")
         val WORKING_ANIMATION_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("working_animation_enabled")
         val CHAT_DIVIDERS_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("chat_dividers_enabled")
         val IS_LOCAL_TOOLS_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_local_tools_enabled")
@@ -61,6 +91,9 @@ class AuthPreferences(private val context: Context) {
         val REQUIRE_APPROVAL_FOR_FILE_EDITS = androidx.datastore.preferences.core.booleanPreferencesKey("require_approval_for_file_edits")
         val DEFAULT_APPROVAL_SCOPE = stringPreferencesKey("default_approval_scope")
         val GROUP_CHATS_BY_WORKSPACE = androidx.datastore.preferences.core.booleanPreferencesKey("group_chats_by_workspace")
+        val GROUP_AGENT_STEPS = androidx.datastore.preferences.core.booleanPreferencesKey("group_agent_steps")
+        val GROUP_STEPS_MIN = androidx.datastore.preferences.core.intPreferencesKey("group_steps_min")
+        val SHOW_MESSAGE_STATS = androidx.datastore.preferences.core.booleanPreferencesKey("show_message_stats")
         val IS_FLOATING_BUBBLE_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_bubble_enabled")
         val AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE = androidx.datastore.preferences.core.booleanPreferencesKey("auto_show_floating_bubble_on_minimize")
         val IS_FLOATING_SWITCHER_ENABLED = androidx.datastore.preferences.core.booleanPreferencesKey("is_floating_switcher_enabled")
@@ -115,8 +148,20 @@ class AuthPreferences(private val context: Context) {
             return sb.toString()
         }
 
+        /**
+         * Connect to PC: while a paired PC is in use, the connection settings below come from it (Server mode through an
+         * SSH tunnel to its bridge) instead of what the user saved, which stays untouched for "Use this phone".
+         * Set from the preferences at start (see PcConnect.loadOverride); null = no PC in use.
+         */
         @Volatile
-        var currentSecurityToken: String = ""
+        var pcOverride: PcOverride? = null
+
+        @Volatile
+        private var storedSecurityToken: String = ""
+
+        var currentSecurityToken: String
+            get() = pcOverride?.token?.takeIf { it.length == TOKEN_LENGTH } ?: storedSecurityToken
+            set(value) { storedSecurityToken = value }
 
         // ---- Server mode: an extra header the reverse proxy (nginx / Apache / Caddy) in front of the server checks ----
         const val DEFAULT_EDGE_HEADER_NAME = "X-AntiGem-Key"
@@ -166,10 +211,18 @@ class AuthPreferences(private val context: Context) {
         fun migrateBridgeUrl(url: String): String = migrateLoopbackUrl(url, LEGACY_BRIDGE_PORTS, DEFAULT_BRIDGE_HTTP_URL)
 
         @Volatile
-        var currentHubUrl: String = DEFAULT_HUB_URL
+        private var storedHubUrl: String = DEFAULT_HUB_URL
 
         @Volatile
-        var currentBridgeHttpUrl: String = DEFAULT_BRIDGE_HTTP_URL
+        private var storedBridgeHttpUrl: String = DEFAULT_BRIDGE_HTTP_URL
+
+        var currentHubUrl: String
+            get() = pcOverride?.hubUrl ?: storedHubUrl
+            set(value) { storedHubUrl = value }
+
+        var currentBridgeHttpUrl: String
+            get() = pcOverride?.bridgeUrl ?: storedBridgeHttpUrl
+            set(value) { storedBridgeHttpUrl = value }
 
         val currentBridgeWsUrl: String
             get() = toWsUrl(currentBridgeHttpUrl)
@@ -180,7 +233,20 @@ class AuthPreferences(private val context: Context) {
          * Linux, the phone's file system as the project store, ...) is then switched off.
          */
         @Volatile
-        var currentRemoteMode: Boolean = false
+        private var storedRemoteModeValue: Boolean = false
+
+        var currentRemoteMode: Boolean
+            get() = pcOverride != null || storedRemoteModeValue
+            set(value) { storedRemoteModeValue = value }
+
+        /** Server mode as the user set it in Settings > Servers (a PC in use aside). */
+        val storedRemoteMode: Boolean get() = storedRemoteModeValue
+
+        /**
+         * The terminal and Run configurations open a shell on the other machine over SSH: in Server mode, and with a PC in
+         * use only when the PC allows it (otherwise they run in this phone's own terminal).
+         */
+        val remoteShell: Boolean get() = pcOverride?.shellAllowed ?: currentRemoteMode
 
         /**
          * Server mode through an SSH tunnel: the bridge and the hub listen only on the server's 127.0.0.1 and the app
@@ -188,14 +254,26 @@ class AuthPreferences(private val context: Context) {
          * no reverse proxy. Only meaningful while [currentRemoteMode] is on.
          */
         @Volatile
-        var currentRemoteTunnel: Boolean = false
+        private var storedRemoteTunnel: Boolean = false
+
+        var currentRemoteTunnel: Boolean
+            get() = pcOverride != null || storedRemoteTunnel
+            set(value) { storedRemoteTunnel = value }
+
+        @Volatile
+        private var storedSshPrivateKey: String = ""
+
+        @Volatile
+        private var storedSshKeyPassphrase: String = ""
 
         /** SSH private key (PEM/OpenSSH text) and its passphrase, used for the server connection when set. */
-        @Volatile
-        var currentSshPrivateKey: String = ""
+        var currentSshPrivateKey: String
+            get() = pcOverride?.privateKey ?: storedSshPrivateKey
+            set(value) { storedSshPrivateKey = value }
 
-        @Volatile
-        var currentSshKeyPassphrase: String = ""
+        var currentSshKeyPassphrase: String
+            get() = if (pcOverride != null) "" else storedSshKeyPassphrase
+            set(value) { storedSshKeyPassphrase = value }
 
         /**
          * Turns what the user typed into a base URL: `a.xyz.com` -> `http://a.xyz.com:<defaultPort>`,
@@ -264,11 +342,59 @@ class AuthPreferences(private val context: Context) {
             httpUrl.startsWith("http://") -> httpUrl.replaceFirst("http://", "ws://")
             else -> "ws://$httpUrl"
         }
+
+        /** The settings were rebuilt after the DataStore file was damaged: MainActivity tells the user once. */
+        val settingsResetNotice = MutableStateFlow(false)
+        private const val SETTINGS_RESET_NOTICE = "settings_reset_notice"
+
+        private val MIRRORED_STRINGS = listOf(
+            AGY_BINARY_PATH, AGY_BRIDGE_BINARY_PATH, AGY_BRIDGE_HTTP_URL, AGY_HUB_URL, APP_THEME_MODE,
+            CHAT_HEADER_ITEMS, CLAUDE_BINARY_PATH, FLOATING_SWITCHER_ITEMS, FLOATING_SWITCHER_ORIENTATION,
+            SECURITY_TOKEN, TERMINAL_CURSOR_STYLE, TERMINAL_THEME,
+        )
+        private val MIRRORED_BOOLEANS = listOf(
+            AUTO_SHOW_FLOATING_BUBBLE_ON_MINIMIZE, GROUP_AGENT_STEPS, INTRO_SEEN, IS_FLOATING_BUBBLE_ENABLED,
+            IS_FLOATING_DIAGNOSTICS_ENABLED, IS_FLOATING_NETWORK_INSPECTOR_ENABLED,
+            IS_FLOATING_SWITCHER_ENABLED, IS_NETWORK_INSPECTOR_ENABLED, SHOW_MESSAGE_STATS,
+        )
+        private val MIRRORED_INTS = listOf(FLOATING_SWITCHER_AUTO_COLLAPSE_SEC, GROUP_STEPS_MIN, TERMINAL_BUFFER_SIZE, TERMINAL_FONT_SIZE)
+        private val MIRRORED_FLOATS = listOf(FLOATING_SWITCHER_POS_X, FLOATING_SWITCHER_POS_Y)
+
+        /**
+         * Replaces a damaged settings DataStore file: every setting mirrored into SharedPreferences is restored,
+         * local tools count as installed when already extracted, and other keys reset to defaults.
+         * Runs inside DataStore's corruption handler, so it must never read the DataStore itself.
+         */
+        internal fun rebuildSettings(context: Context?, error: Throwable): Preferences {
+            android.util.Log.w("AuthPreferences", "settings file damaged, rebuilt from SharedPreferences backup", error)
+            val prefs = mutablePreferencesOf()
+            settingsResetNotice.value = true
+            val ctx = context ?: return prefs
+            val sync = ctx.getSharedPreferences("anti_gem_sync_prefs", Context.MODE_PRIVATE)
+            val saved = sync.all
+            MIRRORED_STRINGS.forEach { k -> (saved[k.name] as? String)?.let { prefs[k] = it } }
+            MIRRORED_BOOLEANS.forEach { k -> (saved[k.name] as? Boolean)?.let { prefs[k] = it } }
+            MIRRORED_INTS.forEach { k -> (saved[k.name] as? Int)?.let { prefs[k] = it } }
+            MIRRORED_FLOATS.forEach { k -> (saved[k.name] as? Float)?.let { prefs[k] = it } }
+            // Keep Aura AI Light Porcelain theme lock after recovery
+            prefs[APP_THEME_MODE] = "LIGHT"
+            val toolsInstalled = runCatching {
+                com.example.gemini.data.local.LocalEnvironmentManager.isInstalled(ctx)
+            }.getOrDefault(false)
+            if (toolsInstalled) {
+                prefs[IS_LOCAL_TOOLS_INSTALLED] = true
+                prefs[IS_LOCAL_TOOLS_ENABLED] = true
+            }
+            sync.edit().putBoolean(SETTINGS_RESET_NOTICE, true).commit()
+            return prefs
+        }
     }
 
     private val syncPrefs = context.getSharedPreferences("anti_gem_sync_prefs", Context.MODE_PRIVATE)
 
     init {
+        settingsContext = context.applicationContext
+        if (syncPrefs.getBoolean(SETTINGS_RESET_NOTICE, false)) settingsResetNotice.value = true
         val savedHub = syncPrefs.getString("agy_hub_url", null)
         val savedBridgeHttp = syncPrefs.getString("agy_bridge_http_url", null)
         val migratedHub = savedHub?.let(::migrateHubUrl)
@@ -295,6 +421,14 @@ class AuthPreferences(private val context: Context) {
         currentSecurityToken = token
         currentEdgeHeaderName = syncPrefs.getString("edge_header_name", null)?.takeIf { it.isNotBlank() } ?: DEFAULT_EDGE_HEADER_NAME
         currentEdgeHeaderValue = syncPrefs.getString("edge_header_value", "") ?: ""
+        // the PC in use (Connect to PC), unless one is set already: its address and token may have been refreshed since
+        val pc = runCatching { com.example.gemini.data.pc.PcConnect.loadOverride(syncPrefs) }.getOrNull()
+        if (pc == null || pcOverride?.pcId != pc.pcId) pcOverride = pc
+    }
+
+    fun dismissSettingsResetNotice() {
+        settingsResetNotice.value = false
+        syncPrefs.edit().remove(SETTINGS_RESET_NOTICE).apply()
     }
 
     fun getEdgeHeaderSync(): Pair<String, String> = currentEdgeHeaderName to currentEdgeHeaderValue
@@ -326,7 +460,7 @@ class AuthPreferences(private val context: Context) {
         .map {
         val url = it[AGY_BRIDGE_HTTP_URL]?.let(::migrateBridgeUrl) ?: DEFAULT_BRIDGE_HTTP_URL
         currentBridgeHttpUrl = url
-        url
+        pcOverride?.bridgeUrl ?: url
     }
     val agyBridgeWsUrl: Flow<String> = agyBridgeHttpUrl.map { toWsUrl(it) }
     val agyHubUrl: Flow<String> = context.dataStore.data
@@ -338,7 +472,7 @@ class AuthPreferences(private val context: Context) {
         .map {
         val url = it[AGY_HUB_URL]?.let(::migrateHubUrl) ?: DEFAULT_HUB_URL
         currentHubUrl = url
-        url
+        pcOverride?.hubUrl ?: url
     }
 
     val accessToken: Flow<String?> = context.dataStore.data.map { it[ACCESS_TOKEN] }
@@ -404,10 +538,10 @@ class AuthPreferences(private val context: Context) {
         th
     }
 
-    val termuxSshHost: Flow<String> = context.dataStore.data.map { it[TERMUX_SSH_HOST] ?: "127.0.0.1" }
-    val termuxSshPort: Flow<Int> = context.dataStore.data.map { it[TERMUX_SSH_PORT]?.toIntOrNull() ?: 8022 }
-    val termuxSshUser: Flow<String> = context.dataStore.data.map { it[TERMUX_SSH_USER] ?: "root" }
-    val termuxSshPass: Flow<String> = context.dataStore.data.map { it[TERMUX_SSH_PASS] ?: "root" }
+    val termuxSshHost: Flow<String> = context.dataStore.data.map { pcOverride?.host ?: it[TERMUX_SSH_HOST] ?: "127.0.0.1" }
+    val termuxSshPort: Flow<Int> = context.dataStore.data.map { pcOverride?.sshPort ?: it[TERMUX_SSH_PORT]?.toIntOrNull() ?: 8022 }
+    val termuxSshUser: Flow<String> = context.dataStore.data.map { pcOverride?.user ?: it[TERMUX_SSH_USER] ?: "root" }
+    val termuxSshPass: Flow<String> = context.dataStore.data.map { if (pcOverride != null) "" else it[TERMUX_SSH_PASS] ?: "root" }
     val isTerminalToolEnabled: Flow<Boolean> = context.dataStore.data.map { it[IS_TERMINAL_TOOL_ENABLED] ?: false }
     val isAutoExecuteTerminal: Flow<Boolean> = context.dataStore.data.map { it[AUTO_EXECUTE_TERMINAL] ?: true }
 
@@ -581,6 +715,17 @@ class AuthPreferences(private val context: Context) {
     suspend fun saveChatFontScale(scale: Float) {
         context.dataStore.edit { prefs ->
             prefs[CHAT_FONT_SCALE] = scale
+        }
+    }
+
+    /** The copy the activity reads when it starts (see AppFontScale); written at once, before the restart. */
+    fun saveAppFontScaleSync(scale: Float) {
+        syncPrefs.edit().putFloat(com.example.gemini.theme.AppFontScale.KEY, scale).commit()
+    }
+
+    suspend fun saveAppFontScale(scale: Float) {
+        context.dataStore.edit { prefs ->
+            prefs[APP_FONT_SCALE] = scale
         }
     }
 
@@ -766,6 +911,37 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { prefs ->
             prefs[GROUP_CHATS_BY_WORKSPACE] = enabled
         }
+    }
+
+    /** Runs of a reply's thinking and tool steps fold into one pill (on by default); off: every step is its own tile. */
+    val groupAgentSteps: Flow<Boolean> = context.dataStore.data.map { it[GROUP_AGENT_STEPS] ?: true }
+
+    fun getGroupAgentStepsSync(): Boolean = syncPrefs.getBoolean("group_agent_steps", true)
+
+    suspend fun saveGroupAgentSteps(enabled: Boolean) {
+        syncPrefs.edit().putBoolean("group_agent_steps", enabled).apply()
+        context.dataStore.edit { it[GROUP_AGENT_STEPS] = enabled }
+    }
+
+    /** Group Agent Steps -> Fold after: a run folds with at least this many steps (1-10, default 2; 1 = every run). */
+    val groupStepsMin: Flow<Int> = context.dataStore.data.map { (it[GROUP_STEPS_MIN] ?: 2).coerceIn(1, 10) }
+
+    fun getGroupStepsMinSync(): Int = syncPrefs.getInt("group_steps_min", 2).coerceIn(1, 10)
+
+    suspend fun saveGroupStepsMin(steps: Int) {
+        val n = steps.coerceIn(1, 10)
+        syncPrefs.edit().putInt("group_steps_min", n).apply()
+        context.dataStore.edit { it[GROUP_STEPS_MIN] = n }
+    }
+
+    /** The token, cache and time stats under each reply. */
+    val showMessageStats: Flow<Boolean> = context.dataStore.data.map { it[SHOW_MESSAGE_STATS] ?: true }
+
+    fun getShowMessageStatsSync(): Boolean = syncPrefs.getBoolean("show_message_stats", true)
+
+    suspend fun saveShowMessageStats(show: Boolean) {
+        syncPrefs.edit().putBoolean("show_message_stats", show).apply()
+        context.dataStore.edit { it[SHOW_MESSAGE_STATS] = show }
     }
 
     fun saveTerminalPreferencesSync(fontSize: Int, cursorStyle: String = "BAR", bufferSize: Int = 20000, theme: String = "DEFAULT") {

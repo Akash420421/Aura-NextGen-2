@@ -2,6 +2,7 @@ package com.example.gemini.data.agent.claude
 
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.data.remote.AgyBridgeService
+import com.example.gemini.ui.chat.ChatPerf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -10,7 +11,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
 import java.util.concurrent.TimeUnit
@@ -61,18 +64,106 @@ class ClaudeBridgeClient(
 
     suspend fun status(): Result<ClaudeCliStatus> = call(Request.Builder().url(url("/status")).get().build(), slowClient)
 
-    suspend fun info(refresh: Boolean = false): Result<ClaudeInfoResponse> = get(if (refresh) "/info?refresh=1" else "/info")
+    /** Models, commands and skills; [cwd]: the project whose own skills and commands to include (default: the home folder). */
+    suspend fun info(refresh: Boolean = false, cwd: String? = null): Result<ClaudeInfoResponse> {
+        val q = listOfNotNull(
+            if (refresh) "refresh=1" else null,
+            cwd?.takeIf { it.isNotBlank() }?.let { "cwd=" + java.net.URLEncoder.encode(it, "UTF-8") }
+        ).joinToString("&")
+        return get(if (q.isEmpty()) "/info" else "/info?$q")
+    }
 
     suspend fun logout(): Result<BridgeSimpleResponse> = post("/auth/logout")
 
-    suspend fun listSessions(): Result<ClaudeSessionListResponse> = get("/sessions")
+    suspend fun listSessions(): Result<ClaudeSessionListResponse> =
+        get<ClaudeSessionListResponse>("/sessions").map(::expandSubagentRuns)
 
     /**
      * A chat's transcript. [full]: everything written so far, also while its process is live (for reading a chat
      * without attaching to it); otherwise a live process' part is left to the session's event stream.
      */
-    suspend fun history(sessionId: String, full: Boolean = false): Result<ClaudeHistoryResponse> =
-        get("/sessions/$sessionId/history" + if (full) "?full=1" else "")
+    suspend fun history(
+        sessionId: String,
+        full: Boolean = false,
+        tailBytes: Long = 0,
+        previews: Boolean = false
+    ): Result<ClaudeHistoryResponse> {
+        subagentParents[sessionId]?.let { parent ->
+            val agentId = sessionId.removePrefix("agent-")
+            return get<ClaudeSubagentHistoryResponse>("/sessions/$parent/subagents/$agentId/history")
+                .map { ClaudeHistoryResponse(success = it.success, entries = it.entries, error = it.error) }
+        }
+        return streamed("/sessions/$sessionId/history?media=refs" +
+            (if (full) "&full=1" else "") +
+            (if (tailBytes > 0) "&tail_bytes=$tailBytes" else "") +
+            (if (previews) "&preview=1" else ""))
+    }
+
+    /** The transcript line holding tool call [toolUseId]'s result, in full (its page carried a preview). */
+    suspend fun toolResult(sessionId: String, toolUseId: String): Result<JsonObject> =
+        get<ClaudeToolResultResponse>("/sessions/$sessionId/tool-result?media=refs&tool_use_id=" + java.net.URLEncoder.encode(toolUseId, "UTF-8"))
+            .mapCatching { r -> r.entry?.takeIf { r.success } ?: error(r.error ?: "no tool result") }
+
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    private suspend inline fun <reified T> streamed(path: String): Result<T> = withContext(Dispatchers.IO) {
+        runCatching {
+            val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
+            bridge.client.newCall(Request.Builder().url(url(path)).get().build()).execute().use { resp ->
+                val body = resp.body
+                if (resp.isSuccessful && body != null && body.contentType()?.subtype == "json") {
+                    if (ChatPerf.on) {
+                        val headersAt = System.nanoTime()
+                        val counted = ChatPerf.Counting(body.byteStream())
+                        val decoded = counted.buffered(64 * 1024).use { ClaudeJson.decodeFromStream<T>(it) }
+                        ChatPerf.net("claude GET ${path.substringBefore('?')}", counted.bytes,
+                            (headersAt - perfStart) / 1_000_000, (System.nanoTime() - headersAt) / 1_000_000)
+                        return@use decoded
+                    }
+                    return@use body.byteStream().buffered(64 * 1024).use { ClaudeJson.decodeFromStream<T>(it) }
+                }
+                val text = body?.string().orEmpty()
+                val isJson = text.trimStart().startsWith("{")
+                if (resp.code == 404 && !isJson) throw ClaudeBridgeOutdatedException()
+                if (resp.code == 503 && text.contains("\"disabled\":true")) {
+                    throw ClaudeBridgeOutdatedException("The local server was started with Claude Code turned off. Restart it to use Claude.")
+                }
+                if (!resp.isSuccessful && !isJson) error("HTTP ${resp.code}" + text.trim().take(120).let { if (it.isBlank()) "" else ": $it" })
+                ClaudeJson.decodeFromString<T>(text)
+            }
+        }
+    }
+
+    /**
+     * The VS Code bridge (Connect to PC) lists a chat's subagent runs inside the chat ("subagents") instead of as
+     * read-only chats of their own like the app's bridge. They become the same "agent-<id>" entries here (nested under
+     * their chat, or the subagent that started them), and [subagentParents] remembers which chat holds each transcript.
+     */
+    private val subagentParents = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun expandSubagentRuns(resp: ClaudeSessionListResponse): ClaudeSessionListResponse {
+        if (resp.sessions.none { it.subagents.isNotEmpty() }) return resp
+        val listed = resp.sessions.mapTo(HashSet()) { it.id }
+        val extra = mutableListOf<ClaudeSessionSummary>()
+        for (chat in resp.sessions) for (run in chat.subagents) {
+            if (run.agent_id.isBlank()) continue
+            val id = "agent-${run.agent_id}"
+            subagentParents[id] = chat.id
+            if (id in listed) continue
+            extra += ClaudeSessionSummary(
+                id = id,
+                title = run.description.lineSequence().firstOrNull().orEmpty().trim().take(80).ifBlank { run.agent_type },
+                cwd = chat.cwd,
+                created_at = run.created_at.takeIf { it > 0 } ?: run.updated_at,
+                updated_at = run.updated_at,
+                live = run.running,
+                busy = run.running,
+                subagent = true,
+                parent_id = if (run.parent_agent_id.isNotBlank()) "agent-${run.parent_agent_id}" else chat.id,
+                agent_type = run.agent_type,
+            )
+        }
+        return resp.copy(sessions = resp.sessions.map { if (it.subagents.isEmpty()) it else it.copy(subagents = emptyList()) } + extra)
+    }
 
     suspend fun rename(sessionId: String, title: String): Result<BridgeSimpleResponse> =
         post("/sessions/$sessionId/title", ClaudeJson.encodeToString(ClaudeTitleRequest(title)))
@@ -190,6 +281,15 @@ class ClaudeBridgeClient(
             cwd?.let { append("&cwd=").append(java.net.URLEncoder.encode(it, "UTF-8")) }
         }
         return call(Request.Builder().url(url(q)).delete().build())
+    }
+
+    /**
+     * Turns a server off (or on) for every chat (Claude's `deniedMcpServers` setting). [cwd]: the folder where Claude
+     * itself may have turned it off (/mcp disable), so turning it on there works too.
+     */
+    suspend fun setMcpServerEnabled(name: String, enabled: Boolean, cwd: String?): Result<ClaudeCommandOutput> {
+        val body = buildJsonObject { put("name", name); put("enabled", enabled); cwd?.let { put("cwd", it) } }.toString()
+        return call(Request.Builder().url(url("/mcp")).patch(body.toRequestBody(jsonType)).build(), slowClient)
     }
 
     suspend fun plugins(): Result<ClaudePluginsResponse> = get("/plugins")

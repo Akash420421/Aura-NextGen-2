@@ -178,6 +178,15 @@ object JarvisController {
         ).also { it.start() }
     }
 
+    /** Backend of the Jarvis chat (DeepSeek Harness). The user's dsh defaults stay; dsh's questions are answered "cancelled". */
+    val jarvisDsh: com.example.gemini.data.agent.dsh.DshChatBackend by lazy {
+        com.example.gemini.data.agent.dsh.DshChatBackend(
+            app, scope, ChatSessionStore(), vm.dshPrefs, com.example.gemini.data.agent.dsh.DshBridgeClient(),
+            rememberChoices = false,
+            skipQuestions = true
+        ).also { it.start() }
+    }
+
     /** Backend of the Jarvis chat (API Key). */
     val jarvisDirectApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend by lazy {
         com.example.gemini.data.agent.apikey.DirectApiChatBackend(app, scope, ChatSessionStore(), vm.directApiPrefs).also { it.start() }
@@ -313,6 +322,14 @@ object JarvisController {
     fun hasMic(): Boolean =
         ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
+    /** The lock screen is up (locked, or the swipe screen): nobody unlocked the phone. */
+    fun phoneLocked(): Boolean =
+        runCatching { app.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked }.getOrDefault(true)
+
+    /** Screen on and unlocked: someone is at the phone. */
+    fun userPresent(): Boolean =
+        !phoneLocked() && runCatching { app.getSystemService(android.os.PowerManager::class.java).isInteractive }.getOrDefault(false)
+
     fun clearNotice() { _notice.value = null }
 
     /** Shows [text] on the Jarvis notice chip. */
@@ -433,6 +450,8 @@ object JarvisController {
             jarvisOpenCode.isCurrentChatActivelyRunning.value
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) {
             jarvisCodex.isCurrentChatActivelyRunning.value
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
+            jarvisDsh.isCurrentChatActivelyRunning.value
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
             jarvisDirectApi.isStreaming.value
         } else {
@@ -472,6 +491,7 @@ object JarvisController {
             AgentKind.CLAUDE.name -> jarvisClaude.messages.value
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
+            AgentKind.DSH.name -> jarvisDsh.messages.value
             AgentKind.API_KEY.name -> jarvisDirectApi.messages.value
             else -> return null
         }
@@ -517,6 +537,8 @@ object JarvisController {
             jarvisOpenCode.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) {
             jarvisCodex.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+        } else if (JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) {
+            jarvisDsh.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else if (JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
             jarvisDirectApi.messages.value.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
         } else {
@@ -572,6 +594,7 @@ object JarvisController {
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
+        AgentKind.DSH -> "DeepSeek Harness"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -1383,6 +1406,7 @@ object JarvisController {
             AgentKind.CLAUDE.name -> jarvisClaude.messages.value
             AgentKind.OPENCODE.name -> jarvisOpenCode.messages.value
             AgentKind.CODEX.name -> jarvisCodex.messages.value
+            AgentKind.DSH.name -> jarvisDsh.messages.value
             AgentKind.API_KEY.name -> jarvisDirectApi.messages.value
             else -> runCatching { readChat(id) }.getOrNull() ?: return null
         }
@@ -1580,6 +1604,7 @@ object JarvisController {
                 AgentKind.AGY -> sendAgy(prompt)
                 AgentKind.OPENCODE -> sendOpenCode(prompt)
                 AgentKind.CODEX -> sendCodex(prompt)
+                AgentKind.DSH -> sendDsh(prompt)
                 AgentKind.API_KEY -> sendDirectApi(prompt)
             }
         } catch (e: Exception) {
@@ -1787,6 +1812,40 @@ object JarvisController {
         return JarvisTasks.reply(id, text, interrupt = false)
     }
 
+    private suspend fun sendDsh(prompt: String) {
+        val b = jarvisDsh
+        if (b.state.value.isBlocking || b.state.value == com.example.gemini.data.agent.dsh.DshState.CHECKING) b.refreshStatus()
+        if (b.state.value.isBlocking) throw JarvisSetupException("DeepSeek Harness is not available: ${b.state.value.label}. Check Settings, DeepSeek Harness.")
+        val wanted = JarvisPreferences.modelId.value
+        if (wanted.isNotBlank()) {
+            if (b.models.value.isEmpty()) { b.refreshModels(); var w = 0; while (b.models.value.isEmpty() && w < 80) { delay(250); w++ } }
+            if (b.availableModels.value.isNotEmpty() && b.availableModels.value.none { it.id == wanted }) {
+                throw JarvisSetupException("The model I'm set to, ${b.modelLabel(wanted)}, is not available in DeepSeek Harness anymore. Pick another one in Settings, Jarvis, Agent.")
+            }
+        }
+        var id = JarvisPreferences.currentChatId.value
+        val gone = id.isNotBlank() && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name &&
+            b.client.sessions().getOrNull()?.none { it.id == id } == true
+        if (id.isBlank() || JarvisPreferences.currentChatAgent.value != AgentKind.DSH.name || gone) {
+            id = b.createChatNow(defaultWorkspace().removePrefix("file://"), wanted.ifBlank { null })
+            JarvisPreferences.currentChatId.set(id)
+            JarvisPreferences.currentChatAgent.set(AgentKind.DSH.name)
+            JarvisPreferences.addChatId(id)
+            scope.launch {
+                delay(6000)
+                runCatching {
+                    val label = "Jarvis · " + java.text.SimpleDateFormat("MMM d, HH:mm", java.util.Locale.getDefault()).format(java.util.Date())
+                    b.renameConversation(id, label)
+                    vm.dshBackend.refreshSessions()
+                }
+            }
+        } else if (b.currentConversation.value?.id != id) {
+            b.selectConversation(id)
+            delay(700)
+        }
+        b.sendMessage(prompt)
+    }
+
     /** Sets the model of a chat that is not on screen. Applies to its next message. */
     suspend fun setChatModel(id: String, kind: AgentKind, modelId: String) {
         when (kind) {
@@ -1815,6 +1874,12 @@ object JarvisController {
                 JarvisTasks.codexBackendOf(id) != null -> JarvisTasks.codexBackendOf(id)!!.selectModel(modelId)
                 else -> vm.codexBackend.switchModelOf(id, modelId).getOrThrow()
             }
+            AgentKind.DSH -> when {
+                id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name -> jarvisDsh.selectModel(modelId)
+                vm.currentConversation.value?.id == id -> vm.dshBackend.selectModel(modelId)
+                JarvisTasks.dshBackendOf(id) != null -> JarvisTasks.dshBackendOf(id)!!.selectModel(modelId)
+                else -> vm.dshBackend.switchModelOf(id, modelId).getOrThrow()
+            }
             AgentKind.API_KEY -> when {
                 id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name -> jarvisDirectApi.selectModel(modelId)
                 vm.currentConversation.value?.id == id -> vm.directApiBackend.selectModel(modelId)
@@ -1824,6 +1889,81 @@ object JarvisController {
                 }
             }
         }
+    }
+
+    private val CLAUDE_EFFORT_LEVELS = listOf("low", "medium", "high", "xhigh", "max")
+    private val CODEX_EFFORT_LEVELS = listOf("none", "minimal", "low", "medium", "high", "xhigh")
+
+    fun effortLevelsFor(kind: AgentKind, modelId: String?): Result<List<String>> = when (kind) {
+        AgentKind.CLAUDE -> {
+            val b = vm.claudeBackend
+            val m = modelId ?: b.selectedModelId.value
+            Result.success(b.modelInfos.value.find { it.value == m }?.supportedEffortLevels.orEmpty().ifEmpty { CLAUDE_EFFORT_LEVELS })
+        }
+        AgentKind.CODEX -> {
+            val b = vm.codexBackend
+            Result.success(b.effortsOf(modelId ?: b.selectedModelId.value).ifEmpty { CODEX_EFFORT_LEVELS })
+        }
+        AgentKind.DSH -> {
+            val b = vm.dshBackend
+            val levels = b.effortsOf(modelId ?: b.selectedModelId.value)
+            if (levels.isEmpty()) Result.failure(IllegalArgumentException("This DeepSeek Harness model has no reasoning effort (or its models are not loaded yet)."))
+            else Result.success(levels)
+        }
+        AgentKind.AGY -> Result.failure(IllegalArgumentException(
+            "AGY has no separate effort: each thinking level is its own model. Pick that model with model / jarvis_set_model (see jarvis_list_models)."))
+        AgentKind.OPENCODE -> Result.failure(IllegalArgumentException(
+            "OpenCode chats have no effort setting in the app. Pick the model with model / jarvis_set_model."))
+        AgentKind.API_KEY -> Result.failure(IllegalArgumentException("API Key chats have no separate effort setting."))
+    }
+
+    suspend fun setChatEffort(id: String, kind: AgentKind, level: String?): String? {
+        when (kind) {
+            AgentKind.CLAUDE -> {
+                val task = JarvisTasks.backendOf(id)
+                val b = when {
+                    id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name -> jarvisClaude
+                    vm.currentConversation.value?.id == id -> vm.claudeBackend
+                    task != null -> task
+                    else -> opsClaude.also { if (it.currentConversation.value?.id != id) { it.selectConversation(id); delay(900) } }
+                }
+                if (level != null) {
+                    val levels = b.modelInfos.value.find { it.value == b.selectedModelId.value }?.supportedEffortLevels.orEmpty().ifEmpty { CLAUDE_EFFORT_LEVELS }
+                    if (level !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
+                }
+                b.setEffort(level)
+            }
+            AgentKind.CODEX -> {
+                val task = JarvisTasks.codexBackendOf(id)
+                val b = when {
+                    id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name -> jarvisCodex
+                    vm.currentConversation.value?.id == id -> vm.codexBackend
+                    task != null -> task
+                    else -> return "That Codex chat is not open: show it first with jarvis_open_chat, then set its effort."
+                }
+                val model = b.selectedModelId.value
+                val levels = b.effortsOf(model).ifEmpty { CODEX_EFFORT_LEVELS }
+                val chosen = level ?: b.defaultEffortOf(model) ?: return "The default effort of this model is not known; name a level: ${levels.joinToString()}."
+                if (chosen !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
+                b.selectEffort(chosen)
+            }
+            AgentKind.DSH -> {
+                val task = JarvisTasks.dshBackendOf(id)
+                val b = when {
+                    id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name -> jarvisDsh
+                    vm.currentConversation.value?.id == id -> vm.dshBackend
+                    task != null -> task
+                    else -> JarvisDriver.dshOf(id) ?: return "That DeepSeek Harness chat is not open: show it first with jarvis_open_chat, then set its effort."
+                }
+                val levels = b.effortsOf(b.selectedModelId.value)
+                if (levels.isEmpty()) return "This DeepSeek Harness model has no reasoning effort (or its models are not loaded yet)."
+                val chosen = level ?: b.defaultEffortOf(b.selectedModelId.value) ?: ""
+                if (chosen.isNotEmpty() && chosen !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
+                b.selectEffort(chosen)
+            }
+            AgentKind.AGY, AgentKind.OPENCODE, AgentKind.API_KEY -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
+        }
+        return null
     }
 
     suspend fun stopChat(id: String): String {
@@ -1845,6 +1985,7 @@ object JarvisController {
             AgentKind.AGY -> hub.cancelCascadeInvocation(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.OPENCODE -> vm.openCodeBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.CODEX -> vm.codexBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
+            AgentKind.DSH -> vm.dshBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.API_KEY -> {
                 if (id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) {
                     jarvisDirectApi.stopStreaming()
@@ -1869,6 +2010,7 @@ object JarvisController {
                 AgentKind.CLAUDE -> vm.claudeBackend.loadMessages(id)
                 AgentKind.OPENCODE -> vm.openCodeBackend.loadMessages(id)
                 AgentKind.CODEX -> vm.codexBackend.loadMessages(id)
+                AgentKind.DSH -> vm.dshBackend.loadMessages(id)
                 AgentKind.API_KEY -> vm.directApiBackend.loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
@@ -1878,7 +2020,7 @@ object JarvisController {
         }.getOrDefault(emptyList())
         knownAgentOf(id)?.let { return load(it) }
         // in no list yet (just created, list not refreshed): try every agent instead of guessing one
-        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.API_KEY, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
+        for (a in listOf(AgentKind.CLAUDE, AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.API_KEY, AgentKind.AGY)) load(a).takeIf { it.isNotEmpty() }?.let { return it }
         return emptyList()
     }
 
@@ -1888,9 +2030,11 @@ object JarvisController {
             JarvisTasks.backendOf(id)?.messages?.value,
             JarvisTasks.openCodeBackendOf(id)?.messages?.value,
             JarvisTasks.codexBackendOf(id)?.messages?.value,
+            JarvisTasks.dshBackendOf(id)?.messages?.value,
             JarvisDriver.claudeOf(id)?.messages?.value,
             JarvisDriver.openCodeOf(id)?.messages?.value,
             JarvisDriver.codexOf(id)?.messages?.value,
+            JarvisDriver.dshOf(id)?.messages?.value,
             JarvisDriver.directApiOf(id)?.messages?.value
         ).firstOrNull { !it.isNullOrEmpty() }
 
@@ -2261,11 +2405,13 @@ object JarvisController {
         JarvisTasks.claudeTaskBackends().forEach { (t, b) -> if (t.active) add(claudePerms(b, "task", t.id)) }
         JarvisTasks.openCodeTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(openCodePerms(b, "task")) }
         JarvisTasks.codexTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(codexPerms(b, "task")) }
+        JarvisTasks.dshTaskBackends().forEach { (t, b) -> if (t.active && vm.currentConversation.value?.id != t.id) add(dshPerms(b, "task")) }
         JarvisTasks.activeTasks().filter { it.agent == AgentKind.AGY && vm.currentConversation.value?.id != it.id }.forEach { add(agyOffscreenPerms(it.id, "task")) }
         val jarvisId = JarvisPreferences.currentChatId.value
         when {
             JarvisPreferences.currentChatAgent.value == AgentKind.OPENCODE.name && jarvisId.isNotBlank() -> add(openCodePerms(jarvisOpenCode, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name && jarvisId.isNotBlank() -> add(codexPerms(jarvisCodex, "jarvis"))
+            JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name && jarvisId.isNotBlank() -> add(dshPerms(jarvisDsh, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name || jarvisId.isBlank() -> add(claudePerms(jarvisClaude, "jarvis"))
             JarvisPreferences.currentChatAgent.value == AgentKind.AGY.name -> add(agyOffscreenPerms(jarvisId, "jarvis"))
         }
@@ -2277,12 +2423,14 @@ object JarvisController {
             JarvisDriver.claudeOf(id)?.let { add(claudePerms(it, "manager", id)) }
             JarvisDriver.openCodeOf(id)?.let { add(openCodePerms(it, "manager")) }
             JarvisDriver.codexOf(id)?.let { add(codexPerms(it, "manager")) }
+            JarvisDriver.dshOf(id)?.let { add(dshPerms(it, "manager")) }
             if (JarvisDriver.agentOf(id) == AgentKind.AGY) add(agyOffscreenPerms(id, "manager"))
         }
         val screenList = when (onScreen?.agent) {
             AgentKind.CLAUDE -> claudePerms(vm.claudeBackend, "screen")
             AgentKind.OPENCODE -> openCodePerms(vm.openCodeBackend, "screen")
             AgentKind.CODEX -> codexPerms(vm.codexBackend, "screen")
+            AgentKind.DSH -> dshPerms(vm.dshBackend, "screen")
             AgentKind.API_KEY -> emptyList()
             else -> agyPerms()
         }
@@ -2294,6 +2442,23 @@ object JarvisController {
         })
         return out.values.toList()
     }
+
+    private fun dshPerms(b: com.example.gemini.data.agent.dsh.DshChatBackend, source: String): List<Perm> =
+        b.pendingApprovals.value.map { p ->
+            val tool = p.callId?.let { c -> b.messages.value.asReversed().firstNotNullOfOrNull { m -> m.toolCalls.firstOrNull { it.id == com.example.gemini.data.agent.dsh.DshTranscript.safeId(c) } } }
+            val name = p.toolName.ifBlank { tool?.name.orEmpty() }
+            Perm(
+                key = "ds:${p.key}", source = source, chatId = p.sessionId.orEmpty(), tool = name,
+                summary = when {
+                    p.isPlanReview -> "approve its plan"
+                    name == "bash" -> "run the command: ${tool?.command.orEmpty().take(140)}"
+                    else -> "use ${name.ifBlank { "a tool" }} ${tool?.command.orEmpty().take(80)}".trim()
+                },
+                risk = if (name == "bash") bashRisk(tool?.command) else Risk.NORMAL,
+                approve = { b.approve(p.key) },
+                reject = { why -> b.deny(p.key, why) }
+            )
+        }
 
     private fun collectPermissions() {
         val live = allPending()

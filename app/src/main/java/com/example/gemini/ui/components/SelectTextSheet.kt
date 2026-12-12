@@ -1,8 +1,6 @@
 package com.example.gemini.ui.components
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
+import com.example.gemini.data.clipboard.SafeClipboard
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -49,12 +47,18 @@ import com.example.gemini.theme.ClaudeTerracotta
  * The chat feed draws a reply as many list items (one per block) and only lets each block be selected on its own;
  * this sheet is built only when opened, so the feed keeps its speed. "Formatted" looks like the chat (media,
  * diagrams and tool cards are left out so nothing interferes with selecting); "Markdown" is the exact text.
+ * [plainText]: text that isn't Markdown (a terminal's output): only the exact text, no Formatted / Markdown chips.
  */
 @Composable
-fun SelectTextSheet(content: String, onDismiss: () -> Unit) {
+fun SelectTextSheet(
+    content: String,
+    title: String = "Select text",
+    plainText: Boolean = false,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     var markdown by rememberSaveable { mutableStateOf(false) }
-    val blocks = remember(content) { parseMarkdownBlocks(content) }
+    val blocks = remember(content, plainText) { if (plainText) emptyList<MarkdownBlock>() else parseMarkdownBlocks(content) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -64,16 +68,18 @@ fun SelectTextSheet(content: String, onDismiss: () -> Unit) {
             Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onDismiss) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close") }
-                    Text("Select text", fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text(title, fontSize = 17.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     IconButton(onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText("Copied Response", content))
-                        Toast.makeText(context, "Copied response", Toast.LENGTH_SHORT).show()
+                        if (SafeClipboard.copy(context, if (plainText) title else "Copied Response", content)) {
+                            Toast.makeText(context, if (plainText) "Copied" else "Copied response", Toast.LENGTH_SHORT).show()
+                        }
                     }) { Icon(Icons.Outlined.ContentCopy, "Copy all") }
                 }
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    ModeChip("Formatted", selected = !markdown) { markdown = false }
-                    ModeChip("Markdown", selected = markdown) { markdown = true }
+                if (!plainText) {
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ModeChip("Formatted", selected = !markdown) { markdown = false }
+                        ModeChip("Markdown", selected = markdown) { markdown = true }
+                    }
                 }
                 Spacer(Modifier.height(8.dp))
                 HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))

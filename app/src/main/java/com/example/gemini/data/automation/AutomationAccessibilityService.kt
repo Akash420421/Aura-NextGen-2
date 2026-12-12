@@ -193,6 +193,16 @@ class AutomationAccessibilityService : AccessibilityService() {
     @Volatile var lastTypeVerified: Boolean = false
     @Volatile private var deathHandled: Boolean = false
 
+    /** Per-display tracking for secondary displays (e.g. VScreen). Android exposes event displayId from API 33+. */
+    private val lastEventAtOn = java.util.concurrent.ConcurrentHashMap<Int, Long>()
+    private val foregroundOn = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    fun lastEventAt(displayId: Int): Long =
+        if (displayId == Display.DEFAULT_DISPLAY || Build.VERSION.SDK_INT < 33) lastEventAt else lastEventAtOn[displayId] ?: 0L
+
+    fun foregroundPackage(displayId: Int): String? =
+        if (displayId == Display.DEFAULT_DISPLAY) foregroundPackage else foregroundOn[displayId]
+
     fun markUiMutation() {
         lastMutationAt = System.currentTimeMillis()
     }
@@ -235,7 +245,14 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-        lastEventAt = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        val display = if (Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
+        if (display != Display.DEFAULT_DISPLAY && display >= 0) {
+            lastEventAtOn[display] = now
+            if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) event.packageName?.toString()?.let { foregroundOn[display] = it }
+            return
+        }
+        lastEventAt = now
         val isStructuralChange = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
@@ -2916,13 +2933,15 @@ class AutomationAccessibilityService : AccessibilityService() {
         return false
     }
 
-    suspend fun gesture(path: Path, durationMs: Long): Boolean {
+    suspend fun gesture(path: Path, durationMs: Long, displayId: Int = Display.DEFAULT_DISPLAY): Boolean {
         val safeDur = durationMs.coerceIn(1, 60_000)
         return withTimeoutOrNull((safeDur + 1_800L).coerceAtLeast(2_200L)) {
             suspendCancellableCoroutine { cont ->
                 markUiMutation()
                 val stroke = GestureDescription.StrokeDescription(path, 0, safeDur)
-                val dispatched = dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), object : GestureResultCallback() {
+                val builder = GestureDescription.Builder().addStroke(stroke)
+                if (displayId != Display.DEFAULT_DISPLAY && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) builder.setDisplayId(displayId)
+                val dispatched = dispatchGesture(builder.build(), object : GestureResultCallback() {
                     override fun onCompleted(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(true) }
                     override fun onCancelled(gestureDescription: GestureDescription?) { if (cont.isActive) cont.resume(false) }
                 }, mainHandler)
@@ -3374,17 +3393,17 @@ class AutomationAccessibilityService : AccessibilityService() {
         }.getOrDefault(false)
     }
 
-    suspend fun awaitIdle(quietMs: Long = 350, maxMs: Long = 2_000) {
+    suspend fun awaitIdle(quietMs: Long = 350, maxMs: Long = 2_000, displayId: Int = Display.DEFAULT_DISPLAY) {
         val start = System.currentTimeMillis()
         delay(quietMs)
-        while (System.currentTimeMillis() - lastEventAt < quietMs && System.currentTimeMillis() - start < maxMs) delay(80)
+        while (System.currentTimeMillis() - lastEventAt(displayId) < quietMs && System.currentTimeMillis() - start < maxMs) delay(80)
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
-    suspend fun screenshot(): Result<Bitmap> {
+    suspend fun screenshot(displayId: Int = Display.DEFAULT_DISPLAY): Result<Bitmap> {
         repeat(3) { attempt ->
             val result = suspendCancellableCoroutine<Result<Bitmap>> { cont ->
-                takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                takeScreenshot(displayId, mainExecutor, object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         val buffer = screenshot.hardwareBuffer
                         val bitmap = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)

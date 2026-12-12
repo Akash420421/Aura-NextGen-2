@@ -2,6 +2,7 @@ package com.example.gemini.data.memory
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.gemini.data.checkpoint.ProjectCheckpoints
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.domain.model.AgentKind
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -111,16 +112,13 @@ object AgentMemory {
         sp?.edit()?.putStringSet("resend", copy)?.apply()
     }
 
-    internal fun projectPathOf(workspaceUri: String?): String? =
-        workspaceUri?.trim()?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
-
     /** How long a first message waits for the memory text before it goes without it. */
     fun waitMs(): Long = if (AuthPreferences.isRemoteEndpoint()) 3_000L else 1_500L
 
     /** The memory text for a chat's first message, or null (memory empty, bridge offline/slow). */
     suspend fun contextFor(agent: AgentKind, workspaceUri: String?, typed: String): String? =
         MemoryBridgeClient.context(
-            project = projectPathOf(workspaceUri),
+            project = ProjectCheckpoints.pathOf(workspaceUri),
             agent = agent,
             message = typed,
             limit = _listLimit.value,
