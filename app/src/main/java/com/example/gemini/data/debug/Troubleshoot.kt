@@ -1053,7 +1053,7 @@ object Troubleshoot {
                 )
             }
             if (hubProcs.any { it.optBoolean("on_our_port") && it.optBoolean("replaced_since_start") }) {
-                out += Finding(Level.INFO, "AGY binary was updated while hub ran", "Restart server so the new binary runs.", Action.RESTART_SERVER)
+                out += Finding(Level.INFO, "AGY binary was updated while hub ran", "Restart server so the new binary runs.", "Restart the IDE server.", Action.RESTART_SERVER)
             }
         }
 

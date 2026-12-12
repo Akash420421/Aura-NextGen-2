@@ -55,7 +55,7 @@ class ScriptsWidget : GlanceAppWidget() {
     }
 
     override suspend fun providePreview(context: Context, widgetCategory: Int) {
-            HomeScripts.Listing(
+        val sample = HomeScripts.Listing(
                 listOf(
                     HomeScripts.Script("/preview/backup.sh", false, "backup.sh"),
                     HomeScripts.Script("/preview/git-pull-all.sh", false, "git-pull-all.sh"),

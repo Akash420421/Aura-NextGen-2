@@ -1,13 +1,12 @@
 {
-  "version_code": 266,
-  "version_name": "2.4.26",
+  "version_code": 267,
+  "version_name": "2.4.27",
   "min_supported_version_code": 1,
   "changelog": [
-    "Add redesigned final onboarding screen 'Pick your agents' (2x2 Expert, Intelligent, Aura Free, API key grid with animated AuraBackdrop) and keep a single Aura AI launcher icon",
-    "Remove 'Terminal App Setup' onboarding step and duplicate terminal launcher icon aliases while keeping in-app terminal accessible inside Aura AI",
-    "Fix Codex CLI GitHub installer redirect/403 fallback, runtime TLS/git env hardening, and Aura Free OpenCode model/browser_mcp/UI status wiring",
-    "Fix Chrome external OAuth redirect, startup grace status flicker, account isolation across backends, and voice playback/handover spacing",
-    "Improve Floating Browser bubble placement, Back navigation, browser_batch DOM speed, Markdown tables, tool card alignment, and drawer history clarity"
+    "Add Phase C productivity suite: Project Checkpoints, AI Teams & Routines, DeepSeek Harness (dsh), Connect to PC, Virtual Screen, and Home Screen Widgets/Shortcuts",
+    "Add Attention Hub notifications/banners, agent Run Panel & status bubble, inline media cards, Jump-to-bottom button settings, grouped agent steps, message stats & reply cost, and App Font Scale",
+    "Add STEM & diagram rendering (Mermaid, chemistry, plots, geometry, physics, TikZ), custom agent skills & subagents panel, and Developer Options (logs, runtime info, CPU/process monitor)",
+    "Include Phase A & B upgrades: 16 KB-aligned Termux JNI build, 48 kHz AEC upsampling, FeedWindow paged chat loading, DataStore/Activity corruption guards, Shizuku/Root Device Access, Codex/OpenCode custom providers, /compact & PromptNavigator, and Settings Search"
   ],
   "is_critical": false
 }

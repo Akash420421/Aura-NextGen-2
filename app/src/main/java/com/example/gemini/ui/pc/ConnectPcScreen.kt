@@ -61,7 +61,7 @@ private fun lastUsedText(pc: PairedPc): String {
     val mins = (System.currentTimeMillis() - pc.lastUsedAt) / 60_000
     return when {
         mins < 1 -> "Used just now"
-        mins < 60 -> "Used $minsm ago"
+        mins < 60 -> "Used ${mins}m ago"
         mins < 60 * 24 -> "Used ${mins / 60}h ago"
         else -> "Used ${mins / (60 * 24)}d ago"
     }

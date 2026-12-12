@@ -981,6 +981,7 @@ fun ChatScreen(
                 if (value.text.isNotEmpty()) viewModel.onUserStartedTyping()
             }
     }
+    val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
     if (!isInFloatingWindow) {
         val runHandoff by com.example.gemini.data.run.RunPanel.chatHandoff.collectAsState()
         LaunchedEffect(runHandoff) {
@@ -1356,7 +1357,6 @@ fun ChatScreen(
     var composerOverlayHeightPx by remember { mutableIntStateOf(0) }
 
     val focusCoordinator = com.example.gemini.ui.components.LocalAppFocusCoordinator.current
-    val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
 
     DisposableEffect(focusCoordinator) {
         focusCoordinator.registerScreen(
@@ -2749,7 +2749,8 @@ fun ChatScreen(
                                         agents = enabledAgents,
                                         statusColors = agentEntries.associate { it.agent to it.color }
                                     )
-                                    if (!isInFloatingWindow) {
+                                    val chatInputFocusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+    if (!isInFloatingWindow) {
                                         com.example.gemini.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(bottom = 12.dp))
                                     }
                                 }
@@ -2895,8 +2896,8 @@ fun ChatScreen(
                                 fontScale = currentDensity.fontScale / appFontScale * chatFontScale
                             )
                         }
-                        val chatWebViewCache = remember(convKey) { com.example.gemini.ui.components.ChatWebViewCache() }
-                        DisposableEffect(convKey) { onDispose { chatWebViewCache.dispose() } }
+                        val chatWebViewCache = remember(convKey) { com.example.gemini.ui.components.ChatWebViewCache(context) }
+                        DisposableEffect(chatWebViewCache) { onDispose { chatWebViewCache.close() } }
                         val feedIndex = remember { FeedIndex() }
                         val feedIsDark = isAppInDarkTheme()
                         val feedLinkHandler = LocalFileLinkHandler.current

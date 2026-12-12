@@ -104,6 +104,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -353,22 +355,31 @@ private fun LiveDot(color: Color) {
     Box(Modifier.size(7.dp).clip(CircleShape).background(color.copy(alpha = pulse)))
 }
 
+/**
+ * [toggledOn]: for an on/off control, TalkBack reads it as a switch with its state ([a11yLabel] is then its fixed name,
+ * where the shown [label] says the state).
+ */
 @Composable
-private fun RoundControl(icon: ImageVector, label: String, active: Boolean, onClick: () -> Unit) {
+private fun RoundControl(icon: ImageVector, label: String, active: Boolean, toggledOn: Boolean? = null, a11yLabel: String = label, onClick: () -> Unit) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
             onClick = onClick,
             shape = CircleShape,
             color = if (active) Color.White else Color.White.copy(alpha = 0.10f),
             border = BorderStroke(1.dp, Color.White.copy(alpha = if (active) 0f else 0.10f)),
-            modifier = Modifier.size(52.dp)
+            modifier = Modifier.size(52.dp).semantics {
+                if (toggledOn != null) {
+                    role = Role.Switch
+                    toggleableState = ToggleableState(toggledOn)
+                } else role = Role.Button
+            }
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, label, tint = if (active) Ink else Color.White, modifier = Modifier.size(23.dp))
+                Icon(icon, a11yLabel, tint = if (active) Ink else Color.White, modifier = Modifier.size(23.dp))
             }
         }
         Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White.copy(alpha = 0.7f), fontSize = 11.5.sp, maxLines = 1)
+        Text(label, color = Color.White.copy(alpha = 0.7f), fontSize = 11.5.sp, maxLines = 1, modifier = Modifier.clearAndSetSemantics { })
     }
 }
 

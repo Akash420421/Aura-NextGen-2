@@ -1,14 +1,32 @@
 package com.example.gemini.data.remote.core
 
+import java.io.IOException
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ProxySelector
+import java.net.SocketAddress
 import java.net.URI
 
 /**
- * Helpers for checking local/LAN/Tailscale literal addresses and inspecting the phone's current proxy for a URL.
+ * The proxy choice for the app's connections to the bridge, the AGY hub and other servers on this phone or the local
+ * network: those always go direct; everything else follows the phone's proxy setting as before.
  */
-object LocalDirectProxySelector {
+object LocalDirectProxySelector : ProxySelector() {
+    private val direct = listOf(Proxy.NO_PROXY)
+
+    override fun select(uri: URI?): List<Proxy> {
+        val host = uri?.host?.removePrefix("[")?.removeSuffix("]")
+        if (host != null && isLocalAddress(host)) return direct
+        val system = getDefault()
+        if (system == null || system === this) return direct
+        return system.select(uri)
+    }
+
+    override fun connectFailed(uri: URI?, sa: SocketAddress?, ioe: IOException?) {
+        val system = getDefault() ?: return
+        if (system !== this && uri != null && sa != null && ioe != null) runCatching { system.connectFailed(uri, sa, ioe) }
+    }
+
     /** True for loopback (127.0.0.1, ::1, localhost), private/link-local LAN ranges, or Tailscale 100.64.0.0/10. */
     fun isLocalAddress(host: String): Boolean {
         val h = host.trim().lowercase().removeSuffix(".")

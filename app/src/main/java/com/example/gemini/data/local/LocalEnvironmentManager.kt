@@ -204,6 +204,15 @@ object LocalEnvironmentManager {
         context.packageName == "com.aura.ai" ||
         (context.packageName == "com.antigem" && !isUbuntuInstalled(context))
 
+    /** True when the local Termux bootstrap environment is installed on this device. */
+    fun isTermuxInstalled(context: Context): Boolean {
+        val binDir = getBinDir(context)
+        val homeDir = getHomeDir(context)
+        return binDir.exists() && binDir.isDirectory &&
+            (File(binDir, "sh").exists() || File(binDir, "dash").exists() || File(binDir, "bash").exists() || File(binDir, "busybox").exists()) &&
+            homeDir.exists()
+    }
+
     fun findTermuxExecLibrary(context: Context): File? = findTermuxExecLibrary(context.packageName, context.filesDir)
 
     fun findTermuxExecLibrary(packageName: String, filesDir: File? = null): File? {
@@ -633,6 +642,79 @@ object LocalEnvironmentManager {
             }
         } catch (e: Exception) {
             Log.w(TAG, "Claude launcher setup failed: ${e.message}")
+        }
+    }
+
+    fun getOpenCodeWrapperFile(context: Context): File = File(getBinDir(context), "opencode")
+
+    private const val OPENCODE_WRAPPER_MARKER = "# OpenCode launcher written by Aura AI"
+
+    /** Writes `$PREFIX/bin/opencode` launcher for OpenCode's glibc binary when installed. */
+    fun ensureOpenCodeWrapper(context: Context) {
+        if (!isTermuxPackage(context)) return
+        try {
+            val prefix = getPrefixDir(context).absolutePath
+            val home = getHomeDir(context).absolutePath
+            val bin = getBinDir(context)
+            if (!bin.exists()) return
+            val target = File(home, ".opencode/bin/opencode")
+            val wrapper = getOpenCodeWrapperFile(context)
+            val ours = !isSymlink(wrapper) && wrapper.isFile && wrapper.length() < 8192 &&
+                wrapper.readText().contains(OPENCODE_WRAPPER_MARKER)
+            if (!target.isFile) {
+                if (ours) wrapper.delete()
+                return
+            }
+            if (wrapper.exists() && !ours) return
+            val script = """
+                |#!$prefix/bin/bash
+                |$OPENCODE_WRAPPER_MARKER (edits are overwritten; removed when OpenCode is uninstalled).
+                |TARGET="${target.absolutePath}"
+                |GLIBC_LIB="$prefix/glibc/lib"
+                |LOADER="${'$'}GLIBC_LIB/ld-linux-aarch64.so.1"
+                |if [ ! -f "${'$'}TARGET" ]; then
+                |    echo "OpenCode is not installed. Install it in Aura AI: Settings > Aura Free." >&2
+                |    exit 127
+                |fi
+                |if [ ! -x "${'$'}LOADER" ]; then
+                |    echo "The glibc runtime is missing (${'$'}LOADER). Reopen Aura AI to restore it." >&2
+                |    exit 127
+                |fi
+                |unset LD_PRELOAD
+                |[ -n "${'$'}TMPDIR" ] || export TMPDIR="$prefix/tmp"
+                |case "${'$'}1" in
+                |    -v|--version|-h|--help|serve|service|upgrade|uninstall|completion) ;;
+                |    *)
+                |        REG="${'$'}{XDG_STATE_HOME:-${'$'}HOME/.local/state}/opencode/service.json"
+                |        PID=""
+                |        [ -f "${'$'}REG" ] && PID=${'$'}(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "${'$'}REG" | head -n 1)
+                |        if [ -z "${'$'}PID" ] || ! kill -0 "${'$'}PID" 2>/dev/null; then
+                |            if command -v setsid >/dev/null 2>&1; then DETACH="setsid"; else DETACH="nohup"; fi
+                |            ${'$'}DETACH "${'$'}LOADER" --library-path "${'$'}GLIBC_LIB" "${'$'}TARGET" serve --service </dev/null >/dev/null 2>&1 &
+                |            SPID=${'$'}!
+                |            for _ in ${'$'}(seq 150); do
+                |                grep -Eq "\"pid\": *${'$'}SPID([^0-9]|${'$'})" "${'$'}REG" 2>/dev/null && break
+                |                kill -0 "${'$'}SPID" 2>/dev/null || { echo "The OpenCode server did not start." >&2; break; }
+                |                sleep 0.2
+                |            done
+                |        fi
+                |        ;;
+                |esac
+                |exec "${'$'}LOADER" --library-path "${'$'}GLIBC_LIB" "${'$'}TARGET" "${'$'}@"
+                |""".trimMargin()
+            if (ours && wrapper.readText() == script) return
+            if (isSymlink(wrapper)) wrapper.delete()
+            val tmp = File(bin, ".opencode.tmp")
+            tmp.writeText(script)
+            tmp.setExecutable(true, false)
+            tmp.setReadable(true, false)
+            if (!tmp.renameTo(wrapper)) {
+                wrapper.delete()
+                tmp.renameTo(wrapper)
+            }
+            wrapper.setExecutable(true, false)
+        } catch (e: Exception) {
+            Log.w(TAG, "OpenCode launcher setup failed: ${e.message}")
         }
     }
 

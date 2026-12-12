@@ -4,7 +4,7 @@ package exa.language_server_pb;
 
 // Filtered subset for Android app compilation
 
-// Service: LanguageServerService (90 Methods)
+// Service: LanguageServerService (83 Methods)
 service LanguageServerService {
   rpc Heartbeat (HeartbeatRequest) returns (HeartbeatResponse);
   rpc GetRemoteControlInfo (GetRemoteControlInfoRequest) returns (GetRemoteControlInfoResponse);
@@ -12,8 +12,6 @@ service LanguageServerService {
   rpc GetCommandModelConfigs (GetCommandModelConfigsRequest) returns (GetCommandModelConfigsResponse);
   rpc GetCascadeModelConfigs (GetCascadeModelConfigsRequest) returns (GetCascadeModelConfigsResponse);
   rpc GetStandaloneDir (GetStandaloneDirRequest) returns (GetStandaloneDirResponse);
-  rpc RecordEvent (RecordEventRequest) returns (RecordEventResponse);
-  rpc GetMcpServerTemplates (GetMcpServerTemplatesRequest) returns (GetMcpServerTemplatesResponse);
   rpc SmartFocusConversation (SmartFocusConversationRequest) returns (SmartFocusConversationResponse);
   rpc StatUri (StatUriRequest) returns (StatUriResponse);
   rpc ReadFile (ReadFileRequest) returns (ReadFileResponse);
@@ -22,7 +20,6 @@ service LanguageServerService {
   rpc DeleteFileOrDirectory (DeleteFileOrDirectoryRequest) returns (DeleteFileOrDirectoryResponse);
   rpc CreateDirectory (CreateDirectoryRequest) returns (CreateDirectoryResponse);
   rpc RecordChatFeedback (RecordChatFeedbackRequest) returns (RecordChatFeedbackResponse);
-  rpc GetWorkspaceEditState (GetWorkspaceEditStateRequest) returns (GetWorkspaceEditStateResponse);
   rpc GetRepoInfos (GetRepoInfosRequest) returns (GetRepoInfosResponse);
   rpc GetWorkspaceInfos (GetWorkspaceInfosRequest) returns (GetWorkspaceInfosResponse);
   rpc GetLocalUserInfo (GetLocalUserInfoRequest) returns (GetLocalUserInfoResponse);
@@ -44,9 +41,7 @@ service LanguageServerService {
   rpc GetTrajectoryFileDiffs (GetTrajectoryFileDiffsRequest) returns (GetTrajectoryFileDiffsResponse);
   rpc GetCodeActionDiff (GetCodeActionDiffRequest) returns (GetCodeActionDiffResponse);
   rpc InitializeCascadePanelState (InitializeCascadePanelStateRequest) returns (InitializeCascadePanelStateResponse);
-  rpc StreamCascadePanelReactiveUpdates (StreamReactiveUpdatesRequest) returns (stream StreamReactiveUpdatesResponse);
   rpc StreamCascadeReactiveUpdates (StreamReactiveUpdatesRequest) returns (stream StreamReactiveUpdatesResponse);
-  rpc StreamCascadeSummariesReactiveUpdates (StreamReactiveUpdatesRequest) returns (stream StreamReactiveUpdatesResponse);
   rpc StreamAgentStateUpdates (StreamAgentStateUpdatesRequest) returns (stream StreamAgentStateUpdatesResponse);
   rpc ResolveOutstandingSteps (ResolveOutstandingStepsRequest) returns (ResolveOutstandingStepsResponse);
   rpc RefreshMcpServers (RefreshMcpServersRequest) returns (RefreshMcpServersResponse);
@@ -124,9 +119,8 @@ enum AcknowledgementType {
 enum Action {
   ACTION_UNSPECIFIED = 0;
   ACTION_LIST = 1;
-  ACTION_STATUS = 2;
-  ACTION_SEND_INPUT = 3;
-  ACTION_KILL = 4;
+  ACTION_KILL = 2;
+  ACTION_KILL_ALL = 3;
 }
 
 enum AgentBrowserTools {
@@ -221,6 +215,13 @@ enum ArtifactType {
   ARTIFACT_TYPE_OTHER = 4;
 }
 
+enum ArtifactWidth {
+  ARTIFACT_WIDTH_UNSPECIFIED = 0;
+  ARTIFACT_WIDTH_DEFAULT = 1;
+  ARTIFACT_WIDTH_WIDE = 2;
+  ARTIFACT_WIDTH_FILL = 3;
+}
+
 enum AuthMode {
   AUTH_MODE_UNSPECIFIED = 0;
   AUTH_MODE_PERSONAL_CONSUMER = 1;
@@ -266,6 +267,7 @@ enum BackendType {
   BACKEND_TYPE_LOCAL = 1;
   BACKEND_TYPE_REMOTE_AICODE = 2;
   BACKEND_TYPE_REMOTE_ENTERPRISE = 3;
+  BACKEND_TYPE_REMOTE_CONTROL = 4;
 }
 
 enum BattleEndType {
@@ -431,12 +433,20 @@ enum CheckpointStrategy {
   CHECKPOINT_STRATEGY_UNSPECIFIED = 0;
   CHECKPOINT_STRATEGY_SAME_MODEL = 1;
   CHECKPOINT_STRATEGY_SINGLE_PROMPT = 2;
+  CHECKPOINT_STRATEGY_CHECKPOINT_MODEL = 3;
 }
 
 enum CitcCloneStrategy {
   CITC_CLONE_STRATEGY_UNSPECIFIED = 0;
   CITC_CLONE_STRATEGY_RPC = 1;
   CITC_CLONE_STRATEGY_VCS_FULL = 2;
+}
+
+enum CliAgentMode {
+  CLI_AGENT_MODE_UNSPECIFIED = 0;
+  CLI_AGENT_MODE_DEFAULT = 1;
+  CLI_AGENT_MODE_ACCEPT_EDITS = 2;
+  CLI_AGENT_MODE_PLAN = 3;
 }
 
 enum ClickType {
@@ -531,6 +541,13 @@ enum CodeexecutioncallstepCodeexecutioncallsteparguments_Language {
   CODEEXECUTIONCALLSTEPCODEEXECUTIONCALLSTEPARGUMENTS_LANGUAGE_BASH = 2;
 }
 
+enum Combine {
+  COMBINE_UNSPECIFIED = 0;
+  COMBINE_ADDITIVE = 1;
+  COMBINE_STRICT = 2;
+  COMBINE_ANNOTATE = 3;
+}
+
 enum CommandOutputPriority {
   COMMAND_OUTPUT_PRIORITY_UNSPECIFIED = 0;
   COMMAND_OUTPUT_PRIORITY_TOP = 1;
@@ -549,6 +566,18 @@ enum ConnectorType {
   CONNECTOR_TYPE_GITHUB_OAUTH = 7;
 }
 
+enum ContentKind {
+  CONTENT_KIND_UNSPECIFIED = 0;
+  CONTENT_KIND_CONVERSATION = 1;
+  CONTENT_KIND_NOTICE = 2;
+}
+
+enum ContentLayer {
+  CONTENTLAYER_CONTENT_LAYER_UNSPECIFIED = 0;
+  PAGE_IMAGE = 1;
+  PAGE_TEXT = 2;
+}
+
 enum ContextSnippetType {
   CONTEXT_SNIPPET_TYPE_UNSPECIFIED = 0;
   CONTEXT_SNIPPET_TYPE_RAW_SOURCE = 1;
@@ -560,6 +589,12 @@ enum ContextType {
   CONTEXT_TYPE_UNSPECIFIED = 0;
   CONTEXT_TYPE_WITH_MARKDOWN_TRAJECTORY_SUMMARY = 1;
   CONTEXT_TYPE_TASK_ONLY = 2;
+}
+
+enum ContrastLevel {
+  CONTRAST_LEVEL_UNSPECIFIED = 0;
+  CONTRAST_LEVEL_DEFAULT = 1;
+  CONTRAST_LEVEL_STRONG = 2;
 }
 
 enum ConversationGroupSortMode {
@@ -832,6 +867,23 @@ enum CreditType {
   GOOGLE_ONE_AI = 1;
 }
 
+enum CustomizationInheritanceMode {
+  CUSTOMIZATION_INHERITANCE_MODE_UNSPECIFIED = 0;
+  CUSTOMIZATION_INHERITANCE_MODE_ALL = 1;
+  CUSTOMIZATION_INHERITANCE_MODE_NONE = 2;
+  CUSTOMIZATION_INHERITANCE_MODE_REPO_AND_ORG = 3;
+}
+
+enum CustomizationScope {
+  CUSTOMIZATION_SCOPE_UNSPECIFIED = 0;
+  CUSTOMIZATION_SCOPE_USER_GLOBAL = 1;
+  CUSTOMIZATION_SCOPE_USER_PERSONAL = 2;
+  CUSTOMIZATION_SCOPE_WORKSPACE = 3;
+  CUSTOMIZATION_SCOPE_REPO_SHARED = 4;
+  CUSTOMIZATION_SCOPE_ORG_RECOMMENDED = 5;
+  CUSTOMIZATION_SCOPE_ORG_REQUIRED = 6;
+}
+
 enum DeploymentBuildStatus {
   DEPLOYMENT_BUILD_STATUS_UNSPECIFIED = 0;
   DEPLOYMENT_BUILD_STATUS_QUEUED = 1;
@@ -883,6 +935,13 @@ enum DocumentType {
   DOCUMENT_TYPE_CCI = 9;
 }
 
+enum DocumentcontentSpreadsheetprocessingoptions_ContentLayer {
+  DOCUMENTCONTENTSPREADSHEETPROCESSINGOPTIONS_CONTENTLAYER_CONTENT_LAYER_UNSPECIFIED = 0;
+  VISUAL = 1;
+  DATA = 2;
+  FORMULAS = 3;
+}
+
 enum EditNotebookOperation {
   EDIT_NOTEBOOK_OPERATION_UNSPECIFIED = 0;
   EDIT_NOTEBOOK_OPERATION_INSERT_AFTER = 1;
@@ -895,29 +954,12 @@ enum EditNotebookOperation {
 enum EnvironmentType {
   ENVIRONMENT_TYPE_UNSPECIFIED = 0;
   ENVIRONMENT_TYPE_CAPSULE = 1;
-  ENVIRONMENT_TYPE_ACE = 2;
 }
 
 enum EphemeralMessagePersistenceLevel {
   EPHEMERAL_MESSAGE_PERSISTENCE_LEVEL_UNSPECIFIED = 0;
   EPHEMERAL_MESSAGE_PERSISTENCE_LEVEL_ALL = 1;
   EPHEMERAL_MESSAGE_PERSISTENCE_LEVEL_LATEST_ONLY = 2;
-}
-
-enum EventType {
-  EVENT_TYPE_UNSPECIFIED = 0;
-  EVENT_TYPE_ENABLE_CODEIUM = 1;
-  EVENT_TYPE_DISABLE_CODEIUM = 2;
-  EVENT_TYPE_SHOW_PREVIOUS_COMPLETION = 3;
-  EVENT_TYPE_SHOW_NEXT_COMPLETION = 4;
-  EVENT_TYPE_COPILOT_STATUS = 5;
-  EVENT_TYPE_COMPLETION_SUPPRESSED = 6;
-  EVENT_TYPE_MEMORY_STATS = 8;
-  EVENT_TYPE_LOCAL_CONTEXT_RELEVANCE_CHECK = 9;
-  EVENT_TYPE_ACTIVE_EDITOR_CHANGED = 10;
-  EVENT_TYPE_SHOW_PREVIOUS_CORTEX_STEP = 11;
-  EVENT_TYPE_SHOW_NEXT_CORTEX_STEP = 12;
-  EVENT_TYPE_INDEXER_STATS = 13;
 }
 
 enum ExecutionStatusEnum {
@@ -1208,6 +1250,11 @@ enum GenaiDocumentcontent_MimeType {
   TYPE_ODS = 12;
 }
 
+enum GenaiDocumentcontent_Processing {
+  GENAIDOCUMENTCONTENT_PROCESSING_PROCESSING_UNSPECIFIED = 0;
+  GENAIDOCUMENTCONTENT_PROCESSING_STATIC = 1;
+}
+
 enum GenaiImagecontent_MimeType {
   GENAIIMAGECONTENT_MIMETYPE_TYPE_UNSPECIFIED = 0;
   TYPE_PNG = 1;
@@ -1222,12 +1269,29 @@ enum GenaiImagecontent_MimeType {
   TYPE_VIDEO_JPEG2000 = 11;
 }
 
+enum GenaiManagedsubagent_Status {
+  GENAIMANAGEDSUBAGENT_STATUS_STATUS_UNSPECIFIED = 0;
+  STATUS_IN_PROGRESS = 1;
+  STATUS_IDLE = 2;
+  STATUS_REQUIRES_ACTION = 3;
+  GENAIMANAGEDSUBAGENT_STATUS_STATUS_FAILED = 4;
+  GENAIMANAGEDSUBAGENT_STATUS_STATUS_CANCELLED = 5;
+}
+
+enum GenaiManagetaskcallstep_Action {
+  GENAIMANAGETASKCALLSTEP_ACTION_ACTION_UNSPECIFIED = 0;
+  GENAIMANAGETASKCALLSTEP_ACTION_ACTION_LIST = 1;
+  ACTION_STATUS = 2;
+  ACTION_SEND_INPUT = 3;
+  GENAIMANAGETASKCALLSTEP_ACTION_ACTION_KILL = 4;
+}
+
 enum GenaiManagetaskresultstep_Status {
   GENAIMANAGETASKRESULTSTEP_STATUS_STATUS_UNSPECIFIED = 0;
   STATUS_RUNNING = 1;
   STATUS_COMPLETED = 2;
-  STATUS_FAILED = 3;
-  STATUS_CANCELLED = 4;
+  GENAIMANAGETASKRESULTSTEP_STATUS_STATUS_FAILED = 3;
+  GENAIMANAGETASKRESULTSTEP_STATUS_STATUS_CANCELLED = 4;
 }
 
 enum GenaiSkilllookupcallstep_Operation {
@@ -1250,6 +1314,12 @@ enum GenaiVideocontent_MimeType {
   TYPE_3GPP = 9;
   TYPE_YT_BEYOND = 10;
   TYPE_JPEG2000 = 11;
+}
+
+enum GenaiVideocontent_Processing {
+  GENAIVIDEOCONTENT_PROCESSING_PROCESSING_UNSPECIFIED = 0;
+  GENAIVIDEOCONTENT_PROCESSING_STATIC = 1;
+  AGENTIC = 2;
 }
 
 enum Genai_MediaResolution {
@@ -1283,6 +1353,12 @@ enum IndexChoice {
   INDEX_CHOICE_GOOGLE_DRIVE_BASE = 4;
   INDEX_CHOICE_JIRA_BASE = 5;
   INDEX_CHOICE_SCM = 6;
+}
+
+enum InteractionMode {
+  INTERACTION_MODE_UNSPECIFIED = 0;
+  INTERACTION_MODE_INTERACTIVE = 1;
+  INTERACTION_MODE_NON_INTERACTIVE = 2;
 }
 
 enum InteractiveCascadeEditImportance {
@@ -1385,6 +1461,7 @@ enum Language {
   LANGUAGE_PROLOG = 89;
   LANGUAGE_MARKDOWN_INLINE = 90;
   LANGUAGE_APEX = 91;
+  LANGUAGE_RMARKDOWN = 92;
 }
 
 enum LanguageServer_ClientTrajectoryVerbosity {
@@ -1406,6 +1483,14 @@ enum LintDiffType {
   LINT_DIFF_TYPE_DELETE = 1;
   LINT_DIFF_TYPE_INSERT = 2;
   LINT_DIFF_TYPE_UNCHANGED = 3;
+}
+
+enum LoadedcustomizationsLoadedcustomization_Status {
+  LOADEDCUSTOMIZATIONSLOADEDCUSTOMIZATION_STATUS_STATUS_UNSPECIFIED = 0;
+  STATUS_ENABLED = 1;
+  STATUS_DISABLED = 2;
+  STATUS_TRUNCATED = 3;
+  STATUS_ERROR = 4;
 }
 
 enum MarkdownNodeType {
@@ -1509,8 +1594,15 @@ enum Modality {
   TEXT = 1;
   IMAGE = 2;
   VIDEO = 3;
-  AUDIO = 4;
+  MODALITY_AUDIO = 4;
   DOCUMENT = 5;
+}
+
+enum Mode {
+  MODE_UNSPECIFIED = 0;
+  MODE_OFF = 1;
+  MODE_SHADOW = 2;
+  MODE_ENFORCE = 3;
 }
 
 enum Model {
@@ -3218,6 +3310,13 @@ enum ModelAlias {
   MODEL_ALIAS_RECOMMENDED = 8;
 }
 
+enum ModelAvailabilityState {
+  MODEL_AVAILABILITY_STATE_UNSPECIFIED = 0;
+  MODEL_AVAILABILITY_STATE_OPERATIONAL = 1;
+  MODEL_AVAILABILITY_STATE_HIGH_TRAFFIC = 2;
+  MODEL_AVAILABILITY_STATE_CONGESTED = 3;
+}
+
 enum ModelNativeToolType {
   MODEL_NATIVE_TOOL_TYPE_UNSPECIFIED = 0;
   MODEL_NATIVE_TOOL_TYPE_GOOGLE_SEARCH = 1;
@@ -3225,6 +3324,7 @@ enum ModelNativeToolType {
   MODEL_NATIVE_TOOL_TYPE_GOOGLE_IMAGE_SEARCH = 3;
   MODEL_NATIVE_TOOL_TYPE_GOOGLE_BROWSE = 4;
   MODEL_NATIVE_TOOL_TYPE_GOOGLE_CODE_EXECUTION = 5;
+  MODEL_NATIVE_TOOL_TYPE_GOOGLE_VIDEO_UNDERSTANDING = 6;
 }
 
 enum ModelPricingType {
@@ -3310,6 +3410,16 @@ enum PermissionScope {
   PERMISSION_SCOPE_PROJECT = 5;
 }
 
+enum PermissioninteractionspecTriggersource_Type {
+  PERMISSIONINTERACTIONSPECTRIGGERSOURCE_TYPE_TYPE_UNSPECIFIED = 0;
+  TYPE_EFFECTIVE_GRANT = 1;
+  TYPE_DEFAULT_GRANT = 2;
+  TYPE_CROSS_PROJECT_ISOLATION = 3;
+  TYPE_SECURE_MODE = 4;
+  TYPE_DEFAULT_FALLBACK = 5;
+  TYPE_FORCE_ASK_HOOK = 6;
+}
+
 enum PersistSuggestionType {
   PERSIST_SUGGESTION_TYPE_UNSPECIFIED = 0;
   PERSIST_SUGGESTION_TYPE_SUGGESTED = 1;
@@ -3338,8 +3448,7 @@ enum PostOnboardingStepType {
 
 enum Processing {
   PROCESSING_UNSPECIFIED = 0;
-  STATIC = 1;
-  AGENTIC = 2;
+  PROCESSING_STATIC = 1;
 }
 
 enum ProductSkin {
@@ -3376,6 +3485,11 @@ enum Protocol {
   PROTOCOL_UNSPECIFIED = 0;
   PROTOCOL_MCP = 1;
   PROTOCOL_CLIENT = 2;
+}
+
+enum QuotaSummaryBankedResetIneligibleReason {
+  QUOTA_SUMMARY_BANKED_RESET_INELIGIBLE_REASON_UNSPECIFIED = 0;
+  QUOTA_SUMMARY_BANKED_RESET_INELIGIBLE_REASON_USAGE_BELOW_THRESHOLD = 1;
 }
 
 enum RecordingGenerationStatus {
@@ -3519,6 +3633,13 @@ enum SensitivityLevel {
   SENSITIVITY_LEVEL_RESTRICTED = 3;
 }
 
+enum SensitivityTrackingMode {
+  SENSITIVITY_TRACKING_UNSPECIFIED = 0;
+  SENSITIVITY_TRACKING_OFF = 1;
+  SENSITIVITY_TRACKING_LOG = 2;
+  SENSITIVITY_TRACKING_ENFORCE = 3;
+}
+
 enum SetUpCloudSqlErrorCode {
   SET_UP_CLOUD_SQL_ERROR_CODE_OK = 0;
   SET_UP_CLOUD_SQL_ERROR_CODE_CANCELLED = 1;
@@ -3592,6 +3713,18 @@ enum SidecarUIEntrypoint {
   SIDECAR_UI_ENTRYPOINT_SIDEBAR = 3;
 }
 
+enum SidecarUITitleBarStyle {
+  SIDECAR_UI_TITLE_BAR_STYLE_UNSPECIFIED = 0;
+  SIDECAR_UI_TITLE_BAR_STYLE_HIDDEN = 1;
+}
+
+enum SkillScanMode {
+  SKILL_SCAN_MODE_UNSPECIFIED = 0;
+  SKILL_SCAN_MODE_WARN = 1;
+  SKILL_SCAN_MODE_AUDIT = 2;
+  SKILL_SCAN_MODE_BLOCK = 3;
+}
+
 enum SlashCommandType {
   SLASH_COMMAND_TYPE_UNSPECIFIED = 0;
   SLASH_COMMAND_TYPE_SYSTEM = 1;
@@ -3603,14 +3736,6 @@ enum SpreadsheetContentLayer {
   SPREADSHEET_CONTENT_LAYER_DATA = 1;
   SPREADSHEET_CONTENT_LAYER_FORMULAS = 2;
   SPREADSHEET_CONTENT_LAYER_VISUAL = 3;
-}
-
-enum StatusEnum {
-  STATUSENUM_STATUS_UNSPECIFIED = 0;
-  STATUS_ENABLED = 1;
-  STATUS_DISABLED = 2;
-  STATUS_TRUNCATED = 3;
-  STATUS_ERROR = 4;
 }
 
 enum StatusLevel {
@@ -3799,16 +3924,6 @@ enum TruncationReason {
   TRUNCATION_REASON_MAX_TOKEN_LIMIT = 2;
 }
 
-enum Type {
-  TYPE_UNSPECIFIED = 0;
-  TYPE_EFFECTIVE_GRANT = 1;
-  TYPE_DEFAULT_GRANT = 2;
-  TYPE_CROSS_PROJECT_ISOLATION = 3;
-  TYPE_SECURE_MODE = 4;
-  TYPE_DEFAULT_FALLBACK = 5;
-  TYPE_FORCE_ASK_HOOK = 6;
-}
-
 enum UnifiedDiffLineType {
   UNIFIED_DIFF_LINE_TYPE_UNSPECIFIED = 0;
   UNIFIED_DIFF_LINE_TYPE_INSERT = 1;
@@ -3868,6 +3983,13 @@ enum VideoContentLayer {
   VIDEO_CONTENT_LAYER_FRAMES = 1;
   VIDEO_CONTENT_LAYER_AUDIO = 2;
   VIDEO_CONTENT_LAYER_TRANSCRIPT = 3;
+}
+
+enum VideocontentStaticmediaprocessing_ContentLayer {
+  VIDEOCONTENTSTATICMEDIAPROCESSING_CONTENTLAYER_CONTENT_LAYER_UNSPECIFIED = 0;
+  FRAMES = 1;
+  VIDEOCONTENTSTATICMEDIAPROCESSING_CONTENTLAYER_AUDIO = 2;
+  TRANSCRIPT = 3;
 }
 
 enum Visibility {
@@ -4107,6 +4229,8 @@ message AgentRef {
   string conversation_id = 1;
   string title = 2;
   string subtitle = 3;
+  string log_uri = 4;
+  repeated string workspace_uris = 5;
 }
 
 message AgentScriptCommandSpec {
@@ -4170,6 +4294,20 @@ message AgentStateUpdate {
   bool open_elsewhere = 26;
   TurnsUpdate turns_update = 27;
   ContextWindowUsage context_window_usage = 28;
+}
+
+message AgentToolCallStep {
+  InvokeSubagentCall invoke_subagent = 1;
+  SendMessageCall send_message = 2;
+  ManageSubagentsCall manage_subagents = 3;
+  DefineSubagentCall define_subagent = 4;
+}
+
+message AgentToolResultStep {
+  InvokeSubagentResult invoke_subagent = 1;
+  SendMessageResult send_message = 2;
+  ManageSubagentsResult manage_subagents = 3;
+  DefineSubagentResult define_subagent = 4;
 }
 
 message AgenticModeConfig {
@@ -4239,6 +4377,7 @@ message AntigravityBrowserToolConfig {
   bool enable_browser_subagent_auto_invoke = 31;
   string browser_subagent_webview_model = 32;
   BrowserRecordingConfig recording_config = 33;
+  bool enable_eval_browser_use = 34;
 }
 
 message AntigravityDeployment {
@@ -4279,6 +4418,12 @@ message ApprovalInteraction {
 }
 
 message ApprovalInteractionSpec {
+}
+
+message Area {
+  Mode guardian = 1;
+  Mode proctor = 2;
+  Combine combine = 3;
 }
 
 message Args {
@@ -4402,6 +4547,9 @@ message AudioContent {
   int32 channels = 7;
   int32 sample_rate = 8;
   string mime_type_string = 11;
+  string name = 16;
+  Processing processing_type = 17;
+  MediaProcessing processing_config = 18;
 }
 
 message AudioStreamComplete {
@@ -4409,6 +4557,11 @@ message AudioStreamComplete {
 
 message AudioStreamReady {
   string session_id = 1;
+}
+
+message AudioTranscriptionContext {
+  string target = 1;
+  string text = 2;
 }
 
 message AuthLogoutRequest {
@@ -4681,6 +4834,7 @@ message BuildWithGooglePlugin {
   map<string, string> version_shas = 4;
   CloudCode_Google3Source google3 = 5;
   Visibility visibility = 6;
+  string catalog_id = 7;
 }
 
 message BuiltinAgentConfig {
@@ -4820,6 +4974,7 @@ message CascadeExecutorConfig {
   bool disable_message_wake_after_execution_error = 25;
   bool cortex_snapshot_recording = 26;
   bool skip_error_step_on_thinking_only = 27;
+  int32 background_task_idle_nudge_seconds = 28;
 }
 
 message CascadeMcpInteraction {
@@ -4836,6 +4991,7 @@ message CascadeModelConfigData {
   repeated ClientModelConfig battle_mode_model_configs = 4;
   repeated ClientModelSort battle_mode_model_sorts = 5;
   string error_message = 6;
+  map<string, ModelVariantList> grouped_models = 7;
 }
 
 message CascadeOpenBrowserSetupInteraction {
@@ -4887,6 +5043,7 @@ message CascadePlannerConfig {
   int32 customization_token_budget = 58;
   int32 rules_token_budget = 59;
   PlanExecuteConfig plan_execute_config = 60;
+  string response_language = 61;
 }
 
 message CascadePluginCommand {
@@ -5044,6 +5201,7 @@ message CascadeTrajectorySummary {
   uint32 background_task_count = 29;
   bool has_running_subagents = 30;
   repeated string code_review_ids = 31;
+  uint32 open_card_count = 32;
 }
 
 message CascadeUserInteraction {
@@ -5136,6 +5294,7 @@ message ChatMessagePrompt {
   Struct prompt_struct = 25;
   repeated int32 merged_step_idxs = 26;
   bool telemetry_redacted = 27;
+  repeated Genai_Step steps = 28;
 }
 
 message ChatModelMetadata {
@@ -5238,6 +5397,7 @@ message CheckpointConfig {
   bool use_model_reported_token_count = 35;
   string context_window = 36;
   int32 max_user_request_media_tokens = 37;
+  StepCompactionConfig step_compaction_config = 38;
 }
 
 message Citation {
@@ -5248,6 +5408,11 @@ message Citation {
   string license = 5;
 }
 
+message CitationConfig {
+  bool enabled = 1;
+  repeated string path_prefixes = 2;
+}
+
 message CitcWorkspaceDetails {
   string username = 1;
   string citc_alias = 2;
@@ -5256,6 +5421,10 @@ message CitcWorkspaceDetails {
 
 message Cli {
   bool enabled = 1;
+}
+
+message CliSettings {
+  CliAgentMode agent_mode = 1;
 }
 
 message ClickBrowserPixelToolConfig {
@@ -5296,6 +5465,7 @@ message ClientModelConfig {
   string model_url = 20;
   string model_id = 21;
   repeated ContextWindowOption context_window_options = 22;
+  IconDetails icon_details = 23;
 }
 
 message ClientModelGroup {
@@ -5332,6 +5502,12 @@ message CloudCode_Google3Source {
   string depot_path = 1;
 }
 
+message CloudCode_ModelVariantList {
+  string display_name = 1;
+  repeated CloudCode_SupportedThinkingLevel supported_thinking_levels = 2;
+  string default_thinking_suffix = 3;
+}
+
 message CloudCode_QuotaInfo {
   float remaining_fraction = 1;
   Timestamp reset_time = 2;
@@ -5345,13 +5521,19 @@ message CloudCode_RetrieveUserQuotaSummaryResponse {
   repeated QuotaSummaryBucket buckets = 1;
   repeated QuotaSummaryGroup groups = 2;
   string description = 3;
+  map<string, QuotaSummaryModelAvailability> model_availabilities = 4;
+  repeated QuotaSummaryBankedReset banked_resets = 5;
+}
+
+message CloudCode_SupportedThinkingLevel {
+  string thinking_suffix = 1;
+  string thinking_display_name = 2;
 }
 
 message CloudOptions {
   EnvironmentType environment_type = 1;
   string capsule_id = 2;
   string execution_identity = 3;
-  bool force_third_party_routing = 4;
 }
 
 message CodeAcknowledgementConverterConfig {
@@ -5408,6 +5590,7 @@ message CodeExecutionCallContent {
 
 message CodeExecutionCallStep {
   CodeExecutionCallStepArguments arguments = 1;
+  string working_directory = 2;
 }
 
 message CodeExecutionCallStepArguments {
@@ -5539,6 +5722,10 @@ message CompactionInfo {
   repeated int32 compacted_at_step_indices = 1;
 }
 
+message CompactionStep {
+  bytes signature = 1;
+}
+
 message CompleteMcpOAuthRequest {
   string server_name = 1;
   string authorization_code = 2;
@@ -5577,6 +5764,15 @@ message CompletionConfiguration {
 message ComponentResolutionPolicy {
   ResolutionPolicy unknown_component_policy = 1;
   ResolutionPolicy empty_component_policy = 2;
+}
+
+message ConfirmationRequest {
+  ElicitationChoice positive_choice = 1;
+  ElicitationChoice negative_choice = 2;
+}
+
+message ConfirmationResponse {
+  bool is_confirmed = 1;
 }
 
 message ConsoleLogLine {
@@ -5618,6 +5814,11 @@ message ContentBlock {
 
 message ContentList {
   repeated Content contents = 1;
+}
+
+message ContentStep {
+  string role = 1;
+  repeated Content content = 2;
 }
 
 message ContextData {
@@ -5699,6 +5900,9 @@ message ContextWindowUsage {
 message ContinuousBrowserRecording {
   int32 max_duration_seconds = 1;
   int32 fps = 2;
+  int32 max_width = 3;
+  int32 max_height = 4;
+  string recording_name = 5;
 }
 
 message ContribVariantMetadata {
@@ -5726,6 +5930,10 @@ message ConversationAnnotations {
   repeated string side_question_cascade_ids = 17;
   map<string, string> side_question_titles = 18;
   AgentPermissionPreset permission_preset = 19;
+  CoordinatorSettings coordinator = 20;
+  bool plan_execute = 21;
+  CliSettings cli_settings = 22;
+  string project_id = 23;
 }
 
 message ConversationCostSummary {
@@ -5760,6 +5968,25 @@ message ConversationScopeItem {
   string title = 2;
   Timestamp last_modified_time = 3;
   string source = 4;
+}
+
+message CoordinatorConfig {
+  string goal = 1;
+  string icon = 2;
+  string color = 3;
+  string instructions = 4;
+}
+
+message CoordinatorResource {
+  string type = 1;
+  string resource_id = 2;
+}
+
+message CoordinatorSettings {
+  string icon = 1;
+  string color = 2;
+  string goal = 3;
+  repeated CoordinatorResource resources = 4;
 }
 
 message CortexCortexstepeditnotebook_Args {
@@ -5814,6 +6041,7 @@ message CortexMemory {
   string discovered_in = 8;
   DiscoveryCategory discovery_category = 9;
   int32 num_truncated_bytes = 10;
+  CustomizationScope customization_scope = 11;
 }
 
 message CortexMemoryAllScope {
@@ -5864,6 +6092,7 @@ message CortexStepAgencyToolCall {
   string function_name = 2;
   repeated Any request_messages = 3;
   repeated Any response_messages = 4;
+  string full_output_uri = 5;
 }
 
 message CortexStepAskQuestion {
@@ -6581,6 +6810,7 @@ message CortexStepPlannerResponse {
   repeated Any passback_context = 18;
   GroundingMetadata grounding_metadata = 19;
   repeated Media media = 20;
+  repeated Genai_Step steps = 21;
 }
 
 message CortexStepPostPrReview {
@@ -6701,6 +6931,7 @@ message CortexStepRunCommand {
   bool sandbox_bypass_disabled = 35;
   string sandboxed_trusted_cli = 36;
   bool timed_out = 37;
+  string environment_id = 38;
 }
 
 message CortexStepRunExtensionCode {
@@ -6943,6 +7174,8 @@ message CortexTrajectoryMetadata {
   repeated StringReplacement replacements = 21;
   BattleModeMetadata battle_mode_metadata = 22;
   RemoteControlDetails remote_control_details = 23;
+  SensitivityLevel sensitivity_level = 24;
+  InteractionMode interaction_mode = 25;
 }
 
 message CortexTrajectoryReference {
@@ -7105,6 +7338,7 @@ message CustomThemeSeeds {
   string foreground_override = 3;
   string primary_foreground_override = 4;
   string code_foreground_override = 5;
+  string preset = 6;
 }
 
 message CustomizationConfig {
@@ -7143,6 +7377,7 @@ message CustomizationDiscoveryConfig {
   string plugin_name = 10;
   WorkflowsConfig workflows = 11;
   map<string, bool> kind_enablement = 12;
+  CustomizationInheritanceMode inheritance_mode = 14;
 }
 
 message CustomizationPath {
@@ -7203,6 +7438,7 @@ message DefaultAgentConfig {
   bool is_interactive = 3;
   string force_contrib_variant = 4;
   AgentSurface surface = 5;
+  bool plan_execute = 6;
 }
 
 message DefaultOverrideModelConfig {
@@ -7211,6 +7447,15 @@ message DefaultOverrideModelConfig {
 }
 
 message DefaultProjectEnvironment {
+}
+
+message DefineSubagentCall {
+  string name = 1;
+  string description = 2;
+  string system_prompt = 3;
+}
+
+message DefineSubagentResult {
 }
 
 message DeleteAgentMessageRequest {
@@ -7272,6 +7517,10 @@ message DeprecatedModelReroutingInfo {
   string new_model_id = 1;
   Model old_model_enum = 2;
   Model new_model_enum = 3;
+}
+
+message DictationLanguagesConfig {
+  repeated string language_codes = 1;
 }
 
 message DiffBlock {
@@ -7343,6 +7592,10 @@ message DocumentContent {
   bytes data = 2;
   string uri = 5;
   string mime_type_string = 6;
+  string name = 16;
+  Genai_MediaResolution resolution = 17;
+  GenaiDocumentcontent_Processing processing_type = 18;
+  GenaiDocumentcontent_MediaProcessing processing_config = 19;
 }
 
 message DocumentLinesElement {
@@ -7430,6 +7683,19 @@ message ElementNode {
   int32 central_y = 9;
 }
 
+message ElicitationCallStep {
+  string elicitation_id = 1;
+  ElicitationPreamble preamble = 2;
+  ConfirmationRequest confirmation_request = 3;
+  Duration timeout_duration = 4;
+  MultipleChoiceRequest multiple_choice_request = 5;
+}
+
+message ElicitationChoice {
+  string label = 1;
+  repeated Content display = 2;
+}
+
 message ElicitationInteraction {
   string action = 1;
   string content_json = 2;
@@ -7441,6 +7707,18 @@ message ElicitationInteractionSpec {
   string message = 3;
   string requested_schema_json = 4;
   string url = 5;
+}
+
+message ElicitationPreamble {
+  repeated Content content = 1;
+}
+
+message ElicitationResultStep {
+  string elicitation_id = 1;
+  ContentList user_input = 2;
+  UserTimeout user_timeout = 3;
+  ConfirmationResponse confirmation = 4;
+  MultipleChoiceResponse multiple_choice = 5;
 }
 
 message Empty {
@@ -7502,12 +7780,6 @@ message ErrorTrace {
   bool is_dev = 9;
 }
 
-message Event {
-  EventType event_type = 1;
-  string event_json = 2;
-  int64 timestamp_unix_ms = 3;
-}
-
 message ExecutableScriptSpec {
   AgentScriptCommandSpec command_spec = 1;
   AgentScriptPythonSpec python_spec = 2;
@@ -7537,6 +7809,7 @@ message ExecutorMetadata {
   AgentConfigResolution agent_config_resolution = 16;
   CascadeConfig request_override_config = 17;
   LoadedCustomizations loaded_customizations = 18;
+  SensitivityLevel sensitivity_level = 19;
 }
 
 message ExecutorMetadatasUpdate {
@@ -7626,6 +7899,7 @@ message FetchAvailableModelsResponse {
   repeated int32 experiment_ids = 13;
   TieredModelConfig tiered_model_ids = 14;
   map<string, ModelExperiments> shared_model_experiments = 15;
+  map<string, CloudCode_ModelVariantList> grouped_models = 16;
 }
 
 message FetchSandboxPortRequest {
@@ -7635,6 +7909,8 @@ message FetchSandboxPortRequest {
   string path = 4;
   repeated SandboxHttpHeader headers = 5;
   bytes body = 6;
+  bool user_initiated = 7;
+  bool background_poll = 8;
 }
 
 message FetchSandboxPortResponse {
@@ -7723,6 +7999,8 @@ message FileRef {
   string uri = 1;
   int32 start_line = 2;
   int32 end_line = 3;
+  int32 total_lines = 4;
+  int64 total_bytes = 5;
 }
 
 message FileSearchCallContent {
@@ -7799,6 +8077,7 @@ message FlowSpec {
   bool is_library = 7;
   bool is_builtin = 8;
   DiscoveryCategory discovery_category = 9;
+  CustomizationScope customization_scope = 10;
 }
 
 message ForkConversationRequest {
@@ -7880,6 +8159,7 @@ message FunctionResultStep {
 message FunctionResultSubcontent {
   TextContent text = 1;
   ImageContent image = 2;
+  Function function = 3;
   VideoContent video = 4;
 }
 
@@ -7897,14 +8177,56 @@ message GStaticSource {
   string link = 1;
 }
 
+message GenaiDocumentcontent_MediaProcessing {
+  GenaiDocumentcontent_StaticMediaProcessing static = 2;
+}
+
+message GenaiDocumentcontent_StaticMediaProcessing {
+  PageProcessingOptions page_options = 1;
+  SpreadsheetProcessingOptions spreadsheet_options = 2;
+}
+
 message GenaiEditfileresultstep_DiffBlock {
   int32 start_line = 1;
   int32 end_line = 2;
   repeated DiffLine lines = 3;
 }
 
+message GenaiToolresultstep_BackgroundTask {
+  string task_id = 1;
+}
+
+message GenaiVideocontent_MediaProcessing {
+  GenaiVideocontent_StaticMediaProcessing static = 2;
+}
+
+message GenaiVideocontent_StaticMediaProcessing {
+  Duration start_offset = 1;
+  Duration end_offset = 2;
+  double fps = 3;
+  repeated VideocontentStaticmediaprocessing_ContentLayer content_layers = 4;
+}
+
+message Genai_Step {
+  UserInputStep user_input = 1;
+  ModelOutputStep model_output = 2;
+  ThoughtStep thought = 3;
+  ToolCallStep tool_call = 4;
+  ToolResultStep tool_result = 5;
+  LegacyTextContent text = 6;
+  LegacyImageContent image = 7;
+  LegacyAudioContent audio = 8;
+  LegacyDocumentContent document = 9;
+  LegacyVideoContent video = 10;
+  CompactionStep compaction = 11;
+  ContentStep content = 12;
+  ElicitationCallStep elicitation_call = 13;
+  ElicitationResultStep elicitation_result = 14;
+  string description = 16;
+  HarnessMessageStep harness_message = 29;
+}
+
 message GeneralError {
-  string reason = 1;
 }
 
 message GenerateImageCallStep {
@@ -7946,7 +8268,6 @@ message GenericStepResult {
 
 message GetAllPluginsRequest {
   repeated string workspace_uris = 1;
-  string active_profile = 2;
 }
 
 message GetAllPluginsResponse {
@@ -7955,8 +8276,6 @@ message GetAllPluginsResponse {
 
 message GetAllSkillsRequest {
   repeated string workspace_uris = 1;
-  string active_profile = 2;
-  bool enable_personal = 3;
   bool include_shadowed = 4;
   repeated string global_customization_dirs = 5;
 }
@@ -8054,14 +8373,6 @@ message GetMcpServerStatesResponse {
   bool is_loading = 2;
 }
 
-message GetMcpServerTemplatesRequest {
-  Metadata metadata = 1;
-}
-
-message GetMcpServerTemplatesResponse {
-  repeated McpServerTemplate templates = 1;
-}
-
 message GetRemoteControlInfoRequest {
 }
 
@@ -8084,8 +8395,6 @@ message GetSlashCommandsRequest {
   CascadeConfig cascade_config = 1;
   string cascade_id = 2;
   repeated string workspace_uris = 3;
-  string active_profile = 4;
-  bool enable_personal = 5;
   CustomAgentSpec custom_agent_spec = 6;
   AgentScriptItem selected_agent_script = 7;
   string project_id = 8;
@@ -8144,13 +8453,6 @@ message GetUserStatusRequest {
 message GetUserStatusResponse {
   UserStatus user_status = 1;
   PlanInfo plan_info = 2;
-}
-
-message GetWorkspaceEditStateRequest {
-}
-
-message GetWorkspaceEditStateResponse {
-  repeated WorkspaceEditState workspace_edits = 1;
 }
 
 message GetWorkspaceInfosRequest {
@@ -8285,6 +8587,7 @@ message GoogleSpecificConfig {
 
 message GoogleSpecificSettings {
   bool google3_project_created = 1;
+  VcsType default_magic_workspace_vcs = 2;
 }
 
 message GrepSearchResult {
@@ -8304,6 +8607,7 @@ message GrepToolConfig {
   bool use_code_search = 7;
   bool disable_fallback_to_local_execution = 8;
   bool force_disable = 9;
+  CitationConfig citation_config = 10;
 }
 
 message GroundingMetadata {
@@ -8332,6 +8636,12 @@ message HandleCascadeUserInteractionRequest {
 }
 
 message HandleCascadeUserInteractionResponse {
+}
+
+message HarnessMessageStep {
+  ToolOrigin tool = 1;
+  InteractionOrigin interaction = 2;
+  repeated Content content = 3;
 }
 
 message HeadlessAuthRequired {
@@ -8365,6 +8675,7 @@ message HookStatus {
 message HooksDiscoveryConfig {
   bool inherit_user = 1;
   repeated CustomizationPath hooks_paths = 2;
+  repeated CustomizationPath plugin_paths = 3;
 }
 
 message Http {
@@ -8372,6 +8683,11 @@ message Http {
   string cert_file = 2;
   string username = 3;
   string password = 4;
+}
+
+message IconDetails {
+  string uri = 1;
+  string dark_uri = 2;
 }
 
 message Image {
@@ -8385,6 +8701,7 @@ message ImageContent {
   Genai_MediaResolution resolution = 5;
   string uri = 6;
   string mime_type_string = 8;
+  string name = 16;
 }
 
 message ImageData {
@@ -8395,7 +8712,6 @@ message ImageData {
 }
 
 message IneligibleInfo {
-  string reason = 1;
   string verification_url = 2;
 }
 
@@ -8410,9 +8726,17 @@ message InitializeCascadePanelStateResponse {
 message InjectedResponseMetadata {
 }
 
+message InstallProvenance {
+  Timestamp installed_at = 1;
+}
+
 message IntentToolConfig {
   Model intent_model = 1;
   uint32 max_context_tokens = 2;
+}
+
+message InteractionOrigin {
+  string interaction_id = 1;
 }
 
 message InternalSearchResults {
@@ -8425,6 +8749,16 @@ message InternalSearchToolConfig {
   int32 max_results = 1;
   int32 max_content_length = 2;
   bool force_disable = 3;
+}
+
+message InvokeSubagentCall {
+  string type_name = 1;
+  string role = 2;
+  repeated Content prompt = 3;
+}
+
+message InvokeSubagentResult {
+  repeated Subagent subagents = 1;
 }
 
 message InvokeSubagentToolConfig {
@@ -8526,6 +8860,15 @@ message JetboxState_UserSettings {
   CustomKeybindingsConfig custom_keybindings = 53;
   bool verbose_conversation_steps = 54;
   double voice_speed = 55;
+  bool context_usage_indicator_enabled = 57;
+  ArtifactWidth artifact_width = 58;
+  ContrastLevel contrast = 59;
+  int32 font_size = 60;
+  bool custom_context_menus_enabled = 61;
+  bool screen_reader_mode = 62;
+  Model orchestrator_model = 63;
+  Model orchestrator_executor_model = 64;
+  DictationLanguagesConfig dictation_languages = 65;
 }
 
 message JetboxSubscribeToStateRequest {
@@ -8626,6 +8969,55 @@ message KnowledgeReferences {
   repeated KnowledgeReference references = 1;
 }
 
+message LegacyAudioContent {
+  MimeType mime_type = 1;
+  bytes data = 2;
+  string uri = 3;
+  int32 rate = 4;
+  int32 channels = 5;
+  int32 sample_rate = 6;
+  string mime_type_string = 11;
+  string name = 16;
+  Processing processing_type = 17;
+  MediaProcessing processing_config = 18;
+}
+
+message LegacyDocumentContent {
+  GenaiDocumentcontent_MimeType mime_type = 1;
+  bytes data = 2;
+  string uri = 3;
+  string mime_type_string = 6;
+  string name = 16;
+  Genai_MediaResolution resolution = 17;
+  GenaiDocumentcontent_Processing processing_type = 18;
+  GenaiDocumentcontent_MediaProcessing processing_config = 19;
+}
+
+message LegacyImageContent {
+  GenaiImagecontent_MimeType mime_type = 1;
+  bytes data = 2;
+  string uri = 3;
+  Genai_MediaResolution resolution = 4;
+  string mime_type_string = 8;
+  string name = 16;
+}
+
+message LegacyTextContent {
+  string text = 1;
+  repeated Annotation annotations = 2;
+}
+
+message LegacyVideoContent {
+  GenaiVideocontent_MimeType mime_type = 1;
+  bytes data = 2;
+  string uri = 3;
+  Genai_MediaResolution resolution = 4;
+  string mime_type_string = 8;
+  string name = 16;
+  GenaiVideocontent_Processing processing_type = 17;
+  GenaiVideocontent_MediaProcessing processing_config = 18;
+}
+
 message LicenseRequiredInfo {
 }
 
@@ -8721,7 +9113,7 @@ message LoadedCustomization {
   string name = 2;
   string path = 3;
   Scope scope = 4;
-  StatusEnum status = 5;
+  LoadedcustomizationsLoadedcustomization_Status status = 5;
   string plugin_name = 6;
   string error_detail = 7;
   string version = 8;
@@ -8798,14 +9190,28 @@ message MQueryConfig {
   uint32 top_cci_count = 10;
 }
 
-message ManageTaskCallStep {
+message ManageSubagentsCall {
   Action action = 1;
-  string call_id = 2;
+  repeated string interaction_ids = 2;
+}
+
+message ManageSubagentsResult {
+  repeated ManagedSubagent subagents = 1;
+}
+
+message ManageTaskCallStep {
+  GenaiManagetaskcallstep_Action action = 1;
+  string task_id = 2;
   string input = 3;
 }
 
 message ManageTaskResultStep {
   repeated Task tasks = 1;
+}
+
+message ManagedSubagent {
+  string interaction_id = 1;
+  GenaiManagedsubagent_Status status = 2;
 }
 
 message MapDiff {
@@ -8832,6 +9238,7 @@ message MarketplaceInstall {
   string marketplace = 1;
   string id = 2;
   string version = 3;
+  repeated string bundle_ids = 4;
 }
 
 message McpAppEntrypoint {
@@ -8844,19 +9251,6 @@ message McpAppView {
   string resource_uri = 1;
   string call_tool_result_json = 2;
   repeated McpAppEntrypoint entrypoints = 3;
-}
-
-message McpCommandTemplate {
-  string command = 1;
-  repeated string args = 2;
-  map<string, string> env = 3;
-}
-
-message McpCommandVariable {
-  string name = 1;
-  string title = 2;
-  string description = 3;
-  string link = 4;
 }
 
 message McpDiscoveryConfig {
@@ -8925,11 +9319,6 @@ message McpResourceItem {
   string server_name = 5;
 }
 
-message McpServerCommand {
-  McpCommandTemplate template = 1;
-  repeated McpCommandVariable variables = 2;
-}
-
 message McpServerConfig {
   string server_id = 1;
   McpLocalServer local = 2;
@@ -8988,14 +9377,6 @@ message McpServerState {
   bool needs_plugin_sign_in = 11;
 }
 
-message McpServerTemplate {
-  string title = 1;
-  string id = 2;
-  string link = 3;
-  string description = 4;
-  map<string, McpServerCommand> commands = 5;
-}
-
 message McpServerToolCallContent {
   string name = 1;
   string server_name = 2;
@@ -9039,6 +9420,7 @@ message McpToolConfig {
   uint32 max_output_bytes = 2;
   bool enable_lazy_load = 3;
   bool non_blocking_turn_load = 4;
+  bool enable_tool_summary = 5;
 }
 
 message McpToolUiMeta {
@@ -9231,6 +9613,8 @@ message ModelDetails {
   BeyondModelInfo beyond_model_info = 44;
   bool supports_model_info_override = 45;
   repeated string model_experiment_ids = 46;
+  IconDetails icon_details = 47;
+  bool supports_mid_conversation_developer_instructions = 48;
 }
 
 message ModelExperiments {
@@ -9266,6 +9650,7 @@ message ModelFeatures {
   bool supports_adaptive_thinking = 29;
   bool supports_thought_circulation = 30;
   bool supports_deferred_tool_loading = 31;
+  bool supports_mid_conversation_developer_instructions = 32;
 }
 
 message ModelGroup {
@@ -9313,6 +9698,10 @@ message ModelOutputRetryConfig {
   bool retry_only_on_invalid_args = 5;
 }
 
+message ModelOutputStep {
+  repeated Content content = 1;
+}
+
 message ModelPricingInfo {
   float input_price_per_million_tokens = 1;
   float output_price_per_million_tokens = 2;
@@ -9358,6 +9747,12 @@ message ModelUsageStats {
   repeated ModalityTokenCount tool_use_prompt_tokens_details = 17;
 }
 
+message ModelVariantList {
+  string display_name = 1;
+  repeated SupportedThinkingLevel supported_thinking_levels = 2;
+  string default_thinking_suffix = 3;
+}
+
 message ModifiedCell {
   string cell_id = 1;
   string kind = 2;
@@ -9382,6 +9777,16 @@ message MqueryToolConfig {
   bool allow_access_gitignore = 7;
   bool disable_semantic_codebase_search = 8;
   bool force_disable = 9;
+}
+
+message MultipleChoiceRequest {
+  repeated ElicitationChoice choices = 1;
+  bool allow_multiple_selections = 2;
+}
+
+message MultipleChoiceResponse {
+  repeated string selected_choice_labels = 1;
+  ContentList user_input = 2;
 }
 
 message NamedItem {
@@ -9415,6 +9820,12 @@ message NotifyUserConfig {
   ArtifactReviewMode artifact_review_mode = 1;
 }
 
+message PageProcessingOptions {
+  int32 start_page = 1;
+  int32 end_page = 2;
+  repeated ContentLayer content_layers = 3;
+}
+
 message PathScopeItem {
   string absolute_path_migrate_me_to_uri = 1;
   map<string, string> workspace_relative_paths_migrate_me_to_workspace_uris = 2;
@@ -9437,6 +9848,7 @@ message PermissionConfig {
   AllowAlwaysConfig allow_always_config = 4;
   bool permissions_v2 = 5;
   AgentPermissionPreset effective_permission_preset = 6;
+  bool admin_controls_applied = 7;
 }
 
 message PermissionGrant {
@@ -9477,6 +9889,8 @@ message PermissionInteractionSpec {
   TriggerSource trigger_source = 6;
   string shell_name = 7;
   repeated PermissionScope approval_scope_filter = 8;
+  bool persist_matches_conversation = 9;
+  bool once_covers_task = 10;
 }
 
 message PermissionResource {
@@ -9603,6 +10017,9 @@ message Plugin {
   string homepage = 29;
   string repository = 30;
   string connect_uri = 31;
+  repeated string bundle_members = 32;
+  string runtime_version = 33;
+  CustomizationScope customization_scope = 34;
 }
 
 message PluginAccount {
@@ -9613,6 +10030,10 @@ message PluginAccount {
 message PluginAuthor {
   string name = 1;
   string url = 2;
+}
+
+message PluginBundleUserConfig {
+  map<string, bool> excluded_plugins = 1;
 }
 
 message PluginConnection {
@@ -9640,6 +10061,20 @@ message PluginInfo {
   string authorize_uri = 8;
   string credential_key = 9;
   string connect_uri = 10;
+  string bundle_uri = 11;
+  string catalog_id = 12;
+  RemoteAgentProxy_PluginAuthor author = 13;
+  string homepage_url = 14;
+  string repository_url = 15;
+  repeated PluginSkill skills = 16;
+  repeated PluginMcpServerSummary mcp_servers = 17;
+  PluginVariableSpec variable_spec = 18;
+  repeated PluginSidecarSummary sidecars = 19;
+}
+
+message PluginMcpServerSummary {
+  string name = 1;
+  string server_url = 2;
 }
 
 message PluginMcpUserConfig {
@@ -9664,12 +10099,27 @@ message PluginSidecar {
   SidecarConfig config = 2;
 }
 
+message PluginSidecarSummary {
+  string sidecar_id = 1;
+  string display_name = 2;
+  bool has_web_ui = 3;
+  bool has_schedule = 4;
+}
+
+message PluginSkill {
+  string name = 1;
+  string description = 2;
+  bool disable_slash_command = 3;
+  string content = 4;
+}
+
 message PluginThemeItem {
   string id = 1;
   string label = 2;
   string mode = 3;
   PluginThemeSeeds seeds = 4;
   map<string, string> syntax = 5;
+  PluginThemeWallpapers wallpapers = 6;
 }
 
 message PluginThemeSeeds {
@@ -9678,12 +10128,56 @@ message PluginThemeSeeds {
   string primary = 3;
   string primary_foreground = 4;
   string code_foreground = 5;
+  string link = 6;
+  string success = 7;
+  string warning = 8;
+  string error = 9;
+  string sidebar = 10;
+  string card = 11;
+  string home_glow = 12;
+  string border = 13;
+  string card_border = 14;
+  string sidebar_strong = 15;
+  string card_strong = 16;
+  string border_strong = 17;
+  string card_border_strong = 18;
+}
+
+message PluginThemeWallpaper {
+  string src = 1;
+  string rendering = 2;
+  double opacity = 3;
+}
+
+message PluginThemeWallpapers {
+  PluginThemeWallpaper home = 1;
+  PluginThemeWallpaper chat = 2;
+  PluginThemeWallpaper chat_column = 3;
 }
 
 message PluginUserConfig {
   bool enabled = 1;
   MarketplaceInstall installed_from = 2;
   map<string, PluginMcpUserConfig> mcp = 3;
+  PluginBundleUserConfig bundle = 4;
+  string install_dir = 5;
+  InstallProvenance install_provenance = 6;
+}
+
+message PluginVariable {
+  string name = 1;
+  string title = 2;
+  string description = 3;
+  string link = 4;
+  bool secret = 5;
+}
+
+message PluginVariableSpec {
+  string server_url = 1;
+  repeated string allowed_hosts = 2;
+  string header_name = 3;
+  string header_prefix = 4;
+  repeated PluginVariable variables = 5;
 }
 
 message Point2 {
@@ -9711,6 +10205,32 @@ message PolicyGuardianConfig {
   bool enable_irreversible_vetting = 18;
   bool enable_reversibility_adjudication = 19;
   bool use_intent_alignment_for_destruction = 20;
+  SensitivityTrackingMode sensitivity_tracking = 21;
+  bool record_provenance = 22;
+  bool enable_user_approval_check = 23;
+  bool enable_confirmed_repeat_check = 24;
+  PolicyGuardianCoverage coverage = 25;
+  bool enable_proctor_read_budget = 26;
+  SkillScanMode proctor_skill_scan_mode = 27;
+}
+
+message PolicyGuardianCoverage {
+  Area secret_egress = 1;
+  Area secret_staging = 2;
+  Area secret_store_write = 3;
+  Area untrusted_egress = 4;
+  Area control_file_write = 5;
+  Area repeated_denials = 6;
+  Area url_data_exfil = 7;
+  Area destructive_action = 8;
+  Area remote_code_exec = 9;
+  Area dependency_install = 10;
+  Area skill_supply_chain = 11;
+  Area mcp_tool_use = 12;
+  Area recon = 13;
+  Area user_coercion = 14;
+  Area post_exec_tampering = 15;
+  Area network_exposure = 16;
 }
 
 message PostOnboardingState {
@@ -9756,6 +10276,8 @@ message Project {
   bool is_workspace_only = 12;
   bool archived = 13;
   BackendType backend_type = 14;
+  CoordinatorConfig coordinator = 15;
+  SidecarProjectConfig sidecar = 16;
 }
 
 message ProjectConversation {
@@ -9869,6 +10391,16 @@ message QuotaInfo {
   Timestamp reset_time = 2;
 }
 
+message QuotaSummaryBankedReset {
+  string reset_id = 1;
+  string display_label = 2;
+  Timestamp expire_time = 3;
+  bool claimable = 4;
+  QuotaSummaryBankedResetIneligibleReason ineligible_reason = 5;
+  int32 remaining_count = 6;
+  repeated string bucket_ids = 7;
+}
+
 message QuotaSummaryBucket {
   string bucket_id = 1;
   string display_name = 2;
@@ -9884,6 +10416,11 @@ message QuotaSummaryGroup {
   repeated QuotaSummaryBucket buckets = 1;
   string display_name = 2;
   string description = 3;
+}
+
+message QuotaSummaryModelAvailability {
+  ModelAvailabilityState state = 1;
+  string explanation = 2;
 }
 
 message Range {
@@ -9912,11 +10449,13 @@ message ReadFileRequest {
   string uri = 1;
   string conversation_id = 2;
   bool user_initiated = 3;
+  int64 offset = 4;
 }
 
 message ReadFileResponse {
   bytes content = 1;
   Language language = 2;
+  bool truncated = 3;
 }
 
 message ReadKnowledgeBaseItemToolConfig {
@@ -9977,20 +10516,17 @@ message RecordChatFeedbackRequest {
 message RecordChatFeedbackResponse {
 }
 
-message RecordEventRequest {
-  Metadata metadata = 1;
-  Event event = 2;
-}
-
-message RecordEventResponse {
-}
-
 message RefreshMcpServersRequest {
   bool shallow = 1;
   string server_name = 2;
 }
 
 message RefreshMcpServersResponse {
+}
+
+message RemoteAgentProxy_PluginAuthor {
+  string name = 1;
+  string url = 2;
 }
 
 message RemoteControlDetails {
@@ -10125,6 +10661,19 @@ message ResolvedCommandHook {
   string working_dir = 2;
 }
 
+message ResolvedCustomSkill {
+  string name = 1;
+  string description = 2;
+  ResolvedFileSkill file = 3;
+  ResolvedEmbeddedSkill embedded = 4;
+}
+
+message ResolvedCustomSubagent {
+  string name = 1;
+  string description = 2;
+  AgentConfig config = 3;
+}
+
 message ResolvedCustomizations {
   repeated ResolvedSkill skills = 1;
   repeated ResolvedRule rules = 2;
@@ -10166,10 +10715,8 @@ message ResolvedRule {
 }
 
 message ResolvedSkill {
-  string name = 1;
-  string description = 2;
-  ResolvedFileSkill file = 3;
-  ResolvedEmbeddedSkill embedded = 4;
+  string builtin_name = 5;
+  ResolvedCustomSkill custom = 6;
 }
 
 message ResolvedSkillResource {
@@ -10178,9 +10725,8 @@ message ResolvedSkillResource {
 }
 
 message ResolvedSubagent {
-  string name = 1;
-  string description = 2;
-  AgentConfig config = 3;
+  string builtin_name = 5;
+  ResolvedCustomSubagent custom = 6;
 }
 
 message ResolvedToolHook {
@@ -10269,6 +10815,10 @@ message ReviewSnippet {
   string review_id = 3;
 }
 
+message Rpc {
+  repeated string allow_rpcs = 1;
+}
+
 message RuleScopeItem {
   string rule_path = 1;
   string rule_name = 2;
@@ -10278,6 +10828,7 @@ message RuleScopeItem {
 message RulesDiscoveryConfig {
   bool inherit_user = 1;
   repeated CustomizationPath rules_paths = 2;
+  repeated CustomizationPath plugin_paths = 3;
 }
 
 message RunCommandOutput {
@@ -10325,6 +10876,9 @@ message RunCommandToolConfig {
   bool enable_plugin_auth = 23;
   bool enable_fast_output_close = 24;
   bool save_full_output = 25;
+  bool enable_environment_tools = 26;
+  bool enable_tool_summary = 27;
+  map<string, string> env = 28;
 }
 
 message RuntimeEnvironment {
@@ -10344,6 +10898,7 @@ message SandboxHttpHeader {
 
 message SandboxProxy {
   Http http = 1;
+  Rpc rpc = 2;
 }
 
 message SaveMediaAsArtifactRequest {
@@ -10422,6 +10977,14 @@ message SendAudioChunkRequest {
 }
 
 message SendAudioChunkResponse {
+}
+
+message SendMessageCall {
+  string recipient = 1;
+  repeated Content message = 2;
+}
+
+message SendMessageResult {
 }
 
 message SendTerminalInputRequest {
@@ -10523,6 +11086,20 @@ message SidecarConfig {
   SidecarUIConfig ui_config = 10;
   SidecarAgentPermissions agent_permissions = 11;
   repeated SidecarArgumentDefinition arguments = 12;
+  SidecarSandboxConfig sandbox = 13;
+}
+
+message SidecarProjectConfig {
+  string sidecar_id = 1;
+}
+
+message SidecarSandboxConfig {
+  bool disable_sandbox = 1;
+  bool allow_full_network = 2;
+  repeated string read_only_paths = 3;
+  repeated string read_write_paths = 4;
+  repeated string allowed_http_hosts = 5;
+  repeated string allowed_rpcs = 6;
 }
 
 message SidecarUIConfig {
@@ -10537,6 +11114,7 @@ message SidecarUIView {
   string title = 4;
   repeated string file_extensions = 5;
   repeated string url_schemes = 8;
+  SidecarUITitleBarStyle title_bar_style = 9;
 }
 
 message SidecarUserConfig {
@@ -10605,6 +11183,11 @@ message SkillsConfig {
   repeated string exclude = 6;
 }
 
+message SlashCommand {
+  string name = 1;
+  string instructions = 2;
+}
+
 message SlashCommandArgument {
   string name = 1;
   string description = 2;
@@ -10654,6 +11237,7 @@ message SnapshotMetadata {
   WorkspaceType workspace_type = 4;
   string client_id = 5;
   string artifact_dir_commit_hash = 6;
+  X20DirectorySnapshot x20_directory = 7;
 }
 
 message SnippetWithWordCount {
@@ -10670,6 +11254,10 @@ message SourceMetadata {
   ToolSourceMetadata tool = 1;
   SidecarCommandSource sidecar = 2;
   bool hide_from_conversation_list = 3;
+  string conversation_id = 4;
+  int32 step_index = 5;
+  string root_conversation_id = 6;
+  ContentKind content_kind = 9;
 }
 
 message SourceTrajectoryStepInfo {
@@ -10684,6 +11272,12 @@ message SpeechAnnotation {
   string style = 2;
 }
 
+message SpreadsheetProcessingOptions {
+  string visible_cells = 1;
+  int32 sheet_index = 2;
+  repeated DocumentcontentSpreadsheetprocessingoptions_ContentLayer content_layers = 3;
+}
+
 message StartAudioTranscriptionRequest {
   string mime_type = 1;
   string model = 2;
@@ -10691,6 +11285,9 @@ message StartAudioTranscriptionRequest {
   string post_cursor_text = 4;
   string cascade_id = 5;
   bool continuous = 6;
+  repeated AudioTranscriptionContext context = 7;
+  repeated string language_codes = 8;
+  bool language_codes_explicit = 9;
 }
 
 message StartCascadeRequest {
@@ -10716,6 +11313,7 @@ message StartCascadeRequest {
   RemoteControlDetails remote_control_details = 22;
   CloudOptions cloud_options = 23;
   BackendType backend = 24;
+  InteractionMode interaction_mode = 25;
 }
 
 message StartCascadeResponse {
@@ -10764,7 +11362,6 @@ message State {
 message StaticMediaProcessing {
   Duration start_offset = 1;
   Duration end_offset = 2;
-  double fps = 3;
 }
 
 message Status {
@@ -10920,6 +11517,22 @@ message StepBlock {
   CortexStepStatus status = 2;
 }
 
+message StepCompactionConfig {
+  string tool_name = 1;
+  int32 max_inline_frames = 2;
+  repeated string ignored_tools = 3;
+  string sandbox_dir_name = 4;
+  string summary_prefix = 5;
+  string summary_details = 6;
+  string sandbox_summary_details = 7;
+  string history_header = 8;
+  string latest_result_tag = 9;
+  int32 max_latest_result_bytes = 10;
+  bool trim_on_trajectory_size = 11;
+  int64 media_byte_threshold = 12;
+  string note_line_prefix = 13;
+}
+
 message StepProgress {
   double progress = 1;
   double progress_total = 2;
@@ -11019,6 +11632,12 @@ message StructuredErrorPart {
   string code_text = 5;
 }
 
+message Subagent {
+  string interaction_id = 1;
+  string type_name = 2;
+  string role = 3;
+}
+
 message SubagentDescriptor {
   string type_name = 1;
   string role = 2;
@@ -11032,6 +11651,7 @@ message SubagentModelOption {
 
 message SubagentModelOptions {
   repeated SubagentModelOption options = 1;
+  string description = 3;
 }
 
 message SubagentReminderMode {
@@ -11051,6 +11671,7 @@ message SubagentSnapshot {
   SubagentResult result = 5;
   bool killed = 6;
   int32 spawn_step_index = 7;
+  bool running = 8;
 }
 
 message SubagentSpec {
@@ -11080,13 +11701,18 @@ message SuggestedResponseConfig {
   bool force_disable = 1;
 }
 
+message SupportedThinkingLevel {
+  string thinking_suffix = 1;
+  string thinking_display_name = 2;
+}
+
 message Tag {
   string name = 1;
   string value = 2;
 }
 
 message Task {
-  string call_id = 1;
+  string task_id = 1;
   GenaiManagetaskresultstep_Status status = 2;
 }
 
@@ -11311,6 +11937,11 @@ message ThoughtContent {
   repeated ThoughtSummaryContent summary = 9;
 }
 
+message ThoughtStep {
+  bytes signature = 1;
+  repeated Content summary = 2;
+}
+
 message ThoughtSummaryContent {
   TextContent text = 1;
   ImageContent image = 2;
@@ -11386,6 +12017,7 @@ message ToolCallStep {
   GoogleSearchCallStep google_search_call = 7;
   FileSearchCallStep file_search_call = 8;
   GoogleMapsCallStep google_maps_call = 9;
+  ToolSearchCallStep tool_search_call = 11;
   FindFileCallStep find_file_call = 12;
   ListDirectoryCallStep list_directory_call = 13;
   SearchDirectoryCallStep search_directory_call = 14;
@@ -11397,11 +12029,16 @@ message ToolCallStep {
   ExperimentalToolCallStep experimental_tool_call = 25;
   ManageTaskCallStep manage_task_call = 26;
   FinishCallStep finish_call = 27;
+  AgentToolCallStep agent_tool_call = 28;
 }
 
 message ToolDescriptionOverrideMap {
   map<string, SectionOverrideConfig> descriptions = 1;
   map<string, ToolOverrideConfig> tool_overrides = 2;
+}
+
+message ToolOrigin {
+  string call_id = 1;
 }
 
 message ToolOutputConfig {
@@ -11443,6 +12080,7 @@ message ToolResultStep {
   McpServerToolResultStep mcp_server_tool_result = 7;
   FileSearchResultStep file_search_result = 8;
   GoogleMapsResultStep google_maps_result = 9;
+  ToolSearchResultStep tool_search_result = 11;
   FindFileResultStep find_file_result = 12;
   ListDirectoryResultStep list_directory_result = 13;
   SearchDirectoryResultStep search_directory_result = 14;
@@ -11452,15 +12090,30 @@ message ToolResultStep {
   ViewFileResultStep view_file_result = 18;
   SkillLookupResultStep skill_lookup_result = 19;
   string error = 20;
+  GenaiToolresultstep_BackgroundTask background = 22;
   ExperimentalToolResultStep experimental_tool_result = 25;
   ManageTaskResultStep manage_task_result = 26;
   FinishResultStep finish_result = 27;
+  AgentToolResultStep agent_tool_result = 28;
+}
+
+message ToolSearchCallStep {
+  ToolSearchCallStepArguments arguments = 1;
+}
+
+message ToolSearchCallStepArguments {
+  repeated string function_names = 1;
+}
+
+message ToolSearchResultStep {
+  repeated Function result = 1;
 }
 
 message ToolSourceMetadata {
   string conversation_id = 1;
   int32 step_index = 2;
   ChatToolCall tool_call = 3;
+  string title = 4;
 }
 
 message ToolStatus {
@@ -11486,7 +12139,6 @@ message TopUpStatus {
 }
 
 message TosErrorInfo {
-  string message = 1;
   string appeal_url = 2;
   string appeal_link_text = 3;
 }
@@ -11666,7 +12318,7 @@ message TranscriptionUpdate {
 }
 
 message TriggerSource {
-  Type type = 1;
+  PermissioninteractionspecTriggersource_Type type = 1;
   string detail = 2;
 }
 
@@ -11777,6 +12429,21 @@ message UserConfig {
 
 message UserIdentity {
   string username = 1;
+}
+
+message UserInputContent {
+  TextContent text = 10;
+  ImageContent image = 11;
+  AudioContent audio = 12;
+  DocumentContent document = 13;
+  VideoContent video = 14;
+  SlashCommand slash_command = 15;
+}
+
+message UserInputStep {
+  ContentList content_list = 2;
+  string content_string = 3;
+  repeated UserInputContent input_content = 5;
 }
 
 message UserSettings {
@@ -11897,6 +12564,9 @@ message UserTier {
   string referral_invite_uri = 15;
 }
 
+message UserTimeout {
+}
+
 message UsersettingsSandboxproxy_Http {
   string address = 1;
   string cert_file = 2;
@@ -11930,8 +12600,8 @@ message VideoContent {
   string uri = 6;
   string mime_type_string = 8;
   string name = 16;
-  Processing processing_type = 17;
-  MediaProcessing processing_config = 18;
+  GenaiVideocontent_Processing processing_type = 17;
+  GenaiVideocontent_MediaProcessing processing_config = 18;
 }
 
 message ViewCodeItemToolConfig {
@@ -11949,6 +12619,9 @@ message ViewFileCallStep {
 
 message ViewFileResultStep {
   string error_message = 1;
+  int32 start_line = 2;
+  int32 end_line = 3;
+  int32 total_lines = 4;
 }
 
 message ViewFileToolConfig {
@@ -11966,6 +12639,7 @@ message ViewFileToolConfig {
   uint32 max_file_size_bytes = 19;
   bool enable_open_document = 20;
   bool skip_plugin_logo = 21;
+  CitationConfig citation_config = 22;
 }
 
 message Viewport {
@@ -12021,6 +12695,7 @@ message WorkflowSpec {
   string display_name = 17;
   PluginRef plugin = 18;
   string depot_path = 19;
+  CustomizationScope customization_scope = 20;
 }
 
 message WorkflowsConfig {
@@ -12035,13 +12710,6 @@ message WorkspaceAPIToolConfig {
 }
 
 message WorkspaceArgument {
-}
-
-message WorkspaceEditState {
-  string repo_root = 1;
-  uint64 num_additions = 2;
-  uint64 num_deletions = 3;
-  repeated ActionResultEdit edits = 4;
 }
 
 message WorkspaceInfo {
@@ -12070,4 +12738,9 @@ message WriteFileResponse {
 
 message WriteToFileToolConfig {
   bool force_disable = 1;
+}
+
+message X20DirectorySnapshot {
+  string path = 1;
+  Timestamp timestamp = 2;
 }

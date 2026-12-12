@@ -224,6 +224,14 @@ class DirectApiChatBackend(
         cancelActiveStream()
     }
 
+    fun detach() {
+        cancelActiveStream()
+        store.currentConversation.value = null
+        _messages.value = emptyList()
+        _conversationError.value = null
+        _isLoadingConversation.value = false
+    }
+
     override fun deleteConversation(id: String) {
         if (store.currentConversation.value?.id == id) cancelActiveStream()
         _conversations.value = _conversations.value.filterNot { it.id == id }

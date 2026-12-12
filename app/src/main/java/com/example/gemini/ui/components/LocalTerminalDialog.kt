@@ -90,7 +90,12 @@ fun LocalTerminalContent(
     isMaximized: Boolean = true,
     onToggleMaximize: (() -> Unit)? = null,
     onDragDelta: ((Float) -> Unit)? = null,
-    onRetry: (() -> Unit)? = null
+    onRetry: (() -> Unit)? = null,
+    showSessionHeader: Boolean = true,
+    focusScreenMode: com.example.gemini.AppViewMode? = com.example.gemini.AppViewMode.TERMINAL,
+    showKeyboardOnOpen: Boolean = true,
+    isVisible: Boolean = true,
+    coveredForA11y: Boolean = false
 ) {
     val context = LocalContext.current
 
@@ -188,9 +193,10 @@ fun LocalTerminalContent(
     val focusCoordinator = LocalAppFocusCoordinator.current
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
-    DisposableEffect(focusCoordinator, currentTerminalView) {
+    DisposableEffect(focusCoordinator, currentTerminalView, focusScreenMode) {
+        if (focusScreenMode == null) return@DisposableEffect onDispose {}
         focusCoordinator.registerScreen(
-            mode = com.example.gemini.AppViewMode.TERMINAL,
+            mode = focusScreenMode,
             onRequestFocus = {
                 val tv = currentTerminalView
                 if (tv != null) {
@@ -205,9 +211,10 @@ fun LocalTerminalContent(
             }
         )
         onDispose {
-            focusCoordinator.unregisterScreen(com.example.gemini.AppViewMode.TERMINAL)
+            focusCoordinator.unregisterScreen(focusScreenMode)
         }
     }
+    HideFromTalkBackWhile(currentTerminalView, !isVisible || coveredForA11y)
 
     LaunchedEffect(savedFontSize) {
         val currentSp = (terminalTextSize / density.density).roundToInt()
@@ -298,7 +305,7 @@ fun LocalTerminalContent(
                 .fillMaxSize()
                 .background(backgroundColor)
         ) {
-            if (customSession != null) {
+            if (customSession != null && showSessionHeader) {
                 val isSessExited by activeSession.isExited.collectAsState()
                 val activeTitle by activeSession.title.collectAsState()
                 val currentOnDragDelta by rememberUpdatedState(onDragDelta)
@@ -596,7 +603,7 @@ fun LocalTerminalContent(
                                 attachSession(activeSession.terminalSession)
                                 activeSession.terminalSession.emulator?.setCursorStyle()
                                 currentTerminalView = this
-                                post {
+                                if (showKeyboardOnOpen) post {
                                     requestFocus()
                                     val imm = ctx.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                                     imm.showSoftInput(this, 0)

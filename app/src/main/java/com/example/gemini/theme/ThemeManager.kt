@@ -382,6 +382,14 @@ object AppColors {
     val terminalBg: Color get() = ThemeManager.colors.terminalBg
     val terminalFg: Color get() = ThemeManager.colors.terminalFg
     val terminalCursor: Color get() = ThemeManager.colors.terminalCursor
+
+    /** Whether the terminal is light: what is drawn on [terminalBg] must be dark. */
+    val terminalIsLight: Boolean get() = terminalBg.luminance() > 0.5f
+
+    /** Text or an icon drawn on [terminalBg], adapting when terminal is light. */
+    fun onTerminal(onDark: Color, lightAlpha: Float = 1f): Color =
+        if (terminalIsLight) terminalFg.copy(alpha = onDark.alpha * lightAlpha) else onDark
+
     val inverseSurface: Color get() = ThemeManager.colors.inverseSurface
     val inverseOnSurface: Color get() = ThemeManager.colors.inverseOnSurface
 }
