@@ -1,8 +1,9 @@
 {
-  "version_code": 267,
-  "version_name": "2.4.27",
+  "version_code": 268,
+  "version_name": "2.4.28",
   "min_supported_version_code": 1,
   "changelog": [
+    "Fix ChatScreenKt VerifyError crash on launch by splitting chat overlays into modular components below the DEX 255-register ceiling (all Phase A/B/C features preserved)",
     "Add Phase C productivity suite: Project Checkpoints, AI Teams & Routines, DeepSeek Harness (dsh), Connect to PC, Virtual Screen, and Home Screen Widgets/Shortcuts",
     "Add Attention Hub notifications/banners, agent Run Panel & status bubble, inline media cards, Jump-to-bottom button settings, grouped agent steps, message stats & reply cost, and App Font Scale",
     "Add STEM & diagram rendering (Mermaid, chemistry, plots, geometry, physics, TikZ), custom agent skills & subagents panel, and Developer Options (logs, runtime info, CPU/process monitor)",
