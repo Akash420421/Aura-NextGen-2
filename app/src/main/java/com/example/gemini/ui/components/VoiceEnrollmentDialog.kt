@@ -376,7 +376,7 @@ fun VoiceEnrollmentDialog(
                                         val pcm = AuraLiveVoiceManager.recordVoiceMatchAudio(
                                             context = context,
                                             stopFlag = enrollStopFlag,
-                                            maxDurationMs = 3600L,
+                                            maxDurationMs = 7000L,
                                             onAmplitude = { amp -> liveMicAmp = amp }
                                         )
                                         isRecordingEnroll = false
@@ -485,7 +485,7 @@ fun VoiceEnrollmentDialog(
                                         val pcm = AuraLiveVoiceManager.recordVoiceMatchAudio(
                                             context = context,
                                             stopFlag = testStopFlag,
-                                            maxDurationMs = 3200L,
+                                            maxDurationMs = 5000L,
                                             onAmplitude = { amp -> liveMicAmp = amp }
                                         )
                                         isTestingVoice = false

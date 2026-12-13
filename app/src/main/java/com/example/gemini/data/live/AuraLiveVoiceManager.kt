@@ -297,7 +297,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     suspend fun recordVoiceMatchAudio(
         context: Context,
         stopFlag: java.util.concurrent.atomic.AtomicBoolean,
-        maxDurationMs: Long = 3500L,
+        maxDurationMs: Long = 7000L,
         onAmplitude: (Float) -> Unit = {}
     ): ByteArray? = withContext(Dispatchers.IO) {
         val granted = androidx.core.content.ContextCompat.checkSelfPermission(
@@ -507,6 +507,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     fun startSession(context: Context) {
         if (isLive()) return
         VoskWakeWordEngine.pauseForLiveSession()
+        if (JarvisPreferences.respondOnlyToMyVoice.value && OwnerVoiceManager.hasEnrolledProfile() &&
+            VoskModelManager.speakerModel == null
+        ) {
+            VoskModelManager.init(context.applicationContext)
+        }
         appContext = context.applicationContext
         AuraMemoryV2.init(context)
         phoneControlManager = PhoneControlManager(context.applicationContext)
@@ -573,9 +578,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     vs == VoiceState.SPEAKING_BARGE_IN_PENDING -> Phase.LISTENING
                     vs == VoiceState.SPEAKING ||
                         vs == VoiceState.NOTIFICATION_READOUT -> Phase.SPEAKING
-                    // Mic is live and streaming: LISTENING means "ready to hear you", so it must
-                    // display/listens as Listening… (IDLE_READY is only the pre-session state).
-                    vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.LISTENING
+                    // Mic is live in standby (nobody speaking yet): show "Speak to ask" instead of
+                    // staying stuck on "Listening..." while quiet.
+                    vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.IDLE_READY
                     else -> Phase.IDLE_READY
                 }
                 _phase.value = nextPhase
@@ -962,6 +967,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     override fun onAssistantTextReceived(textChunk: String) {
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
+        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val stripped = HindiAsrNormalizer.stripSystemNoiseTags(textChunk)
         if (stripped.isBlank()) return
         sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTextChunk(stripped))

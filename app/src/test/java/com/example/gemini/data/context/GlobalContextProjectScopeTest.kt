@@ -128,4 +128,13 @@ class GlobalContextProjectScopeTest {
         assertTrue(GlobalContext.hasExplicitProjectSignal("Continue working on flipkart-clone", "flipkart-clone"))
         assertTrue(GlobalContext.hasExplicitProjectSignal("Fix the React navbar bug in App.tsx", "flipkart-clone"))
     }
+
+    @Test
+    fun `direct api builtInText omits website discovery and termux shell bloat`() {
+        val directPrompt = GlobalContext.builtInText(isDirectApi = true)
+        assertTrue(directPrompt.contains("Aura Identity"))
+        assertFalse(directPrompt.contains("Website Discovery"))
+        assertFalse(directPrompt.contains("/data/user/0"))
+        assertFalse(directPrompt.contains("DISCOVERY mode"))
+    }
 }

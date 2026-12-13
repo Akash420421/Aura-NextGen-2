@@ -169,6 +169,8 @@ class VoiceSessionController(
     private var continuousTurnVerified: Boolean = false
     private var continuousStreamedAnySpeech: Boolean = false
     private var continuousSilenceRunFrames: Int = 0
+    private var continuousSpeechOnsetFrames: Int = 0
+    private var continuousSpeechDipFrames: Int = 0
     private val continuousPreRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
     private var lastModelAudioEnqueueMs: Long = 0L
     // True once barge-in candidate frames were already streamed live during SPEAKING
@@ -301,6 +303,8 @@ class VoiceSessionController(
         continuousTurnVerified = false
         continuousStreamedAnySpeech = false
         continuousSilenceRunFrames = 0
+        continuousSpeechOnsetFrames = 0
+        continuousSpeechDipFrames = 0
         continuousPreRollRing.clear()
     }
 
@@ -547,6 +551,9 @@ class VoiceSessionController(
             audioPlayer?.flush()
             bargeInPolicy.reset()
             localVadGate.resetSpeakingCandidate()
+            ownerVerifiedLeaseExpiresAtMs = 0L
+            continuousSpeechOnsetFrames = 0
+            continuousSpeechDipFrames = 0
             uiCallbacks?.onAmplitudeChanged(0f)
             if (currentState != VoiceState.LISTENING) {
                 transitionTo(VoiceState.LISTENING, "muted_by_user")
@@ -1157,6 +1164,13 @@ class VoiceSessionController(
 
         if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT) {
             continuousSilenceRunFrames++
+            if (continuousSpeechOnsetFrames > 0) {
+                continuousSpeechDipFrames++
+                if (continuousSpeechDipFrames > 1) {
+                    continuousSpeechOnsetFrames = 0
+                    continuousSpeechDipFrames = 0
+                }
+            }
             uiCallbacks?.onAmplitudeChanged(0f)
 
             // Continuous uplink: once a user turn has started, trailing/inter-word silence
@@ -1173,13 +1187,14 @@ class VoiceSessionController(
                 speakerPreStreamState != SpeakerPreStreamState.VERIFYING &&
                 speakerPreStreamState != SpeakerPreStreamState.REJECTED
             if (shouldStreamIdleSilence) {
-                ws.sendAudioChunk(rawFrame)
+                ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES))
             }
 
-            // Forward up to ~1s trailing room silence after valid speech so server VAD closes cleanly.
+            // Forward clean digital silence after valid speech so server VAD closes promptly
+            // even in a noisy room (streaming raw fan/ambient hum during PROCESSING stalls VAD).
             // PROCESSING starts at ~760ms, matching the server's 750ms end-of-speech sensitivity.
             if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 50) {
-                ws.sendAudioChunk(rawFrame)
+                ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES))
                 if (continuousSilenceRunFrames == 38 && currentState == VoiceState.USER_SPEAKING) {
                     lastUserSpeechEndedAtMs = clockMs()
                     awaitingFirstAudioAfterSpeech = true
@@ -1231,6 +1246,7 @@ class VoiceSessionController(
 
         // Speech candidate detected (quiet, normal, or loud harmonic voice)
         continuousSilenceRunFrames = 0
+        continuousSpeechDipFrames = 0
         if (continuousTurnRejected) {
             uiCallbacks?.onAmplitudeChanged(0f)
             return
@@ -1239,6 +1255,14 @@ class VoiceSessionController(
         val now = clockMs()
         val hasValidLease = now < ownerVerifiedLeaseExpiresAtMs
         if (!speakerLockActive || hasValidLease || continuousTurnVerified) {
+            // Require >= 4 sustained voiced frames (~80ms) before opening a new unverified turn so
+            // single room creaks/static bumps cannot trigger endless "Thinking..." loops; 300ms pre-roll
+            // still delivers the complete first syllable cleanly once speech holds.
+            if (!continuousStreamedAnySpeech && !speakerLockActive) {
+                continuousSpeechOnsetFrames++
+                if (continuousSpeechOnsetFrames < 4) return
+            }
+            continuousSpeechOnsetFrames = 0
             if (!continuousStreamedAnySpeech) {
                 speakerTurnRejected = false
                 bargeInTurnAwaitingTranscript = false
@@ -1401,6 +1425,7 @@ class VoiceSessionController(
     private fun rejectContinuousOwnerTurn(reason: String, notifyHint: Boolean) {
         continuousTurnRejected = true
         speakerTurnRejected = true
+        ownerVerifiedLeaseExpiresAtMs = 0L
         speakerPreStreamState = SpeakerPreStreamState.REJECTED
         ownerStage1Tried = false
         pendingSpeakerPreRoll = emptyList()
@@ -1448,6 +1473,7 @@ class VoiceSessionController(
     }
 
     private fun fallbackToListening(reason: String) {
+        ownerVerifiedLeaseExpiresAtMs = 0L
         if (!sessionActive) {
             transitionTo(VoiceState.IDLE, reason)
             return

@@ -127,7 +127,13 @@ object GlobalContext {
         get() = BuildConfig.FLAVOR.startsWith("termux") && !AuthPreferences.isRemoteEndpoint()
 
     /** The built-in context for the current setup (Settings shows exactly this). [h]: the heading level of its sections. */
-    fun builtInText(h: String = "##"): String = buildString {
+    fun builtInText(h: String = "##", isDirectApi: Boolean = false): String = buildString {
+        if (isDirectApi) {
+            append("$h Aura Identity & Direct Chat Rules\n")
+            append("- You are Aura, a helpful, concise, skilled AI assistant. Answer the user's request directly — if they ask to build a web app, HTML/CSS/JS, or UI, provide the complete working code right away (or inside a ```html_app block so it runs live in chat) instead of forcing discovery questionnaires.\n")
+            append("- Do NOT mention internal tools, Termux shell, or voice protocols unless the user explicitly asks about them.")
+            return@buildString
+        }
         if (runsInTermux) {
             append("$h Where you run\n")
             append("- Android, inside Termux (Aura AI app): no root, no sudo; /tmp, /usr, /etc are not usable.\n")
@@ -136,8 +142,7 @@ object GlobalContext {
         }
         append("$h Aura Unified Identity & Web/App Build Contract\n")
         append("- Identity: You are Aura, one seamless AI assistant. Never expose internal sub-agent/delegation mechanics or ask the user to manually click '+' to create a new chat.\n")
-        append("- Website Discovery Mode (mandatory): When the user asks to build a website, portfolio, or app, OR the first message contains `[WEBSITE DISCOVERY MODE]`, you are in DISCOVERY mode. Do NOT create files, write code, run commands, create a project, install packages, or start a preview server. First collect complete requirements like Claude would, in small question groups: purpose, brand/business name, target audience, pages/sections, content, language (Hindi/English/Hinglish), theme/colors, visual style, icons, animations/transitions, features, references, and special requirements. Ask detailed questions, summarize after each round, and keep going until every requirement is clear. Then present a complete Requirements Summary and ask for explicit final confirmation ('haan build karo' / 'build karo' / 'approved'). Only after final confirmation may you switch to BUILD mode. If the user says 'tum decide kar lo', propose sensible defaults, but still wait for final confirmation before writing any code.\n")
-        append("- Build Mode (only after explicit final confirmation): write `requirements.md`, then build strictly against it. Never start building during discovery.\n")
+        append("- Website Discovery Handoff: ONLY when the first message explicitly starts with `[WEBSITE DISCOVERY MODE]` (handed off from Voice mode) and you receive `[WEBSITE DISCOVERY GATE]`, follow DISCOVERY mode until confirmed. In normal typed chat, build directly when asked unless key ambiguity genuinely blocks starting.\n")
         append("- Strict Requirements Contract:\n")
         append("  1. Theme Lock: If the user asks for a light/white glassmorphism theme, build genuine light backgrounds (#FFFFFF/#F8FAFC) with translucent light glass surfaces and dark legible text (#0F172A). NEVER silently default to dark/black neon themes.\n")
         append("  2. Multi-File & Stack Lock: If the user asks for separate HTML/CSS/JS or a React/Vite/Next project, create clean modular files (`index.html`, `styles.css`, `script.js` or framework files) — NEVER collapse everything into a single inline `index.html`.\n")
@@ -166,10 +171,12 @@ object GlobalContext {
     }
 
     /** The first-message context of a normal chat, or null when there is nothing to send. */
-    fun firstMessageBody(): String? {
+    fun firstMessageBody(isDirectApi: Boolean = false): String? {
         val parts = mutableListOf<String>()
-        if (_builtInEnabled.value) parts += builtInText()
-        com.example.gemini.data.render.RenderBundle.promptSection(canReadFiles = canReadAppFiles)?.let { parts += it }
+        if (_builtInEnabled.value) parts += builtInText(isDirectApi = isDirectApi)
+        if (!isDirectApi) {
+            com.example.gemini.data.render.RenderBundle.promptSection(canReadFiles = canReadAppFiles)?.let { parts += it }
+        }
         val own = active().filter { !it.everyMessage }
         if (own.isNotEmpty()) parts += "## The user's own instructions\n" + entriesBlock(own)
         return parts.takeIf { it.isNotEmpty() }?.joinToString("\n\n")
@@ -240,21 +247,28 @@ object GlobalContext {
     }
 
     /** Changes whenever the first-message context changes. */
-    fun fingerprint(): String = Integer.toHexString((firstMessageBody() ?: "").hashCode())
+    fun fingerprint(isDirectApi: Boolean = false): String =
+        Integer.toHexString((firstMessageBody(isDirectApi = isDirectApi) ?: "").hashCode())
 
     /**
      * A normal chat message with the hidden context in front. [chatId]: the chat on screen (blank for a new one);
      * [hasEarlierMessages]: the chat already has messages. Returns the prompt and, when the first-message context was
      * included, its fingerprint (record it with [markSent] once the chat id is known).
      */
-    fun wrap(chatId: String?, hasEarlierMessages: Boolean, text: String, after: Boolean = false): Pair<String, String?> {
-        val first = firstMessageBody()
-        val fp = fingerprint()
+    fun wrap(
+        chatId: String?,
+        hasEarlierMessages: Boolean,
+        text: String,
+        after: Boolean = false,
+        isDirectApi: Boolean = false
+    ): Pair<String, String?> {
+        val first = firstMessageBody(isDirectApi = isDirectApi)
+        val fp = fingerprint(isDirectApi = isDirectApi)
         val known = chatId?.takeIf { it.isNotBlank() }?.let { id -> synchronized(sent) { sent[id] } }
         val isCasualGreeting = known == null && isCasualNonProjectText(text)
         val fresh = !hasEarlierMessages || known == RESTARTED
         val sendFirst = first != null && !isCasualGreeting && (fresh || known != fp)
-        val every = if (isCasualGreeting) null else everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
+        val every = if (isCasualGreeting || isDirectApi) null else everyMessageBody(chatId = chatId, hasEarlierMessages = hasEarlierMessages)
         if (!sendFirst && every == null) {
             return if (isCasualGreeting && _builtInEnabled.value) {
                 val light = "[Aura app context: You are Aura, a friendly, concise AI assistant. Reply naturally to greetings without running shell commands, reading files or SKILL.md, or pitching plugins.]"

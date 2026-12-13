@@ -72,11 +72,11 @@ object HindiAsrNormalizer {
     )
 
     private val NON_SPEECH_BRACKETED_REGEX = Regex(
-        """^[\[\(\*<]?\s*(?:nospeech|no[\s_-]*speech|music|applause|laughter|silence|noise|inaudible|background\s+noise|background\s+music|singing|cough|sigh|typing|static|hum|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
+        """^[\[\(\*<]?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|laughter|silence|silent|noise|inaudible|background\s+noise|background\s+music|singing|cough|sigh|typing|static|hum|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
         RegexOption.IGNORE_CASE
     )
     private val SYSTEM_NOISE_TAG_REGEX = Regex(
-        """(?iu)</?\s*(?:nospeech|no_speech|silence|music|noise|inaudible|laughter|applause)\s*>|[\[\(]\s*(?:nospeech|no[\s_-]*speech|music|applause|silence|inaudible|noise)\s*[\]\)]"""
+        """(?iu)</?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|silence|music|noise|inaudible|laughter|applause)\s*/?\s*>|[\[\(]\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|silence|inaudible|noise)\s*[\]\)]"""
     )
     private val SPANISH_ACCENT_OR_FILLER_REGEX = Regex(
         """(?iu)(?:[ñ¿¡áéíóú]|(?<!\p{L})(?:gracias|subt[ií]tulos|suscr[ií]bete|bienvenidos|entonces|tambi[eé]n|buenos|buenas|siguiente|m[uú]sica|aplausos|hablamos)(?!\p{L}))"""
@@ -240,9 +240,23 @@ object HindiAsrNormalizer {
         return text
     }
 
+    private val BARE_SILENCE_LEAK_REGEX = Regex(
+        """(?iu)^(?:silent|silence|stay\s+silent|no\s+speech\s+detected)(?:[\s.,!?;:]+(?:silent|silence))*[\s.,!?;:]*$"""
+    )
+
+    fun isAssistantNoiseLeakChunk(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isBlank()) return false
+        if (NON_SPEECH_BRACKETED_REGEX.matches(trimmed)) return true
+        val stripped = stripSystemNoiseTags(trimmed)
+        if (stripped.isBlank()) return true
+        return BARE_SILENCE_LEAK_REGEX.matches(stripped)
+    }
+
     private val MEANINGLESS_NON_CONVERSATIONAL_SOLO = setOf(
         "um", "umm", "ummm", "uh", "uhh", "uhhh", "er", "err", "ah", "ahh", "ahhh",
-        "sh", "shh", "shhh", "hm", "hmm", "hmmm", "mm", "mmm", "tsk", "cough", "ahem"
+        "sh", "shh", "shhh", "hm", "hmm", "hmmm", "mm", "mmm", "tsk", "cough", "ahem",
+        "silent", "silence"
     )
 
     /**

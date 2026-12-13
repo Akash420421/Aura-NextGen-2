@@ -1,6 +1,7 @@
 package com.example.gemini.data.live
 
 import java.util.Locale
+import kotlin.math.max
 
 enum class BargeInClass {
     CLASS_A_NOISE,
@@ -188,10 +189,12 @@ class BargeInPolicy(
 
         val elapsedPendingMs = nowMs - pendingStartedAtMs
         val sustainedMs = decision.consecutiveSpeechMs
+        val speakerLock = speakerGate.isEnabled && speakerGate.isEnrolled
+        val confirmRequiredMs = if (speakerLock) max(VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN, 320L) else VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN
+        val timeoutLimitMs = if (speakerLock) max(VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS, 600L) else VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS
 
-        // Class C confirmation threshold reached (240 ms sustained speech; local fallback —
-        // server `interrupted` normally confirms first because audio streams continuously)
-        if (sustainedMs >= VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN) {
+        // Class C confirmation threshold reached (240 ms normal / >= 320 ms when x-vector owner lock active)
+        if (sustainedMs >= confirmRequiredMs) {
             val captured = bufferedBargeInFrames.toList()
             val segmentPcm = concatBufferedFrames()
             val speakerDecision = speakerGate.allow(
@@ -217,7 +220,7 @@ class BargeInPolicy(
         }
 
         // Speech stopped or timed out before reaching confirm threshold -> abort -> resume 100%
-        if (sustainedMs == 0L || elapsedPendingMs >= VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS) {
+        if (sustainedMs == 0L || elapsedPendingMs >= timeoutLimitMs) {
             bufferedBargeInFrames.clear()
             pendingStartedAtMs = 0L
             return BargeInAction.RejectPendingAndResume(

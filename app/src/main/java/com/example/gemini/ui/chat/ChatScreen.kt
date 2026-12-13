@@ -3608,8 +3608,11 @@ fun ChatScreen(
                     } else ChatInputBar(
                         isOnline = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) !com.example.gemini.ui.dsh.dshStateOnScreen().isBlocking
                             else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.OFFLINE && codexState != com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED && codexState != com.example.gemini.data.agent.codex.CodexState.DISABLED && codexState != com.example.gemini.data.agent.codex.CodexState.OUTDATED
-                            else if (isOpenCodeChat) !openCodeState.isBlocking else if (isClaudeChat) !claudeState.isBlocking else systemConnectionState.canSend,
-                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                            else if (isOpenCodeChat) !openCodeState.isBlocking
+                            else if (isClaudeChat) !claudeState.isBlocking
+                            else if (isApiKeyChat) directApiConfigured.isNotEmpty()
+                            else systemConnectionState.canSend,
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
                             com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "DeepSeek Harness is not installed yet. See Settings → DeepSeek Harness."
                             com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use DeepSeek Harness."
@@ -3626,7 +3629,8 @@ fun ChatScreen(
                             com.example.gemini.data.agent.claude.ClaudeStatus.NOT_INSTALLED -> "Claude Code is not installed. Set it up in Settings."
                             com.example.gemini.data.agent.claude.ClaudeStatus.BRIDGE_OUTDATED -> "Restart the local server to use Claude Code."
                             else -> "The local server is offline. Start it to send messages."
-                        } else "Server is offline. Start the server to send messages.",
+                        } else if (isApiKeyChat) "Add an API key in Keys & Endpoints to send messages."
+                        else "Server is offline. Start the server to send messages.",
                         selectedModel = currentModel,
                         quota = currentQuota,
                         thinkingPreference = thinkingPref,

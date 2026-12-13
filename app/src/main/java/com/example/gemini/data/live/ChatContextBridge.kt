@@ -249,6 +249,7 @@ object ChatContextBridge {
     }
 
     fun recordVoiceAssistantTurn(textChunk: String) {
+        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val convId = activeVoiceConvId ?: return
         VoiceSessionStore.appendAssistantText(convId, textChunk)
         val vm = viewModel ?: return

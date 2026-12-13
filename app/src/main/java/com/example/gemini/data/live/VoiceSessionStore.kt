@@ -184,6 +184,7 @@ object VoiceSessionStore {
 
     fun appendAssistantText(conversationId: String, textChunk: String) {
         if (textChunk.isEmpty()) return
+        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val updatedSession: PersistedVoiceSession
         val targetMessage: ChatMessage
         synchronized(activeSessions) {

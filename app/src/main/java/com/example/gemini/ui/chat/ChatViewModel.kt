@@ -836,8 +836,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // a Jarvis chat on screen: its message carries Jarvis' hidden note (or goes to the voice Jarvis chat as a typed turn)
         val jarvis = com.example.gemini.data.jarvis.JarvisController
         val chatId = currentConversation.value?.id
-        // Website discovery gate: while collecting requirements, forbid building until explicit final confirmation.
-        val websiteNote = com.example.gemini.data.website.WebsiteDiscoverySession.directiveFor(chatId, content, messages.value)
+        // Website discovery gate: only for coding agents handed off from Voice mode (never API-key chat).
+        val websiteNote = if (isDirectApiActive) null
+            else com.example.gemini.data.website.WebsiteDiscoverySession.directiveFor(chatId, content, messages.value)
         val withWebsite = if (websiteNote != null && !withVol.contains("[WEBSITE DISCOVERY MODE]")) {
             "$websiteNote\n\n$withVol"
         } else withVol
@@ -970,7 +971,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Settings → Agents → Global context, hidden in front of the message ([after]: behind it); a new chat is remembered once it has its id. */
     private fun withGlobalContext(chatId: String?, text: String, after: Boolean = false): String {
         val hasEarlier = messages.value.any { m -> m.role == MessageRole.USER }
-        val (prompt, fingerprint) = com.example.gemini.data.context.GlobalContext.wrap(chatId, hasEarlier, text, after)
+        val (prompt, fingerprint) = com.example.gemini.data.context.GlobalContext.wrap(
+            chatId = chatId,
+            hasEarlierMessages = hasEarlier,
+            text = text,
+            after = after,
+            isDirectApi = isDirectApiActive
+        )
         if (fingerprint != null && chatId.isNullOrBlank()) {
             viewModelScope.launch {
                 kotlinx.coroutines.withTimeoutOrNull(120_000) { currentConversation.first { !it?.id.isNullOrBlank() } }

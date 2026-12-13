@@ -154,8 +154,13 @@ class NonSpeechAcousticFilter {
 
         consecutiveTransientFrames = 0
 
-        // Gentle stationary ambient adaptation only when near floor without clear harmonic voicing
-        if (rms < ambientFloorRms * 1.35f && harmonicVoicingRatio < 0.48f) {
+        // Stationary unvoiced / low-voicing ambient noise adapts the floor cleanly (up & down)
+        // so steady room/fan hum never keeps triggering empty "Thinking..." loops, while harmonic
+        // soft speech (>= 0.52 voicing) passes unobstructed.
+        if (harmonicVoicingRatio < 0.45f && rms < 0.04f) {
+            ambientFloorRms = ambientFloorRms * 0.96f + rms * 0.04f
+        }
+        if (rms < ambientFloorRms * 1.45f && harmonicVoicingRatio < 0.52f) {
             ambientFloorRms = ambientFloorRms * 0.94f + rms * 0.06f
             return FrameAnalysis(
                 verdict = FrameVerdict.SILENCE_OR_AMBIENT,

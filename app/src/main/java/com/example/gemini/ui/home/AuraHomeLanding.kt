@@ -563,7 +563,7 @@ fun VoiceLanguagePickerModal(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Voice & Mic Settings",
+                        text = "Spoken Language",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = Color(0xFF1A1A1A)
@@ -594,16 +594,6 @@ fun VoiceLanguagePickerModal(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color(0xFFF8F7FA),
-                        border = BorderStroke(1.dp, Color(0x14000000)),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                    ) {
-                        com.example.gemini.ui.components.MicSensitivityControls(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
-                        )
-                    }
                     options.forEach { (tag, label, desc) ->
                         val isSelected = currentLang == tag
                         Surface(

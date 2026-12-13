@@ -256,9 +256,13 @@ class OwnerVoiceAndFilterTest {
     fun `normalizer and prompt reject cough fillers and enforce non-conversational silence`() {
         assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("[cough]"))
         assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("[throat clearing]"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("<no speech detected>"))
         assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("umm"))
         assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("uhh"))
         assertFalse(HindiAsrNormalizer.isNoiseOrForeignHallucination("hey aura volume kam karo"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("<no speech detected>"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("silent"))
+        assertFalse(HindiAsrNormalizer.isAssistantNoiseLeakChunk("Phone silent kar do"))
 
         val prompt = AuraVoicePromptProfile.compileRealtimePrompt(enforceMalePersona = true)
         assertNotNull(prompt)

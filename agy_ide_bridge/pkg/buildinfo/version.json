@@ -1,13 +1,13 @@
 {
-  "version_code": 269,
-  "version_name": "2.4.29",
+  "version_code": 270,
+  "version_name": "2.4.30",
   "min_supported_version_code": 1,
   "changelog": [
-    "Unify Thought and Execute triggers onto one horizontal row and fold all turn steps (including Read file) into a single Execute dropdown",
-    "Restore normal 16sp/24sp AI response typography across paragraphs, lists, and headings",
-    "Pack offline STEM & diagram rendering bundle directly inside the APK so all math, chemistry, plots, geometry, simulations, TikZ, and Mermaid work automatically without setup",
-    "Hide chat date dividers, reply token stats pill, composer Prompts/Turbo/Allow-all clutter chips, Settings STEM/Backups entries, Drawer Run item, and System Authorizations duplicate header",
-    "Move Teams above More in the navigation drawer and replace Waking up Antigravity branding with active agent names"
+    "Show 'Speak to ask' while Voice Mode is idle and suppress fan/ambient loops and <no speech detected> leaks",
+    "Show only Spoken Language options in the Voice Mode language popup",
+    "Extend Voice Match recording window to 7s and enforce strict fail-closed Owner Voice Verification",
+    "Fix API key (OpenRouter) chat auth/send gating and remove Website Discovery / Termux prompt bloat",
+    "Replace remaining Antigravity sign-in branding with Expert"
   ],
   "is_critical": false
 }

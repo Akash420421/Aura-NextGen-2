@@ -543,7 +543,7 @@ class AgyChatBackend(
         if (!feedbackMsg.isNullOrBlank()) {
             _authFeedbackMessage.tryEmit(feedbackMsg)
         } else if (accountChanged && !emailMismatchWithTarget && authed.email.isNotBlank() && !authed.email.equals(emailBefore, ignoreCase = true)) {
-            _authFeedbackMessage.tryEmit("Antigravity now uses ${authed.email}")
+            _authFeedbackMessage.tryEmit("Expert now uses ${authed.email}")
         }
 
         val syncOk = if (emailMismatchWithTarget) false else refreshQuotasAndModelsSync(
@@ -864,7 +864,7 @@ class AgyChatBackend(
                 return@launch
             }
 
-            _authFeedbackMessage.tryEmit("Initiating sign-in with Antigravity...")
+            _authFeedbackMessage.tryEmit("Initiating sign-in with Expert...")
 
             // 1. Poll for successful auth completion concurrently every 800ms
             startLoginPoll(hubUrl)
