@@ -33,6 +33,11 @@ class AudioPlayer(
     private var currentGain: Float = VoiceConfig.FULL_PLAYBACK_GAIN
     @Volatile
     private var lastVoiceSample: Int = 0
+    @Volatile
+    private var duckRampGeneration: Int = 0
+    // Slow playback AGC (owned by enqueue thread = session actor; reset per turn).
+    @Volatile
+    private var agcGain: Float = 1.0f
     private var playbackThread: Thread? = null
 
     init {
@@ -75,6 +80,7 @@ class AudioPlayer(
     fun resetTurnProgress() {
         bytesPlayedInTurn.set(0L)
         lastVoiceSample = 0
+        agcGain = 1.0f
     }
 
     fun getTurnPlaybackDurationMs(): Long {
@@ -82,33 +88,71 @@ class AudioPlayer(
         return bytesPlayedInTurn.get() / 96L
     }
 
-    fun setDuckGain(gain: Float) {
+    fun setDuckGain(gain: Float, smoothMs: Int = VoiceConfig.PLAYBACK_DUCK_RAMP_MS.toInt()) {
         val clamped = gain.coerceIn(0.05f, 1.0f)
-        currentGain = clamped
-        synchronized(trackLock) {
-            runCatching {
-                audioTrack?.let { track ->
-                    if (track.state == AudioTrack.STATE_INITIALIZED) {
-                        track.setVolume(clamped)
+        val generation = ++duckRampGeneration
+        if (smoothMs <= 0) {
+            currentGain = clamped
+            applyTrackVolume(clamped)
+        } else {
+            val startGain = currentGain
+            Thread {
+                val steps = (smoothMs / 8).coerceAtLeast(1)
+                for (step in 1..steps) {
+                    if (generation != duckRampGeneration || !isRunning.get()) break
+                    val fraction = step.toFloat() / steps.toFloat()
+                    val value = startGain + (clamped - startGain) * fraction
+                    currentGain = value
+                    applyTrackVolume(value)
+                    try {
+                        Thread.sleep(8)
+                    } catch (_: InterruptedException) {
+                        break
                     }
                 }
+                if (generation == duckRampGeneration) {
+                    currentGain = clamped
+                    applyTrackVolume(clamped)
+                }
+            }.apply {
+                name = "AudioPlayerGainRamp"
+                isDaemon = true
+                start()
             }
         }
         VoiceDiagnostics.logPlayback(
             if (clamped < 0.99f) "ducked" else "resumed",
-            "gain=$clamped"
+            "gain=$clamped smoothMs=$smoothMs"
         )
     }
 
+    private fun applyTrackVolume(value: Float) {
+        synchronized(trackLock) {
+            runCatching {
+                audioTrack?.let { track ->
+                    if (track.state == AudioTrack.STATE_INITIALIZED) {
+                        track.setVolume(value)
+                    }
+                }
+            }
+        }
+    }
+
     fun duckForPossibleBargeIn() {
-        setDuckGain(VoiceConfig.BARGE_IN_DUCK_GAIN)
+        setDuckGain(
+            VoiceConfig.BARGE_IN_DUCK_GAIN,
+            smoothMs = VoiceConfig.PLAYBACK_DUCK_RAMP_MS.toInt()
+        )
     }
 
     fun restoreFullVolume() {
         if (isPaused.get()) {
             resumePlayback()
         }
-        setDuckGain(VoiceConfig.FULL_PLAYBACK_GAIN)
+        setDuckGain(
+            VoiceConfig.FULL_PLAYBACK_GAIN,
+            smoothMs = VoiceConfig.PLAYBACK_RESTORE_RAMP_MS.toInt()
+        )
     }
 
     fun pausePlayback() {
@@ -238,8 +282,61 @@ class AudioPlayer(
             val (upsampled, nextLast) = AudioUtils.upsample24kTo48k(pcmData, lastVoiceSample)
             lastVoiceSample = nextLast
             if (upsampled.isNotEmpty()) {
+                normalizeChunkInPlace(upsampled)
                 audioQueue.offer(upsampled)
             }
+        }
+    }
+
+    /**
+     * Slow AGC toward a consistent RMS target + soft limiter. Attack is fast (level drops
+     * quickly when audio gets loud), release is slow (gain recovers over many chunks) so
+     * sentence-to-sentence loudness from the model does not pump up and down audibly.
+     */
+    private fun normalizeChunkInPlace(pcm48k: ByteArray) {
+        val sampleCount = pcm48k.size / 2
+        if (sampleCount <= 0) return
+
+        var sumSquares = 0.0
+        var i = 0
+        while (i + 1 < pcm48k.size) {
+            val sample = (pcm48k[i].toInt() and 0xFF) or (pcm48k[i + 1].toInt() shl 8)
+            val signed = if (sample >= 32768) sample - 65536 else sample
+            sumSquares += (signed.toDouble() * signed) / (32767.0 * 32767.0)
+            i += 2
+        }
+        val rms = kotlin.math.sqrt(sumSquares / sampleCount.toDouble()).toFloat()
+
+        if (rms > 0.004f) {
+            val desired = (VoiceConfig.PLAYBACK_TARGET_RMS / rms).coerceIn(
+                VoiceConfig.PLAYBACK_AGC_MIN_GAIN,
+                VoiceConfig.PLAYBACK_AGC_MAX_GAIN
+            )
+            val alpha = if (desired < agcGain) 0.30f else 0.05f
+            agcGain += (desired - agcGain) * alpha
+        } else {
+            // Drift back toward unity gain during silence so the next turn starts neutral.
+            agcGain += (1.0f - agcGain) * 0.02f
+        }
+
+        val limiterThreshold = 0.92f * 32767f
+        val headroom = 32767f - limiterThreshold
+        val gain = agcGain
+        var pos = 0
+        while (pos + 1 < pcm48k.size) {
+            val raw = (pcm48k[pos].toInt() and 0xFF) or (pcm48k[pos + 1].toInt() shl 8)
+            val signed = (if (raw >= 32768) raw - 65536 else raw).toFloat()
+            var value = signed * gain
+            val absValue = kotlin.math.abs(value)
+            if (absValue > limiterThreshold) {
+                val excess = (absValue - limiterThreshold) / headroom
+                val compressed = limiterThreshold + headroom * (1.0 - kotlin.math.exp(-excess.toDouble())).toFloat()
+                value = if (value < 0f) -compressed else compressed
+            }
+            val clamped = value.coerceIn(-32767f, 32767f).toInt()
+            pcm48k[pos] = (clamped and 0xFF).toByte()
+            pcm48k[pos + 1] = ((clamped shr 8) and 0xFF).toByte()
+            pos += 2
         }
     }
 
@@ -247,6 +344,21 @@ class AudioPlayer(
      * Instantly flushes audio playback upon confirmed user barge-in / interruption.
      */
     fun flush() {
+        // Brief fade-out first so confirmed barge-in does not click/pop on the speaker.
+        duckRampGeneration++
+        if (isPlayingState.get()) {
+            val startGain = currentGain
+            val fadeSteps = (VoiceConfig.PLAYBACK_FADE_OUT_MS / 8L).toInt().coerceIn(1, 6)
+            for (step in 1..fadeSteps) {
+                val value = startGain * (1f - step.toFloat() / (fadeSteps + 1).toFloat())
+                applyTrackVolume(value)
+                try {
+                    Thread.sleep(8)
+                } catch (_: InterruptedException) {
+                    break
+                }
+            }
+        }
         val droppedChunks = audioQueue.size
         audioQueue.clear()
         lastVoiceSample = 0

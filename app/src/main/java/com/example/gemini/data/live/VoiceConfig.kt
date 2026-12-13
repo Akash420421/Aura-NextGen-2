@@ -52,9 +52,12 @@ object VoiceConfig {
 
     // --- Local VAD & Ambient Noise Gating ---
     const val SPEECH_PROB_THRESHOLD_IDLE = 0.6f
-    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.85f
+    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.80f
     const val MIN_SPEECH_MS_TO_START_TURN = 250L
-    const val MIN_SPEECH_MS_TO_BARGE_IN = 400L
+    // Local fallback barge-in confirm (server VAD `interrupted` usually arrives first).
+    // Audio is streamed continuously, so even a sub-threshold short command ("next reel")
+    // reaches Gemini; this threshold only gates stopping local playback.
+    const val MIN_SPEECH_MS_TO_BARGE_IN = 240L
     const val END_OF_SPEECH_SILENCE_MS = 900L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 6.0f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
@@ -73,7 +76,7 @@ object VoiceConfig {
 
     // --- Optional Speaker Verification Gate & Session Lease ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
-    const val SPEAKER_MIN_SEGMENT_MS = 400L
+    const val SPEAKER_MIN_SEGMENT_MS = 240L
     const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (Part 7 EARLY_VERIFICATION_FRAMES parity)
     const val OWNER_VERIFY_WINDOW_MS = 800L // 2-stage: 320ms -> 800ms
     const val OWNER_SESSION_LEASE_MS = 20_000L // ek turn ka lease
@@ -81,10 +84,20 @@ object VoiceConfig {
     const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
 
     // --- Barge-In & Sentence Resume ---
-    const val BARGE_IN_DUCK_GAIN = 0.30f
+    // Gentle candidate duck only (never the old 30% dip that pumped volume up/down).
+    // Confirmed interruption stops playback outright via fade+flush.
+    const val BARGE_IN_DUCK_GAIN = 0.68f
     const val FULL_PLAYBACK_GAIN = 1.0f
-    const val BARGE_IN_PENDING_TIMEOUT_MS = 500L
-    const val BARGE_IN_STOP_DEADLINE_MS = 300L
+    const val BARGE_IN_PENDING_TIMEOUT_MS = 400L
+    const val BARGE_IN_STOP_DEADLINE_MS = 250L
+    const val PLAYBACK_FADE_OUT_MS = 30L
+    const val PLAYBACK_DUCK_RAMP_MS = 40L
+    const val PLAYBACK_RESTORE_RAMP_MS = 60L
+
+    // --- Playback Level Normalizer (slow AGC + soft limiter, prevents level pumping) ---
+    const val PLAYBACK_TARGET_RMS = 0.12f
+    const val PLAYBACK_AGC_MIN_GAIN = 0.55f
+    const val PLAYBACK_AGC_MAX_GAIN = 1.9f
     const val BACKCHANNEL_MAX_DURATION_MS = 1200L
     const val OFFER_RESUME_AFTER_INTERRUPT = true
     const val PLAYBACK_RESUME_TAIL_HOLD_MS = 180L
@@ -119,6 +132,8 @@ object VoiceConfig {
     // --- State Machine Watchdog Timeouts (Fallback safely to LISTENING) ---
     const val STATE_TIMEOUT_USER_SPEAKING_MS = 25_000L
     const val STATE_TIMEOUT_PROCESSING_MS = 6_500L
+    // While a tool/action is running, PROCESSING must not fall back to LISTENING mid-work.
+    const val STATE_TIMEOUT_PROCESSING_ACTION_MS = 30_000L
     const val STATE_TIMEOUT_SPEAKING_MS = 120_000L
     const val STATE_TIMEOUT_BARGE_IN_PENDING_MS = 500L
     const val STATE_TIMEOUT_NOTIFICATION_READOUT_MS = 45_000L

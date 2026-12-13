@@ -67,7 +67,7 @@ class BargeInPolicyTest {
     }
 
     @Test
-    fun `class C sustained 400ms speech confirms interrupt with buffered frames`() {
+    fun `class C sustained 240ms speech confirms interrupt with buffered frames`() {
         VoiceDiagnostics.debugEnabled = false
         val fakeEngine = FakeVadEngine(0.94f)
         var now = 2000L
@@ -156,7 +156,7 @@ class BargeInPolicyTest {
     }
 
     @Test
-    fun `aedp is 90ms and controller honors ServerInterrupted during USER_SPEAKING while guarding unconfirmed pending`() {
+    fun `aedp is 90ms and controller honors ServerInterrupted during pending and USER_SPEAKING`() {
         VoiceDiagnostics.debugEnabled = false
         assertEquals(90L, VoiceConfig.LOUDSPEAKER_AEDP_MS)
 
@@ -169,11 +169,12 @@ class BargeInPolicyTest {
             override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
         }
 
-        // Unconfirmed SPEAKING_BARGE_IN_PENDING stays pending on ServerInterrupted
+        // Server VAD is source of truth: even unconfirmed SPEAKING_BARGE_IN_PENDING honors
+        // ServerInterrupted immediately (mic already streamed, audio already heard by server)
         val pendingController = VoiceSessionController()
         pendingController.startSessionForTest(ws, initialState = VoiceState.SPEAKING_BARGE_IN_PENDING)
         pendingController.driveEventForTest(VoiceSessionController.VoiceEvent.ServerInterrupted)
-        assertEquals(VoiceState.SPEAKING_BARGE_IN_PENDING, pendingController.state.value)
+        assertEquals(VoiceState.LISTENING, pendingController.state.value)
 
         // USER_SPEAKING honors ServerInterrupted cleanly without losing user turn state
         val tracker = PendingSpeechTracker()

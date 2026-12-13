@@ -157,12 +157,15 @@ class HeadsetAudioRouter(
     @Suppress("DEPRECATION")
     private fun requestVoiceFocus() {
         if (hasFocus) return
+        // A live voice conversation is an ongoing call, not a one-shot command:
+        // AUDIOFOCUS_GAIN is the correct long-lived focus. TRANSIENT_EXCLUSIVE can be
+        // silently dropped when the screen locks on some OEMs, leaving the mic muted.
         val result = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val attrs = AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
+            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setAcceptsDelayedFocusGain(true)
                 .setOnAudioFocusChangeListener(focusChangeListener)
@@ -173,12 +176,25 @@ class HeadsetAudioRouter(
             audioManager.requestAudioFocus(
                 focusChangeListener,
                 AudioManager.STREAM_VOICE_CALL,
-                AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
+                AudioManager.AUDIOFOCUS_GAIN
             )
         }
         hasFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
         VoiceDiagnostics.logVoice('I', "audio_focus_request granted=$hasFocus code=$result")
     }
+
+    /**
+     * Re-asserts communication focus and the speaker/headset route after the screen
+     * turns off/on or a lock-screen keyguard event: some OEM audio HALs reset the
+     * route (and transient focus) on lock, which otherwise makes live voice go silent.
+     */
+    fun reassert(reason: String) {
+        VoiceDiagnostics.logVoice('I', "audio_route_reassert reason=$reason hasFocus=$hasFocus")
+        runCatching { requestVoiceFocus() }
+        runCatching { routeToOptimalAudio() }
+    }
+
+    fun hasAudioFocus(): Boolean = hasFocus
 
     @Suppress("DEPRECATION")
     private fun abandonVoiceFocus() {

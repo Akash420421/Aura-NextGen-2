@@ -171,7 +171,7 @@ class BargeInPolicy(
             if (decision.consecutiveSpeechMs <= VoiceConfig.CLASS_A_BRIEF_SOUND_MAX_MS && !decision.isFrameSpeech) {
                 return BargeInAction.Ignore
             }
-            // Candidate speech detected while assistant talks -> enter Class B pending & duck to 30%
+            // Candidate speech detected while assistant talks -> enter Class B pending & gentle duck
             if (decision.isFrameSpeech && decision.consecutiveSpeechMs >= VoiceConfig.FRAME_DURATION_MS) {
                 bufferedBargeInFrames.clear()
                 bufferedBargeInFrames.add(frame.copyOf())
@@ -181,7 +181,7 @@ class BargeInPolicy(
             return BargeInAction.Ignore
         }
 
-        // Currently in SPEAKING_BARGE_IN_PENDING (ducked to 30%)
+        // Currently in SPEAKING_BARGE_IN_PENDING (gently ducked)
         if (decision.isFrameSpeech) {
             bufferedBargeInFrames.add(frame.copyOf())
         }
@@ -189,7 +189,8 @@ class BargeInPolicy(
         val elapsedPendingMs = nowMs - pendingStartedAtMs
         val sustainedMs = decision.consecutiveSpeechMs
 
-        // Class C confirmation threshold reached (400 ms sustained speech)
+        // Class C confirmation threshold reached (240 ms sustained speech; local fallback —
+        // server `interrupted` normally confirms first because audio streams continuously)
         if (sustainedMs >= VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN) {
             val captured = bufferedBargeInFrames.toList()
             val segmentPcm = concatBufferedFrames()
@@ -215,7 +216,7 @@ class BargeInPolicy(
             }
         }
 
-        // Speech stopped or timed out before reaching 400 ms -> Class A/B abort -> resume 100%
+        // Speech stopped or timed out before reaching confirm threshold -> abort -> resume 100%
         if (sustainedMs == 0L || elapsedPendingMs >= VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS) {
             bufferedBargeInFrames.clear()
             pendingStartedAtMs = 0L

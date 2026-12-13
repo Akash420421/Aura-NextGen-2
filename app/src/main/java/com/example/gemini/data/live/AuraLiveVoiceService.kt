@@ -8,6 +8,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -32,6 +33,7 @@ class AuraLiveVoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var statusJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -64,7 +66,25 @@ class AuraLiveVoiceService : Service() {
                 val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
                 wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aura:live-voice-session").apply {
                     setReferenceCounted(false)
-                    acquire(2 * 60 * 60 * 1000L) // 2 hours max
+                    acquire(WAKELOCK_TIMEOUT_MS)
+                }
+            }
+        }
+
+        // Screen-off Wi-Fi power save can stall the Gemini Live WebSocket. A high-perf /
+        // low-latency Wi-Fi lock keeps duplex audio flowing while the phone is locked.
+        if (wifiLock == null) {
+            runCatching {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+                } else {
+                    @Suppress("DEPRECATION")
+                    WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                }
+                wifiLock = wm?.createWifiLock(mode, "aura:live-voice-wifi")?.apply {
+                    setReferenceCounted(false)
+                    acquire()
                 }
             }
         }
@@ -75,6 +95,12 @@ class AuraLiveVoiceService : Service() {
                 if (phase == AuraLiveVoiceManager.Phase.IDLE) {
                     stopSelf()
                     return@collectLatest
+                }
+
+                // Re-acquire after the wakelock timeout on long calls so the CPU never
+                // sleeps mid-conversation while the screen is off.
+                runCatching {
+                    if (wakeLock?.isHeld != true) wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
                 }
 
                 val status = when (phase) {
@@ -131,6 +157,7 @@ class AuraLiveVoiceService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setContentIntent(openIntent)
             .addAction(0, "End Voice Call", stopIntent)
             .build()
@@ -143,6 +170,10 @@ class AuraLiveVoiceService : Service() {
             if (wakeLock?.isHeld == true) wakeLock?.release()
         }
         wakeLock = null
+        runCatching {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        }
+        wifiLock = null
         super.onDestroy()
     }
 
@@ -150,6 +181,7 @@ class AuraLiveVoiceService : Service() {
         private const val TAG = "AuraLiveVoiceService"
         private const val CHANNEL_ID = "aura_live_voice"
         private const val NOTIF_ID = 8842
+        private const val WAKELOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L // 6 hours; re-acquired per phase
         const val ACTION_STOP = "com.example.gemini.live.STOP"
 
         fun start(context: Context) {

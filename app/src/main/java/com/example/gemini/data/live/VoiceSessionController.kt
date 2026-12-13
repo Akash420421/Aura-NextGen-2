@@ -1,6 +1,10 @@
 package com.example.gemini.data.live
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import androidx.core.content.ContextCompat
 import com.example.gemini.data.jarvis.JarvisPreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExecutorCoroutineDispatcher
@@ -114,6 +118,8 @@ class VoiceSessionController(
 
         data object PumpNotificationQueue : VoiceEvent()
         data class StateTimeout(val expectedState: VoiceState, val generation: Long) : VoiceEvent()
+        /** Screen off / lock / unlock: re-assert call audio focus and the speaker route. */
+        data class ReassertAudio(val reason: String) : VoiceEvent()
     }
 
     private val _state = MutableStateFlow(VoiceState.IDLE)
@@ -130,6 +136,9 @@ class VoiceSessionController(
     private var eventChannel: Channel<VoiceEvent>? = null
     private var watchdogJob: Job? = null
     private var notifPumpJob: Job? = null
+    private var focusRetryJob: Job? = null
+    private var screenStateReceiver: BroadcastReceiver? = null
+    private var sessionContext: Context? = null
 
     private val stateGeneration = AtomicLong(0L)
 
@@ -162,6 +171,9 @@ class VoiceSessionController(
     private var continuousSilenceRunFrames: Int = 0
     private val continuousPreRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
     private var lastModelAudioEnqueueMs: Long = 0L
+    // True once barge-in candidate frames were already streamed live during SPEAKING
+    // (auto mode), so a later local confirm must not re-send them (duplicate onset).
+    private var streamedFramesDuringAssistantTurn: Boolean = false
 
     private var transport: VoiceAudioTransport? = null
     private var uiCallbacks: VoiceUiCallbacks? = null
@@ -175,7 +187,6 @@ class VoiceSessionController(
     private var bargeInTurnAwaitingTranscript: Boolean = false
     private var bargeInInterruptTimeMs: Long = 0L
     private var speakerTurnRejected: Boolean = false
-    private var pendingResumeOfferAwaitingReply: Boolean = false
     private var pendingResumeAfterBackchannel: Boolean = false
     private var lastTurnEndedAtMs: Long = 0L
     private var lastUserSpeechEndedAtMs: Long = 0L
@@ -335,7 +346,16 @@ class VoiceSessionController(
             }
             is VoiceEvent.ActionExecutionStateChanged -> {
                 isActionRunning = event.running
-                if (!event.running) {
+                if (event.running) {
+                    // Tool work can legitimately exceed the 6.5s PROCESSING watchdog:
+                    // extend it so status stays truthful (Working…) instead of flipping
+                    // back to listening while the action is still running.
+                    refreshProcessingWatchdog(VoiceConfig.STATE_TIMEOUT_PROCESSING_ACTION_MS)
+                } else {
+                    if (currentState == VoiceState.PROCESSING) {
+                        // Fresh window for the model to reply after tool results are sent.
+                        refreshProcessingWatchdog(VoiceConfig.STATE_TIMEOUT_PROCESSING_MS)
+                    }
                     scheduleNotificationPump()
                 }
             }
@@ -344,6 +364,7 @@ class VoiceSessionController(
                     audioPlayer?.flush()
                     bargeInPolicy.reset()
                     localVadGate.resetSpeakingCandidate()
+                    streamedFramesDuringAssistantTurn = false
                     currentTurnIsNotificationReadout = false
                     pendingSpeechTracker.clearRemainder()
                     uiCallbacks?.onAmplitudeChanged(0f)
@@ -362,6 +383,11 @@ class VoiceSessionController(
                 tryDispatchNextQueuedOutput()
             }
             is VoiceEvent.StateTimeout -> handleStateTimeout(event.expectedState, event.generation)
+            is VoiceEvent.ReassertAudio -> {
+                if (sessionActive) {
+                    headsetRouter?.reassert(event.reason)
+                }
+            }
         }
     }
 
@@ -378,7 +404,6 @@ class VoiceSessionController(
         bargeInTurnAwaitingTranscript = false
         speakerTurnRejected = false
         resetSpeakerPreStream()
-        pendingResumeOfferAwaitingReply = false
         pendingResumeAfterBackchannel = false
         spokenSentenceBuf.clear()
         notificationQueue.clear()
@@ -401,6 +426,9 @@ class VoiceSessionController(
             onAudioFocusChange = { focus -> dispatch(VoiceEvent.AudioFocusChanged(focus)) },
             onRouteChanged = { info -> dispatch(VoiceEvent.AudioRouteChanged(info)) }
         ).apply { start() }
+
+        // Screen off / lock must not silence live voice: re-assert focus + route on keyguard events.
+        registerScreenStateReceiver(event.context)
 
         audioPlayer = AudioPlayer(
             onPlaybackStateChanged = { playing -> dispatch(VoiceEvent.PlaybackStateChanged(playing)) },
@@ -442,6 +470,9 @@ class VoiceSessionController(
         watchdogJob = null
         notifPumpJob?.cancel()
         notifPumpJob = null
+        focusRetryJob?.cancel()
+        focusRetryJob = null
+        unregisterScreenStateReceiver()
 
         localVadGate.forceCloseOpenTurn()
         localVadGate.reset()
@@ -533,33 +564,83 @@ class VoiceSessionController(
         when (focusState) {
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT,
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT_CAN_DUCK -> {
-                pausedByFocusLoss = true
-                audioRecorder?.setMuted(true)
-                if (currentState == VoiceState.SPEAKING ||
-                    currentState == VoiceState.NOTIFICATION_READOUT ||
-                    currentState == VoiceState.SPEAKING_BARGE_IN_PENDING
-                ) {
-                    audioPlayer?.pausePlayback()
-                }
-                if (currentState == VoiceState.USER_SPEAKING) {
-                    localVadGate.forceCloseOpenTurn()
-                    transport?.sendActivityEnd()
-                    fallbackToListening("audio_focus_lost_transient")
-                }
+                // Keyguard/notification sounds ask for transient focus on some OEMs. A real
+                // call never mutes its mic or stops mid-sentence for that, so neither do we:
+                // the system ducks the *other* app. Only re-check the route afterwards.
+                pausedByFocusLoss = false
+                audioRecorder?.setMuted(mutedByUser)
+                scheduleFocusReassert("focus_lost_transient")
             }
             HeadsetAudioRouter.AudioFocusState.LOST -> {
                 pausedByFocusLoss = true
                 audioRecorder?.setMuted(true)
                 audioPlayer?.flush()
                 fallbackToListening("audio_focus_lost")
+                scheduleFocusReassert("focus_lost")
             }
             HeadsetAudioRouter.AudioFocusState.GAINED -> {
+                focusRetryJob?.cancel()
+                focusRetryJob = null
                 pausedByFocusLoss = false
                 audioRecorder?.setMuted(mutedByUser)
                 audioPlayer?.resumePlayback()
                 scheduleNotificationPump()
             }
         }
+    }
+
+    private fun scheduleFocusReassert(reason: String) {
+        focusRetryJob?.cancel()
+        focusRetryJob = actorScope?.launch {
+            repeat(3) { attempt ->
+                delay(2_000L)
+                if (!sessionActive) return@launch
+                val router = headsetRouter ?: return@launch
+                if (router.hasAudioFocus()) return@launch
+                router.reassert("retry_${attempt + 1}_$reason")
+            }
+        }
+    }
+
+    private fun registerScreenStateReceiver(context: Context) {
+        sessionContext = context.applicationContext
+        if (screenStateReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val reason = when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> "screen_off"
+                    Intent.ACTION_SCREEN_ON -> "screen_on"
+                    Intent.ACTION_USER_PRESENT -> "user_present"
+                    else -> "screen_event"
+                }
+                dispatch(VoiceEvent.ReassertAudio(reason))
+            }
+        }
+        runCatching {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            screenStateReceiver = receiver
+        }.onFailure {
+            VoiceDiagnostics.logVoice('W', "screen_state_receiver_register_failed: ${it.message}")
+        }
+    }
+
+    private fun unregisterScreenStateReceiver() {
+        val receiver = screenStateReceiver
+        screenStateReceiver = null
+        if (receiver != null) {
+            runCatching { sessionContext?.unregisterReceiver(receiver) }
+        }
+        sessionContext = null
     }
 
     private fun handleMicFrame(event: VoiceEvent.MicFrameCaptured) {
@@ -573,32 +654,26 @@ class VoiceSessionController(
         val softBoost = softSpeechBoostProvider()
         val manualControl = (transport?.isManualActivityControl() == true)
         val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost)
+        val isCough = acoustic?.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT
 
-        // Suppress sudden non-conversational cough bursts & extreme clipping screams early
-        if (acoustic != null &&
-            (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT ||
-                acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SHOUT_OR_CLIPPING)
-        ) {
-            if (!assistantTalking && speakerPreStreamState == SpeakerPreStreamState.VERIFYING) {
-                pendingSpeakerFrames.clear()
-                pendingSpeakerFrameCount = 0
-                pendingSpeakerRmsSumDb = 0.0
-                ownerStage1Tried = false
-                speakerPreStreamState = SpeakerPreStreamState.IDLE
-            }
-            uiCallbacks?.onAmplitudeChanged(0f)
-            return
-        }
+        // Continuous uplink (auto VAD): the server owns speech detection, so mic frames stream
+        // even while the assistant is talking — a short barge-in ("next reel") must reach Gemini
+        // immediately, not wait for local confirmation. Local VAD only drives UI + fast duck/stop.
+        // Owner-lock buffering still applies until verified/leased (privacy gate, not acoustic gate).
+        val speakerLockActiveEarly = speakerGate.isEnabled && speakerGate.isEnrolled
+        val hasOwnerLease = clockMs() < ownerVerifiedLeaseExpiresAtMs
+        val canStreamAuto = !manualControl &&
+            (!speakerLockActiveEarly || hasOwnerLease || continuousTurnVerified)
 
-        // Prevent speaker feedback self-interruption during 90ms loudspeaker AEDP decay window
+        // Echo guard for LOCAL barge-in evaluation only (network stream unaffected): ignore
+        // self-echo candidates in the first 90ms after model audio hits a loudspeaker.
+        var suppressLocalBargeEval = false
         if (assistantTalking && !manualControl) {
             val isHeadset = lastRouteInfo?.isHeadsetConnected == true
             val withinAedp = !isHeadset && (clockMs() - lastModelAudioEnqueueMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
-            if (withinAedp && currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
+            suppressLocalBargeEval = withinAedp &&
+                currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
                 acoustic != null && acoustic.harmonicVoicingRatio < 0.52f
-            ) {
-                return
-            }
         }
 
         val vadDecision = localVadGate.processFrame(
@@ -610,6 +685,15 @@ class VoiceSessionController(
 
         if (assistantTalking) {
             val frameForBarge = acoustic?.processedPcm ?: event.pcm16k
+            // Stream first: even a sub-threshold command must reach the server immediately.
+            if (canStreamAuto) {
+                transport?.sendAudioChunk(frameForBarge)
+                streamedFramesDuringAssistantTurn = true
+            }
+            // Coughs never duck/stop playback locally; the server neural VAD decides.
+            if (isCough || suppressLocalBargeEval) {
+                return
+            }
             val action = bargeInPolicy.evaluateFrameWhileSpeaking(
                 inPendingState = (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING),
                 frame = frameForBarge,
@@ -621,13 +705,14 @@ class VoiceSessionController(
                 is BargeInAction.EnterPendingAndDuck -> {
                     prePendingState = currentState
                     audioPlayer?.duckForPossibleBargeIn()
-                    VoiceDiagnostics.logBargeIn("pending", "CLASS_B", "candidate_speech_duck_30pct")
+                    VoiceDiagnostics.logBargeIn("pending", "CLASS_B", "candidate_speech_gentle_duck")
                     transitionTo(VoiceState.SPEAKING_BARGE_IN_PENDING, "barge_in_class_b_pending")
                 }
                 is BargeInAction.RejectPendingAndResume -> {
                     VoiceDiagnostics.logBargeIn("rejected", "CLASS_B", action.reason)
                     localVadGate.resetSpeakingCandidate()
                     audioPlayer?.restoreFullVolume()
+                    streamedFramesDuringAssistantTurn = false
                     val resumeState = if (audioPlayer?.isPlaying() == true) prePendingState else VoiceState.LISTENING
                     transitionTo(resumeState, "barge_in_rejected_${action.reason}")
                 }
@@ -640,6 +725,26 @@ class VoiceSessionController(
                     transitionTo(prePendingState, "backchannel_pause_resume")
                 }
             }
+            return
+        }
+
+        // Cough/transient while not talking: stream it (server neural VAD ignores non-speech)
+        // but never let it open a local user turn or contaminate owner verification.
+        // Loud/shouted speech deliberately falls through — it must be heard like normal speech.
+        if (isCough) {
+            if (speakerPreStreamState == SpeakerPreStreamState.VERIFYING) {
+                pendingSpeakerFrames.clear()
+                pendingSpeakerFrameCount = 0
+                pendingSpeakerRmsSumDb = 0.0
+                ownerStage1Tried = false
+                speakerPreStreamState = SpeakerPreStreamState.IDLE
+            }
+            if (canStreamAuto && !continuousTurnRejected &&
+                speakerPreStreamState != SpeakerPreStreamState.REJECTED
+            ) {
+                transport?.sendAudioChunk(event.pcm16k)
+            }
+            uiCallbacks?.onAmplitudeChanged(0f)
             return
         }
 
@@ -781,30 +886,53 @@ class VoiceSessionController(
         uiCallbacks?.onUserTurnStarted()
 
         val seedFrames = localVadGate.promoteBargeInToActiveTurn(action.capturedFrames)
+        // This frame was already streamed during the confirmed barge-in; mark the turn open so
+        // subsequent frames continue the same turn and trailing silence closes it normally.
+        // The idle pre-roll ring from before playback is stale and must never leak into it.
+        continuousPreRollRing.clear()
+        continuousStreamedAnySpeech = true
+        continuousSilenceRunFrames = 0
         transitionTo(VoiceState.USER_SPEAKING, "class_c_barge_in_${action.reason}")
         transport?.let { ws ->
-            ws.sendActivityStart()
-            for (frame in seedFrames) {
-                ws.sendAudioChunk(frame)
+            if (ws.isManualActivityControl()) {
+                ws.sendActivityStart()
+                for (frame in seedFrames) {
+                    ws.sendAudioChunk(frame)
+                }
+            } else if (!streamedFramesDuringAssistantTurn) {
+                // Auto mode but frames were held back (owner-lock buffering): flush the
+                // buffered onset now that the local speaker gate has confirmed.
+                for (frame in seedFrames) {
+                    ws.sendAudioChunk(frame)
+                }
+                streamedFramesDuringAssistantTurn = true
             }
+            // Auto mode with live streaming: frames already reached the server — resending
+            // the seed would duplicate the onset and garble the first words.
         }
     }
 
     private fun handleServerInterrupted() {
-        // Ignore raw server-side interrupt while unconfirmed Class B candidate is still pending;
-        // once local VAD confirms speech (or user is already speaking), honor server interrupt cleanly.
-        if (!bargeInTurnAwaitingTranscript &&
-            currentState == VoiceState.SPEAKING_BARGE_IN_PENDING
-        ) {
-            return
-        }
+        // Server VAD is the source of truth (mic streams continuously, including during
+        // playback): always honor `interrupted` immediately, even from the unconfirmed
+        // Class B pending state. Playback stops with fade+flush; user audio already
+        // streamed is what the server is answering, so no local confirm is required.
+        val wasAssistantTalking = currentState == VoiceState.SPEAKING ||
+            currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
+            currentState == VoiceState.NOTIFICATION_READOUT
         val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
         audioPlayer?.flush()
         pendingSpeechTracker.captureRemainderOnInterrupt(playedMs)
         bargeInPolicy.reset()
         localVadGate.resetSpeakingCandidate()
+        streamedFramesDuringAssistantTurn = false
         spokenSentenceBuf.clear()
         uiCallbacks?.onSpokenSentenceUpdated("")
+        if (wasAssistantTalking) {
+            bargeInTurnAwaitingTranscript = true
+            bargeInInterruptTimeMs = clockMs()
+            VoiceDiagnostics.logBargeIn("confirmed", "SERVER_VAD", "server_interrupted_honored")
+        }
         if (currentState != VoiceState.IDLE && currentState != VoiceState.USER_SPEAKING) {
             transitionTo(VoiceState.LISTENING, "server_interrupted")
         }
@@ -826,6 +954,11 @@ class VoiceSessionController(
             currentState != VoiceState.NOTIFICATION_READOUT &&
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
         ) {
+            streamedFramesDuringAssistantTurn = false
+            // Audio captured before this assistant turn began is stale for the next user turn;
+            // during playback the local VAD pre-roll (fresh) feeds barge-in confirmation instead.
+            continuousPreRollRing.clear()
+            continuousSilenceRunFrames = 0
             player.resetTurnProgress()
             val isNotif = currentTurnIsNotificationReadout
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
@@ -889,30 +1022,22 @@ class VoiceSessionController(
         val finishedNotification = currentTurnIsNotificationReadout
         currentTurnIsNotificationReadout = false
 
-        // If user just asked a backchannel interruption that paused us, or completed answering a barge-in:
+        // Only a pure backchannel ("hmm", "haan", "ok") resumes the interrupted answer.
+        // Real questions/corrections never trigger the old "Pichhli baat poori karun?" prompt —
+        // Gemini already heard the user's full utterance and must answer that instead.
         if (!finishedNotification &&
             offerResumeProvider() &&
+            pendingResumeAfterBackchannel &&
             pendingSpeechTracker.hasUnspokenRemainder() &&
             !pendingSpeechTracker.offeredResumeForCurrentRemainder &&
             pendingSpeechTracker.lastTurnWasInformationalOrNotification
         ) {
-            if (pendingResumeAfterBackchannel) {
-                pendingResumeAfterBackchannel = false
-                val rem = pendingSpeechTracker.consumeRemainder()
-                if (!rem.isNullOrBlank()) {
-                    transitionTo(VoiceState.PROCESSING, "auto_resume_after_backchannel")
-                    transport?.sendExactDirective(
-                        "[RESUME_INTERRUPTED_SPEECH] Continue naturally from where you paused: $rem",
-                        turnComplete = true
-                    )
-                    return
-                }
-            } else {
-                pendingSpeechTracker.markResumeOffered()
-                pendingResumeOfferAwaitingReply = true
-                transitionTo(VoiceState.PROCESSING, "offer_resume_after_interrupt")
+            pendingResumeAfterBackchannel = false
+            val rem = pendingSpeechTracker.consumeRemainder()
+            if (!rem.isNullOrBlank()) {
+                transitionTo(VoiceState.PROCESSING, "auto_resume_after_backchannel")
                 transport?.sendExactDirective(
-                    "[RESUME_OFFER] Briefly ask ONLY: 'Pichhli baat poori karun?' and wait for user reply.",
+                    "[RESUME_INTERRUPTED_SPEECH] Continue naturally from where you paused: $rem",
                     turnComplete = true
                 )
                 return
@@ -936,22 +1061,6 @@ class VoiceSessionController(
             if (cls == BargeInClass.BACKCHANNEL && pendingSpeechTracker.hasUnspokenRemainder()) {
                 pendingResumeAfterBackchannel = true
                 VoiceDiagnostics.logBargeIn("rejected", "BACKCHANNEL", "phrase=$lower")
-            }
-        }
-
-        if (pendingResumeOfferAwaitingReply) {
-            pendingResumeOfferAwaitingReply = false
-            if (isAffirmativeReply(lower)) {
-                val rem = pendingSpeechTracker.consumeRemainder()
-                if (!rem.isNullOrBlank()) {
-                    transport?.sendExactDirective(
-                        "[RESUME_INTERRUPTED_SPEECH] Speak this remaining answer completely and naturally: $rem",
-                        turnComplete = true
-                    )
-                    return
-                }
-            } else {
-                pendingSpeechTracker.clearRemainder()
             }
         }
     }
@@ -1050,15 +1159,33 @@ class VoiceSessionController(
             continuousSilenceRunFrames++
             uiCallbacks?.onAmplitudeChanged(0f)
 
-            // Forward up to ~900ms trailing room silence after valid speech so server VAD closes cleanly
-            if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 46) {
+            // Continuous uplink: once a user turn has started, trailing/inter-word silence
+            // streams too so server VAD end-of-speech timing is prompt. Before speech starts,
+            // silence is delivered via the 300ms pre-roll burst below (streaming it live as
+            // well would duplicate the onset). Owner-lock buffering/rejection (privacy gate)
+            // still holds frames back until verification or drops them entirely.
+            val hasLeaseNow = clockMs() < ownerVerifiedLeaseExpiresAtMs
+            val lockBlocksStream = speakerLockActive && !hasLeaseNow && !continuousTurnVerified
+            val shouldStreamIdleSilence = !lockBlocksStream &&
+                !continuousTurnRejected &&
+                !continuousStreamedAnySpeech &&
+                currentState == VoiceState.PROCESSING &&
+                speakerPreStreamState != SpeakerPreStreamState.VERIFYING &&
+                speakerPreStreamState != SpeakerPreStreamState.REJECTED
+            if (shouldStreamIdleSilence) {
                 ws.sendAudioChunk(rawFrame)
-                if (continuousSilenceRunFrames == 26 && currentState == VoiceState.USER_SPEAKING) {
+            }
+
+            // Forward up to ~1s trailing room silence after valid speech so server VAD closes cleanly.
+            // PROCESSING starts at ~760ms, matching the server's 750ms end-of-speech sensitivity.
+            if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 50) {
+                ws.sendAudioChunk(rawFrame)
+                if (continuousSilenceRunFrames == 38 && currentState == VoiceState.USER_SPEAKING) {
                     lastUserSpeechEndedAtMs = clockMs()
                     awaitingFirstAudioAfterSpeech = true
                     transitionTo(VoiceState.PROCESSING, "continuous_turn_pause")
                 }
-            } else if (continuousSilenceRunFrames > 46 && continuousStreamedAnySpeech) {
+            } else if (continuousSilenceRunFrames > 50 && continuousStreamedAnySpeech) {
                 continuousStreamedAnySpeech = false
                 continuousTurnVerified = false
                 continuousTurnRejected = false
@@ -1351,7 +1478,11 @@ class VoiceSessionController(
                 gen
             )
             VoiceState.PROCESSING -> launchWatchdog(
-                VoiceConfig.STATE_TIMEOUT_PROCESSING_MS,
+                if (isActionRunning) {
+                    VoiceConfig.STATE_TIMEOUT_PROCESSING_ACTION_MS
+                } else {
+                    VoiceConfig.STATE_TIMEOUT_PROCESSING_MS
+                },
                 nextState,
                 gen
             )
@@ -1378,6 +1509,12 @@ class VoiceSessionController(
             eventChannel?.trySend(VoiceEvent.StateTimeout(expectedState, generation))
         }
 
+    private fun refreshProcessingWatchdog(timeoutMs: Long) {
+        if (currentState != VoiceState.PROCESSING) return
+        watchdogJob?.cancel()
+        watchdogJob = launchWatchdog(timeoutMs, VoiceState.PROCESSING, stateGeneration.get())
+    }
+
     private fun evaluateAecBanner() {
         val effects = lastEffectsReport
         val route = lastRouteInfo
@@ -1391,13 +1528,5 @@ class VoiceSessionController(
 
     private fun notifyUi() {
         uiCallbacks?.onStateVisualChanged(currentState, mutedByUser, isConnecting)
-    }
-
-    private fun isAffirmativeReply(lower: String): Boolean {
-        val tokens = lower.replace(Regex("[^\\p{L}\\s]"), " ").trim()
-        return tokens in setOf(
-            "haan", "han", "ha", "yes", "yeah", "yep", "ji", "ji haan",
-            "bolo", "batao", "padho", "sunao", "karo", "poori karo", "puri karo", "ok", "okay"
-        )
     }
 }

@@ -212,6 +212,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val parsed = FastPathParser.parse(userTurn) ?: return
         when (val decision = ConfidenceGate.evaluate(parsed)) {
             is ConfidenceGate.Decision.Execute -> {
+                // Volume changes must never fire on a partial/interim transcript (380ms debounce
+                // path): wait for the final turn transcript (allowClarify=true) so background or
+                // incomplete speech cannot silently raise/lower the device volume.
+                if (parsed.action == VoiceIntent.ACTION_SET_VOLUME && !allowClarify) {
+                    Log.i(TAG, "[FastPath] Deferring volume action to final transcript: '$userTurn'")
+                    return
+                }
                 if (parsed.action == VoiceIntent.ACTION_SET_VOLUME) {
                     volumeToolCalledInCurrentTurn = true
                 }
@@ -469,8 +476,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     fun unmute() {
         if (_phase.value == Phase.MUTED) {
             sessionController.setMuted(false)
-            _phase.value = Phase.IDLE_READY
-            _statusText.value = "Speak to ask"
+            _phase.value = Phase.LISTENING
+            _statusText.value = "Listening..."
         }
     }
 
@@ -561,10 +568,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     connecting -> Phase.CONNECTING
                     vs == VoiceState.USER_SPEAKING -> Phase.LISTENING
                     vs == VoiceState.PROCESSING -> Phase.THINKING
+                    // Barge-in candidate: user is already talking over playback — show listening,
+                    // not speaking, so status tracks who actually holds the floor.
+                    vs == VoiceState.SPEAKING_BARGE_IN_PENDING -> Phase.LISTENING
                     vs == VoiceState.SPEAKING ||
-                        vs == VoiceState.SPEAKING_BARGE_IN_PENDING ||
                         vs == VoiceState.NOTIFICATION_READOUT -> Phase.SPEAKING
-                    vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.IDLE_READY
+                    // Mic is live and streaming: LISTENING means "ready to hear you", so it must
+                    // display/listens as Listening… (IDLE_READY is only the pre-session state).
+                    vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.LISTENING
                     else -> Phase.IDLE_READY
                 }
                 _phase.value = nextPhase
@@ -572,7 +583,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     Phase.IDLE -> "Tap to Start"
                     Phase.CONNECTING -> "Connecting..."
                     Phase.MUTED -> "Muted"
-                    Phase.LISTENING -> "Listening..."
+                    Phase.LISTENING -> if (vs == VoiceState.USER_SPEAKING) "Hearing you..." else "Listening..."
                     Phase.THINKING -> "Thinking..."
                     Phase.WORKING -> activeToolStatusText
                     Phase.SPEAKING -> if (vs == VoiceState.NOTIFICATION_READOUT) "Reading notification..." else "Speaking..."
