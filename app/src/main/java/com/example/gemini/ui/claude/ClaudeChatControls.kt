@@ -154,15 +154,6 @@ fun ClaudeControlsStrip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // permission mode
-        ControlChip(
-            text = permissionModeLabel(mode),
-            icon = permissionModeIcon(mode),
-            color = permissionModeColor(mode),
-            highlighted = mode != "default",
-            onClick = { modeMenu = true }
-        )
-
         // effort
         val levels = info?.supportedEffortLevels.orEmpty()
         if (levels.isNotEmpty()) {
@@ -215,7 +206,6 @@ fun ClaudeControlsStrip(
         limits["five_hour"]?.takeIf { !custom }?.let { w ->
             ControlChip(text = "5h ${(w.utilization * 100).toInt()}%", icon = Icons.Outlined.Bolt, color = usageColor(w.utilization))
         }
-        com.example.gemini.ui.chat.PromptsChip()
     }
 
     if (modeMenu) {

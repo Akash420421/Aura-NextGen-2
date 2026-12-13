@@ -279,7 +279,6 @@ fun CodexControlsStrip(
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
                 onClick = { effortSheet = true }
             )
-            com.example.gemini.ui.chat.PromptsChip()
         }
     }
     if (effortSheet) {

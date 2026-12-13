@@ -934,10 +934,10 @@ class AuthPreferences(private val context: Context) {
         context.dataStore.edit { it[GROUP_STEPS_MIN] = n }
     }
 
-    /** The token, cache and time stats under each reply. */
-    val showMessageStats: Flow<Boolean> = context.dataStore.data.map { it[SHOW_MESSAGE_STATS] ?: true }
+    /** The token, cache and time stats under each reply (hidden by default). */
+    val showMessageStats: Flow<Boolean> = context.dataStore.data.map { it[SHOW_MESSAGE_STATS] ?: false }
 
-    fun getShowMessageStatsSync(): Boolean = syncPrefs.getBoolean("show_message_stats", true)
+    fun getShowMessageStatsSync(): Boolean = syncPrefs.getBoolean("show_message_stats", false)
 
     suspend fun saveShowMessageStats(show: Boolean) {
         syncPrefs.edit().putBoolean("show_message_stats", show).apply()

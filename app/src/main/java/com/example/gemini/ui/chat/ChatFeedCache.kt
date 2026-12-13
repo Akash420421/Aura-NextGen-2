@@ -76,7 +76,9 @@ sealed class ChatFeedItem(val key: String, val contentType: String) {
         val expanded: Boolean,
         val live: Boolean,
         val startedAt: Long,
-        val endedAt: Long
+        val endedAt: Long,
+        val thought: AssistantBlock? = null,
+        val thoughtExpanded: Boolean = false
     ) : ChatFeedItem("steps_$id", "STEP_GROUP")
 }
 
@@ -108,16 +110,29 @@ object StepGroups {
         if (item !is ChatFeedItem.AssistantBlock) return false
         val block = item.block as? MarkdownBlock.AgentTool ?: return false
         val t = block.toolCall
-        return t.toolType == ToolType.BASH &&
+        return t.toolType != ToolType.ASK_CHOICE &&
+            t.toolType != ToolType.SYSTEM_NOTIFICATION &&
+            t.toolType != ToolType.GENERATE_IMAGE &&
             t.status != "PENDING_APPROVAL" &&
             t.status != "AWAITING_CHOICE" &&
             !t.output.startsWith("data:image/") &&
-            !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE))
+            !(t.output.startsWith("file://") && t.output.matches(IMAGE_FILE)) &&
+            t.images.isEmpty()
     }
 
     fun isRunning(step: ChatFeedItem.AssistantBlock): Boolean = when (val block = step.block) {
         is MarkdownBlock.AgentThought -> block.isStreaming
         is MarkdownBlock.AgentTool -> block.toolCall.status == "RUNNING"
+        else -> false
+    }
+
+    private fun isTurnBoundary(item: ChatFeedItem): Boolean = when (item) {
+        is ChatFeedItem.User,
+        is ChatFeedItem.Summary,
+        is ChatFeedItem.JarvisEvent,
+        is ChatFeedItem.VoiceCall,
+        is ChatFeedItem.Divider,
+        is ChatFeedItem.OlderLoader -> true
         else -> false
     }
 
@@ -135,27 +150,48 @@ object StepGroups {
         var i = 0
         while (i < items.size) {
             val item = items[i]
-            if (!isStep(item)) {
+            if (isTurnBoundary(item)) {
                 out.add(item)
                 i++
                 continue
             }
-            var j = i
-            while (j < items.size && isStep(items[j])) j++
-            @Suppress("UNCHECKED_CAST")
-            val run = items.subList(i, j).toList() as List<ChatFeedItem.AssistantBlock>
-            val next = items.getOrNull(j)
-            i = j
-            val first = run.first()
-            val firstOfReply = messagesWithRun.add(first.messageId)
-            if (run.size < minSteps) {
-                out.addAll(run)
+            var sliceEnd = i
+            while (sliceEnd < items.size && !isTurnBoundary(items[sliceEnd])) sliceEnd++
+
+            var thoughtItem: ChatFeedItem.AssistantBlock? = null
+            var thoughtIdx = -1
+            val steps = ArrayList<ChatFeedItem.AssistantBlock>()
+            var firstStepIdx = -1
+            for (k in i until sliceEnd) {
+                val cur = items[k]
+                if (thoughtItem == null && cur is ChatFeedItem.AssistantBlock && cur.block is MarkdownBlock.AgentThought) {
+                    thoughtItem = cur
+                    thoughtIdx = k
+                } else if (isStep(cur)) {
+                    steps.add(cur as ChatFeedItem.AssistantBlock)
+                    if (firstStepIdx < 0) firstStepIdx = k
+                }
+            }
+
+            val shouldGroup = steps.isNotEmpty() && (steps.size >= minSteps || thoughtItem != null)
+            if (!shouldGroup) {
+                for (k in i until sliceEnd) out.add(items[k])
+                i = sliceEnd
                 continue
             }
+
+            val first = steps.first()
+            val firstOfReply = messagesWithRun.add(first.messageId)
             val msg = byId[first.messageId]
-            val atReplyEnd = next !is ChatFeedItem.AssistantBlock || next.messageId != run.last().messageId
-            val live = run.any { isRunning(it) } || (byId[run.last().messageId]?.isStreaming == true && atReplyEnd)
+            val lastStepMsgId = steps.last().messageId
+            val lastPos = (i until sliceEnd).lastOrNull { isStep(items[it]) } ?: sliceEnd
+            val hasTrailingText = (lastPos + 1 until sliceEnd).any {
+                val trailing = items[it]
+                trailing is ChatFeedItem.AssistantBlock && trailing.messageId == lastStepMsgId && trailing.block !is MarkdownBlock.AgentThought
+            }
+            val live = steps.any { isRunning(it) } || (byId[lastStepMsgId]?.isStreaming == true && !hasTrailingText)
             val key = "steps_${first.key}"
+            val thoughtKey = "thought_${first.key}"
             val now = System.currentTimeMillis()
             val started: Long
             val ended: Long
@@ -171,8 +207,34 @@ object StepGroups {
                 ended = if (started > 0) endedAt.getOrPut(key) { now } else 0L
             }
             val open = key in expandedKeys
-            out.add(ChatFeedItem.StepGroup(first.key, run, open, live, started, ended))
-            if (open) out.addAll(run)
+            val thoughtOpen = thoughtKey in expandedKeys
+            val insertAt = when {
+                thoughtIdx >= 0 && firstStepIdx >= 0 -> minOf(thoughtIdx, firstStepIdx)
+                thoughtIdx >= 0 -> thoughtIdx
+                else -> firstStepIdx
+            }
+
+            for (k in i until sliceEnd) {
+                val cur = items[k]
+                if (k == insertAt) {
+                    out.add(
+                        ChatFeedItem.StepGroup(
+                            id = first.key,
+                            steps = steps,
+                            expanded = open,
+                            live = live,
+                            startedAt = started,
+                            endedAt = ended,
+                            thought = thoughtItem,
+                            thoughtExpanded = thoughtOpen
+                        )
+                    )
+                    if (open) out.addAll(steps)
+                }
+                if (cur === thoughtItem || isStep(cur)) continue
+                out.add(cur)
+            }
+            i = sliceEnd
         }
         return out
     }
@@ -645,7 +707,7 @@ class FeedSnapshot(
                 ChatFeedCache.buildFeedItems(
                     input.messages,
                     input.selectedModelId,
-                    dividers = true,
+                    dividers = false,
                     modelName = input.modelName,
                     voiceCalls = input.voiceCalls,
                     fromId = input.rowTopId,

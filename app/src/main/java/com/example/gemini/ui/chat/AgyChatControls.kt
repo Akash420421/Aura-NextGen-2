@@ -170,22 +170,13 @@ fun AgyControlsStrip(
     val usage = context?.usage?.takeIf { it.max_context_tokens > 0 }
     // the chosen model's own limit: switching models changes it at once (the hub's reading follows with the next reply)
     val maxTokens = model?.contextLimit?.takeIf { it > 0 } ?: usage?.max_context_tokens ?: 0
-    if (preset == null && (model == null || levels.size < 2) && usage == null && !PromptNav.available) return
+    if ((model == null || levels.size < 2) && usage == null) return
 
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 14.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        preset?.let { p ->
-            ControlChip(
-                text = presetLabel(p),
-                icon = presetIcon(p),
-                color = presetColor(p),
-                highlighted = p != AgyPreset.DEFAULT,
-                onClick = { presetSheet = true }
-            )
-        }
         if (model != null && levels.size > 1) {
             ControlChip(
                 text = "Thinking: ${model.tier?.ifBlank { null } ?: model.levelKey}",
@@ -204,7 +195,6 @@ fun AgyControlsStrip(
                 onClick = { contextDialog = true }
             )
         }
-        PromptsChip()
     }
 
     if (presetSheet) {

@@ -433,6 +433,7 @@ fun SettingsDialog(
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
+            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS -> false
             else -> true
         }
     }
@@ -1156,15 +1157,6 @@ private fun MainSettingsMenu(
         },
         if (pcInUse != null) QuotaGreen else null
     )
-    remember { com.example.gemini.data.render.RenderBundle.init(pcContext) }
-    val stemInstalled by com.example.gemini.data.render.RenderBundle.installed.collectAsState()
-    val stemRow = row(
-        SettingsSection.STEM_RENDERING,
-        Icons.Outlined.Science,
-        c.accentTeal,
-        if (stemInstalled) "Installed" else null,
-        if (stemInstalled) QuotaGreen else null
-    )
     val activeMcp = mcpServers.count { it.isEnabled }
     val deviceTools = rememberDeviceToolRows(onNavigate)
     val githubRow = rememberGitHubRow(onNavigate)
@@ -1207,14 +1199,11 @@ private fun MainSettingsMenu(
                 items = listOfNotNull(
                     row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
                     row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
-                    stemRow,
                     row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor),
                     pcRow,
                     row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
                     row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
                     row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
-                    if (isLocalToolsInstalled && !com.example.gemini.data.preferences.AuthPreferences.currentRemoteMode)
-                        row(SettingsSection.BACKUPS, Icons.Outlined.Backup, c.info) else null,
                     row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
                     row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
                     if (com.example.gemini.data.debug.DeveloperOptions.enabled) row(

@@ -2518,11 +2518,19 @@ fun ChatScreen(
                                             agents = enabledAgents,
                                             statusColors = agentEntries.associate { it.agent to it.color }
                                         )
-                                        com.example.gemini.ui.components.EngineWarmingUpView()
+                                        val activeWarmAgent = when (currentConv?.agent ?: newChatAgent) {
+                                            com.example.gemini.domain.model.AgentKind.AGY -> "Expert"
+                                            com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
+                                            com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free"
+                                            com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek"
+                                            com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
+                                            com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
+                                        }
+                                        com.example.gemini.ui.components.EngineWarmingUpView(agentName = activeWarmAgent)
                                     }
                                 }
                             } else {
-                                com.example.gemini.ui.components.EngineWarmingUpView()
+                                com.example.gemini.ui.components.EngineWarmingUpView(agentName = "Expert")
                             }
                         } else if (visibleMessages.isEmpty()) {
                             val needsAgentSetup = (isClaudeChat && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.READY) ||
@@ -2795,7 +2803,7 @@ fun ChatScreen(
                                             }
                                         }
                                         is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow.olderStopped)
-                                        is ChatFeedItem.Divider -> com.example.gemini.ui.components.WaveDivider(label = feedItem.label)
+                                        is ChatFeedItem.Divider -> Unit
                                         is ChatFeedItem.VoiceCall -> com.example.gemini.ui.voice.VoiceCallMarker(feedItem) {
                                             if (feedItem.live) com.example.gemini.data.voice.AgyVoiceCall.setMinimized(false)
                                             else openVoiceTranscript = feedItem.record
@@ -2814,6 +2822,10 @@ fun ChatScreen(
                                                     group = feedItem,
                                                     onToggle = {
                                                         val k = "steps_${feedItem.id}"
+                                                        expandedStepGroups = if (k in expandedStepGroups) expandedStepGroups - k else expandedStepGroups + k
+                                                    },
+                                                    onToggleThought = {
+                                                        val k = "thought_${feedItem.id}"
                                                         expandedStepGroups = if (k in expandedStepGroups) expandedStepGroups - k else expandedStepGroups + k
                                                     }
                                                 )

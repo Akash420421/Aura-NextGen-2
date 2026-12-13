@@ -50,13 +50,20 @@ import com.example.gemini.domain.model.ToolType
 import com.example.gemini.theme.AppColors
 import com.example.gemini.theme.ClaudeTerracotta
 import com.example.gemini.ui.components.MarkdownBlock
+import com.example.gemini.ui.components.ThinkingAccordionBody
+import com.example.gemini.ui.components.ThinkingTrigger
 import kotlinx.coroutines.delay
 
 /**
- * Minimal collapsible row (`> Execute`) for consecutive Bash/terminal steps, matching `> Thought process`.
+ * Minimal collapsible row placing `> Thought for Xs` (when present) and `> Execute` on the same horizontal line.
  */
 @Composable
-fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier: Modifier = Modifier) {
+fun StepGroupPill(
+    group: ChatFeedItem.StepGroup,
+    onToggle: () -> Unit,
+    onToggleThought: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
     val summary = remember(group.steps) { summarize(group.steps) }
     val accent = ClaudeTerracotta
     val danger = AppColors.danger
@@ -68,7 +75,7 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         label = "step_group_chevron"
     )
 
-    val label = remember(group.live, summary) {
+    val label = remember(group.live, summary, onSurface) {
         buildAnnotatedString {
             if (group.live) {
                 withStyle(SpanStyle(color = accent, fontWeight = FontWeight.Medium)) {
@@ -90,35 +97,65 @@ fun StepGroupPill(group: ChatFeedItem.StepGroup, onToggle: () -> Unit, modifier:
         }
     }
 
-    Row(
+    val thoughtBlock = group.thought?.block as? MarkdownBlock.AgentThought
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
             .padding(vertical = 1.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .clickable(
-                onClickLabel = if (group.expanded) "Hide commands" else "Show commands",
-                role = Role.Button,
-                onClick = onToggle
-            )
-            .semantics { stateDescription = if (group.expanded) "Expanded" else "Collapsed" }
-            .padding(horizontal = 0.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = if (group.expanded) "Collapse" else "Expand",
-            tint = if (group.live) accent else onSurface.copy(alpha = 0.45f),
-            modifier = Modifier
-                .size(15.dp)
-                .rotate(rotation)
-        )
-        Spacer(modifier = Modifier.width(6.dp))
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (thoughtBlock != null) {
+                ThinkingTrigger(
+                    durationMs = thoughtBlock.durationMs,
+                    isStreaming = thoughtBlock.isStreaming,
+                    isExpanded = group.thoughtExpanded,
+                    onToggle = onToggleThought,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(
+                        onClickLabel = if (group.expanded) "Hide commands" else "Show commands",
+                        role = Role.Button,
+                        onClick = onToggle
+                    )
+                    .semantics { stateDescription = if (group.expanded) "Expanded" else "Collapsed" }
+                    .padding(horizontal = 4.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = if (group.expanded) "Collapse" else "Expand",
+                    tint = if (group.live) accent else onSurface.copy(alpha = 0.45f),
+                    modifier = Modifier
+                        .size(15.dp)
+                        .rotate(rotation)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = label,
+                    fontSize = 12.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        if (thoughtBlock != null) {
+            ThinkingAccordionBody(
+                thoughtText = thoughtBlock.thought,
+                attachedTools = thoughtBlock.attachedTools,
+                visible = group.thoughtExpanded
+            )
+        }
     }
 }
 

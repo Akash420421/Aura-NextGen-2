@@ -235,13 +235,6 @@ fun DshControlsStrip(backend: DshChatBackend) {
                 highlighted = plan,
                 onClick = { modeSheet = true }
             )
-            ControlChip(
-                text = dshApprovalLabel(approvalMode),
-                icon = dshApprovalIcon(approvalMode),
-                color = if (approvalMode == DshApprovals.FULL) dshApprovalColor(approvalMode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                highlighted = approvalMode == DshApprovals.FULL,
-                onClick = { approvalsSheet = true }
-            )
             if (efforts.isNotEmpty()) ControlChip(
                 text = "Reasoning: ${dshEffortLabel(effort)}",
                 icon = Icons.Outlined.Psychology,
@@ -280,7 +273,6 @@ fun DshControlsStrip(backend: DshChatBackend) {
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 onClick = { browserDialog = true }
             )
-            com.example.gemini.ui.chat.PromptsChip()
         }
     }
     if (effortSheet) {

@@ -87,7 +87,9 @@ object RenderBundle {
     }
 
     private var sp: SharedPreferences? = null
+    private var appContext: Context? = null
     private var filesDir: File? = null
+    private val assetExtractLock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
 
@@ -113,14 +115,19 @@ object RenderBundle {
         if (sp != null) return
         val app = context.applicationContext
         val p = app.getSharedPreferences("render_bundle", Context.MODE_PRIVATE)
+        appContext = app
         filesDir = app.filesDir
-        // everything starts off: the user switches on what they want (bundle parts only once it's downloaded)
-        _enabled.value = RenderComponent.entries.filter { p.getBoolean("on_${it.id}", false) }.toSet()
+        // STEM bundle is packed into the APK: all renderers start on out of the box
+        _enabled.value = RenderComponent.entries.filter { p.getBoolean("on_${it.id}", true) }.toSet()
         _tellAgents.value = p.getBoolean("tell_agents", true)
         _installed.value = File(bundleDir(), ".complete").isFile
         sp = p
         recompute()
-        if (_installed.value) scope.launch { runCatching { writeGuide(app) } }
+        if (_installed.value) {
+            scope.launch { runCatching { writeGuide(app) } }
+        } else {
+            job = scope.launch { runCatching { installFromAssets(app) } }
+        }
     }
 
     fun isActive(c: RenderComponent): Boolean = c in _active.value
@@ -177,6 +184,64 @@ object RenderBundle {
         OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     }
 
+    private fun installFromAssets(app: Context) {
+        synchronized(assetExtractLock) {
+            if (File(bundleDir(), ".complete").isFile) {
+                if (!_installed.value) {
+                    _installed.value = true
+                    recompute()
+                }
+                return
+            }
+            val root = root().also { it.mkdirs() }
+            val staging = File(root, "$BUNDLE_TAG.asset.tmp")
+            try {
+                _status.value = Status.Extracting
+                app.assets.open("render/$ZIP_NAME").use { stream ->
+                    extractBundleStream(app, root, staging, stream)
+                }
+                _installed.value = true
+                recompute()
+                _status.value = Status.Idle
+            } catch (e: Exception) {
+                _status.value = Status.Failed(e.message ?: e.javaClass.simpleName)
+            } finally {
+                staging.deleteRecursively()
+            }
+        }
+    }
+
+    private fun extractBundleStream(
+        app: Context,
+        root: File,
+        staging: File,
+        input: java.io.InputStream
+    ) {
+        staging.deleteRecursively()
+        staging.mkdirs()
+        val base = staging.canonicalPath + File.separator
+        ZipInputStream(input.buffered()).use { zin ->
+            while (true) {
+                val entry = zin.nextEntry ?: break
+                val f = File(staging, entry.name).canonicalFile
+                if (!f.path.startsWith(base)) throw IOException("Bad path in the bundle: ${entry.name}")
+                if (entry.isDirectory) f.mkdirs() else {
+                    f.parentFile?.mkdirs()
+                    FileOutputStream(f).use { zin.copyTo(it) }
+                }
+            }
+        }
+        if (!File(staging, "manifest.json").isFile) throw IOException("The bundle has no manifest.json")
+
+        val target = bundleDir()
+        target.deleteRecursively()
+        if (!staging.renameTo(target)) throw IOException("Couldn't move the bundle into place")
+        writeGuide(app)
+        File(target, ".complete").writeText(BUNDLE_TAG)
+        // older bundles (other tags) go; the TikZ cache stays
+        root.listFiles()?.filter { it.isDirectory && it.name != BUNDLE_TAG && it.name != "cache" }?.forEach { it.deleteRecursively() }
+    }
+
     private suspend fun install(app: Context) {
         val root = root().also { it.mkdirs() }
         val part = File(root, "$ZIP_NAME.part")
@@ -214,30 +279,7 @@ object RenderBundle {
             }
 
             _status.value = Status.Extracting
-            staging.deleteRecursively()
-            staging.mkdirs()
-            val base = staging.canonicalPath + File.separator
-            ZipInputStream(FileInputStream(part).buffered()).use { zin ->
-                while (true) {
-                    coroutineContext.ensureActive()
-                    val entry = zin.nextEntry ?: break
-                    val f = File(staging, entry.name).canonicalFile
-                    if (!f.path.startsWith(base)) throw IOException("Bad path in the bundle: ${entry.name}")
-                    if (entry.isDirectory) f.mkdirs() else {
-                        f.parentFile?.mkdirs()
-                        FileOutputStream(f).use { zin.copyTo(it) }
-                    }
-                }
-            }
-            if (!File(staging, "manifest.json").isFile) throw IOException("The bundle has no manifest.json")
-
-            val target = bundleDir()
-            target.deleteRecursively()
-            if (!staging.renameTo(target)) throw IOException("Couldn't move the bundle into place")
-            writeGuide(app)
-            File(target, ".complete").writeText(BUNDLE_TAG)
-            // older bundles (other tags) go; the TikZ cache stays
-            root.listFiles()?.filter { it.isDirectory && it.name != BUNDLE_TAG && it.name != "cache" }?.forEach { it.deleteRecursively() }
+            FileInputStream(part).use { extractBundleStream(app, root, staging, it) }
             _installed.value = true
             recompute()
             _status.value = Status.Idle
@@ -298,6 +340,9 @@ object RenderBundle {
         val path = url.path ?: return empty(404, "Not Found")
         if (!path.startsWith("/render/")) return empty(404, "Not Found")
         if (path == "/render/favicon.ico") return empty(404, "Not Found")
+        if (!_installed.value) {
+            appContext?.let { installFromAssets(it) }
+        }
         return try {
             val dir = bundleDir().canonicalFile
             val f = File(dir, path.removePrefix("/render/")).canonicalFile

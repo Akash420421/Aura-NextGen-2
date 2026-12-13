@@ -67,7 +67,6 @@ import com.example.gemini.ui.components.ChatToastType
 import android.widget.Toast
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Groups
-import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RecordVoiceOver
@@ -796,6 +795,14 @@ fun ChatHistoryDrawer(
                     textColor = textPrimary,
                     onClick = { onOpenCustomize?.invoke() }
                 )
+                if (onOpenTeams != null) {
+                    SidebarNavigationRow(
+                        icon = Icons.Outlined.Groups,
+                        label = "Teams",
+                        textColor = textPrimary,
+                        onClick = { onOpenTeams.invoke() }
+                    )
+                }
                 SidebarNavigationRow(
                     icon = Icons.Rounded.MoreHoriz,
                     label = "More",
@@ -839,22 +846,6 @@ fun ChatHistoryDrawer(
                             textColor = textPrimary,
                             onClick = { onOpenVoiceSettings?.invoke() }
                         )
-                        if (onOpenTeams != null) {
-                            SidebarNavigationRow(
-                                icon = Icons.Outlined.Groups,
-                                label = "Teams",
-                                textColor = textPrimary,
-                                onClick = { onOpenTeams.invoke() }
-                            )
-                        }
-                        if (onOpenRun != null) {
-                            SidebarNavigationRow(
-                                icon = Icons.Outlined.PlayCircle,
-                                label = "Run",
-                                textColor = textPrimary,
-                                onClick = { onOpenRun.invoke() }
-                            )
-                        }
                     }
                 }
             }

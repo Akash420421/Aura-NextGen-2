@@ -36,6 +36,7 @@ import com.example.gemini.theme.ClaudeTerracotta
 
 @Composable
 fun EngineWarmingUpView(
+    agentName: String = "Expert",
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -63,7 +64,7 @@ fun EngineWarmingUpView(
         Spacer(modifier = Modifier.height(20.dp))
 
         Text(
-            text = "Waking up Antigravity...",
+            text = "Waking up $agentName...",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -111,7 +112,7 @@ fun DrawerEngineWarmingUpView(
         Spacer(modifier = Modifier.height(12.dp))
 
         Text(
-            text = "Waking up Antigravity...",
+            text = "Waking up Expert...",
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -465,7 +466,7 @@ fun NewChatSignInPromptCard(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Sign in to Antigravity",
+            text = "Sign in to Expert",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -619,7 +620,7 @@ fun NewChatCheckingAuthPromptCard(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "Verifying your sign-in with Antigravity. You can start typing your message below anytime!",
+            text = "Verifying your sign-in. You can start typing your message below anytime!",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
             textAlign = TextAlign.Center,
@@ -661,7 +662,7 @@ fun ServerStoppedPromptCard(
         Spacer(modifier = Modifier.height(16.dp))
 
         Text(
-            text = "Antigravity is stopped",
+            text = "Expert engine is stopped",
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,

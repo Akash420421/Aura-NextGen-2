@@ -1,13 +1,13 @@
 {
-  "version_code": 268,
-  "version_name": "2.4.28",
+  "version_code": 269,
+  "version_name": "2.4.29",
   "min_supported_version_code": 1,
   "changelog": [
-    "Fix ChatScreenKt VerifyError crash on launch by splitting chat overlays into modular components below the DEX 255-register ceiling (all Phase A/B/C features preserved)",
-    "Add Phase C productivity suite: Project Checkpoints, AI Teams & Routines, DeepSeek Harness (dsh), Connect to PC, Virtual Screen, and Home Screen Widgets/Shortcuts",
-    "Add Attention Hub notifications/banners, agent Run Panel & status bubble, inline media cards, Jump-to-bottom button settings, grouped agent steps, message stats & reply cost, and App Font Scale",
-    "Add STEM & diagram rendering (Mermaid, chemistry, plots, geometry, physics, TikZ), custom agent skills & subagents panel, and Developer Options (logs, runtime info, CPU/process monitor)",
-    "Include Phase A & B upgrades: 16 KB-aligned Termux JNI build, 48 kHz AEC upsampling, FeedWindow paged chat loading, DataStore/Activity corruption guards, Shizuku/Root Device Access, Codex/OpenCode custom providers, /compact & PromptNavigator, and Settings Search"
+    "Unify Thought and Execute triggers onto one horizontal row and fold all turn steps (including Read file) into a single Execute dropdown",
+    "Restore normal 16sp/24sp AI response typography across paragraphs, lists, and headings",
+    "Pack offline STEM & diagram rendering bundle directly inside the APK so all math, chemistry, plots, geometry, simulations, TikZ, and Mermaid work automatically without setup",
+    "Hide chat date dividers, reply token stats pill, composer Prompts/Turbo/Allow-all clutter chips, Settings STEM/Backups entries, Drawer Run item, and System Authorizations duplicate header",
+    "Move Teams above More in the navigation drawer and replace Waking up Antigravity branding with active agent names"
   ],
   "is_critical": false
 }

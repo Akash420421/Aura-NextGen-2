@@ -180,13 +180,6 @@ fun OpenCodeControlsStrip(
                 highlighted = agent == "plan",
                 onClick = { agentSheet = true }
             )
-            ControlChip(
-                text = openCodeModeLabel(mode),
-                icon = openCodeModeIcon(mode),
-                highlighted = mode == OpenCodePreferences.MODE_AUTO,
-                color = if (mode == OpenCodePreferences.MODE_AUTO) openCodeModeColor(mode) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                onClick = { modeSheet = true }
-            )
             if (levels.isNotEmpty()) {
                 val level = variant?.takeIf { it != "none" }
                 ControlChip(
@@ -226,7 +219,6 @@ fun OpenCodeControlsStrip(
                     onClick = onOpenProviders
                 )
             }
-            com.example.gemini.ui.chat.PromptsChip()
         }
     }
     if (effortSheet) {

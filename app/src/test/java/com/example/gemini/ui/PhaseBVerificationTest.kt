@@ -10,8 +10,8 @@ import com.example.gemini.domain.model.ToolCall
 import com.example.gemini.domain.model.ToolType
 import com.example.gemini.ui.chat.ChatFeedItem
 import com.example.gemini.ui.chat.InternalChatFilter
-import com.example.gemini.ui.chat.MarkdownBlock
 import com.example.gemini.ui.chat.StepGroups
+import com.example.gemini.ui.components.MarkdownBlock
 import com.example.gemini.ui.settings.SettingsNavBackStack
 import com.example.gemini.ui.settings.SettingsSection
 import org.junit.Assert.assertEquals
@@ -95,7 +95,7 @@ class PhaseBVerificationTest {
     }
 
     @Test
-    fun `step groups fold consecutive bash commands and preserve pending or file reads standalone`() {
+    fun `step groups unify bash, file reads and turn thought into one group while preserving pending approvals`() {
         StepGroups.clearAll()
         val msg = ChatMessage(
             id = "m1",
@@ -104,28 +104,38 @@ class PhaseBVerificationTest {
             content = "",
             createdAt = 1000L
         )
+        val thought = ChatFeedItem.AssistantBlock(
+            messageId = "m1", blockIndex = 0, isFirst = true, isLast = false,
+            block = MarkdownBlock.AgentThought(thought = "Checking project structure", durationMs = 4200L, isStreaming = false)
+        )
         val b1 = ChatFeedItem.AssistantBlock(
-            key = "k1", messageId = "m1", isStreaming = false,
+            messageId = "m1", blockIndex = 1, isFirst = false, isLast = false,
             block = MarkdownBlock.AgentTool(ToolCall(id = "t1", name = "bash", command = "ls", status = "COMPLETED", toolType = ToolType.BASH))
         )
-        val b2 = ChatFeedItem.AssistantBlock(
-            key = "k2", messageId = "m1", isStreaming = false,
-            block = MarkdownBlock.AgentTool(ToolCall(id = "t2", name = "bash", command = "pwd", status = "COMPLETED", toolType = ToolType.BASH))
-        )
         val readTool = ChatFeedItem.AssistantBlock(
-            key = "k3", messageId = "m1", isStreaming = false,
-            block = MarkdownBlock.AgentTool(ToolCall(id = "t3", name = "view_file", command = "Main.kt", status = "COMPLETED", toolType = ToolType.VIEW_FILE))
+            messageId = "m1", blockIndex = 2, isFirst = false, isLast = false,
+            block = MarkdownBlock.AgentTool(ToolCall(id = "t2", name = "view_file", command = "Main.kt", status = "COMPLETED", toolType = ToolType.VIEW_FILE))
+        )
+        val b2 = ChatFeedItem.AssistantBlock(
+            messageId = "m1", blockIndex = 3, isFirst = false, isLast = false,
+            block = MarkdownBlock.AgentTool(ToolCall(id = "t3", name = "bash", command = "pwd", status = "COMPLETED", toolType = ToolType.BASH))
+        )
+        val pendingTool = ChatFeedItem.AssistantBlock(
+            messageId = "m1", blockIndex = 4, isFirst = false, isLast = true,
+            block = MarkdownBlock.AgentTool(ToolCall(id = "t4", name = "bash", command = "rm -rf build", status = "PENDING_APPROVAL", toolType = ToolType.BASH))
         )
 
         val grouped = StepGroups.apply(
-            items = listOf(b1, b2, readTool),
+            items = listOf(thought, b1, readTool, b2, pendingTool),
             enabled = true,
             minSteps = 2,
             expandedKeys = emptySet(),
             messages = listOf(msg)
         )
         assertEquals(2, grouped.size)
-        assertTrue(grouped[0] is ChatFeedItem.StepGroup)
-        assertEquals(readTool, grouped[1])
+        val group = grouped[0] as ChatFeedItem.StepGroup
+        assertEquals(3, group.steps.size)
+        assertEquals(thought, group.thought)
+        assertEquals(pendingTool, grouped[1])
     }
 }

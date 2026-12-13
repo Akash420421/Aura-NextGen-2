@@ -331,12 +331,12 @@ fun MarkdownBlockView(
         }
         is MarkdownBlock.Header -> {
             val (fontSize, topPad, bottomPad) = when (block.level) {
-                1 -> Triple(20.sp, 10.dp, 5.dp)
-                2 -> Triple(17.5.sp, 9.dp, 4.dp)
-                3 -> Triple(15.5.sp, 8.dp, 4.dp)
-                4 -> Triple(14.sp, 7.dp, 3.dp)
-                5 -> Triple(13.sp, 6.dp, 2.dp)
-                else -> Triple(12.5.sp, 5.dp, 2.dp)
+                1 -> Triple(22.sp, 14.dp, 6.dp)
+                2 -> Triple(19.sp, 12.dp, 5.dp)
+                3 -> Triple(17.sp, 10.dp, 4.dp)
+                4 -> Triple(15.5.sp, 8.dp, 3.dp)
+                5 -> Triple(14.sp, 6.dp, 2.dp)
+                else -> Triple(13.sp, 5.dp, 2.dp)
             }
             FormattedInlineText(
                 text = block.text,
@@ -344,6 +344,12 @@ fun MarkdownBlockView(
                 style = TextStyle(
                     fontSize = fontSize,
                     fontWeight = FontWeight.Bold,
+                    lineHeight = (fontSize.value * 1.35f).sp,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    lineHeightStyle = LineHeightStyle(
+                        alignment = LineHeightStyle.Alignment.Center,
+                        trim = LineHeightStyle.Trim.None
+                    ),
                     color = if (block.level <= 3) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
                 ),
                 // TalkBack can jump from heading to heading
@@ -363,8 +369,8 @@ fun MarkdownBlockView(
                     text = if (block.indent == 0) "• " else "◦ ",
                     fontWeight = FontWeight.Bold,
                     color = ClaudeTerracotta,
-                    fontSize = 14.sp,
-                    lineHeight = 21.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 24.sp,
                     style = TextStyle(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
@@ -402,8 +408,8 @@ fun MarkdownBlockView(
                     text = "${block.number} ",
                     fontWeight = FontWeight.Bold,
                     color = ClaudeTerracotta,
-                    fontSize = 13.5.sp,
-                    lineHeight = 21.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 24.sp,
                     style = TextStyle(
                         platformStyle = PlatformTextStyle(includeFontPadding = false),
                         lineHeightStyle = LineHeightStyle(
@@ -515,10 +521,10 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
     val body = remember(block.text, isDark, density, fileLinkHandler) {
         MarkdownTextCache.getOrCompute(block.text, false, isDark, density, fileLinkHandler)
     }
-    // FormattedInlineText's default style; the number as in the Row: bold terracotta 13.5sp
+    // FormattedInlineText's default style; the number as in the Row: bold terracotta 15sp
     val style = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
@@ -532,7 +538,7 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
     val indent = remember(prefix, density, textMeasurer) {
         val width = textMeasurer.measure(
             AnnotatedString(prefix),
-            style = style.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = 13.5.sp))
+            style = style.merge(TextStyle(fontWeight = FontWeight.Bold, fontSize = 15.sp))
         ).size.width
         with(density) { width.toSp() }
     }
@@ -543,7 +549,7 @@ private fun NumberedItemOneText(block: MarkdownBlock.Numbered, modifier: Modifie
         val br = all.text.indexOf('\n')
         buildAnnotatedString {
             withStyle(ParagraphStyle(textIndent = TextIndent(firstLine = 0.sp, restLine = indent))) {
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = ClaudeTerracotta, fontSize = 13.5.sp)) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = ClaudeTerracotta, fontSize = 15.sp)) {
                     append(prefix)
                 }
                 append(if (br < 0) all else all.subSequence(0, br))
@@ -2599,8 +2605,8 @@ fun FormattedInlineText(
     text: String,
     modifier: Modifier = Modifier,
     style: TextStyle = TextStyle(
-        fontSize = 14.sp,
-        lineHeight = 21.sp,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = LineHeightStyle(
             alignment = LineHeightStyle.Alignment.Center,
