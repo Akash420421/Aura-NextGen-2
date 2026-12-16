@@ -58,7 +58,8 @@ data class VoiceUiCallbacks(
     val onBargeInConfirmed: () -> Unit,
     val onMicPermissionOrHardwareError: (String) -> Unit,
     val isKeyboardVisible: () -> Boolean = { false },
-    val onOwnerVoiceRejected: (String) -> Unit = {}
+    val onOwnerVoiceRejected: (String) -> Unit = {},
+    val onFocusPausedChanged: (Boolean) -> Unit = {}
 )
 
 /**
@@ -245,6 +246,10 @@ class VoiceSessionController(
         dispatch(VoiceEvent.StopSession(reason))
     }
 
+    fun notifyAppForegrounded() {
+        dispatch(VoiceEvent.ReassertAudio("app_foregrounded"))
+    }
+
     fun setMuted(muted: Boolean) {
         dispatch(VoiceEvent.SetMuted(muted))
     }
@@ -389,7 +394,7 @@ class VoiceSessionController(
             is VoiceEvent.StateTimeout -> handleStateTimeout(event.expectedState, event.generation)
             is VoiceEvent.ReassertAudio -> {
                 if (sessionActive) {
-                    headsetRouter?.reassert(event.reason)
+                    handleReassertAudio(event.reason)
                 }
             }
         }
@@ -510,16 +515,42 @@ class VoiceSessionController(
     private fun handleSocketReady() {
         if (!sessionActive) return
         isConnecting = false
-        val started = actorScope?.let { audioRecorder?.start(it) } ?: false
+        val started = actorScope?.let {
+            val rec = audioRecorder ?: return@let false
+            rec.ensureCapturing(it) || rec.start(it)
+        } ?: false
         if (!started) {
             VoiceDiagnostics.logVoice('E', "AudioRecorder failed to start (permission or mic locked)")
             uiCallbacks?.onMicPermissionOrHardwareError("Microphone permission required or mic is busy.")
             handleStopSession("mic_start_failed")
             return
         }
+        headsetRouter?.reassert("socket_ready", forceFocus = !headsetRouter!!.hasAudioFocus())
+        if (headsetRouter?.hasAudioFocus() == true) {
+            pausedByFocusLoss = false
+            uiCallbacks?.onFocusPausedChanged(false)
+        }
         audioRecorder?.setMuted(mutedByUser || pausedByFocusLoss)
         transitionTo(VoiceState.LISTENING, "websocket_live_ready")
         scheduleNotificationPump()
+    }
+
+    private fun handleReassertAudio(reason: String) {
+        if (!sessionActive) return
+        val router = headsetRouter
+        router?.reassert(reason, forceFocus = true)
+        if (router?.hasAudioFocus() == true) {
+            pausedByFocusLoss = false
+            uiCallbacks?.onFocusPausedChanged(false)
+        }
+        if (!mutedByUser && !pausedByFocusLoss) {
+            val restarted = actorScope?.let { audioRecorder?.ensureCapturing(it) } ?: true
+            if (!restarted) {
+                VoiceDiagnostics.logVoice('W', "AudioRecorder restart failed during reassert ($reason)")
+            }
+        }
+        audioRecorder?.setMuted(mutedByUser || pausedByFocusLoss)
+        notifyUi()
     }
 
     private fun handleSocketDisconnected(isFatal: Boolean) {
@@ -542,6 +573,14 @@ class VoiceSessionController(
         if (!sessionActive) return
         mutedByUser = muted
         _isMuted.value = muted
+        if (!muted) {
+            headsetRouter?.reassert("user_unmuted", forceFocus = true)
+            if (headsetRouter?.hasAudioFocus() == true) {
+                pausedByFocusLoss = false
+                uiCallbacks?.onFocusPausedChanged(false)
+            }
+            actorScope?.let { audioRecorder?.ensureCapturing(it) }
+        }
         audioRecorder?.setMuted(muted || pausedByFocusLoss)
         if (muted) {
             if (currentState == VoiceState.USER_SPEAKING) {
@@ -575,11 +614,13 @@ class VoiceSessionController(
                 // call never mutes its mic or stops mid-sentence for that, so neither do we:
                 // the system ducks the *other* app. Only re-check the route afterwards.
                 pausedByFocusLoss = false
+                uiCallbacks?.onFocusPausedChanged(false)
                 audioRecorder?.setMuted(mutedByUser)
                 scheduleFocusReassert("focus_lost_transient")
             }
             HeadsetAudioRouter.AudioFocusState.LOST -> {
                 pausedByFocusLoss = true
+                uiCallbacks?.onFocusPausedChanged(true)
                 audioRecorder?.setMuted(true)
                 audioPlayer?.flush()
                 fallbackToListening("audio_focus_lost")
@@ -589,6 +630,10 @@ class VoiceSessionController(
                 focusRetryJob?.cancel()
                 focusRetryJob = null
                 pausedByFocusLoss = false
+                uiCallbacks?.onFocusPausedChanged(false)
+                if (!mutedByUser) {
+                    actorScope?.let { audioRecorder?.ensureCapturing(it) }
+                }
                 audioRecorder?.setMuted(mutedByUser)
                 audioPlayer?.resumePlayback()
                 scheduleNotificationPump()
@@ -599,12 +644,15 @@ class VoiceSessionController(
     private fun scheduleFocusReassert(reason: String) {
         focusRetryJob?.cancel()
         focusRetryJob = actorScope?.launch {
-            repeat(3) { attempt ->
-                delay(2_000L)
+            repeat(6) { attempt ->
+                delay(if (attempt < 2) 1_500L else 3_000L)
                 if (!sessionActive) return@launch
                 val router = headsetRouter ?: return@launch
-                if (router.hasAudioFocus()) return@launch
-                router.reassert("retry_${attempt + 1}_$reason")
+                router.reassert("retry_${attempt + 1}_$reason", forceFocus = true)
+                if (router.hasAudioFocus()) {
+                    eventChannel?.trySend(VoiceEvent.ReassertAudio("retry_granted_$reason"))
+                    return@launch
+                }
             }
         }
     }

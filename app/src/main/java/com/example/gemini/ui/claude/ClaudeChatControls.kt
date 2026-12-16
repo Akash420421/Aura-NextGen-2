@@ -136,7 +136,6 @@ fun ClaudeControlsStrip(
     val custom = ClaudeChatBackend.providerOf(selectedModel).isNotEmpty()
     val info = if (custom) null else modelInfos.find { it.value == selectedModel } ?: modelInfos.firstOrNull()
     var modeMenu by remember { mutableStateOf(false) }
-    var effortMenu by remember { mutableStateOf(false) }
     var showContext by remember { mutableStateOf(false) }
     var showCache by remember { mutableStateOf(false) }
 
@@ -154,16 +153,17 @@ fun ClaudeControlsStrip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // effort
+        // effort: direct tap cycles Default -> levels -> Default
         val levels = info?.supportedEffortLevels.orEmpty()
         if (levels.isNotEmpty()) {
+            val cycleLevels = remember(levels) { (listOf<String?>(null) + levels).distinct() }
             ControlChip(
                 // "Default" shows the level the process really runs when the CLI reported it
                 text = "Effort · ${effortLabel(effort)}" + if (effort == null && appliedEffort != null) " (${effortLabel(appliedEffort)})" else "",
                 icon = Icons.Outlined.Speed,
                 color = if (effort != null) ClaudeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                 highlighted = effort != null,
-                onClick = { effortMenu = true }
+                onClick = { backend.setEffort(nextCycleOption(cycleLevels, effort)) }
             )
         }
 
@@ -222,15 +222,6 @@ fun ClaudeControlsStrip(
             onDismiss = { modeMenu = false }
         )
     }
-    if (effortMenu) {
-        ClaudeEffortSheet(
-            levels = info?.supportedEffortLevels.orEmpty(),
-            current = effort,
-            onSelect = { backend.setEffort(it) },
-            onDismiss = { effortMenu = false }
-        )
-    }
-
     if (showContext) ClaudeContextDialog(backend) { showContext = false }
 
     if (showCache) {

@@ -159,7 +159,6 @@ fun AgyControlsStrip(
         }
     }
     var presetSheet by remember { mutableStateOf(false) }
-    var levelSheet by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
 
     val model = models.firstOrNull { it.id == selectedId }
@@ -178,12 +177,13 @@ fun AgyControlsStrip(
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (model != null && levels.size > 1) {
+            val cycleModelIds = remember(levels) { levels.map { it.id }.distinct() }
             ControlChip(
                 text = "Thinking: ${model.tier?.ifBlank { null } ?: model.levelKey}",
                 icon = Icons.Outlined.Psychology,
                 color = AgyAccent,
                 highlighted = true,
-                onClick = { levelSheet = true }
+                onClick = { viewModel.selectModel(com.example.gemini.ui.claude.nextCycleOption(cycleModelIds, selectedId)) }
             )
         }
         usage?.let { u ->
@@ -225,38 +225,7 @@ fun AgyControlsStrip(
         }
     }
 
-    if (levelSheet && model != null) {
-        ClaudePickerSheet("Thinking", "How long ${model.baseName.ifBlank { model.displayName }} thinks", { levelSheet = false }, agent = AgentKind.AGY) {
-            levels.forEachIndexed { index, m ->
-                PickerOption(
-                    title = m.tier?.ifBlank { null } ?: m.levelKey,
-                    description = m.description.ifBlank { m.displayName },
-                    color = AgyAccent,
-                    selected = m.id == selectedId,
-                    leading = { LevelBars(index + 1, levels.size, AgyAccent) },
-                    onClick = {
-                        levelSheet = false
-                        viewModel.selectModel(m.id)
-                    }
-                )
-            }
-        }
-    }
-
     if (contextDialog) AgyContextDialog(usage, maxTokens, onCompact) { contextDialog = false }
-}
-
-/** Signal-style meter: [filled] of [total] bars (decoration: the option's title names the level). */
-@Composable
-private fun LevelBars(filled: Int, total: Int, color: Color) {
-    Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-        for (i in 1..total) {
-            Box(
-                Modifier.width(3.dp).height((5 + i * 13 / total).dp).clip(RoundedCornerShape(1.dp))
-                    .background(if (i <= filled) color else color.copy(alpha = 0.22f))
-            )
-        }
-    }
 }
 
 /**

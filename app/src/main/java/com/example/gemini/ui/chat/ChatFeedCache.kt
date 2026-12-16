@@ -330,7 +330,10 @@ object ChatFeedCache {
                     msg.content
                 }
                 if (contentToParse.isNotEmpty() || msg.toolCalls.isNotEmpty()) {
-                    val blocks = parseMarkdownBlocks(contentToParse, msg.toolCalls)
+                    val blocks = parseMarkdownBlocks(contentToParse, msg.toolCalls).filterNot { block ->
+                        block is MarkdownBlock.AgentTool &&
+                            com.example.gemini.domain.chat.ToolVisibilityFilter.shouldAlwaysHideInChat(block.toolCall)
+                    }
                     for (i in blocks.indices) {
                         msgItems.add(
                             ChatFeedItem.AssistantBlock(
@@ -342,8 +345,10 @@ object ChatFeedCache {
                             )
                         )
                     }
-                }
-                if (msg.content.isNotEmpty()) {
+                    if (msg.content.isNotEmpty() && blocks.isNotEmpty()) {
+                        msgItems.add(ChatFeedItem.AssistantFooter(msg))
+                    }
+                } else if (msg.content.isNotEmpty()) {
                     msgItems.add(ChatFeedItem.AssistantFooter(msg))
                 }
             }
@@ -371,14 +376,25 @@ object ChatFeedCache {
         if (last != null && last.messageId == messageId && last.text == text && last.toolCalls == toolCalls) {
             return last.blocks
         }
-        return parseMarkdownBlocks(text, toolCalls).also {
-            lastStreamingParse = StreamingParse(messageId, text, toolCalls, it)
-        }
+        return parseMarkdownBlocks(text, toolCalls)
+            .filterNot { block ->
+                block is MarkdownBlock.AgentTool &&
+                    com.example.gemini.domain.chat.ToolVisibilityFilter.shouldAlwaysHideInChat(block.toolCall)
+            }
+            .also {
+                lastStreamingParse = StreamingParse(messageId, text, toolCalls, it)
+            }
     }
 
-    fun prewarm(messages: List<ChatMessage>, windowSize: Int = 12, isDark: Boolean = true) {
+    fun prewarm(messages: List<ChatMessage>, windowSize: Int = 12, isDark: Boolean = true, fromId: String? = null) {
         if (messages.isEmpty()) return
-        val targetMessages = if (messages.size > windowSize) messages.takeLast(windowSize) else messages
+        val targetMessages = if (fromId != null) {
+            val idx = messages.indexOfLast { it.id == fromId }
+            if (idx >= 0) messages.subList(idx, messages.size)
+            else if (messages.size > windowSize) messages.takeLast(windowSize) else messages
+        } else {
+            if (messages.size > windowSize) messages.takeLast(windowSize) else messages
+        }
         val theme = if (isDark) 2 else 1
         var slotsChat: String? = null
         var slots: ConcurrentHashMap<String, Slot>? = null

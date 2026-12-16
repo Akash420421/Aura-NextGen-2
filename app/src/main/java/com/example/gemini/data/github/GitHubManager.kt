@@ -270,7 +270,7 @@ object GitHubManager {
             echo "@@GITEMAIL ${'$'}(git config --global user.email 2>/dev/null)"
             echo "@@HELPER ${'$'}(git config --global --get-all credential.https://github.com.helper 2>/dev/null | tr '\n' ' ')"
             command -v gh >/dev/null 2>&1 || { echo "@@NOGH"; exit 0; }
-            echo "@@VER ${'$'}(gh --version 2>/dev/null | head -1)"
+            if gh_ver=${'$'}(gh --version 2>/dev/null | head -1) && [ -n "${'$'}gh_ver" ]; then echo "@@VER ${'$'}gh_ver"; else echo "@@VER_FAIL"; fi
             if gh auth token -h $HOST >/dev/null 2>&1; then echo "@@AUTH 1"; else echo "@@AUTH 0"; fi
             echo "@@STATUS ${'$'}(gh auth status -h $HOST --json hosts 2>/dev/null | tr -d '\n')"
         """.trimIndent()
@@ -283,7 +283,8 @@ object GitHubManager {
             report(out.ifBlank { "Couldn't run commands" }.take(400), true)
             return emptyList()
         }
-        val ghInstalled = value("NOGH") == null && value("VER") != null
+        val ghVersion = value("VER")?.takeIf { it.isNotBlank() }
+        val ghInstalled = value("NOGH") == null && value("VER_FAIL") == null && ghVersion != null
         val signedIn = ghInstalled && value("AUTH") == "1"
         var scopes: String? = null
         var tokenSource: String? = null
@@ -309,7 +310,7 @@ object GitHubManager {
                 gitUserEmail = value("GITEMAIL")?.takeIf { v -> v.isNotBlank() },
                 gitCredentialHelper = value("HELPER")?.contains("auth git-credential") == true,
                 ghInstalled = ghInstalled,
-                ghVersion = value("VER"),
+                ghVersion = ghVersion,
                 signedIn = signedIn,
                 scopes = scopes,
                 tokenSource = tokenSource,
@@ -387,12 +388,11 @@ object GitHubManager {
         if (installJob?.isActive == true || remote) return
         installJob = scope.launch {
             _state.update { it.copy(installing = true, installLog = emptyList(), installError = null) }
-            // Stale package lists point at files the mirror no longer has (404), so refresh them first
-            val command = "apt-get update && pkg install -y gh"
+            val command = LocalEnvironmentManager.buildPackageInstallScript(appContext, "gh", "gh --version")
             appendInstallLog("$ $command")
             val result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
             refreshNow()
-            val ok = _state.value.ghInstalled == true
+            val ok = _state.value.ghInstalled == true && result.exitCode == 0 && !_state.value.ghVersion.isNullOrBlank()
             _state.update {
                 it.copy(installing = false, installError = if (ok) null else "Install failed (exit ${result.exitCode}). Check the log above, or run \"pkg install gh\" in the terminal.")
             }

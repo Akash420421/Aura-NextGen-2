@@ -1877,14 +1877,67 @@ class VisualTaskOrchestrator(
             listOf("recipient", "email", "message", "compose", "subject", "body", "to").any(name::contains)
         } == true
 
-        // #16: Guard against injecting chat/DM message body into a Search bar (especially Instagram Search / Meta AI Search!)
+        var typingElementsNow = elementsForTyping
+        val isInstagramPkg = currentTypingPkg.contains("instagram", ignoreCase = true)
         val goalLower = AgentTaskEngine.current()?.originalGoal?.lowercase(Locale.ROOT) ?: ""
         val inputNameLower = (targetInputName ?: "").lowercase(Locale.ROOT)
+        val isInstagramCommentSheet = isInstagramPkg && (
+            inputNameLower.contains("comment") || inputNameLower.contains("join the conversation") ||
+                inputNameLower.contains("what do you think") || goalLower.contains("comment") ||
+                typingElementsNow.any { el ->
+                    val l = el.primaryLabel.lowercase(Locale.ROOT)
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    l.contains("join the conversation") || l.contains("what do you think") ||
+                        l.contains("add a comment") || v.contains("comment_composer") ||
+                        v.contains("layout_comment_thread")
+                }
+            )
+        // Instagram Reels Comment Flow: if bottom "Join the conversation..." trigger bar is closed, tap it first
+        // so the keyboard + active "What do you think of this?" EditText appear before direct injection.
+        if (isInstagramCommentSheet) {
+            val activeCommentEditBefore = typingElementsNow.firstOrNull { el ->
+                (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
+                    !el.viewId.contains("url_bar", ignoreCase = true) &&
+                    !el.viewId.contains("search", ignoreCase = true)
+            }
+            if (activeCommentEditBefore == null) {
+                val joinBar = typingElementsNow.firstOrNull { el ->
+                    val l = el.primaryLabel.lowercase(Locale.ROOT)
+                    val d = el.contentDescription.lowercase(Locale.ROOT)
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    !v.contains("like") && !l.contains("like") && (
+                        l.contains("join the conversation") || d.contains("join the conversation") ||
+                            l.contains("add a comment") || d.contains("add a comment") ||
+                            l.contains("what do you think") || d.contains("what do you think") ||
+                            v.contains("comment_composer")
+                        )
+                }
+                if (joinBar != null) {
+                    Log.i(TAG, "Instagram comment sheet: tapping bottom bar '${joinBar.primaryLabel}' to activate input...")
+                    service.clickAt(joinBar.bounds.exactCenterX(), joinBar.bounds.exactCenterY(), 70L)
+                    delay(420L)
+                    val refreshedObs = observeMultiWindow(service, forceRefresh = true)
+                    if (refreshedObs.third.isNotEmpty()) {
+                        typingElementsNow = refreshedObs.third
+                    }
+                    val focusedEditNow = typingElementsNow.firstOrNull { el ->
+                        (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
+                            !el.viewId.contains("search", ignoreCase = true)
+                    }
+                    if (focusedEditNow != null) {
+                        targetRect = focusedEditNow.bounds
+                    }
+                }
+            } else {
+                targetRect = activeCommentEditBefore.bounds
+            }
+        }
+
+        // #16: Guard against injecting chat/DM message body into a Search bar (never block Instagram comment sheets!)
         val explicitlyWantsMessageComposer = inputNameLower.contains("message") || inputNameLower.contains("composer") || inputNameLower.contains("chat box") || inputNameLower.contains("write a message")
         val explicitlyWantsSearch = inputNameLower.contains("search") || inputNameLower.contains("find") || inputNameLower.contains("contact") || inputNameLower.contains("query")
-        val isInstagramPkg = currentTypingPkg.contains("instagram", ignoreCase = true)
         val isTargetInSearchBar = targetRect?.let { r ->
-            elementsForTyping.any { el ->
+            typingElementsNow.any { el ->
                 (el.bounds == r || el.bounds.contains(r.centerX(), r.centerY())) &&
                 (el.viewId.contains("search", ignoreCase = true) ||
                     el.viewId.contains("action_bar_search_edit_text", ignoreCase = true) ||
@@ -1892,14 +1945,14 @@ class VisualTaskOrchestrator(
                     el.primaryLabel.contains("ask meta ai", ignoreCase = true))
             }
         } ?: false
-        val hasRealInstagramDmComposer = elementsForTyping.any { el ->
+        val hasRealInstagramDmComposer = typingElementsNow.any { el ->
             val v = el.viewId.lowercase(Locale.ROOT)
             val l = el.primaryLabel.lowercase(Locale.ROOT)
             v.contains("row_thread_composer_edittext") || v.contains("thread_composer") ||
                 (el.isEditable && (l == "message..." || l == "message" || l.startsWith("message")))
         }
-        val isInstagramDmIntent = isInstagramPkg && !explicitlyWantsSearch &&
-            (explicitlyWantsMessageComposer || goalLower.contains("dm") || goalLower.contains("message") || goalLower.contains("send") || submit)
+        val isInstagramDmIntent = isInstagramPkg && !isInstagramCommentSheet && !explicitlyWantsSearch &&
+            (explicitlyWantsMessageComposer || goalLower.contains("dm") || goalLower.contains("message"))
 
         if ((explicitlyWantsMessageComposer && !explicitlyWantsSearch && isTargetInSearchBar) ||
             (isInstagramDmIntent && (isTargetInSearchBar || !hasRealInstagramDmComposer))
@@ -1908,7 +1961,7 @@ class VisualTaskOrchestrator(
             return@withContext TaskActionResult(
                 success = false,
                 message = "FAILED: Screen is showing a Search bar rather than an open DM message composer (row_thread_composer_edittext). Refused to type message into Search. Open the contact's DM thread first.",
-                currentStateSummary = groundingEngine.formatElementsSummary(elementsForTyping, rootForTyping),
+                currentStateSummary = groundingEngine.formatElementsSummary(typingElementsNow, rootForTyping),
                 verified = false
             )
         }

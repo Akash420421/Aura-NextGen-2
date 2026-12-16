@@ -210,12 +210,11 @@ fun DshControlsStrip(backend: DshChatBackend) {
     val todos by backend.todos.collectAsState()
     val context by backend.contextInfo.collectAsState()
     val restartPending by backend.settings.restartPending.collectAsState()
-    var modeSheet by remember { mutableStateOf(false) }
     var approvalsSheet by remember { mutableStateOf(false) }
-    var effortSheet by remember { mutableStateOf(false) }
     var contextSheet by remember { mutableStateOf(false) }
     var todoSheet by remember { mutableStateOf(false) }
     var browserDialog by remember { mutableStateOf(false) }
+    val cycleEfforts = remember(efforts) { (listOf("") + efforts).distinct() }
     // 4dp like the other agents' rows: the input area keeps its height when switching agents
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
         if (restartPending) {
@@ -227,20 +226,20 @@ fun DshControlsStrip(backend: DshChatBackend) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            // Code / Plan: a picker, so the chip always says which one is on
+            // Code / Plan: direct tap toggle
             ControlChip(
                 text = if (plan) "Plan" else "Code",
                 icon = if (plan) Icons.Outlined.Lightbulb else Icons.Outlined.Code,
                 color = if (plan) com.example.gemini.theme.AppColors.accentTeal else DshAccent,
                 highlighted = plan,
-                onClick = { modeSheet = true }
+                onClick = { backend.setPlanMode(!plan) }
             )
             if (efforts.isNotEmpty()) ControlChip(
                 text = "Reasoning: ${dshEffortLabel(effort)}",
                 icon = Icons.Outlined.Psychology,
                 color = DshAccent,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max",
-                onClick = { effortSheet = true }
+                onClick = { backend.selectEffort(com.example.gemini.ui.claude.nextCycleOption(cycleEfforts, effort)) }
             )
             val used = context.tokens
             val window = context.window
@@ -275,43 +274,9 @@ fun DshControlsStrip(backend: DshChatBackend) {
             )
         }
     }
-    if (effortSheet) {
-        com.example.gemini.ui.claude.ClaudePickerSheet("Reasoning", "How long the model thinks before it answers", { effortSheet = false }, agent = AgentKind.DSH) {
-            (listOf("") + efforts).forEach { e ->
-                com.example.gemini.ui.claude.PickerOption(
-                    title = dshEffortLabel(e),
-                    description = when (e) {
-                        "" -> "The model's own default"
-                        "off", "minimal", "low" -> "Fast answers for simple tasks"
-                        "medium" -> "Balanced: the usual choice"
-                        "high" -> "Thinks longer on hard problems (more tokens)"
-                        else -> "Longest thinking: uses the most tokens"
-                    },
-                    color = DshAccent,
-                    selected = e == effort,
-                    icon = Icons.Outlined.Psychology,
-                    onClick = { backend.selectEffort(e); effortSheet = false }
-                )
-            }
-            SheetNote("Applies to the chat's next message.")
-        }
-    }
     if (contextSheet) {
         val streaming by backend.isStreaming.collectAsState()
         DshContextDialog(context, canCompact = !streaming, onCompact = { backend.compact() }) { contextSheet = false }
-    }
-    if (modeSheet) {
-        com.example.gemini.ui.claude.ClaudePickerSheet("Mode", "How DeepSeek Harness works on this chat", { modeSheet = false }, agent = AgentKind.DSH) {
-            com.example.gemini.ui.claude.PickerOption(
-                title = "Code", description = "Makes changes: edits files and runs commands.", color = DshAccent, selected = !plan,
-                icon = Icons.Outlined.Code, onClick = { if (plan) backend.setPlanMode(false); modeSheet = false }
-            )
-            com.example.gemini.ui.claude.PickerOption(
-                title = "Plan", description = "Looks around and writes a plan for you to approve. Changes nothing until you approve it.", color = com.example.gemini.theme.AppColors.accentTeal,
-                selected = plan, icon = Icons.Outlined.Lightbulb, onClick = { if (!plan) backend.setPlanMode(true); modeSheet = false }
-            )
-            SheetNote("Switching applies from the model's next step. You can also type /plan with a task.")
-        }
     }
     if (approvalsSheet) {
         com.example.gemini.ui.claude.ClaudePickerSheet("Approvals", "What DeepSeek Harness asks before doing", { approvalsSheet = false }, agent = AgentKind.DSH) {

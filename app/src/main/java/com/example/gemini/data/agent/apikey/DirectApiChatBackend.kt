@@ -80,6 +80,13 @@ class DirectApiChatBackend(
     private val _conversationError = MutableStateFlow<String?>(null)
     override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
 
+    override fun clearTransientNetworkError() {
+        val err = _conversationError.value.orEmpty()
+        if (err.isNotBlank() && com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = err, currentlyOnline = false)) {
+            _conversationError.value = null
+        }
+    }
+
     val availableModels: StateFlow<List<AiModel>> = prefs.availableModels
     val selectedModelId: StateFlow<String> = prefs.selectedModelId
 

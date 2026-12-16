@@ -255,6 +255,47 @@ class ChatDatabase private constructor(context: Context) :
         list
     }
 
+    /**
+     * Token-based session search across metadata + stored message bodies (e.g. hints like
+     * ["video", "banane"] or ["cat", "image"]), returning up to [limit] matching candidates.
+     */
+    suspend fun searchSessionsByTokens(tokens: List<String>, limit: Int = 25): List<SessionMetadata> = withContext(Dispatchers.IO) {
+        val cleanTokens = tokens.map { it.trim() }.filter { it.length >= 2 }.distinct().take(6)
+        if (cleanTokens.isEmpty()) return@withContext emptyList()
+        val bounded = limit.coerceIn(1, 50)
+        val db = readableDatabase
+        val perTokenClauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        for (tok in cleanTokens) {
+            val like = "%$tok%"
+            perTokenClauses += "(" +
+                "s.$COL_SESSION_TITLE LIKE ? COLLATE NOCASE OR " +
+                "s.$COL_SESSION_PROJECT_NAME LIKE ? COLLATE NOCASE OR " +
+                "s.$COL_SESSION_SUMMARY LIKE ? COLLATE NOCASE OR " +
+                "m.$COL_MSG_CONTENT LIKE ? COLLATE NOCASE" +
+                ")"
+            repeat(4) { args.add(like) }
+        }
+        val sql = """
+            SELECT s.*, COUNT(DISTINCT m.$COL_MSG_ID) AS match_hits
+            FROM $TABLE_SESSIONS s
+            LEFT JOIN $TABLE_MESSAGES m ON s.$COL_SESSION_ID = m.$COL_MSG_CONV_ID
+            WHERE ${perTokenClauses.joinToString(" OR ")}
+            GROUP BY s.$COL_SESSION_ID
+            ORDER BY MAX(s.$COL_SESSION_LAST_ACTIVE_AT, s.$COL_SESSION_UPDATED_AT) DESC
+            LIMIT ?
+        """.trimIndent()
+        args.add(bounded.toString())
+        val list = mutableListOf<SessionMetadata>()
+        val cursor = db.rawQuery(sql, args.toTypedArray())
+        cursor.use { c ->
+            while (c.moveToNext()) {
+                list.add(readMetadataFromCursor(c))
+            }
+        }
+        list
+    }
+
     suspend fun getSessionMetadata(id: String): SessionMetadata? = withContext(Dispatchers.IO) {
         val db = readableDatabase
         val cursor = db.query(
@@ -348,6 +389,12 @@ class ChatDatabase private constructor(context: Context) :
         }
         db.update(TABLE_SESSIONS, values, "$COL_SESSION_ID = ?", arrayOf(sessionId))
         reloadSessions()
+    }
+
+    suspend fun deleteMessage(messageId: String) = withContext(Dispatchers.IO) {
+        if (messageId.isBlank()) return@withContext
+        val db = writableDatabase
+        db.delete(TABLE_MESSAGES, "$COL_MSG_ID = ?", arrayOf(messageId))
     }
 
     suspend fun deleteSession(sessionId: String) = withContext(Dispatchers.IO) {

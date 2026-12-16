@@ -92,7 +92,7 @@ class AuraLiveVoiceService : Service() {
         statusJob?.cancel()
         statusJob = scope.launch {
             AuraLiveVoiceManager.phase.collectLatest { phase ->
-                if (phase == AuraLiveVoiceManager.Phase.IDLE) {
+                if (phase == AuraLiveVoiceManager.Phase.IDLE && !AuraLiveVoiceManager.isSessionRequestedActive()) {
                     stopSelf()
                     return@collectLatest
                 }

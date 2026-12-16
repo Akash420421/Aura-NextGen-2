@@ -1,13 +1,13 @@
 {
-  "version_code": 270,
-  "version_name": "2.4.30",
+  "version_code": 271,
+  "version_name": "2.4.31",
   "min_supported_version_code": 1,
   "changelog": [
-    "Show 'Speak to ask' while Voice Mode is idle and suppress fan/ambient loops and <no speech detected> leaks",
-    "Show only Spoken Language options in the Voice Mode language popup",
-    "Extend Voice Match recording window to 7s and enforce strict fail-closed Owner Voice Verification",
-    "Fix API key (OpenRouter) chat auth/send gating and remove Website Discovery / Termux prompt bloat",
-    "Replace remaining Antigravity sign-in branding with Expert"
+    "Add DeepSeek Harness and future AgentKind entries dynamically to the + agent switcher with 1-tap Install & server setup (no app restart)",
+    "Fix DeepSeek Harness Termux/TLS installer environment and bash pkg wrapper for reliable downloading",
+    "Fix Voice Mode mic resume on app switch, idle/mute disconnects, leaked tags, Hindi/English STT biasing, Male gender grammar, IG Reels comments, and memory persistence",
+    "Bundle Mozilla root CA certificates and repair embedded Termux apt TLS configuration for ADB (android-tools) and GitHub CLI (gh)",
+    "Upgrade Chat & Settings UI: tap-to-cycle effort/reasoning/mode chips, hide system switch noise, clickable links, smoother upward scroll, clean network errors, and icon/layout fixes"
   ],
   "is_critical": false
 }

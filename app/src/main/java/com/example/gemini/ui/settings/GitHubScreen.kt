@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import androidx.compose.ui.res.painterResource
+import com.example.gemini.R
 import com.example.gemini.data.daemon.ProjectItem
 import com.example.gemini.data.github.GitHubManager
 import com.example.gemini.data.github.GitHubManager.Login
@@ -108,13 +110,18 @@ private fun GitHubStatusCard(state: GitHubManager.State, cardBg: Color, cardBord
                     modifier = Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
                 )
             } else {
-                val (icon, tint) = when {
-                    state.ghInstalled == false -> Icons.Outlined.Download to Amber
-                    state.signedIn -> Icons.Outlined.AccountCircle to QuotaGreen
-                    else -> Icons.Outlined.AccountTree to onSurfaceDim
-                }
-                Box(Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = 0.12f)), contentAlignment = Alignment.Center) {
-                    Icon(icon, null, tint = tint, modifier = Modifier.size(28.dp))
+                val tint = if (state.signedIn) QuotaGreen else MaterialTheme.colorScheme.onSurface
+                val bgAlpha = if (state.signedIn) 0.12f else 0.08f
+                Box(
+                    Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = bgAlpha)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_github_mark),
+                        contentDescription = "GitHub",
+                        tint = tint,
+                        modifier = Modifier.size(28.dp)
+                    )
                 }
             }
             Spacer(Modifier.width(14.dp))

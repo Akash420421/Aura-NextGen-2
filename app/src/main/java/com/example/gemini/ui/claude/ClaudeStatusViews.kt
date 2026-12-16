@@ -144,25 +144,30 @@ fun ClaudeStatusBanner(
 /** Above the input while a sent message waits for the claude process to boot. */
 @Composable
 fun ClaudeStartupNotice(text: String, modifier: Modifier = Modifier) {
+    val isConnectionLost = text == "Connection lost"
     Surface(
         modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
         shape = RoundedCornerShape(14.dp),
-        color = ClaudeAccent.copy(alpha = 0.08f),
-        border = BorderStroke(1.dp, ClaudeAccent.copy(alpha = 0.3f))
+        color = if (isConnectionLost) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f) else ClaudeAccent.copy(alpha = 0.08f),
+        border = if (isConnectionLost) null else BorderStroke(1.dp, ClaudeAccent.copy(alpha = 0.3f))
     ) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-            androidx.compose.material3.CircularProgressIndicator(
-                modifier = Modifier.padding(end = 10.dp).size(14.dp),
-                strokeWidth = 2.dp,
-                color = ClaudeAccent
-            )
+            if (!isConnectionLost) {
+                androidx.compose.material3.CircularProgressIndicator(
+                    modifier = Modifier.padding(end = 10.dp).size(14.dp),
+                    strokeWidth = 2.dp,
+                    color = ClaudeAccent
+                )
+            }
             androidx.compose.foundation.layout.Column(Modifier.weight(1f)) {
                 Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "The first message of a chat starts Claude Code, which can take a little while on a phone.",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                )
+                if (!isConnectionLost) {
+                    Text(
+                        "The first message of a chat starts Claude Code, which can take a little while on a phone.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
             }
         }
     }

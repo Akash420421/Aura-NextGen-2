@@ -150,8 +150,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         val cur = store.currentConversation.value
         if (cur == null || cur.agent !in agents) startNewChat()
-        val bridgeBefore = before - AgentKind.API_KEY
-        val bridgeAfter = agents - AgentKind.API_KEY
+        val bridgeFlagsChanged =
+            com.example.gemini.data.agent.AgentPreferences.bridgeFlags(before) !=
+                com.example.gemini.data.agent.AgentPreferences.bridgeFlags(agents)
         if (firstChoice) {
             // first launch: the server waited for this choice and now starts with it. If something started it already
             // (with the default agents, i.e. Antigravity only), restart it so the chosen agents run.
@@ -164,7 +165,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 server.autoStartOnAppLaunch(getApplication())
             }
-        } else if (bridgeBefore != bridgeAfter) {
+        } else if (bridgeFlagsChanged) {
             // stop the server completely, then restart the app: it starts the server again with the new agents
             viewModelScope.launch {
                 _isApplyingAgents.value = true
@@ -293,16 +294,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.AGY -> agyBackend.onProjectChanged(path)
             }
         }
-        val tierName = when (targetAgent) {
-            AgentKind.AGY -> "Expert"
-            AgentKind.CODEX -> "Intelligent"
-            AgentKind.OPENCODE -> "Aura Free Models"
-            AgentKind.API_KEY -> "API Key"
-            AgentKind.DSH -> "DeepSeek Harness"
-            AgentKind.CLAUDE -> "Deep Mode"
-        }
+        val tierName = targetAgent.tierTitle
         val toastText = if (prevMsgs.isNotEmpty()) "Switched to $tierName with context" else "Agent set to $tierName"
         com.example.gemini.ui.components.AppToastHelper.showToast(toastText, com.example.gemini.ui.components.ChatToastType.INFO)
+        if (targetAgent == AgentKind.DSH) {
+            viewModelScope.launch {
+                dshBackend.refreshStatus(showProgress = false)
+                if (dshBackend.state.value == com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED) {
+                    com.example.gemini.ui.dsh.openDshSettings(com.example.gemini.ui.dsh.DshSettingsPage.SERVER)
+                }
+            }
+        }
     }
 
     /**
@@ -2058,20 +2060,32 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
 
-    private val _isNetworkConnectedState = MutableStateFlow(isNetworkConnected())
+    private val _isNetworkConnectedState = MutableStateFlow(isNetworkConnected().also {
+        com.example.gemini.domain.chat.NetworkErrorPolicy.setOnline(it)
+    })
     val isNetworkConnectedState: StateFlow<Boolean> = _isNetworkConnectedState.asStateFlow()
+
+    private fun handleNetworkStateChanged(online: Boolean) {
+        val wasOnline = _isNetworkConnectedState.value
+        _isNetworkConnectedState.value = online
+        com.example.gemini.domain.chat.NetworkErrorPolicy.setOnline(online)
+        if (online && !wasOnline) {
+            listOf(agyBackend, claudeBackend, openCodeBackend, codexBackend, directApiBackend, dshBackend)
+                .forEach { it.clearTransientNetworkError() }
+        }
+    }
 
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
-            _isNetworkConnectedState.value = true
+            handleNetworkStateChanged(true)
         }
         override fun onLost(network: Network) {
-            _isNetworkConnectedState.value = isNetworkConnected()
+            handleNetworkStateChanged(isNetworkConnected())
         }
         override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
             val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
                 networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            _isNetworkConnectedState.value = hasInternet
+            handleNetworkStateChanged(hasInternet)
         }
     }
 
@@ -2089,7 +2103,18 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val _conversationError = store.conversationError
-    val conversationError: StateFlow<String?> = byAgent(_conversationError, claudeBackend.conversationError, openCodeBackend.conversationError, codexBackend.conversationError, directApiBackend.conversationError, dshBackend.conversationError)
+    private val _rawConversationError: StateFlow<String?> = byAgent(_conversationError, claudeBackend.conversationError, openCodeBackend.conversationError, codexBackend.conversationError, directApiBackend.conversationError, dshBackend.conversationError)
+    val conversationError: StateFlow<String?> = kotlinx.coroutines.flow.combine(
+        _rawConversationError,
+        _isNetworkConnectedState
+    ) { err, online ->
+        when {
+            err.isNullOrBlank() -> null
+            com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = err, currentlyOnline = online) ->
+                if (online) null else "Connection lost"
+            else -> err
+        }
+    }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
 
     private val _conversationDrafts = mutableMapOf<String, androidx.compose.ui.text.input.TextFieldValue>()

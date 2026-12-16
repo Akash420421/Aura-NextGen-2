@@ -187,12 +187,146 @@ object LocalEnvironmentManager {
         return if (cnfFile.exists() && cnfFile.canRead()) cnfFile else File("/dev/null")
     }
 
+    private const val BUNDLED_CA_ASSET_PATH = "tls/cert.pem"
+    private const val MIN_CA_BUNDLE_BYTES = 4096L
+    private const val APT_CONFIG_REVISION = "tls-v2"
+
+    internal val HEALTHY_TERMUX_MAIN_MIRRORS = listOf(
+        "https://packages-cf.termux.dev/apt/termux-main",
+        "https://packages.termux.dev/apt/termux-main",
+        "https://grimler.se/termux/termux-main",
+        "https://mirror.fcix.net/termux/termux-main",
+        "https://ftp.fau.de/termux/termux-main",
+        "https://repository.su/termux/termux-main/"
+    )
+
+    internal fun isValidCaBundle(file: File): Boolean {
+        if (!file.exists() || !file.isFile || !file.canRead() || file.length() < MIN_CA_BUNDLE_BYTES) {
+            return false
+        }
+        return runCatching {
+            file.inputStream().use { input ->
+                val sample = ByteArray(4096)
+                val read = input.read(sample)
+                if (read <= 0) false else String(sample, 0, read, Charsets.ISO_8859_1).contains("BEGIN CERTIFICATE")
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun chmodSafe(path: String, mode: Int) {
+        runCatching { Os.chmod(path, mode) }
+    }
+
+    internal fun provisionCaCertificates(
+        prefixDir: File,
+        openAssetStream: () -> InputStream?,
+        logWarn: (String) -> Unit = {}
+    ): Boolean {
+        val tlsDir = File(prefixDir, "etc/tls")
+        val tlsCertsDir = File(tlsDir, "certs")
+        val sslCertsDir = File(prefixDir, "etc/ssl/certs")
+        listOf(tlsDir, tlsCertsDir, File(prefixDir, "etc/ssl"), sslCertsDir).forEach { dir ->
+            if (!dir.exists()) dir.mkdirs()
+            dir.setReadable(true, false)
+            dir.setExecutable(true, false)
+            chmodSafe(dir.absolutePath, 493) // 0755
+        }
+
+        val certPem = File(tlsDir, "cert.pem")
+        val sslCaCrt = File(sslCertsDir, "ca-certificates.crt")
+
+        if (!isValidCaBundle(certPem)) {
+            val stream = runCatching { openAssetStream() }.getOrNull()
+            if (stream != null) {
+                val tmp = File(tlsDir, "cert.pem.tmp")
+                runCatching {
+                    stream.use { input ->
+                        FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                    }
+                    if (!isValidCaBundle(tmp)) {
+                        tmp.delete()
+                        error("Bundled CA asset failed validation")
+                    }
+                    if (certPem.exists()) certPem.delete()
+                    if (!tmp.renameTo(certPem)) {
+                        tmp.copyTo(certPem, overwrite = true)
+                        tmp.delete()
+                    }
+                    certPem.setReadable(true, false)
+                    chmodSafe(certPem.absolutePath, 420) // 0644
+                }.onFailure { err ->
+                    tmp.delete()
+                    logWarn("Failed provisioning bundled CA cert.pem: ${err.message}")
+                }
+            } else {
+                logWarn("Bundled CA asset ($BUNDLED_CA_ASSET_PATH) missing and ${certPem.absolutePath} unavailable")
+            }
+        }
+
+        if (isValidCaBundle(certPem) && (!isValidCaBundle(sslCaCrt) || sslCaCrt.length() != certPem.length())) {
+            val tmp = File(sslCertsDir, "ca-certificates.crt.tmp")
+            runCatching {
+                certPem.inputStream().use { input ->
+                    FileOutputStream(tmp).use { output -> input.copyTo(output) }
+                }
+                if (sslCaCrt.exists()) sslCaCrt.delete()
+                if (!tmp.renameTo(sslCaCrt)) {
+                    tmp.copyTo(sslCaCrt, overwrite = true)
+                    tmp.delete()
+                }
+                sslCaCrt.setReadable(true, false)
+                chmodSafe(sslCaCrt.absolutePath, 420) // 0644
+            }.onFailure { err ->
+                tmp.delete()
+                logWarn("Failed syncing ${sslCaCrt.absolutePath}: ${err.message}")
+            }
+        }
+
+        return isValidCaBundle(certPem) && isValidCaBundle(sslCaCrt)
+    }
+
+    fun ensureCaCertificatesProvisioned(context: Context): Boolean {
+        return provisionCaCertificates(
+            prefixDir = getPrefixDir(context),
+            openAssetStream = { runCatching { context.assets.open(BUNDLED_CA_ASSET_PATH) }.getOrNull() },
+            logWarn = { msg -> Log.w(TAG, msg) }
+        )
+    }
+
+    internal fun buildTlsEnvironmentMap(prefixDir: File, openSslConfFile: File): Map<String, String> {
+        val certPem = File(prefixDir, "etc/tls/cert.pem")
+        val sslCertsDir = File(prefixDir, "etc/ssl/certs").takeIf { it.exists() && it.isDirectory }
+            ?: File(prefixDir, "etc/tls/certs")
+        val map = LinkedHashMap<String, String>()
+        if (openSslConfFile.exists() && openSslConfFile.canRead()) {
+            map["OPENSSL_CONF"] = openSslConfFile.absolutePath
+        }
+        val certPath = certPem.absolutePath
+        map["SSL_CERT_FILE"] = certPath
+        map["SSL_CERT_DIR"] = sslCertsDir.absolutePath
+        map["CURL_CA_BUNDLE"] = certPath
+        map["GIT_SSL_CAINFO"] = certPath
+        map["REQUESTS_CA_BUNDLE"] = certPath
+        return map
+    }
+
+    fun buildTlsEnvironment(context: Context): Map<String, String> {
+        ensureCaCertificatesProvisioned(context)
+        val prefix = getPrefixDir(context)
+        val sslConf = getOpenSslConfFile(context)
+        return buildTlsEnvironmentMap(prefix, sslConf)
+    }
+
     fun getSslCertFile(context: Context): File? {
+        ensureCaCertificatesProvisioned(context)
         val certFile = File(getPrefixDir(context), "etc/tls/cert.pem")
-        return if (certFile.exists() && certFile.canRead()) certFile else null
+        return if (isValidCaBundle(certFile)) certFile else null
     }
 
     fun getSslCertsDir(context: Context): File? {
+        ensureCaCertificatesProvisioned(context)
+        val sslCertsDir = File(getPrefixDir(context), "etc/ssl/certs")
+        if (sslCertsDir.exists() && sslCertsDir.isDirectory) return sslCertsDir
         val certsDir = File(getPrefixDir(context), "etc/tls/certs")
         return if (certsDir.exists() && certsDir.isDirectory) certsDir else null
     }
@@ -2186,19 +2320,29 @@ object LocalEnvironmentManager {
     private var lastAptReadyPrefix: String = ""
 
     /**
-     * Ensures apt / dpkg directories, dynamic aura-apt.conf, and fixed-length com.termux path patches
-     * across apt/dpkg binaries & libraries exist so `pkg` / `apt-get` works in any package ID (not only com.termux).
+     * Ensures CA certificates, apt / dpkg directories, dynamic `aura-apt.conf` + `99-aura-tls.conf`,
+     * and fixed-length `com.termux` / `ai.antigem` path patches exist so `pkg` / `apt-get` works
+     * reliably in any package ID and actual runtime `$PREFIX`.
      */
     fun ensureTermuxAptAndPrefixPaths(context: Context, force: Boolean = false) {
+        ensureCaCertificatesProvisioned(context)
         val prefixDir = getPrefixDir(context)
         val homeDir = getHomeDir(context)
         val etcDir = getEtcDir(context)
-        val key = "${context.packageName}:${prefixDir.absolutePath}"
-        if (!force && lastAptReadyPrefix == key && File(etcDir, "apt/aura-apt.conf").exists()) {
+        val key = "$APT_CONFIG_REVISION:${context.packageName}:${prefixDir.absolutePath}"
+        val tlsConfExists = File(etcDir, "apt/apt.conf.d/99-aura-tls.conf").exists()
+        val sourcesExists = File(etcDir, "apt/sources.list").exists()
+        val caReady = isValidCaBundle(File(etcDir, "tls/cert.pem")) &&
+            isValidCaBundle(File(etcDir, "ssl/certs/ca-certificates.crt"))
+        if (!force && lastAptReadyPrefix == key &&
+            File(etcDir, "apt/aura-apt.conf").exists() &&
+            tlsConfExists && sourcesExists && caReady
+        ) {
             return
         }
         patchTermuxPrefixPaths(context, prefixDir, homeDir, File(prefixDir, "glibc/lib"))
-        ensureTermuxAptConfig(prefixDir, etcDir, homeDir)
+        val cacheBaseDir = context.cacheDir.parentFile ?: context.filesDir.parentFile
+        writeTermuxAptConfigs(prefixDir, etcDir, homeDir, context.packageName, cacheBaseDir)
         lastAptReadyPrefix = key
     }
 
@@ -2208,24 +2352,50 @@ object LocalEnvironmentManager {
         homeDir: File,
         glibcLib: File
     ) {
-        val oldUsr = "/data/data/com.termux/files/usr"
-        val oldHome = "/data/data/com.termux/files/home"
         val filesNorm = context.filesDir.absolutePath.trimEnd('/').let {
             if (it.startsWith("/data/user/0/")) "/data/data/" + it.removePrefix("/data/user/0/") else it
         }
-        val uZeros = oldUsr.length - filesNorm.length - 2
-        val hZeros = oldHome.length - filesNorm.length - 2
-        if (!filesNorm.startsWith("/data/data/") || filesNorm == "/data/data/com.termux/files" || uZeros < 0 || hZeros < 0) {
-            return
+        val pkgBaseNorm = filesNorm.removeSuffix("/files")
+        val replacements = mutableListOf<Pair<ByteArray, ByteArray>>()
+        val sourcePackageBases = listOf("/data/data/com.termux", "/data/data/ai.antigem")
+
+        for (oldPkgBase in sourcePackageBases) {
+            val oldFiles = "$oldPkgBase/files"
+            if (filesNorm == oldFiles) continue
+
+            val oldUsr = "$oldFiles/usr"
+            val oldHome = "$oldFiles/home"
+            val oldCache = "$oldPkgBase/cache"
+            if (!filesNorm.startsWith("/data/data/")) continue
+
+            if (filesNorm.length == oldFiles.length) {
+                val targetUsr = "$filesNorm/usr"
+                val targetHome = "$filesNorm/home"
+                val targetCache = "$pkgBaseNorm/cache"
+                if (targetUsr.length == oldUsr.length) {
+                    replacements += oldUsr.toByteArray(Charsets.US_ASCII) to targetUsr.toByteArray(Charsets.US_ASCII)
+                }
+                if (targetHome.length == oldHome.length) {
+                    replacements += oldHome.toByteArray(Charsets.US_ASCII) to targetHome.toByteArray(Charsets.US_ASCII)
+                }
+                if (targetCache.length == oldCache.length) {
+                    replacements += oldCache.toByteArray(Charsets.US_ASCII) to targetCache.toByteArray(Charsets.US_ASCII)
+                }
+            } else {
+                val uZeros = oldUsr.length - filesNorm.length - 2
+                val hZeros = oldHome.length - filesNorm.length - 2
+                if (uZeros >= 0 && hZeros >= 0) {
+                    val usrAliasName = "u" + "0".repeat(uZeros)
+                    val homeAliasName = "h" + "0".repeat(hZeros)
+                    ensureSymlinkTarget(File(context.filesDir, usrAliasName), prefixDir.absolutePath)
+                    ensureSymlinkTarget(File(context.filesDir, homeAliasName), homeDir.absolutePath)
+                    replacements += oldUsr.toByteArray(Charsets.US_ASCII) to "$filesNorm/$usrAliasName".toByteArray(Charsets.US_ASCII)
+                    replacements += oldHome.toByteArray(Charsets.US_ASCII) to "$filesNorm/$homeAliasName".toByteArray(Charsets.US_ASCII)
+                }
+            }
         }
-        val usrAliasName = "u" + "0".repeat(uZeros)
-        val homeAliasName = "h" + "0".repeat(hZeros)
-        ensureSymlinkTarget(File(context.filesDir, usrAliasName), prefixDir.absolutePath)
-        ensureSymlinkTarget(File(context.filesDir, homeAliasName), homeDir.absolutePath)
-        val replacements = listOf(
-            oldUsr.toByteArray(Charsets.US_ASCII) to "$filesNorm/$usrAliasName".toByteArray(Charsets.US_ASCII),
-            oldHome.toByteArray(Charsets.US_ASCII) to "$filesNorm/$homeAliasName".toByteArray(Charsets.US_ASCII)
-        )
+
+        if (replacements.isEmpty()) return
 
         if (glibcLib.exists()) {
             glibcLib.listFiles()?.filter { it.isFile && it.name.contains(".so") }?.forEach { libFile ->
@@ -2236,7 +2406,8 @@ object LocalEnvironmentManager {
         if (binDir.exists()) {
             val aptBins = setOf(
                 "apt", "apt-get", "apt-cache", "apt-config", "apt-key", "apt-mark",
-                "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "dpkg-split", "dpkg-trigger"
+                "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "dpkg-split", "dpkg-trigger",
+                "curl", "git", "gh"
             )
             binDir.listFiles()?.filter { it.isFile && it.name in aptBins }?.forEach { f ->
                 patchFixedLengthBytes(f, replacements)
@@ -2245,7 +2416,14 @@ object LocalEnvironmentManager {
         val libDir = File(prefixDir, "lib")
         if (libDir.exists()) {
             libDir.listFiles()?.filter { f ->
-                f.isFile && f.name.contains(".so") && (f.name.startsWith("libapt") || f.name.startsWith("libdpkg"))
+                f.isFile && f.name.contains(".so") && (
+                    f.name.startsWith("libapt") ||
+                        f.name.startsWith("libdpkg") ||
+                        f.name.startsWith("libgnutls") ||
+                        f.name.startsWith("libcurl") ||
+                        f.name.startsWith("libcrypto") ||
+                        f.name.startsWith("libssl")
+                    )
             }?.forEach { libFile ->
                 patchFixedLengthBytes(libFile, replacements)
             }
@@ -2256,12 +2434,38 @@ object LocalEnvironmentManager {
                 patchFixedLengthBytes(f, replacements)
             }
         }
+        val gitCoreHttps = File(prefixDir, "libexec/git-core/git-remote-https")
+        if (gitCoreHttps.exists() && gitCoreHttps.isFile) {
+            patchFixedLengthBytes(gitCoreHttps, replacements)
+        }
     }
 
     private fun ensureTermuxAptConfig(prefixDir: File, etcDir: File, homeDir: File) {
+        val pkgName = prefixDir.parentFile?.parentFile?.name?.takeIf { it.contains('.') } ?: "com.termux"
+        val cacheBase = prefixDir.parentFile?.parentFile
+        writeTermuxAptConfigs(prefixDir, etcDir, homeDir, pkgName, cacheBase)
+    }
+
+    internal fun buildTlsAptConfigText(prefixPath: String): String {
+        val cleanPrefix = prefixPath.trimEnd('/')
+        return buildString {
+            appendLine("Acquire::https::CaInfo \"${cleanPrefix}/etc/tls/cert.pem\";")
+            appendLine("Acquire::https::Verify-Peer \"true\";")
+            appendLine("Acquire::https::Verify-Host \"true\";")
+            appendLine("Acquire::Retries \"3\";")
+        }
+    }
+
+    internal fun writeTermuxAptConfigs(
+        prefixDir: File,
+        etcDir: File,
+        homeDir: File,
+        packageName: String,
+        cacheBaseDir: File? = null
+    ) {
         runCatching {
             val aptEtc = File(etcDir, "apt").apply { mkdirs() }
-            File(aptEtc, "apt.conf.d").mkdirs()
+            val aptConfD = File(aptEtc, "apt.conf.d").apply { mkdirs() }
             File(aptEtc, "sources.list.d").mkdirs()
             File(aptEtc, "preferences.d").mkdirs()
             File(prefixDir, "var/lib/apt/lists/partial").mkdirs()
@@ -2276,24 +2480,91 @@ object LocalEnvironmentManager {
             val availFile = File(dpkgDir, "available")
             if (!availFile.exists()) availFile.createNewFile()
 
-            val prefixPath = prefixDir.absolutePath
-            val homePath = homeDir.absolutePath
-            val oldUsr = "/data/data/com.termux/files/usr"
-            val oldHome = "/data/data/com.termux/files/home"
-            if (prefixPath != oldUsr) {
-                val textTargets = buildList {
-                    add(File(prefixDir, "bin/pkg"))
-                    add(File(aptEtc, "sources.list"))
-                    File(aptEtc, "sources.list.d").listFiles()?.filter { it.isFile }?.let { addAll(it) }
-                    File(aptEtc, "apt.conf.d").listFiles()?.filter { it.isFile }?.let { addAll(it) }
+            val prefixPath = prefixDir.absolutePath.trimEnd('/')
+            val homePath = homeDir.absolutePath.trimEnd('/')
+            val cacheAptPath = File(cacheBaseDir ?: File(prefixDir, "var"), "cache/apt").let {
+                if (cacheBaseDir != null) "${cacheBaseDir.absolutePath.trimEnd('/')}/cache/apt" else "${prefixPath}/var/cache/apt"
+            }
+
+            // Rewrite hardcoded paths from BOTH com.termux and ai.antigem bootstrap origins
+            val pathPairs = listOf(
+                "/data/data/com.termux/files/usr" to prefixPath,
+                "/data/data/com.termux/files/home" to homePath,
+                "/data/data/com.termux/cache/apt" to cacheAptPath,
+                "/data/data/ai.antigem/files/usr" to prefixPath,
+                "/data/data/ai.antigem/files/home" to homePath,
+                "/data/data/ai.antigem/cache/apt" to cacheAptPath
+            )
+
+            val textTargets = buildList {
+                listOf("pkg", "dpkg", "apt-key", "dpkg-fsys-usrunmess", "dpkg-realpath", "termux-setup-package-manager").forEach {
+                    add(File(prefixDir, "bin/$it"))
                 }
-                for (f in textTargets) {
-                    if (!f.exists() || !f.isFile) continue
-                    val raw = runCatching { f.readText() }.getOrNull() ?: continue
-                    if (raw.contains(oldUsr) || raw.contains(oldHome)) {
-                        f.writeText(raw.replace(oldUsr, prefixPath).replace(oldHome, homePath))
+                add(File(prefixDir, "libexec/antigem/relocate-debs"))
+                add(File(aptEtc, "sources.list"))
+                File(aptEtc, "sources.list.d").listFiles()?.filter { it.isFile }?.let { addAll(it) }
+                aptConfD.listFiles()?.filter { it.isFile }?.let { addAll(it) }
+            }
+            for (f in textTargets) {
+                if (!f.exists() || !f.isFile) continue
+                val raw = runCatching { f.readText() }.getOrNull() ?: continue
+                var updated = raw
+                for ((oldPath, newPath) in pathPairs) {
+                    if (newPath != oldPath && updated.contains(oldPath)) {
+                        updated = updated.replace(oldPath, newPath)
                     }
                 }
+                if (f.name == "pkg" && packageName != "ai.antigem" && updated.contains("Termux (ai.antigem;")) {
+                    updated = updated.replace("Termux (ai.antigem;", "Termux ($packageName;")
+                }
+                if (f.name == "relocate-debs" && packageName != "ai.antigem") {
+                    updated = updated.replace("NEW='ai.antigem'", "NEW='$packageName'")
+                    if (packageName == "com.termux" && !updated.contains("[ \"\$OLD\" = \"\$NEW\" ] && exit 0")) {
+                        updated = updated.replace("NEW='com.termux'", "NEW='com.termux'\n[ \"\$OLD\" = \"\$NEW\" ] && exit 0")
+                    }
+                }
+                if (updated != raw) {
+                    f.writeText(updated)
+                }
+            }
+
+            // Ensure apt DPkg::Pre-Install-Pkgs hook doesn't rewrite com.termux .debs to ai.antigem or fail on missing path
+            val relocateHook = File(aptConfD, "99antigem-relocate")
+            if (relocateHook.exists()) {
+                if (packageName == "com.termux") {
+                    relocateHook.writeText("// Package ID is com.termux; no .deb path relocation needed.\n")
+                } else {
+                    val scriptFile = File(prefixDir, "libexec/antigem/relocate-debs")
+                    if (scriptFile.exists()) {
+                        relocateHook.writeText(
+                            "// Rewrites downloaded .deb files for $packageName before dpkg installs them.\n" +
+                                "DPkg::Pre-Install-Pkgs { \"${scriptFile.absolutePath} --apt\"; };\n"
+                        )
+                    } else {
+                        relocateHook.writeText("// Relocator binary absent; hook disabled.\n")
+                    }
+                }
+            }
+
+            // Write 99-aura-tls.conf with exact runtime $PREFIX path
+            val tlsConfBody = buildTlsAptConfigText(prefixPath)
+            val tlsConfFile = File(aptConfD, "99-aura-tls.conf")
+            if (!tlsConfFile.exists() || runCatching { tlsConfFile.readText() }.getOrNull() != tlsConfBody) {
+                tlsConfFile.writeText(tlsConfBody)
+                tlsConfFile.setReadable(true, false)
+            }
+
+            // Ensure sources.list has a valid active Termux repository (apt picks binary-<dpkg arch> automatically)
+            val sourcesFile = File(aptEtc, "sources.list")
+            val sourcesRaw = if (sourcesFile.exists()) runCatching { sourcesFile.readText() }.getOrDefault("") else ""
+            val hasValidDeb = sourcesRaw.lineSequence().any { line ->
+                val trimmed = line.trim()
+                trimmed.startsWith("deb ") && (trimmed.contains("https://") || trimmed.contains("http://")) &&
+                    !trimmed.contains("ai.antigem")
+            }
+            if (!hasValidDeb) {
+                sourcesFile.writeText("deb ${HEALTHY_TERMUX_MAIN_MIRRORS.first()} stable main\n")
+                sourcesFile.setReadable(true, false)
             }
 
             val confBody = buildString {
@@ -2310,15 +2581,150 @@ object LocalEnvironmentManager {
                 appendLine("Dir::Bin::dpkg \"${prefixPath}/bin/dpkg\";")
                 appendLine("Dir::Bin::Methods \"${prefixPath}/lib/apt/methods/\";")
                 appendLine("DPkg::Options:: \"--admindir=${prefixPath}/var/lib/dpkg\";")
+                append(tlsConfBody)
             }
             File(aptEtc, "aura-apt.conf").writeText(confBody)
             val mainAptConf = File(aptEtc, "apt.conf")
-            if (!mainAptConf.exists() || (prefixPath != oldUsr && mainAptConf.readText().contains(oldUsr))) {
+            val existingMain = if (mainAptConf.exists()) runCatching { mainAptConf.readText() }.getOrDefault("") else ""
+            if (!mainAptConf.exists() ||
+                existingMain.contains("/data/data/ai.antigem") ||
+                (prefixPath != "/data/data/com.termux/files/usr" && existingMain.contains("/data/data/com.termux/files/usr")) ||
+                !existingMain.contains("Acquire::https::CaInfo")
+            ) {
                 mainAptConf.writeText(confBody)
             }
         }.onFailure {
             Log.w(TAG, "ensureTermuxAptConfig warning: ${it.message}")
         }
+    }
+
+    fun buildPackageInstallScript(
+        context: Context,
+        packageName: String,
+        verifyCommand: String? = null
+    ): String {
+        ensureCaCertificatesProvisioned(context)
+        ensureTermuxAptAndPrefixPaths(context, force = true)
+        val isTermux = isTermuxPackage(context)
+        val prefixPath = if (isTermux) getPrefixDir(context).absolutePath.trimEnd('/') else null
+        return buildAptInstallScript(
+            prefixPath = prefixPath,
+            packageName = packageName,
+            isTermuxEnv = isTermux,
+            verifyCommand = verifyCommand
+        )
+    }
+
+    internal fun buildAptInstallScript(
+        prefixPath: String?,
+        packageName: String,
+        isTermuxEnv: Boolean,
+        verifyCommand: String? = null
+    ): String {
+        val keepConfs = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
+        val verifySuffix = verifyCommand?.takeIf { it.isNotBlank() }?.let { " && $it" } ?: ""
+        if (!isTermuxEnv || prefixPath.isNullOrBlank()) {
+            return buildString {
+                append("export DEBIAN_FRONTEND=noninteractive && ")
+                append("(dpkg --configure -a || true) && ")
+                append("apt-get update && ")
+                append("apt-get install -y $keepConfs ca-certificates $packageName")
+                append(verifySuffix)
+            }
+        }
+        val cleanPrefix = prefixPath.trimEnd('/')
+        val caFile = "$cleanPrefix/etc/tls/cert.pem"
+        val sslDir = "$cleanPrefix/etc/ssl/certs"
+        val sourcesFile = "$cleanPrefix/etc/apt/sources.list"
+        val mirrorsBash = HEALTHY_TERMUX_MAIN_MIRRORS.joinToString(" ") { "'$it'" }
+        return """
+            export DEBIAN_FRONTEND=noninteractive
+            export PREFIX='$cleanPrefix'
+            export APT_CONFIG='$cleanPrefix/etc/apt/aura-apt.conf'
+            export DPKG_ADMINDIR='$cleanPrefix/var/lib/dpkg'
+            export SSL_CERT_FILE='$caFile'
+            export SSL_CERT_DIR='$sslDir'
+            export CURL_CA_BUNDLE='$caFile'
+            export GIT_SSL_CAINFO='$caFile'
+            export REQUESTS_CA_BUNDLE='$caFile'
+            dpkg --configure -a || true
+            ARCH="${'$'}(dpkg --print-architecture 2>/dev/null || uname -m)"
+            echo "[aura-pkg] arch=${'$'}ARCH pkg=$packageName"
+            KEEP_CONFS='$keepConfs'
+            TLS_OPTS="-o Acquire::https::CaInfo=$caFile -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true -o Acquire::Retries=3"
+            LOG_FILE="${'$'}{TMPDIR:-$cleanPrefix/tmp}/aura_apt_${'$'}${'$'}.log"
+            SRC_FILE='$sourcesFile'
+            SRC_BAK="${'$'}{TMPDIR:-$cleanPrefix/tmp}/aura_sources_${'$'}${'$'}.bak"
+            [ -f "${'$'}SRC_FILE" ] && cp "${'$'}SRC_FILE" "${'$'}SRC_BAK" 2>/dev/null || true
+            cleanup_aura_apt() { rm -f "${'$'}LOG_FILE" "${'$'}SRC_BAK" 2>/dev/null || true; }
+            run_strict_update() {
+                FIFO_FILE="${'$'}{TMPDIR:-$cleanPrefix/tmp}/aura_fifo_${'$'}${'$'}"
+                rm -f "${'$'}FIFO_FILE"
+                RC=0
+                if mkfifo "${'$'}FIFO_FILE" 2>/dev/null; then
+                    tee "${'$'}LOG_FILE" < "${'$'}FIFO_FILE" &
+                    TEE_PID=${'$'}!
+                    apt-get ${'$'}TLS_OPTS update >"${'$'}FIFO_FILE" 2>&1
+                    RC=${'$'}?
+                    wait "${'$'}TEE_PID" 2>/dev/null || true
+                    rm -f "${'$'}FIFO_FILE"
+                else
+                    apt-get ${'$'}TLS_OPTS update >"${'$'}LOG_FILE" 2>&1
+                    RC=${'$'}?
+                    cat "${'$'}LOG_FILE"
+                fi
+                if [ "${'$'}RC" -eq 0 ] && grep -qiE "certificate verification failed|no system certificates|issuer is unknown|could not handshake|some index files failed to download|failed to fetch" "${'$'}LOG_FILE" 2>/dev/null; then
+                    return 100
+                fi
+                return "${'$'}RC"
+            }
+            has_tls_error() {
+                grep -qiE "certificate verification failed|no system certificates|issuer is unknown|certificate is not trusted|could not handshake|cafile" "${'$'}LOG_FILE" 2>/dev/null
+            }
+            run_tls_bootstrap_once() {
+                echo "[aura-pkg] Running one-time ca-certificates TLS bootstrap..."
+                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update && \
+                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false install -y --reinstall ${'$'}KEEP_CONFS ca-certificates && \
+                ([ -s "${'$'}SSL_CERT_FILE" ] && cp "${'$'}SSL_CERT_FILE" "$sslDir/ca-certificates.crt" 2>/dev/null || true) && \
+                run_strict_update
+            }
+            BOOTSTRAPPED=0
+            UPDATED=0
+            if run_strict_update; then
+                UPDATED=1
+            else
+                if has_tls_error; then
+                    BOOTSTRAPPED=1
+                    if run_tls_bootstrap_once; then
+                        UPDATED=1
+                    fi
+                fi
+                if [ "${'$'}UPDATED" -ne 1 ]; then
+                    for MIRROR in $mirrorsBash; do
+                        echo "[aura-pkg] Trying mirror: ${'$'}MIRROR"
+                        printf 'deb %s stable main\n' "${'$'}MIRROR" > "${'$'}SRC_FILE"
+                        if run_strict_update; then
+                            UPDATED=1
+                            break
+                        fi
+                        if [ "${'$'}BOOTSTRAPPED" -eq 0 ] && has_tls_error; then
+                            BOOTSTRAPPED=1
+                            if run_tls_bootstrap_once; then
+                                UPDATED=1
+                                break
+                            fi
+                        fi
+                    done
+                fi
+            fi
+            if [ "${'$'}UPDATED" -ne 1 ]; then
+                [ -f "${'$'}SRC_BAK" ] && cp "${'$'}SRC_BAK" "${'$'}SRC_FILE" 2>/dev/null || true
+                cleanup_aura_apt
+                exit 100
+            fi
+            cleanup_aura_apt
+            apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName$verifySuffix
+        """.trimIndent().trimEnd()
     }
 
     fun ensureGlibcEnvironment(context: Context): Boolean {
@@ -2608,6 +3014,11 @@ export TERMUX_APK_RELEASE="GITHUB"
 export LD_LIBRARY_PATH="${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib"
 export ANDROID_DATA="/data"
 export ANDROID_ROOT="/system"
+export SSL_CERT_FILE="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export SSL_CERT_DIR="${prefixDir.absolutePath}/etc/ssl/certs"
+export CURL_CA_BUNDLE="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export GIT_SSL_CAINFO="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export REQUESTS_CA_BUNDLE="${prefixDir.absolutePath}/etc/tls/cert.pem"
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 
@@ -2651,6 +3062,11 @@ export TERMUX_APK_RELEASE="GITHUB"
 export LD_LIBRARY_PATH="${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib"
 export ANDROID_DATA="/data"
 export ANDROID_ROOT="/system"
+export SSL_CERT_FILE="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export SSL_CERT_DIR="${prefixDir.absolutePath}/etc/ssl/certs"
+export CURL_CA_BUNDLE="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export GIT_SSL_CAINFO="${prefixDir.absolutePath}/etc/tls/cert.pem"
+export REQUESTS_CA_BUNDLE="${prefixDir.absolutePath}/etc/tls/cert.pem"
 export LANG="en_US.UTF-8"
 export LC_ALL="en_US.UTF-8"
 """.trimIndent()
@@ -2658,12 +3074,26 @@ export LC_ALL="en_US.UTF-8"
             try { Os.chmod(etcProfile.absolutePath, 420) } catch (_: Exception) {} // 0644
         }
 
-        val ldLibraryExport = "export LD_LIBRARY_PATH=\"${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib\""
+        val envExports = listOf(
+            "LD_LIBRARY_PATH=" to "export LD_LIBRARY_PATH=\"${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib\"",
+            "SSL_CERT_FILE=" to "export SSL_CERT_FILE=\"${prefixDir.absolutePath}/etc/tls/cert.pem\"",
+            "SSL_CERT_DIR=" to "export SSL_CERT_DIR=\"${prefixDir.absolutePath}/etc/ssl/certs\"",
+            "CURL_CA_BUNDLE=" to "export CURL_CA_BUNDLE=\"${prefixDir.absolutePath}/etc/tls/cert.pem\"",
+            "GIT_SSL_CAINFO=" to "export GIT_SSL_CAINFO=\"${prefixDir.absolutePath}/etc/tls/cert.pem\"",
+            "REQUESTS_CA_BUNDLE=" to "export REQUESTS_CA_BUNDLE=\"${prefixDir.absolutePath}/etc/tls/cert.pem\""
+        )
         listOf(bashrc, profile, etcProfile).forEach { environmentFile ->
-            if (environmentFile.isFile && !environmentFile.readText().contains("LD_LIBRARY_PATH=")) {
-                environmentFile.appendText("\n$ldLibraryExport\n")
+            if (environmentFile.isFile) {
+                val text = environmentFile.readText()
+                val missing = envExports.filter { (key, _) -> !text.contains(key) }.map { it.second }
+                if (missing.isNotEmpty()) {
+                    environmentFile.appendText("\n" + missing.joinToString("\n") + "\n")
+                }
             }
         }
+
+        // Provision bundled root CA bundle into $PREFIX/etc/tls/cert.pem & $PREFIX/etc/ssl/certs/ca-certificates.crt
+        ensureCaCertificatesProvisioned(context)
 
         // Extract bundled minimal glibc runtime (1.7MB) if available
         extractGlibcMinAsset(context, prefixDir)
@@ -2861,10 +3291,7 @@ All files created here persist inside the application.
             env["LANG"] = "en_US.UTF-8"
             env["LC_ALL"] = "en_US.UTF-8"
             env["LD_LIBRARY_PATH"] = getRuntimeLibraryPath(context)
-            val sslConf = getOpenSslConfFile(context)
-            env["OPENSSL_CONF"] = sslConf.absolutePath
-            getSslCertFile(context)?.let { env["SSL_CERT_FILE"] = it.absolutePath }
-            getSslCertsDir(context)?.let { env["SSL_CERT_DIR"] = it.absolutePath }
+            env.putAll(buildTlsEnvironment(context))
             findTermuxExecLibrary(context)?.let { execLib ->
                 if (execLib.exists() && execLib.canRead()) {
                     env["LD_PRELOAD"] = execLib.absolutePath
@@ -3054,6 +3481,7 @@ All files created here persist inside the application.
                 env["LD_PRELOAD"] = execLib.absolutePath
             }
         }
+        env.putAll(buildTlsEnvironment(context))
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = "en_US.UTF-8"
@@ -3121,7 +3549,9 @@ All files created here persist inside the application.
                 env["LD_PRELOAD"] = execLib.absolutePath
             }
         }
+        env.putAll(buildTlsEnvironment(context))
         env["DEBIAN_FRONTEND"] = "noninteractive"
+        env.putAll(buildTlsEnvironment(context))
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         env["LANG"] = "en_US.UTF-8"

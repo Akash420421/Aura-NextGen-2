@@ -102,34 +102,13 @@ fun SystemAuthorizationsScreen(
 
     val allGranted = hasMic && hasLoc && hasNotif && hasOverlay && hasA11y && hasContacts && hasPhone
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text("System Authorizations", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Permissions & Privacy Control", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "Back")
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
-            )
-        }
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            contentPadding = PaddingValues(top = 10.dp, bottom = 32.dp)
-        ) {
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        contentPadding = PaddingValues(top = 12.dp, bottom = 32.dp)
+    ) {
             // Card 1: Microphone Access
             item {
                 AuthCard(
@@ -395,7 +374,6 @@ fun SystemAuthorizationsScreen(
                     Text("OPEN SYSTEM APP SETTINGS", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
-        }
     }
 }
 

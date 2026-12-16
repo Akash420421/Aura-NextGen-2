@@ -1257,8 +1257,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         val rawNormLower = rawNodeText.trim().lowercase(Locale.ROOT)
         val knownPlaceholderText = rawNormLower in setOf(
             "message", "type a message", "write a message", "chat message",
-            "add a comment...", "add a comment", "comment...", "search", "search...",
-            "ask meta ai or search"
+            "add a comment...", "add a comment", "comment...", "join the conversation...",
+            "join the conversation", "what do you think of this?", "what do you think of this",
+            "write a comment...", "search", "search...", "ask meta ai or search"
         )
         val isHint = knownPlaceholderText || if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             targetNode.isShowingHintText || (targetNode.text != null && targetNode.hintText != null && targetNode.text?.toString() == targetNode.hintText?.toString())
@@ -1410,11 +1411,14 @@ class AutomationAccessibilityService : AccessibilityService() {
         var submitted = false
         if (submit && injectionVerified) {
             delay(200)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val targetPkg = targetNode.packageName?.toString().orEmpty().lowercase(Locale.ROOT)
+            val isInstagram = targetPkg.contains("instagram")
+            if (!isInstagram && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 submitted = targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
             }
             if (!submitted) {
                 val sendBtn = findSendOrSubmitButtonAcrossRoots()
+                    ?: if (isInstagram) findSpatialSendButtonRightOf(targetNode) else null
                 if (sendBtn != null) {
                     val clickOk = sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     if (!clickOk) {
@@ -1423,7 +1427,9 @@ class AutomationAccessibilityService : AccessibilityService() {
                         if (b.width() > 0) clickAt(b.exactCenterX(), b.exactCenterY(), 60L)
                     }
                     submitted = true
-                    Log.i(TAG, "directInjectText: Clicked Send / Submit button directly.")
+                    Log.i(TAG, "directInjectText: Clicked Send / Post button directly.")
+                } else if (isInstagram && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    submitted = targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 }
             }
             delay(350)
@@ -1467,7 +1473,10 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     private fun findFakeSearchBarPlaceholder(roots: List<AccessibilityNodeInfo>, hintOrLabel: String?): AccessibilityNodeInfo? {
-        val keywords = listOf("search", "find", "query", "ask", "type", "enter", "search here", "khojo")
+        val keywords = listOf(
+            "join the conversation", "what do you think", "add a comment", "write a comment",
+            "search", "find", "query", "ask", "type", "enter", "search here", "khojo"
+        )
         val cleanHint = hintOrLabel?.lowercase(Locale.ROOT)?.trim().orEmpty()
 
         for (r in roots) {
@@ -1484,9 +1493,10 @@ class AutomationAccessibilityService : AccessibilityService() {
                     val matchesHint = cleanHint.isNotEmpty() && (desc.contains(cleanHint) || text.contains(cleanHint) || id.contains(cleanHint))
                     val matchesKeyword = keywords.any { kw -> desc.contains(kw) || text.contains(kw) || id.contains(kw) }
 
-                    val isMic = desc.contains("voice") || desc.contains("mic") || id.contains("voice")
+                    val isMicOrLike = desc.contains("voice") || desc.contains("mic") || id.contains("voice") ||
+                        desc.contains("like") || text == "like" || id.contains("like") || id.contains("heart")
 
-                    if (!isMic && (matchesHint || matchesKeyword)) {
+                    if (!isMicOrLike && (matchesHint || matchesKeyword)) {
                         return if (node.isClickable) node else (node.parent?.takeIf { it.isClickable } ?: node)
                     }
                 }
@@ -1497,6 +1507,43 @@ class AutomationAccessibilityService : AccessibilityService() {
             }
         }
         return null
+    }
+
+    /** Geometric fallback for Instagram comment Post/Send circular arrow immediately right of the focused EditText. */
+    private fun findSpatialSendButtonRightOf(inputNode: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        val inputRect = Rect()
+        inputNode.getBoundsInScreen(inputRect)
+        if (inputRect.width() <= 0 || inputRect.height() <= 0) return null
+        val rowTol = maxOf(80, inputRect.height())
+        val roots = getAllRootNodes().filter { it.packageName != packageName }
+        val candidates = mutableListOf<Pair<AccessibilityNodeInfo, Int>>()
+        for (r in roots) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(r)
+            while (!queue.isEmpty()) {
+                val n = queue.removeFirst()
+                val clickable = n.isClickable || n.parent?.isClickable == true
+                if (clickable && !n.isEditable && n != inputNode) {
+                    val b = Rect()
+                    n.getBoundsInScreen(b)
+                    val desc = n.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                    val id = n.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+                    val isExcluded = desc.contains("voice") || desc.contains("mic") || desc.contains("like") ||
+                        desc.contains("emoji") || desc.contains("gif") || desc.contains("sticker") ||
+                        id.contains("like") || id.contains("emoji") || id.contains("gif")
+                    if (!isExcluded &&
+                        b.width() in 36..240 && b.height() in 36..240 &&
+                        b.left >= inputRect.right - 28 &&
+                        kotlin.math.abs(b.centerY() - inputRect.centerY()) <= rowTol
+                    ) {
+                        val targetClick = if (n.isClickable) n else (n.parent?.takeIf { it.isClickable } ?: n)
+                        candidates += targetClick to b.right
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return candidates.maxByOrNull { it.second }?.first
     }
 
     fun findSendOrSubmitButtonAcrossRoots(): AccessibilityNodeInfo? {
@@ -1514,14 +1561,17 @@ class AutomationAccessibilityService : AccessibilityService() {
         val text = node.text?.toString()?.lowercase(Locale.ROOT) ?: ""
         val id = node.viewIdResourceName?.lowercase(Locale.ROOT) ?: ""
 
-        val isMic = desc.contains("voice") || desc.contains("mic") || desc.contains("record") || id.contains("voice_note")
+        val isMic = desc.contains("voice") || desc.contains("mic") || desc.contains("record") ||
+            id.contains("voice_note") || desc.contains("like") || id.contains("like")
         if (isMic) return null
 
         val isSendOrSubmit = desc == "send" || desc == "send message" || desc == "search" || desc == "go" ||
-                desc == "submit" || desc == "done" || desc == "post" || desc.contains("bhejo") ||
+                desc == "submit" || desc == "done" || desc == "post" || desc == "post comment" ||
+                desc == "send comment" || desc.contains("bhejo") ||
                 text == "send" || text == "search" || text == "go" || text == "submit" || text == "done" || text == "post" ||
                 id.endsWith(":id/send") || id.contains("send_button") || id.contains("btn_send") ||
-                id.contains("compose_send") || id.contains("search_button") || id.contains("btn_search")
+                id.contains("compose_send") || id.contains("search_button") || id.contains("btn_search") ||
+                id.contains("post_button") || id.contains("comment_post") || id.contains("comment_send")
 
         if (isSendOrSubmit && (node.isClickable || node.parent?.isClickable == true || node.isVisibleToUser)) {
             return if (node.isClickable) node else (node.parent?.takeIf { it.isClickable } ?: node)

@@ -264,7 +264,13 @@ object ChatContextBridge {
                 if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.viaVoice) {
                     val merged = mergeVoiceTranscriptChunks(lastMsg.content, textChunk)
                     val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(merged)
-                    if (sanitized.isBlank() && lastMsg.toolCalls.isEmpty()) return
+                    if (sanitized.isBlank()) {
+                        if (lastMsg.toolCalls.isEmpty()) {
+                            currentList.removeAt(currentList.size - 1)
+                            store.messages.value = currentList
+                        }
+                        return
+                    }
                     val updated = lastMsg.copy(content = sanitized)
                     currentList[currentList.size - 1] = updated
                     store.messages.value = currentList
@@ -327,22 +333,78 @@ object ChatContextBridge {
             appendMessageToStore(vm, msg)
             com.example.gemini.ui.chat.ChatFeedCache.prewarm(vm.messages.value)
         }
+        val appCtx = vm?.getApplication<android.app.Application>()
+        if (appCtx != null) {
+            val summaryTag = "Generated image: ${safeCaption.take(120)}"
+            bridgeDbScope.launch {
+                runCatching {
+                    val db = com.example.gemini.data.database.ChatDatabase.getInstance(appCtx)
+                    val existingSummary = db.getSessionMetadata(targetConvId)?.summary.orEmpty()
+                    val combinedSummary = if (existingSummary.isBlank()) summaryTag
+                    else "$summaryTag | ${existingSummary.take(140)}"
+                    db.upsertMessage(msg)
+                    db.updateSessionMetadata(sessionId = targetConvId, summary = combinedSummary)
+                }
+            }
+        }
     }
 
     suspend fun openLiveChat(): String = openCurrentVoiceChat()
 
-    suspend fun openCurrentVoiceChat(): String = withContext(Dispatchers.Main) {
-        val vm = viewModel ?: return@withContext "Chat system is not available."
-        val convId = activeVoiceConvId
-        if (convId != null) {
+    suspend fun openCurrentVoiceChat(): String {
+        return openCurrentVoiceChatVerified().message
+    }
+
+    suspend fun openCurrentVoiceChatVerified(): ChatSwitchResult {
+        val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
+        val convId = withContext(Dispatchers.Main) {
+            activeVoiceConvId
+                ?: vm.currentConversation.value?.id
+                ?: startVoiceSessionConversation()
+        }
+        withContext(Dispatchers.Main) {
             isNewChatDraft = false
-            explicitlySelectedChatId = null
+            explicitlySelectedChatId = convId
+            closeOverlaysForChatNavigation()
+            internalNavCommand.value = InternalNavCommand(
+                id = navCommandSeq.incrementAndGet(),
+                target = AppNavigationRouter.NavTarget.Modal("CLOSE_OVERLAYS", "Chat Screen")
+            )
             vm.selectConversation(convId)
             requestViewMode("CHAT")
             requestSwitchToChatTab.value = true
-            "Switched to current live voice chat on screen."
+        }
+        val deadline = System.currentTimeMillis() + 1_600L
+        while (System.currentTimeMillis() < deadline) {
+            val settled = withContext(Dispatchers.Main) {
+                currentViewMode == "CHAT" &&
+                    !isVoiceLandingVisible &&
+                    !requestSwitchToChatTab.value &&
+                    vm.currentConversation.value?.id == convId
+            }
+            if (settled) {
+                return ChatSwitchResult(
+                    success = true,
+                    message = "Opened your current chat screen.",
+                    matchedId = convId,
+                    matchedTitle = vm.currentConversation.value?.title
+                )
+            }
+            delay(40L)
+        }
+        val onChatUi = currentViewMode == "CHAT" && !isVoiceLandingVisible
+        return if (onChatUi) {
+            ChatSwitchResult(
+                success = true,
+                message = "Opened your current chat screen.",
+                matchedId = convId,
+                matchedTitle = vm.currentConversation.value?.title
+            )
         } else {
-            "No active voice chat found."
+            ChatSwitchResult(
+                success = false,
+                message = "FAILED: Could not switch Aura screen from Voice/overlay to active Chat view."
+            )
         }
     }
 
@@ -365,21 +427,81 @@ object ChatContextBridge {
         return navigateToChatAndVerify(vm, prev, pinned)
     }
 
+    private suspend fun buildConversationDigest(
+        vm: ChatViewModel,
+        conv: Conversation,
+        db: com.example.gemini.data.database.ChatDatabase
+    ): Pair<String, Boolean> {
+        val parts = mutableListOf<String>()
+        var hasGeneratedImage = false
+        val msgs: List<com.example.gemini.domain.model.ChatMessage> = when {
+            vm.currentConversation.value?.id == conv.id -> withContext(Dispatchers.Main) { vm.messages.value }
+            else -> runCatching {
+                VoiceSessionStore.getSession(conv.id)?.messages?.takeIf { it.isNotEmpty() }
+                    ?: db.getMessages(conv.id).takeIf { it.isNotEmpty() }
+                    ?: com.example.gemini.ui.chat.ChatTails.peekMessages(conv.id, conv.agent).takeIf { it.isNotEmpty() }
+                    ?: when (conv.agent) {
+                        com.example.gemini.domain.model.AgentKind.CLAUDE -> vm.loadClaudeMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.OPENCODE -> vm.loadOpenCodeMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.CODEX -> vm.loadCodexMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.API_KEY -> vm.loadDirectApiMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.DSH -> vm.loadDshMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.AGY -> emptyList()
+                    }
+            }.getOrDefault(emptyList())
+        }
+
+        for (m in msgs.takeLast(24)) {
+            if (m.content.contains("![") || m.content.contains("data:image/")) {
+                hasGeneratedImage = true
+            }
+            if (m.attachments.any { it.isImage }) {
+                hasGeneratedImage = true
+                m.attachments.forEach { att ->
+                    att.name.takeIf { it.isNotBlank() }?.let { parts += it }
+                }
+            }
+            for (tc in m.toolCalls) {
+                if (tc.toolType == com.example.gemini.domain.model.ToolType.GENERATE_IMAGE ||
+                    tc.name.contains("image", ignoreCase = true) ||
+                    tc.images.isNotEmpty()
+                ) {
+                    hasGeneratedImage = true
+                    parts += "generated image photo"
+                }
+                if (tc.name.isNotBlank()) parts += tc.name
+                if (tc.command.isNotBlank()) parts += tc.command.take(180)
+                if (tc.output.isNotBlank() && !tc.output.startsWith("data:image/")) parts += tc.output.take(120)
+            }
+            val cleanText = m.content
+                .replace(Regex("""data:image/[^\s)]+"""), "")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+            if (cleanText.isNotBlank()) {
+                parts += cleanText.take(260)
+            }
+        }
+        return parts.joinToString(" | ").take(1800) to hasGeneratedImage
+    }
+
     suspend fun openChatByName(chatName: String, stayInVoice: Boolean = false): ChatSwitchResult {
         val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
         val query = chatName.trim()
-        if (query.isBlank()) return ChatSwitchResult(false, "Please specify a chat name to open.")
+        if (query.isBlank()) return ChatSwitchResult(false, "Please specify a chat name or hint to open.")
 
         val ctx = vm.getApplication<android.app.Application>()
         val pinnedIds = runCatching {
             com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(ctx)
         }.getOrDefault(emptySet())
 
-        val memList = vm.allConversations.value
+        val topicTokens = ChatMatcher.extractTopicTokens(query)
+        val memList = withContext(Dispatchers.Main) { vm.allConversations.value }
+        val db = com.example.gemini.data.database.ChatDatabase.getInstance(ctx)
         val dbList = withContext(Dispatchers.IO) {
             runCatching {
-                val db = com.example.gemini.data.database.ChatDatabase.getInstance(ctx)
-                (db.searchSessions(query, 20) + db.searchSessions(null, 120)).distinctBy { it.id }
+                val exactHits = db.searchSessions(query, 20)
+                val tokenHits = if (topicTokens.isNotEmpty()) db.searchSessionsByTokens(topicTokens, 25) else emptyList()
+                (exactHits + tokenHits + db.searchSessions(null, 120)).distinctBy { it.id }
             }.getOrDefault(emptyList())
         }
         val dbById = dbList.associateBy { it.id }
@@ -389,7 +511,7 @@ object ChatContextBridge {
             return ChatSwitchResult(false, "No conversations found in the app.")
         }
 
-        val candidates = mergedConvs.map { c ->
+        val initialCandidates = mergedConvs.map { c ->
             val meta = dbById[c.id]
             ChatMatcher.ChatCandidate(
                 id = c.id,
@@ -400,14 +522,59 @@ object ChatContextBridge {
                 updatedAt = c.updatedAt,
                 isPinned = c.id in pinnedIds,
                 isArchived = c.archived || meta?.archived == true,
+                isActiveSession = (c.id == activeVoiceConvId),
                 agentName = c.agent.name
             )
         }
 
-        val match = ChatMatcher.findBestMatch(query, candidates)
+        var match = ChatMatcher.findBestMatch(query, initialCandidates)
+        // If no strong title/summary match (or query uses memory/topic/image hints), inspect actual message + image digests across recent chats.
+        val needsContentScan = match == null || match.score < 760 || topicTokens.isNotEmpty()
+        if (needsContentScan) {
+            val scanTargets = mergedConvs
+                .sortedByDescending { it.updatedAt }
+                .take(36)
+            val digestMap = withContext(Dispatchers.IO) {
+                val map = HashMap<String, Pair<String, Boolean>>(scanTargets.size)
+                for (c in scanTargets) {
+                    val pair = runCatching { buildConversationDigest(vm, c, db) }.getOrNull()
+                    if (pair != null && (pair.first.isNotBlank() || pair.second)) {
+                        map[c.id] = pair
+                    }
+                }
+                map
+            }
+
+            // Optional MemoryBridge history search when daemon is online
+            val bridgeHistoryHits: Set<String> = withContext(Dispatchers.IO) {
+                val hintQ = topicTokens.joinToString(" ").ifBlank { query }
+                runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(1_200L) {
+                        com.example.gemini.data.memory.MemoryBridgeClient.search(hintQ, limit = 8)
+                            .getOrNull()?.history?.map { it.chatId }?.toSet()
+                    } ?: emptySet()
+                }.getOrDefault(emptySet())
+            }
+
+            val enrichedCandidates = initialCandidates.map { cand ->
+                val dPair = digestMap[cand.id]
+                val bridgeBoostText = if (cand.id in bridgeHistoryHits) " ${topicTokens.joinToString(" ")}" else ""
+                if (dPair != null || bridgeBoostText.isNotBlank()) {
+                    cand.copy(
+                        digest = ((dPair?.first.orEmpty()) + bridgeBoostText).trim(),
+                        hasGeneratedImage = dPair?.second == true || cand.summary.contains("image", ignoreCase = true)
+                    )
+                } else cand
+            }
+            val contentMatch = ChatMatcher.findBestMatch(query, enrichedCandidates)
+            if (contentMatch != null && (match == null || contentMatch.score >= match.score)) {
+                match = contentMatch
+            }
+        }
+
         if (match == null) {
-            val topPinnedTitles = candidates.filter { it.isPinned }.take(3).map { "'${it.title}' (pinned)" }
-            val sampleTitles = (topPinnedTitles + candidates.filterNot { it.isPinned }.take(4).map { "'${it.title}'" })
+            val topPinnedTitles = initialCandidates.filter { it.isPinned }.take(3).map { "'${it.title}' (pinned)" }
+            val sampleTitles = (topPinnedTitles + initialCandidates.filterNot { it.isPinned }.take(4).map { "'${it.title}'" })
                 .distinct().take(5).joinToString(", ")
             return ChatSwitchResult(
                 false,
@@ -415,8 +582,8 @@ object ChatContextBridge {
             )
         }
 
-        val matchedConv = mergedConvs.first { it.id == match.candidate.id }
-        return navigateToChatAndVerify(vm, matchedConv, match.candidate.isPinned, stayInVoice = stayInVoice)
+        val matchedConv = mergedConvs.first { it.id == match!!.candidate.id }
+        return navigateToChatAndVerify(vm, matchedConv, match!!.candidate.isPinned, stayInVoice = stayInVoice)
     }
 
     private suspend fun navigateToChatAndVerify(
@@ -730,15 +897,23 @@ object ChatContextBridge {
         val discoveryChatId = com.example.gemini.data.website.WebsiteDiscoverySession.activeWebsiteChatId()
         val discoveryPhase = com.example.gemini.data.website.WebsiteDiscoverySession.activePhase()
         val recentConvs = vm.allConversations.value
-            .filter { !it.archived && !it.title.startsWith("Voice Session", ignoreCase = true) }
+            .filter { !it.archived && it.id != activeVoiceConvId }
             .sortedByDescending { it.updatedAt }
-            .take(6)
+            .take(10)
         if (recentConvs.isNotEmpty()) {
+            val nowMs = System.currentTimeMillis()
             sb.append("[RECENT CHATS INDEX]:\n")
             recentConvs.forEachIndexed { idx, c ->
                 val tag = if (c.id == discoveryChatId) " [${discoveryPhase.name}]" else ""
-                val sum = c.summary?.takeIf { it.isNotBlank() }?.let { " — ${it.take(65)}" }.orEmpty()
-                sb.append("${idx + 1}. id=\"${c.id}\" title=\"${c.title}\"$tag$sum\n")
+                val sum = c.summary?.takeIf { it.isNotBlank() }?.let { " — ${it.take(80)}" }.orEmpty()
+                val minsAgo = ((nowMs - c.updatedAt).coerceAtLeast(0L) / 60_000L)
+                val ageTag = when {
+                    minsAgo < 2L -> "just now"
+                    minsAgo < 60L -> "${minsAgo}m ago"
+                    minsAgo < 24L * 60L -> "${minsAgo / 60L}h ago"
+                    else -> "${minsAgo / (24L * 60L)}d ago"
+                }
+                sb.append("${idx + 1}. id=\"${c.id}\" title=\"${c.title}\" ($ageTag)$tag$sum\n")
             }
         }
 

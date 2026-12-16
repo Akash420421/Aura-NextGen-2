@@ -136,6 +136,62 @@ class ChatAndNavFixTest {
     }
 
     @Test
+    fun `ChatMatcher resolves memory-based hints by relative time, conversation topic, and generated image`() {
+        val now = 1_700_000_000_000L
+        val memoryCandidates = listOf(
+            ChatMatcher.ChatCandidate(
+                id = "conv-voice-live",
+                title = "Voice Session • 12:30 PM",
+                updatedAt = now - 10_000L,
+                isActiveSession = true
+            ),
+            ChatMatcher.ChatCandidate(
+                id = "conv-10min",
+                title = "Untitled Chat",
+                digest = "User discussed project deployment checklist and Gradle flags",
+                updatedAt = now - 10 * 60_000L
+            ),
+            ChatMatcher.ChatCandidate(
+                id = "conv-video-plan",
+                title = "New Chat",
+                digest = "User: Hum ek AI YouTube video banane ke liye script aur editing plan bana rahe hain",
+                updatedAt = now - 3 * 3_600_000L
+            ),
+            ChatMatcher.ChatCandidate(
+                id = "conv-cat-img",
+                title = "New Chat",
+                digest = "generated image photo | generate_image | cute white persian cat sitting on sofa",
+                hasGeneratedImage = true,
+                updatedAt = now - 24 * 3_600_000L
+            )
+        )
+
+        val timeMatch = ChatMatcher.findBestMatch(
+            "woh wali chat kholna jisko hum 10 minute pehle baat kar rahe the",
+            memoryCandidates,
+            nowMs = now
+        )
+        assertNotNull(timeMatch)
+        assertEquals("conv-10min", timeMatch!!.candidate.id)
+
+        val topicMatch = ChatMatcher.findBestMatch(
+            "woh wali chat kholna jisme hum video banane ki baat kar rahe the",
+            memoryCandidates,
+            nowMs = now
+        )
+        assertNotNull(topicMatch)
+        assertEquals("conv-video-plan", topicMatch!!.candidate.id)
+
+        val catImageMatch = ChatMatcher.findBestMatch(
+            "woh wali chat kholna jisme maine ek cat ki image banaya tha",
+            memoryCandidates,
+            nowMs = now
+        )
+        assertNotNull(catImageMatch)
+        assertEquals("conv-cat-img", catImageMatch!!.candidate.id)
+    }
+
+    @Test
     fun `AppNavigationRouter does not hijack named chat requests as gallery or plugin screens`() {
         assertNull(AppNavigationRouter.resolve("Cat Image Creation wala chat kholo"))
         assertNull(AppNavigationRouter.resolve("Cat Image Creation kholo"))

@@ -184,7 +184,9 @@ fun AgentToolCallCard(
     val authPrefs = remember(context) { com.example.gemini.data.preferences.AuthPreferences(context) }
     val isDevMode by authPrefs.isDevModeEnabled.collectAsState(initial = false)
 
-    if (com.example.gemini.domain.chat.ToolVisibilityFilter.shouldHideInNormalChat(toolCall, isDevMode)) {
+    if (com.example.gemini.domain.chat.ToolVisibilityFilter.shouldAlwaysHideInChat(toolCall) ||
+        com.example.gemini.domain.chat.ToolVisibilityFilter.shouldHideInNormalChat(toolCall, isDevMode)
+    ) {
         return
     }
 

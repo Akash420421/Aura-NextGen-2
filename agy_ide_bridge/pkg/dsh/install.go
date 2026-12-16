@@ -206,16 +206,54 @@ func (m *Manager) ensureTermuxPackages(ctx context.Context, j *installJob) error
 		return nil
 	}
 	j.logf("Installing Termux packages: %s", strings.Join(need, ", "))
-	prefix := m.termuxPrefix()
-	bin := filepath.Join(prefix, "bin", "pkg")
-	if _, err := os.Stat(bin); err != nil {
-		bin = filepath.Join(prefix, "bin", "apt-get")
-		if err := m.runLogged(ctx, j, "", bin, "update"); err != nil {
-			return err
+	return m.installTermuxPackageList(ctx, j, m.termuxPrefix(), need)
+}
+
+func (m *Manager) installTermuxPackageList(ctx context.Context, j *installJob, prefix string, need []string) error {
+	if prefix == "" || len(need) == 0 {
+		return nil
+	}
+	// Clear any interrupted dpkg journal before invoking pkg/apt.
+	dpkgBin := filepath.Join(prefix, "bin", "dpkg")
+	if _, err := os.Stat(dpkgBin); err == nil {
+		_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "-a")
+	}
+
+	pkgBin := filepath.Join(prefix, "bin", "pkg")
+	bashBin := filepath.Join(prefix, "bin", "bash")
+	if _, err := os.Stat(pkgBin); err == nil {
+		// Run `pkg` through bash explicitly: inside non-com.termux app sandboxes (com.aura.ai)
+		// pkg's #! may point to /data/data/com.termux/... which fails to exec directly.
+		var pkgErr error
+		if _, bErr := os.Stat(bashBin); bErr == nil {
+			pkgErr = m.runLogged(ctx, j, "", bashBin, append([]string{pkgBin, "install", "-y"}, need...)...)
+		} else {
+			pkgErr = m.runLogged(ctx, j, "", pkgBin, append([]string{"install", "-y"}, need...)...)
+		}
+		if pkgErr == nil {
+			return nil
+		}
+		j.logf("pkg failed (%v); retrying cleanly via apt-get…", pkgErr)
+	}
+
+	aptBin := filepath.Join(prefix, "bin", "apt-get")
+	var caOpts []string
+	certPath := filepath.Join(prefix, "etc", "tls", "cert.pem")
+	if fi, err := os.Stat(certPath); err == nil && fi.Size() > 0 {
+		caOpts = []string{"-o", "Acquire::https::CaInfo=" + certPath}
+	}
+	if err := m.runLogged(ctx, j, "", aptBin, append(append([]string{}, caOpts...), "update")...); err != nil {
+		// One-time CA bootstrap recovery when device repositories miss valid root CAs.
+		j.logf("apt-get update failed (%v); attempting ca-certificates recovery…", err)
+		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "update")
+		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "install", "-y", "--reinstall", "ca-certificates")
+		if err2 := m.runLogged(ctx, j, "", aptBin, append(append([]string{}, caOpts...), "update")...); err2 != nil {
+			return fmt.Errorf("apt-get update failed: %w", err2)
 		}
 	}
-	// installing an installed package upgrades it to the newest version
-	if err := m.runLogged(ctx, j, "", bin, append([]string{"install", "-y"}, need...)...); err != nil {
+	installArgs := append(append([]string{}, caOpts...), "install", "-y")
+	installArgs = append(installArgs, need...)
+	if err := m.runLogged(ctx, j, "", aptBin, installArgs...); err != nil {
 		return fmt.Errorf("installing %s failed: %w", strings.Join(need, ", "), err)
 	}
 	return nil

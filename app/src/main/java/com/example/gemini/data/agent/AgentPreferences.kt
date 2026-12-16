@@ -73,16 +73,15 @@ class AgentPreferences(context: Context) {
             read(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
         /** Bridge flags that keep unused heavy background servers from running at launch.
-         * Claude's HTTP manager is lazy (spawns no background process until queried), so leaving
-         * `--no-claude` off prevents "Restart needed" deadlocks if opened later. */
-        fun bridgeFlags(context: Context): String {
-            val enabled = enabledSync(context)
-            return buildString {
-                if (AgentKind.AGY !in enabled) append(" --no-hub")
-                if (AgentKind.OPENCODE !in enabled) append(" --no-opencode")
-                if (AgentKind.CODEX !in enabled) append(" --no-codex")
-                if (AgentKind.DSH !in enabled) append(" --no-dsh")
-            }
+         * Claude and DeepSeek Harness HTTP managers are lazy (spawn no background process until queried),
+         * so leaving `--no-claude` and `--no-dsh` off prevents app restarts or "Restart needed" deadlocks
+         * when switched on later. */
+        fun bridgeFlags(enabled: Set<AgentKind>): String = buildString {
+            if (AgentKind.AGY !in enabled) append(" --no-hub")
+            if (AgentKind.OPENCODE !in enabled) append(" --no-opencode")
+            if (AgentKind.CODEX !in enabled) append(" --no-codex")
         }
+
+        fun bridgeFlags(context: Context): String = bridgeFlags(enabledSync(context))
     }
 }

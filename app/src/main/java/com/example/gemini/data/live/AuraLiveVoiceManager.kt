@@ -82,6 +82,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private var lastUserUtterance: String = ""
     @Volatile
     private var lastUserUtteranceMs: Long = 0L
+    @Volatile
+    private var keepSessionAliveByUser: Boolean = false
+    @Volatile
+    private var isPausedByFocusLoss: Boolean = false
+
+    fun isSessionRequestedActive(): Boolean = keepSessionAliveByUser
+
+    fun onAppForegrounded(context: Context) {
+        val ctx = context.applicationContext
+        appContext = ctx
+        if (!keepSessionAliveByUser) return
+        Log.i(TAG, "App returned to foreground while Voice Mode active (phase=${_phase.value}). Recovering focus/mic/socket...")
+        runCatching { AuraLiveVoiceService.start(ctx) }
+        sessionController.notifyAppForegrounded()
+        webSocket?.ensureConnectedIfNeeded(scope)
+    }
 
     private val _spokenSentence = MutableStateFlow("")
     val spokenSentence: StateFlow<String> = _spokenSentence.asStateFlow()
@@ -475,7 +491,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun unmute() {
         if (_phase.value == Phase.MUTED) {
+            isPausedByFocusLoss = false
             sessionController.setMuted(false)
+            appContext?.let { ctx ->
+                runCatching { AuraLiveVoiceService.start(ctx) }
+            }
+            webSocket?.ensureConnectedIfNeeded(scope)
             _phase.value = Phase.LISTENING
             _statusText.value = "Listening..."
         }
@@ -506,6 +527,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun startSession(context: Context) {
         if (isLive()) return
+        keepSessionAliveByUser = true
+        isPausedByFocusLoss = false
         VoskWakeWordEngine.pauseForLiveSession()
         if (JarvisPreferences.respondOnlyToMyVoice.value && OwnerVoiceManager.hasEnrolledProfile() &&
             VoskModelManager.speakerModel == null
@@ -568,7 +591,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val uiCallbacks = VoiceUiCallbacks(
             onStateVisualChanged = { vs, muted, connecting ->
                 val nextPhase = when {
-                    vs == VoiceState.IDLE -> if (connecting && webSocket != null) Phase.CONNECTING else Phase.IDLE
+                    vs == VoiceState.IDLE -> if (keepSessionAliveByUser || (connecting && webSocket != null)) {
+                        if (muted) Phase.MUTED else Phase.CONNECTING
+                    } else {
+                        Phase.IDLE
+                    }
                     muted -> Phase.MUTED
                     connecting -> Phase.CONNECTING
                     vs == VoiceState.USER_SPEAKING -> Phase.LISTENING
@@ -578,8 +605,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     vs == VoiceState.SPEAKING_BARGE_IN_PENDING -> Phase.LISTENING
                     vs == VoiceState.SPEAKING ||
                         vs == VoiceState.NOTIFICATION_READOUT -> Phase.SPEAKING
-                    // Mic is live in standby (nobody speaking yet): show "Speak to ask" instead of
-                    // staying stuck on "Listening..." while quiet.
+                    // Mic is live in standby (nobody speaking yet): show "Speak to ask" unless audio focus is temporarily held by another app.
                     vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.IDLE_READY
                     else -> Phase.IDLE_READY
                 }
@@ -592,7 +618,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     Phase.THINKING -> "Thinking..."
                     Phase.WORKING -> activeToolStatusText
                     Phase.SPEAKING -> if (vs == VoiceState.NOTIFICATION_READOUT) "Reading notification..." else "Speaking..."
-                    Phase.IDLE_READY -> "Speak to ask"
+                    Phase.IDLE_READY -> if (isPausedByFocusLoss) "Mic paused (resuming...)" else "Speak to ask"
                 }
             },
             onAmplitudeChanged = { amp -> _amplitude.value = amp },
@@ -623,6 +649,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 scope.launch(Dispatchers.Main) {
                     appContext?.let { Toast.makeText(it, msg, Toast.LENGTH_SHORT).show() }
                 }
+            },
+            onFocusPausedChanged = { paused ->
+                isPausedByFocusLoss = paused
+                if (!paused && _phase.value == Phase.IDLE_READY) {
+                    _statusText.value = "Speak to ask"
+                } else if (paused && _phase.value == Phase.IDLE_READY) {
+                    _statusText.value = "Mic paused (resuming...)"
+                }
             }
         )
 
@@ -634,6 +668,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun stopSession() {
         Log.i(TAG, "Stopping live voice session...")
+        keepSessionAliveByUser = false
+        isPausedByFocusLoss = false
         flushPendingUserTurnForMemory()
         JarvisSoundEffects.playStandbySound()
 
@@ -674,8 +710,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private fun buildSystemPrompt(): String {
         val sb = StringBuilder()
-        val enforceMale = JarvisPreferences.permanentMaleVoice.value ||
-            JarvisPreferences.persona.value.equals("male", ignoreCase = true)
+        val personaRaw = JarvisPreferences.persona.value.trim().lowercase(Locale.ROOT)
+        val resolvedPersona = when {
+            JarvisPreferences.permanentMaleVoice.value -> "male"
+            personaRaw in setOf("male", "female", "neutral") -> personaRaw
+            else -> "male"
+        }
+        val enforceMale = (resolvedPersona == "male")
         val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
         appContext?.let { com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.init(it) }
         val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
@@ -687,8 +728,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append(
             com.example.gemini.data.prompt.AuraPromptBuilder.coreVoicePrompt(
                 enforceMalePersona = enforceMale,
+                personaMode = resolvedPersona,
                 customUserPrompt = JarvisPreferences.customVoicePrompt.value,
                 savedUserName = savedUserName,
+                aboutUserInstructions = JarvisPreferences.aboutUser.value,
                 quizReadOnlyLocked = com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.isQuizReadOnly(),
                 appHintsBlock = com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.formatPromptBlock(fgPkg),
                 learnedMistakesBlock = learnedMistakesBlock,
@@ -945,14 +988,34 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
             "CONFIGURING...", "CONNECTING..." -> {
                 sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
-                _phase.value = Phase.CONNECTING
-                _statusText.value = "Connecting..."
+                if (_phase.value != Phase.MUTED) {
+                    _phase.value = Phase.CONNECTING
+                    _statusText.value = "Connecting..."
+                }
+            }
+            "RECONNECTING...", "COOLDOWN • RETRYING" -> {
+                if (keepSessionAliveByUser) {
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
+                    if (_phase.value != Phase.MUTED) {
+                        _phase.value = Phase.CONNECTING
+                        _statusText.value = if (status.contains("COOLDOWN")) status else "Reconnecting..."
+                    }
+                }
             }
             "CLOSED", "IDLE", "OFFLINE" -> {
-                sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
-                if (_phase.value != Phase.IDLE) {
-                    _phase.value = Phase.IDLE
-                    _statusText.value = "Tap to Start"
+                if (keepSessionAliveByUser) {
+                    // Never end or stop foreground service on transient close or muted idle disconnects.
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
+                    if (_phase.value != Phase.MUTED) {
+                        _phase.value = Phase.CONNECTING
+                        _statusText.value = "Reconnecting..."
+                    }
+                } else {
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
+                    if (_phase.value != Phase.IDLE) {
+                        _phase.value = Phase.IDLE
+                        _statusText.value = "Tap to Start"
+                    }
                 }
             }
             else -> {
@@ -968,10 +1031,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     override fun onAssistantTextReceived(textChunk: String) {
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
         if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
-        val stripped = HindiAsrNormalizer.stripSystemNoiseTags(textChunk)
-        if (stripped.isBlank()) return
-        sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTextChunk(stripped))
-        ChatContextBridge.recordVoiceAssistantTurn(stripped)
+        val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
+        if (sanitized.isBlank()) return
+        sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTextChunk(sanitized))
+        ChatContextBridge.recordVoiceAssistantTurn(sanitized)
     }
 
     override fun onUserTextReceived(textChunk: String) {
@@ -1028,7 +1091,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         ChatContextBridge.recordVoiceUserTurn(normalized)
         val (snapshot, turnId) = synchronized(userTurnBufferLock) {
             if (lastFastPathFiredAtMs > 0L && System.currentTimeMillis() - lastFastPathFiredAtMs > 500L) {
-                pendingUserTurnBuffer.clear()
+                if (pendingUserTurnBuffer.isNotEmpty()) {
+                    val prevTurn = pendingUserTurnBuffer.toString().trim()
+                    pendingUserTurnBuffer.clear()
+                    appContext?.let { ctx ->
+                        if (prevTurn.isNotBlank()) {
+                            AuraMemoryV2.processCompletedTurnAsync(
+                                context = ctx,
+                                userInput = prevTurn,
+                                assistantResponse = _spokenSentence.value,
+                                isVoice = true
+                            )
+                        }
+                    }
+                }
                 currentTurnId.incrementAndGet()
                 lastFastPathFiredAtMs = 0L
                 anyToolCalledInCurrentTurn = false
@@ -1047,7 +1123,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         fastPathDebounceJob?.cancel()
         fastPathDebounceJob = scope?.launch(Dispatchers.IO) {
-            delay(380L)
+            delay(180L)
             if (!anyToolCalledInCurrentTurn && !sessionController.wasLastTurnRejectedBySpeakerGate()) {
                 executeFastPathIfMatched(snapshot, turnId, allowClarify = false)
             }
@@ -1085,9 +1161,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     override fun onError(message: String, isFatal: Boolean, errorCode: String?) {
         Log.e(TAG, "Gemini Live error: $message (fatal=$isFatal, code=$errorCode)")
-        _statusText.value = message
-        if (isFatal) {
-            stopSession()
+        if (!keepSessionAliveByUser || errorCode == "API_KEY_INVALID" || errorCode == "API_KEY_MISSING") {
+            _statusText.value = message
+            if (isFatal) {
+                stopSession()
+            }
+        } else if (_phase.value != Phase.MUTED) {
+            _statusText.value = "Reconnecting..."
         }
     }
 
@@ -1279,27 +1359,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "open_current_voice_chat", "open_live_chat" -> {
-                    val msg = ChatContextBridge.openLiveChat()
+                    val broughtForeground = bringAuraToForegroundAndVerify(context)
+                    val res = ChatContextBridge.openCurrentVoiceChatVerified()
+                    val verified = broughtForeground && res.success
                     JSONObject().apply {
-                        put("status", "success")
-                        put("message", msg)
+                        put("status", if (verified) "success" else "error")
+                        put("verified", verified)
+                        put(
+                            "message",
+                            when {
+                                !broughtForeground -> "FAILED: Aura AI app could not come to foreground over the current app."
+                                !res.success -> res.message
+                                else -> res.message
+                            }
+                        )
                     }
                 }
 
                 "open_previous_voice_chat" -> {
                     val res = ChatContextBridge.openPreviousVoiceChat()
-                    if (res.success) bringAuraToForeground(context)
+                    val verified = res.success && bringAuraToForegroundAndVerify(context)
                     JSONObject().apply {
-                        put("status", if (res.success) "success" else "error")
-                        put("message", res.message)
-                        put("verified", res.success)
+                        put("status", if (verified) "success" else "error")
+                        put("message", if (verified || !res.success) res.message else "FAILED: Could not bring Aura AI to foreground.")
+                        put("verified", verified)
                     }
                 }
 
                 "open_chat_by_name", "open_chat" -> {
                     val name = args.optString("chat_name").ifBlank { args.optString("name").ifBlank { args.optString("title").ifBlank { args.optString("id") } } }.trim()
                     val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
-                    val explicitAuraChat = listOf("aura", "antigem", "history", "pinned chat", "website").any {
+                    val explicitAuraChat = listOf(
+                        "aura", "antigem", "history", "pinned chat", "website", "chat",
+                        "pehle", "minute", "min ", "ghante", "hour", "kal", "aaj", "image", "photo", "video", "cat", "wal"
+                    ).any {
                         name.contains(it, ignoreCase = true)
                     }
                     if (fgPkg.contains("whatsapp") && !explicitAuraChat && name.isNotBlank()) {
@@ -1316,20 +1409,25 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             if (waOpenRes.currentStateSummary.isNotBlank()) put("current_state", waOpenRes.currentStateSummary)
                         }
                     } else {
-                        val stayInVoice = args.optBoolean("stay_in_voice", true)
+                        val stayInVoice = args.optBoolean("stay_in_voice", false)
                         val res = ChatContextBridge.openChatByName(name, stayInVoice = stayInVoice)
-                        if (res.success && !stayInVoice) bringAuraToForeground(context)
+                        val broughtForeground = if (res.success && !stayInVoice) bringAuraToForegroundAndVerify(context) else true
+                        val verified = res.success && broughtForeground
                         JSONObject().apply {
                             put(
                                 "status",
                                 when {
-                                    res.success -> "success"
+                                    verified -> "success"
                                     res.message.startsWith("Could not find", ignoreCase = true) -> "not_found"
                                     else -> "error"
                                 }
                             )
-                            put("message", res.message)
-                            put("verified", res.success)
+                            put(
+                                "message",
+                                if (res.success && !broughtForeground) "FAILED: Could not bring Aura AI chat screen to foreground."
+                                else res.message
+                            )
+                            put("verified", verified)
                             if (res.matchedId != null) put("chat_id", res.matchedId)
                             if (res.matchedTitle != null) put("chat_title", res.matchedTitle)
                             put("is_pinned", res.isPinned)
@@ -1339,20 +1437,25 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "open_chat_by_id" -> {
                     val chatId = args.optString("chat_id", "").ifBlank { args.optString("id", "") }.trim()
-                    val stayInVoice = args.optBoolean("stay_in_voice", true)
+                    val stayInVoice = args.optBoolean("stay_in_voice", false)
                     val res = ChatContextBridge.openChatById(chatId, stayInVoice = stayInVoice)
-                    if (res.success && !stayInVoice) bringAuraToForeground(context)
+                    val broughtForeground = if (res.success && !stayInVoice) bringAuraToForegroundAndVerify(context) else true
+                    val verified = res.success && broughtForeground
                     JSONObject().apply {
                         put(
                             "status",
                             when {
-                                res.success -> "success"
+                                verified -> "success"
                                 res.message.startsWith("Could not find", ignoreCase = true) -> "not_found"
                                 else -> "error"
                             }
                         )
-                        put("message", res.message)
-                        put("verified", res.success)
+                        put(
+                            "message",
+                            if (res.success && !broughtForeground) "FAILED: Could not bring Aura AI chat screen to foreground."
+                            else res.message
+                        )
+                        put("verified", verified)
                     }
                 }
 
@@ -1533,8 +1636,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val lowerApp = appName.lowercase(Locale.ROOT).trim()
 
                     if (AuraBrandAliasNormalizer.isAuraAppAlias(appName) || appName.equals("antigem", true)) {
-                        bringAuraToForeground(context)
-                        JSONObject().put("status", "success").put("message", "Opened Aura AI and brought to foreground")
+                        val verified = bringAuraToForegroundAndVerify(context)
+                        JSONObject().apply {
+                            put("status", if (verified) "success" else "error")
+                            put("verified", verified)
+                            put(
+                                "message",
+                                if (verified) "Opened Aura AI and brought it to foreground while Voice Mode continues."
+                                else "FAILED: Could not bring Aura AI to the foreground over the current app."
+                            )
+                        }
                     } else if (lowerApp in setOf("browser", "in-built browser", "inbuilt browser", "in built browser", "in build browser", "aura browser", "antigem browser", "web preview")) {
                         ensureBrowserOpen(context)
                         JSONObject().put("status", "success")
@@ -4603,14 +4714,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
     }
 
+    private suspend fun bringAuraToForegroundAndVerify(context: Context): Boolean {
+        val ownPkg = context.packageName
+        fun isAuraVisibleNow(): Boolean {
+            val resumed = ChatContextBridge.isMainActivityResumed
+            val svc = AutomationAccessibilityService.instance
+            val a11yPkg = svc?.foregroundPackage.orEmpty()
+            return if (svc != null && a11yPkg.isNotBlank()) {
+                isAuraPackage(a11yPkg, ownPkg) && resumed
+            } else {
+                resumed
+            }
+        }
+        if (isAuraVisibleNow()) return true
+        bringAuraToForeground(context)
+        val deadline = System.currentTimeMillis() + 2_200L
+        var retried = false
+        while (System.currentTimeMillis() < deadline) {
+            if (isAuraVisibleNow()) return true
+            if (!retried && System.currentTimeMillis() > deadline - 1_400L) {
+                retried = true
+                bringAuraToForeground(context)
+            }
+            delay(80L)
+        }
+        return isAuraVisibleNow()
+    }
+
     private fun bringAuraToForeground(context: Context) {
         try {
-            val intent = context.packageManager.getLaunchIntentForPackage(context.packageName)?.apply {
+            val intent = (context.packageManager.getLaunchIntentForPackage(context.packageName)
+                ?: Intent(context, com.example.gemini.MainActivity::class.java)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             }
-            if (intent != null) {
-                ActivityLauncherHelper.startActivitySafely(context, intent)
-            }
+            ActivityLauncherHelper.startActivitySafely(context, intent)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to bring Aura AI to foreground: ${e.message}")
         }

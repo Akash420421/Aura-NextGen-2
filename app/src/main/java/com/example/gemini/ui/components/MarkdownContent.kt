@@ -54,6 +54,7 @@ import androidx.compose.material.icons.outlined.PriorityHigh
 import androidx.compose.material.icons.outlined.Report
 import androidx.compose.material.icons.outlined.RestartAlt
 import androidx.compose.material.icons.outlined.Warning
+import androidx.compose.material.icons.outlined.WifiOff
 import androidx.compose.material.icons.outlined.ZoomIn
 import androidx.compose.material.icons.outlined.ZoomOut
 import androidx.compose.material3.*
@@ -1604,6 +1605,46 @@ fun AgentErrorCard(
     error: MarkdownBlock.AgentError,
     modifier: Modifier = Modifier
 ) {
+    val networkOnline by com.example.gemini.domain.chat.NetworkErrorPolicy.onlineFlow.collectAsState()
+    val isTransientNetwork = remember(error.title, error.userMessage, error.shortError, error.fullError, error.errorCode, networkOnline) {
+        com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(
+            title = error.title,
+            message = "${error.userMessage}\n${error.shortError}\n${error.fullError}",
+            errorCode = error.errorCode,
+            currentlyOnline = networkOnline
+        )
+    }
+    if (isTransientNetwork) {
+        if (networkOnline) return
+        Surface(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 4.dp),
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.WifiOff,
+                    contentDescription = "Connection lost",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Connection lost",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        return
+    }
+
     val context = LocalContext.current
     var isExpanded by remember { mutableStateOf(false) }
     val isDark = isAppInDarkTheme()
@@ -2522,7 +2563,9 @@ private val INLINE_MARKDOWN_PATTERN: Pattern = Pattern.compile(
     "(<a\\s+href=[\"']((?:https?|file|conversation)://[^\"']+|/[^\"']+)[\"']\\s*>(.*?)</a>)|" + // 4: HTML Link
     "(file:///[a-zA-Z0-9_./\\-#]+)|" +                                                // 7: Bare file link
     "(conversation://[a-zA-Z0-9_./\\-#]+)|" +                                         // 8: Bare conversation link
-    "(`([^`\\n]+)`)|" +                                                               // 9: Inline code `code`
+    "(?:<(?:https?://[^\\s<>]+)>)|" +                                                 // Angle-bracket autolink <http://...>
+    "(?:https?://[^\\s<>\"'`]+)|" +                                                   // Bare http:// or https:// URL
+    "(`([^`\\n]+)`)|" +                                                               // Inline code `code`
     "(<code>(.*?)</code>)|" +                                                         // 11: HTML code <code>code</code>
     "((?:[$]{2}|[$](?!\\s))([^$\\n]+)(?:[$]{2}|(?<!\\s)[$](?!\\d)))|" +                                                 // 13: Inline Math $formula$
     "(\\\\\\((.*?)\\\\\\))|" +                                                        // 15: Inline Math \(formula\)
@@ -2577,10 +2620,11 @@ object MarkdownTextCache {
         density: Density? = null,
         fileLinkHandler: FileLinkHandler? = null
     ): FormattedInlineResult {
-        // Fast path for plain text without markdown tokens
+        // Fast path for plain text without markdown tokens or bare URLs
         if (!text.contains('*') && !text.contains('_') && !text.contains('`') &&
             !text.contains('[') && !text.contains('<') && !text.contains('$') &&
-            !text.contains('\\') && !text.contains('~')
+            !text.contains('\\') && !text.contains('~') &&
+            !text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)
         ) {
             val clean = if (text.contains("<br", ignoreCase = true)) text.replace(BR_REGEX, "\n") else text
             val str = if (isStrikethrough) {
@@ -2649,7 +2693,8 @@ private fun appendFormattedContent(
 ) {
     if (depth >= 3 || (!content.contains('[') && !content.contains('<') && !content.contains('`') &&
         !content.contains('$') && !content.contains('*') && !content.contains('_') &&
-        !content.contains("conversation://", ignoreCase = true) && !content.contains("file://", ignoreCase = true))) {
+        !content.contains("conversation://", ignoreCase = true) && !content.contains("file://", ignoreCase = true) &&
+        !content.contains("http://", ignoreCase = true) && !content.contains("https://", ignoreCase = true))) {
         builder.append(content)
         return
     }
@@ -2899,10 +2944,53 @@ private fun buildRichAnnotatedString(
             builder.append(" $fileName ")
             builder.pop()
             builder.pop()
+        } else if (fullMatch.startsWith("http://", ignoreCase = true) ||
+            fullMatch.startsWith("https://", ignoreCase = true) ||
+            (fullMatch.startsWith("<http", ignoreCase = true) && fullMatch.endsWith(">"))
+        ) {
+            val isAngle = fullMatch.startsWith("<") && fullMatch.endsWith(">")
+            val rawUrl = if (isAngle) fullMatch.substring(1, fullMatch.length - 1).trim() else fullMatch
+            val (urlPart, trailing) = if (isAngle) rawUrl to "" else splitTrailingUrlPunctuation(rawUrl)
+            if (urlPart.startsWith("http://", ignoreCase = true) || urlPart.startsWith("https://", ignoreCase = true)) {
+                builder.pushLink(LinkAnnotation.Url(url = urlPart))
+                builder.pushStyle(
+                    SpanStyle(
+                        color = GeminiBlue,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline
+                    )
+                )
+                builder.append(urlPart)
+                builder.pop()
+                builder.pop()
+                if (trailing.isNotEmpty()) builder.append(trailing)
+            } else {
+                builder.append(fullMatch)
+            }
         } else if ((fullMatch.startsWith("`") && fullMatch.endsWith("`")) || fullMatch.startsWith("<code", ignoreCase = true)) {
-            // Inline code `...` or <code>...</code> with Color Swatch preview support
+            // Inline code `...` or <code>...</code> with Color Swatch & bare URL link support
             val codeContent = if (fullMatch.startsWith("`")) fullMatch.removeSurrounding("`") else fullMatch.replace(INLINE_TAG_STRIP_REGEX, "")
-            val parsedColor = parseHexOrRgbColor(codeContent)
+            val trimmedCode = codeContent.trim()
+            val isInlineUrl = (trimmedCode.startsWith("http://", ignoreCase = true) ||
+                trimmedCode.startsWith("https://", ignoreCase = true)) && !trimmedCode.any { it.isWhitespace() }
+            if (isInlineUrl) {
+                val (urlPart, trailing) = splitTrailingUrlPunctuation(trimmedCode)
+                builder.pushLink(LinkAnnotation.Url(url = urlPart))
+                builder.pushStyle(
+                    SpanStyle(
+                        color = GeminiBlue,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = TextDecoration.Underline,
+                        background = GeminiBlue.copy(alpha = if (isDark) 0.16f else 0.08f)
+                    )
+                )
+                builder.append(" $urlPart ")
+                builder.pop()
+                builder.pop()
+                if (trailing.isNotEmpty()) builder.append(trailing)
+            } else {
+                val parsedColor = parseHexOrRgbColor(codeContent)
             if (parsedColor != null) {
                 val swatchId = "color_swatch_${inlineContentMap.size}"
                 builder.appendInlineContent(swatchId, alternateText = "● ")
@@ -2944,6 +3032,7 @@ private fun buildRichAnnotatedString(
                 )
                 builder.append(" $codeContent ")
                 builder.pop()
+            }
             }
         } else if ((fullMatch.startsWith("$") && fullMatch.endsWith("$") && fullMatch.length > 2) || (fullMatch.startsWith("\\(") && fullMatch.endsWith("\\)"))) {
             // Native JLatexMath Inline Math
@@ -3105,6 +3194,48 @@ private fun buildRichAnnotatedString(
     }
 
     return FormattedInlineResult(builder.toAnnotatedString(), inlineContentMap)
+}
+
+private fun splitTrailingUrlPunctuation(raw: String): Pair<String, String> {
+    var end = raw.length
+    while (end > 0) {
+        val ch = raw[end - 1]
+        if (ch in ".,;:!?'\"") {
+            end--
+        } else if (ch == ')') {
+            val sub = raw.substring(0, end)
+            if (sub.count { it == ')' } > sub.count { it == '(' }) end-- else break
+        } else {
+            break
+        }
+    }
+    return raw.substring(0, end) to raw.substring(end)
+}
+
+private val PLAIN_HTTP_URL_REGEX = Regex("""https?://[^\s<>"'`]+""", RegexOption.IGNORE_CASE)
+
+/** Linkifies bare http/https URLs in plain text (used in user message bubbles). */
+fun linkifyPlainHttpUrls(text: String): AnnotatedString {
+    if (!text.contains("http://", ignoreCase = true) && !text.contains("https://", ignoreCase = true)) {
+        return AnnotatedString(text)
+    }
+    return buildAnnotatedString {
+        var last = 0
+        for (match in PLAIN_HTTP_URL_REGEX.findAll(text)) {
+            val start = match.range.first
+            val end = match.range.last + 1
+            if (start > last) append(text.substring(last, start))
+            val (urlPart, trailing) = splitTrailingUrlPunctuation(match.value)
+            pushLink(LinkAnnotation.Url(url = urlPart))
+            pushStyle(SpanStyle(color = GeminiBlue, fontWeight = FontWeight.SemiBold, textDecoration = TextDecoration.Underline))
+            append(urlPart)
+            pop()
+            pop()
+            if (trailing.isNotEmpty()) append(trailing)
+            last = end
+        }
+        if (last < text.length) append(text.substring(last))
+    }
 }
 
 /**

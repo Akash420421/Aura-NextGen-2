@@ -721,6 +721,7 @@ fun ChatScreen(
             state = dshState,
             status = dshStatus,
             serverRestarting = serverRestarting,
+            inStartupGrace = isInitialGracePeriod,
             onSetup = { com.example.gemini.ui.dsh.openDshSettings(com.example.gemini.ui.dsh.DshSettingsPage.SERVER) },
             onRestartServer = restartLocalServer,
             onRetry = { viewModel.dshBackend.retryConnections() }
@@ -1031,6 +1032,8 @@ fun ChatScreen(
     val feedInput = remember(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer) {
         FeedInput(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer)
     }
+    val isDarkTheme = com.example.gemini.theme.isAppInDarkTheme()
+    val latestIsDarkTheme by rememberUpdatedState(isDarkTheme)
     val latestFeedInput by rememberUpdatedState(feedInput)
     var builtFeed by remember { mutableStateOf<FeedSnapshot?>(null) }
     LaunchedEffect(Unit) {
@@ -1039,7 +1042,9 @@ fun ChatScreen(
             .collect { input ->
                 val built = withContext(Dispatchers.Default) {
                     try {
-                        FeedSnapshot.build(input)
+                        FeedSnapshot.build(input).also { snap ->
+                            ChatFeedCache.prewarm(snap.messages, isDark = latestIsDarkTheme, fromId = input.rowTopId)
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -1077,30 +1082,38 @@ fun ChatScreen(
         val chatId = convKey
         var askedAtTotal = -1
         var askedAt = 0L
-        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
-            if (total == 0 || first > FeedWindow.PREFETCH_ROWS) {
-                askedAtTotal = -1
-                if (first > FeedWindow.PREFETCH_ROWS * 3) feedWindow.dropAnchor()
-                return@collect
-            }
-            val now = android.os.SystemClock.uptimeMillis()
-            if (total == askedAtTotal && now - askedAt < FeedWindow.ASK_AGAIN_MS) {
-                feedWindow.keepInPlace(listState)
-                return@collect
-            }
-            askedAtTotal = total
-            askedAt = now
-            if (feedWindow.hasAbove) {
-                feedWindow.olderStopped = false
-                feedWindow.loadEarlier(windowMessages, listState)
-            } else if (viewModel.hasOlderToLoad(chatId)) {
-                feedWindow.olderStopped = FeedWindow.tooMuchLoaded(windowMessages)
-                if (!feedWindow.olderStopped) {
-                    feedWindow.keepInPlace(listState)
-                    viewModel.loadOlderMessages(chatId)
-                }
+        snapshotFlow {
+            val total = listState.layoutInfo.totalItemsCount
+            val first = listState.firstVisibleItemIndex
+            when {
+                total == 0 || first > FeedWindow.PREFETCH_ROWS -> -1 to total
+                else -> 1 to total
             }
         }
+            .distinctUntilChanged()
+            .collect { (zone, total) ->
+                if (zone < 0) {
+                    askedAtTotal = -1
+                    if (listState.firstVisibleItemIndex > FeedWindow.PREFETCH_ROWS * 3) feedWindow.dropAnchor()
+                    return@collect
+                }
+                val now = android.os.SystemClock.uptimeMillis()
+                if (total == askedAtTotal && now - askedAt < FeedWindow.ASK_AGAIN_MS) {
+                    return@collect
+                }
+                askedAtTotal = total
+                askedAt = now
+                if (feedWindow.hasAbove) {
+                    feedWindow.olderStopped = false
+                    feedWindow.loadEarlier(windowMessages, listState)
+                } else if (viewModel.hasOlderToLoad(chatId)) {
+                    feedWindow.olderStopped = FeedWindow.tooMuchLoaded(windowMessages)
+                    if (!feedWindow.olderStopped) {
+                        feedWindow.keepInPlace(listState)
+                        viewModel.loadOlderMessages(chatId)
+                    }
+                }
+            }
     }
 
     // Determine whether user is scrolled near the bottom (within the last item)
@@ -1273,8 +1286,7 @@ fun ChatScreen(
         overlay.userSentMessageTrigger++
     }) else null
 
-    val isDarkTheme = com.example.gemini.theme.isAppInDarkTheme()
-
+    // isDarkTheme defined above for background prewarming
     // Background prewarm to ensure zero UI-thread lag during scroll (recent window of 12 messages)
     LaunchedEffect(messages.size, isDarkTheme) {
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
@@ -1513,14 +1525,16 @@ fun ChatScreen(
         }
     )
 
-    val fileLinkHandler = remember(scope, conversations, currentConv?.id, currentConv?.workspaceUri, listState, feedItems.size, isAtBottom) {
+    val latestConversations by rememberUpdatedState(conversations)
+    val latestWorkspaceUri by rememberUpdatedState(currentConv?.workspaceUri)
+    val fileLinkHandler = remember(scope, currentConv?.id) {
         FileLinkHandler(
             onOpenFile = { rawUrl ->
                 try {
                     val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
                     val rawPath = decoded.removePrefix("file://").substringBefore("#").trim()
                     val cleanPath = if (!rawPath.startsWith("/") && !rawPath.startsWith("~")) {
-                        val projectRoot = currentConv?.workspaceUri?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
+                        val projectRoot = latestWorkspaceUri?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
                             ?: com.example.gemini.data.daemon.TermuxDaemonManager.activeProject.value?.path?.removePrefix("file://")?.trimEnd('/')?.takeIf { it.isNotBlank() }
                         val rel = rawPath.removePrefix("./")
                         val candidate = projectRoot?.let { "$it/$rel" }
@@ -1546,12 +1560,12 @@ fun ChatScreen(
             },
             onShowDetails = { rawUrl ->
                 val decoded = try { java.net.URLDecoder.decode(rawUrl, "UTF-8") } catch (_: Exception) { rawUrl }
-                val cleanPath = resolveChatFileLink(decoded.removePrefix("file://").substringBefore("#"), currentConv?.workspaceUri)
+                val cleanPath = resolveChatFileLink(decoded.removePrefix("file://").substringBefore("#"), latestWorkspaceUri)
                 overlay.activeFileDetailsPath = cleanPath
             },
             onOpenConversation = { convId ->
                 val cleanId = convId.trim()
-                val target = conversations.find { it.id.equals(cleanId, ignoreCase = true) }
+                val target = latestConversations.find { it.id.equals(cleanId, ignoreCase = true) }
                 if (target != null) {
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && !currentId.equals(target.id, ignoreCase = true)) {
@@ -2413,6 +2427,8 @@ fun ChatScreen(
                         } else if (isExistingChat) {
                             com.example.gemini.ui.components.ConversationLoadingSkeleton(appearAfterMs = 150)
                         } else if (!conversationError.isNullOrBlank() && visibleMessages.isEmpty() && (isExistingConversation || currentConv != null)) {
+                            val isOfflineNotice = !isNetworkConnected || conversationError == "Connection lost" ||
+                                com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = conversationError.orEmpty(), currentlyOnline = isNetworkConnected)
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -2423,45 +2439,47 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.CloudOff,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(48.dp)
+                                    tint = if (isOfflineNotice) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(if (isOfflineNotice) 36.dp else 48.dp)
                                 )
                                 Spacer(modifier = Modifier.height(12.dp))
                                 Text(
-                                    text = "Unable to Load Chat",
-                                    fontSize = 18.sp,
+                                    text = if (isOfflineNotice) "Connection lost" else "Unable to Load Chat",
+                                    fontSize = if (isOfflineNotice) 15.sp else 18.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                SelectionContainer {
-                                    Text(
-                                        text = conversationError ?: "Failed to load conversation messages.",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(
-                                    onClick = {
-                                        val convId = currentConv?.id
-                                        if (!convId.isNullOrBlank()) {
-                                            viewModel.selectConversation(convId)
-                                        } else {
-                                            viewModel.retryConnections()
-                                        }
-                                    },
-                                    shape = RoundedCornerShape(10.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Refresh,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Retry", fontSize = 13.5.sp)
+                                if (!isOfflineNotice) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    SelectionContainer {
+                                        Text(
+                                            text = conversationError ?: "Failed to load conversation messages.",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.error.copy(alpha = 0.9f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(
+                                        onClick = {
+                                            val convId = currentConv?.id
+                                            if (!convId.isNullOrBlank()) {
+                                                viewModel.selectConversation(convId)
+                                            } else {
+                                                viewModel.retryConnections()
+                                            }
+                                        },
+                                        shape = RoundedCornerShape(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Retry", fontSize = 13.5.sp)
+                                    }
                                 }
                             }
                         } else if (isAgyChat && isServerStopped && visibleMessages.isEmpty()) {
@@ -3343,22 +3361,30 @@ fun ChatScreen(
                 }
 
                 // Disconnection / Reconnecting Inline Banner (Compact, non-intrusive with Reconnect & Dismiss actions)
+                val currentBridgeError = bridgeUiState as? AntigravityBridgeUiState.Error
+                val isTransientBridgeError = currentBridgeError != null && (
+                    !isNetworkConnected || com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(
+                        message = currentBridgeError.reason,
+                        currentlyOnline = isNetworkConnected
+                    )
+                )
                 val shouldShowBanner = isAgyChat && !auraHomeVoice && !isBridgeBannerDismissed &&
-                    (bridgeUiState is AntigravityBridgeUiState.Error || isReconnecting)
+                    ((currentBridgeError != null && !(isTransientBridgeError && isNetworkConnected)) || isReconnecting)
 
                 AnimatedVisibility(
                     visible = shouldShowBanner,
                     enter = expandVertically() + fadeIn(),
                     exit = shrinkVertically() + fadeOut()
                 ) {
-                    val currentError = bridgeUiState as? AntigravityBridgeUiState.Error
+                    val currentError = currentBridgeError
+                    val mutedConnectionLost = !isReconnecting && isTransientBridgeError
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 14.dp, vertical = 3.dp),
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isReconnecting) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
-                        border = BorderStroke(1.dp, if (isReconnecting) MaterialTheme.colorScheme.outline.copy(alpha = 0.2f) else MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+                        color = if (isReconnecting || mutedConnectionLost) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.95f) else MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
+                        border = BorderStroke(1.dp, if (isReconnecting || mutedConnectionLost) MaterialTheme.colorScheme.outline.copy(alpha = 0.2f) else MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
                     ) {
                         Row(
                             modifier = Modifier
@@ -3381,15 +3407,19 @@ fun ChatScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(7.dp)
-                                            .background(MaterialTheme.colorScheme.error, CircleShape)
+                                            .background(if (mutedConnectionLost) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error, CircleShape)
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isReconnecting) "Connecting to Antigravity..." else (currentError?.reason ?: "Antigravity Disconnected"),
+                                    text = when {
+                                        isReconnecting -> "Connecting to Antigravity..."
+                                        mutedConnectionLost -> "Connection lost"
+                                        else -> currentError?.reason ?: "Antigravity Disconnected"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isReconnecting) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
+                                    color = if (isReconnecting || mutedConnectionLost) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onErrorContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -3397,7 +3427,7 @@ fun ChatScreen(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (!isReconnecting) {
+                                if (!isReconnecting && !mutedConnectionLost) {
                                     TextButton(
                                         onClick = {
                                             isBridgeBannerDismissed = false

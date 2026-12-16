@@ -6,6 +6,8 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -167,12 +169,21 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { AndroidAutomation.openAccessibilitySettings(context) }) { Text("Turn off in Accessibility") }
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(onClick = { AndroidAutomation.openAccessibilitySettings(context) }) {
+                        Text("Turn off in Accessibility", maxLines = 1, softWrap = false)
+                    }
                     FilledTonalButton(onClick = {
                         val snap = AutomationAccessibilityService.instance?.readScreenContent(includeAllWindows = true, maxBlocks = 30)
                         screenPreview = snap?.toFormattedString() ?: "Accessibility service returned no active window."
-                    }) { Text("Test screen read") }
+                    }) {
+                        Text("Test screen read", maxLines = 1, softWrap = false)
+                    }
                 }
                 screenPreview?.let { preview ->
                     Surface(

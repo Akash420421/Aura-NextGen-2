@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"gemini-server/pkg/androiddns"
 )
 
 // termuxPrefix is Termux's $PREFIX (…/files/usr), or "" when not on Android.
@@ -26,10 +28,18 @@ func (m *Manager) termuxPrefix() string {
 func (m *Manager) android() bool { return m.termuxPrefix() != "" }
 
 // env is the environment dsh, Node and npm run with: the bridge's own, without NODE_OPTIONS (it would change how
-// dsh starts), with a TMPDIR (Android has no /tmp).
+// dsh starts), with a TMPDIR (Android has no /tmp), PREFIX/PATH on Termux, and SSL CA env vars for pnpm/apt/Node.
 func (m *Manager) env() []string {
-	env := make([]string, 0, len(os.Environ())+1)
+	prefix := m.termuxPrefix()
+	return m.buildEnv(prefix)
+}
+
+func (m *Manager) buildEnv(prefix string) []string {
+	env := make([]string, 0, len(os.Environ())+8)
 	hasTmp := false
+	hasPrefix := false
+	pathIdx := -1
+	pathVal := ""
 	for _, e := range os.Environ() {
 		if strings.HasPrefix(e, "NODE_OPTIONS=") {
 			continue
@@ -37,10 +47,31 @@ func (m *Manager) env() []string {
 		if strings.HasPrefix(e, "TMPDIR=") && len(e) > len("TMPDIR=") {
 			hasTmp = true
 		}
+		if strings.HasPrefix(e, "PREFIX=") && len(e) > len("PREFIX=") {
+			hasPrefix = true
+		}
+		if strings.HasPrefix(e, "PATH=") {
+			pathIdx = len(env)
+			pathVal = strings.TrimPrefix(e, "PATH=")
+		}
 		env = append(env, e)
 	}
-	if p := m.termuxPrefix(); p != "" && !hasTmp {
-		env = append(env, "TMPDIR="+filepath.Join(p, "tmp"))
+	if prefix != "" {
+		if !hasTmp {
+			env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
+		}
+		if !hasPrefix {
+			env = append(env, "PREFIX="+prefix)
+		}
+		prefixBin := filepath.Join(prefix, "bin")
+		if pathIdx >= 0 {
+			if !strings.Contains(":"+pathVal+":", ":"+prefixBin+":") {
+				env[pathIdx] = "PATH=" + prefixBin + string(os.PathListSeparator) + pathVal
+			}
+		} else {
+			env = append(env, "PATH="+prefixBin)
+		}
+		env = androiddns.AppendSSLCertEnv(prefix, env)
 	}
 	return env
 }

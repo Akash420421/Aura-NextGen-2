@@ -15,10 +15,19 @@ object ChatMatcher {
         val projectName: String = "",
         val workspaceUri: String = "",
         val summary: String = "",
+        val digest: String = "",
+        val hasGeneratedImage: Boolean = false,
         val updatedAt: Long = 0L,
         val isPinned: Boolean = false,
         val isArchived: Boolean = false,
+        val isActiveSession: Boolean = false,
         val agentName: String = "AGY"
+    )
+
+    data class TimeWindowHint(
+        val targetAgeMs: Long,
+        val toleranceMs: Long,
+        val label: String
     )
 
     data class MatchResult(
@@ -31,9 +40,21 @@ object ChatMatcher {
         "chat", "chats", "session", "conversation", "thread",
         "kholo", "khol", "kholdo", "kholne", "kholna", "open", "show", "dikhao", "dikha",
         "jao", "chalo", "switch", "turn", "bhej", "me", "mein", "par", "pe", "ko", "ka", "ki", "ke",
-        "wala", "wali", "wale", "wo", "woh", "jo", "hai", "tha", "thi", "the", "jisme", "jahan",
-        "please", "pls", "the", "a", "an", "that", "this", "named", "naam", "jiska",
-        "mere", "meri", "mera", "app", "website", "project", "karo", "kardo"
+        "wala", "wali", "wale", "wo", "woh", "ye", "yeh", "jo", "hai", "tha", "thi", "the", "jisme", "jisko", "jahan",
+        "please", "pls", "the", "that", "this", "named", "naam", "jiska", "usko", "use",
+        "mere", "meri", "mera", "maine", "hum", "ham", "humne", "hamari", "apne", "aap",
+        "app", "website", "project", "karo", "kardo", "karni", "baat", "rahe", "raha", "rahi", "tha", "hote"
+    )
+
+    private val TIME_FILLER_TOKENS = setOf(
+        "min", "mins", "minute", "minutes", "mnt", "minut", "ghanta", "ghante", "ghanto",
+        "hour", "hours", "hr", "hrs", "din", "day", "days", "pehle", "pahle", "pichhle", "pichle",
+        "ago", "back", "before", "time", "der", "thodi", "thoda", "abhi", "subah", "kal", "aaj", "parso",
+        "morning", "evening", "shaam", "raat", "night", "today", "yesterday", "ek", "do", "teen", "das"
+    )
+
+    private val MEDIA_IMAGE_TOKENS = setOf(
+        "image", "images", "photo", "photos", "pic", "pics", "picture", "pictures", "tasveer", "drawing", "generated", "banaya", "banayi"
     )
 
     private val PIN_TOKENS = setOf(
@@ -58,19 +79,119 @@ object ChatMatcher {
             .map { it.trim() }
             .filter { it.length >= 2 && it !in FILLER_TOKENS }
 
-    fun findBestMatch(rawQuery: String, candidates: List<ChatCandidate>): MatchResult? {
+    private fun parseHindiOrNumericValue(token: String): Double? = token.toDoubleOrNull() ?: when (token) {
+        "aadha", "half" -> 0.5
+        "ek", "one", "a", "an" -> 1.0
+        "dedh" -> 1.5
+        "do", "two" -> 2.0
+        "teen", "three" -> 3.0
+        "char", "four" -> 4.0
+        "paanch", "panch", "five" -> 5.0
+        "chhe", "six" -> 6.0
+        "saat", "seven" -> 7.0
+        "aath", "eight" -> 8.0
+        "nau", "nine" -> 9.0
+        "das", "ten" -> 10.0
+        "pandrah", "fifteen" -> 15.0
+        "bees", "twenty" -> 20.0
+        "tees", "thirty" -> 30.0
+        "pachas", "fifty" -> 50.0
+        else -> null
+    }
+
+    /**
+     * Extracts relative temporal hints from Hindi/Hinglish/English phrasing such as
+     * "10 minute pehle", "2 ghante pehle", "thodi der pehle", "kal", "aaj subah".
+     */
+    fun parseTimeWindowHint(rawQuery: String): TimeWindowHint? {
+        val norm = normalizeText(rawQuery)
+        if (norm.isBlank()) return null
+
+        val unitRegex = Regex(
+            """\b(\d+(?:\.\d+)?|aadha|half|ek|one|dedh|do|two|teen|three|char|four|paanch|panch|five|chhe|six|saat|seven|aath|eight|nau|nine|das|ten|pandrah|fifteen|bees|twenty|tees|thirty|pachas|fifty)\s*(min|mins|minute|minutes|mnt|minut|ghanta|ghante|ghanto|hour|hours|hr|hrs|din|day|days)\b"""
+        )
+        unitRegex.find(norm)?.let { m ->
+            val count = parseHindiOrNumericValue(m.groupValues[1]) ?: return@let
+            val unit = m.groupValues[2]
+            return when {
+                unit.startsWith("min") || unit.startsWith("mnt") -> {
+                    val target = (count * 60_000L).toLong()
+                    val tol = maxOf(10 * 60_000L, target * 2)
+                    TimeWindowHint(target, tol, "${count.toInt()}m_ago")
+                }
+                unit.startsWith("ghant") || unit.startsWith("hour") || unit.startsWith("hr") -> {
+                    val target = (count * 3_600_000L).toLong()
+                    val tol = maxOf(45 * 60_000L, target)
+                    TimeWindowHint(target, tol, "${count.toInt()}h_ago")
+                }
+                else -> {
+                    val target = (count * 86_400_000L).toLong()
+                    val tol = maxOf(12 * 3_600_000L, target / 2)
+                    TimeWindowHint(target, tol, "${count.toInt()}d_ago")
+                }
+            }
+        }
+
+        return when {
+            norm.contains("thodi der") || norm.contains("abhi") || norm.contains("just now") || norm.contains("hal hi") ->
+                TimeWindowHint(5 * 60_000L, 45 * 60_000L, "just_now")
+            norm.contains("parso") || norm.contains("day before yesterday") ->
+                TimeWindowHint(48 * 3_600_000L, 24 * 3_600_000L, "two_days_ago")
+            norm.contains("kal") || norm.contains("yesterday") ->
+                TimeWindowHint(24 * 3_600_000L, 18 * 3_600_000L, "yesterday")
+            norm.contains("subah") || norm.contains("morning") ->
+                TimeWindowHint(6 * 3_600_000L, 8 * 3_600_000L, "morning")
+            norm.contains("aaj") || norm.contains("today") ->
+                TimeWindowHint(2 * 3_600_000L, 16 * 3_600_000L, "today")
+            else -> null
+        }
+    }
+
+    /** Extracts pure topical keywords (excluding time/filler words) for DB & digest lookups. */
+    fun extractTopicTokens(rawQuery: String): List<String> {
+        val norm = normalizeText(rawQuery)
+        val tokens = tokenizeContent(rawQuery)
+            .filterNot { it in PIN_TOKENS || it in LATEST_TOKENS || it in TIME_FILLER_TOKENS || it.all(Char::isDigit) }
+        val expanded = mutableListOf<String>()
+        for (t in tokens) {
+            expanded += t
+            if (t == "billi") expanded += "cat"
+            if (t == "tasveer") expanded += "image"
+        }
+        if (norm.contains("cat ") || norm.endsWith(" cat") || norm.contains("billi")) {
+            expanded += "cat"
+        }
+        return expanded.distinct()
+    }
+
+    fun findBestMatch(
+        rawQuery: String,
+        candidates: List<ChatCandidate>,
+        nowMs: Long = System.currentTimeMillis()
+    ): MatchResult? {
         if (candidates.isEmpty()) return null
         val normalizedQuery = normalizeText(rawQuery)
         if (normalizedQuery.isBlank()) return null
 
+        val timeHint = parseTimeWindowHint(rawQuery)
         val rawTokens = tokenizeContent(rawQuery)
         val hasPinIntent = rawTokens.any { it in PIN_TOKENS } ||
             normalizedQuery.contains("pin kiya") ||
             normalizedQuery.contains("sabse upar")
         val hasLatestIntent = rawTokens.any { it in LATEST_TOKENS }
         val wantsArchived = normalizedQuery.contains("archiv")
+        val wantsImage = rawTokens.any { it in MEDIA_IMAGE_TOKENS }
 
-        val contentTokens = rawTokens.filterNot { it in PIN_TOKENS || it in LATEST_TOKENS }
+        val contentTokens = rawTokens
+            .filterNot { it in PIN_TOKENS || it in LATEST_TOKENS }
+            .let { list ->
+                if (timeHint != null) {
+                    list.filterNot { it in TIME_FILLER_TOKENS || it.all(Char::isDigit) }
+                } else {
+                    list
+                }
+            }
+        val expandedTopicTokens = extractTopicTokens(rawQuery).ifEmpty { contentTokens }
         val cleanQueryPhrase = contentTokens.joinToString(" ").trim()
         val collapsedQueryPhrase = cleanQueryPhrase.replace(" ", "")
 
@@ -85,11 +206,32 @@ object ChatMatcher {
             }
         }
 
+        // Pure time-relative request ("10 minute pehle wali chat", "kal wali chat", "thodi der pehle jo baat ki thi")
+        if (timeHint != null && contentTokens.isEmpty()) {
+            val nonCurrent = candidates.filter { !it.isActiveSession && (!it.isArchived || wantsArchived) }
+                .ifEmpty { candidates.filter { !it.isArchived || wantsArchived } }
+                .ifEmpty { candidates }
+            val targetTimeMs = nowMs - timeHint.targetAgeMs
+            val timeScored = nonCurrent
+                .map { cand ->
+                    val diff = kotlin.math.abs(cand.updatedAt - targetTimeMs)
+                    val ageMs = (nowMs - cand.updatedAt).coerceAtLeast(0L)
+                    // Exclude brand-new < 90s sessions when asking for >5m old chats if older ones exist
+                    val tooFreshPenalty = if (timeHint.targetAgeMs >= 5 * 60_000L && ageMs < 90_000L) 2_000_000_000L else 0L
+                    cand to (diff + tooFreshPenalty)
+                }
+                .minByOrNull { it.second }
+            if (timeScored != null && kotlin.math.abs(timeScored.first.updatedAt - targetTimeMs) <= maxOf(timeHint.toleranceMs * 2, 2 * 3_600_000L)) {
+                return MatchResult(timeScored.first, 860, "time_hint:${timeHint.label}")
+            }
+        }
+
         // Pure latest/recent request ("last chat kholo", "sabse naya chat kholo")
         if (hasLatestIntent && contentTokens.isEmpty()) {
             val latest = candidates
-                .filter { !it.isArchived || wantsArchived }
+                .filter { !it.isActiveSession && (!it.isArchived || wantsArchived) }
                 .maxByOrNull { it.updatedAt }
+                ?: candidates.filter { !it.isArchived || wantsArchived }.maxByOrNull { it.updatedAt }
                 ?: candidates.maxByOrNull { it.updatedAt }
             if (latest != null) {
                 return MatchResult(latest, 850, "latest_recent")
@@ -113,8 +255,10 @@ object ChatMatcher {
                 }
             )
             val normSummary = normalizeText(cand.summary)
+            val normDigest = normalizeText(cand.digest)
             val titleTokens = normTitle.split(" ").filter { it.length >= 2 }.toSet()
             val projectTokens = normProject.split(" ").filter { it.length >= 2 }.toSet()
+            val digestTokens = normDigest.split(" ").filter { it.length >= 2 }.toSet()
 
             var baseScore = 0
             var reason = ""
@@ -147,27 +291,42 @@ object ChatMatcher {
                 }
             }
 
-            if (baseScore == 0 && contentTokens.isNotEmpty()) {
-                val matchedTitleTokens = contentTokens.count { qt ->
+            if (baseScore == 0 && expandedTopicTokens.isNotEmpty()) {
+                val matchedTitleTokens = expandedTopicTokens.count { qt ->
                     titleTokens.any { tt ->
                         tt == qt ||
                             (qt.length >= 3 && (tt.contains(qt) || qt.contains(tt) || similarity(qt, tt) >= 0.74f))
                     }
                 }
-                val matchedProjTokens = contentTokens.count { qt ->
+                val matchedProjTokens = expandedTopicTokens.count { qt ->
                     projectTokens.any { pt ->
                         pt == qt ||
                             (qt.length >= 3 && (pt.contains(qt) || qt.contains(pt) || similarity(qt, pt) >= 0.74f))
                     }
                 }
-                val matchedSummaryTokens = contentTokens.count { qt ->
+                val matchedSummaryTokens = expandedTopicTokens.count { qt ->
                     qt.length >= 3 && normSummary.contains(qt)
                 }
+                val nonImageContentTokens = expandedTopicTokens.filterNot { it in MEDIA_IMAGE_TOKENS }
+                val matchedDigestTokens = expandedTopicTokens.count { qt ->
+                    qt.length >= 3 && (
+                        digestTokens.any { dt -> dt == qt || (dt.length >= 3 && (dt.contains(qt) || qt.contains(dt))) } ||
+                            normDigest.contains(qt)
+                        )
+                }
+                val coreDigestHit = nonImageContentTokens.count { qt ->
+                    qt.length >= 3 && (
+                        digestTokens.any { dt -> dt == qt || (dt.length >= 3 && (dt.contains(qt) || qt.contains(dt))) } ||
+                            normDigest.contains(qt)
+                        )
+                }
 
-                if (matchedTitleTokens > 0 || matchedProjTokens > 0 || matchedSummaryTokens >= 2) {
-                    val ratio = ((matchedTitleTokens + matchedProjTokens).toFloat() / contentTokens.size.toFloat())
-                    baseScore = matchedTitleTokens * 140 + matchedProjTokens * 90 + matchedSummaryTokens * 35 + (ratio * 120).toInt()
-                    reason = "token_overlap"
+                if (matchedTitleTokens > 0 || matchedProjTokens > 0 || matchedSummaryTokens > 0 || matchedDigestTokens > 0) {
+                    val ratio = ((matchedTitleTokens + matchedProjTokens + matchedDigestTokens).toFloat() / expandedTopicTokens.size.coerceAtLeast(1).toFloat())
+                    val imageBoost = if (wantsImage && cand.hasGeneratedImage) 150 else 0
+                    val coreBonus = coreDigestHit * 110
+                    baseScore = matchedTitleTokens * 145 + matchedProjTokens * 90 + matchedSummaryTokens * 70 + matchedDigestTokens * 95 + coreBonus + imageBoost + (ratio * 120).toInt()
+                    reason = if (matchedDigestTokens > 0 || (wantsImage && cand.hasGeneratedImage)) "memory_content_match" else "token_overlap"
                 } else if (cleanQueryPhrase.length >= 4 && normTitle.length >= 4) {
                     val sim = similarity(cleanQueryPhrase, normTitle)
                     if (sim >= 0.70f) {
@@ -175,17 +334,29 @@ object ChatMatcher {
                         reason = "fuzzy_title"
                     }
                 }
+            } else if (baseScore == 0 && wantsImage && cand.hasGeneratedImage) {
+                baseScore = 460
+                reason = "generated_image_match"
             }
 
             if (baseScore > 0) {
                 var finalScore = baseScore
+                if (timeHint != null) {
+                    val diff = kotlin.math.abs(cand.updatedAt - (nowMs - timeHint.targetAgeMs))
+                    if (diff <= timeHint.toleranceMs) finalScore += 140
+                    else if (diff <= timeHint.toleranceMs * 2) finalScore += 60
+                }
+                if (cand.isActiveSession && (timeHint != null || normDigest.isNotBlank())) {
+                    // Prefer prior discussions rather than the brand-new active voice turn unless it's the only strong match
+                    finalScore -= 120
+                }
                 if (cand.isPinned) {
-                    finalScore += if (hasPinIntent) 180 else 90
+                    finalScore += if (hasPinIntent) 180 else 70
                 }
                 if (cand.isArchived && !wantsArchived) {
                     finalScore -= 40
                 }
-                if (best == null || finalScore > best.score || (finalScore == best.score && cand.updatedAt > best.candidate.updatedAt)) {
+                if (finalScore > 0 && (best == null || finalScore > best.score || (finalScore == best.score && cand.updatedAt > best.candidate.updatedAt))) {
                     best = MatchResult(cand, finalScore, reason)
                 }
             }
@@ -236,6 +407,8 @@ object ChatMatcher {
             lower.contains("pin chat") ||
             lower.endsWith(" chat") ||
             lower.contains("chat kholo") ||
-            lower.contains("chat open")
+            lower.contains("chat khol") ||
+            lower.contains("chat open") ||
+            (lower.contains("chat") && (lower.contains("jisme") || lower.contains("jisko") || lower.contains("pehle")))
     }
 }

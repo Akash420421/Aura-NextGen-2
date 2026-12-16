@@ -19,12 +19,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -56,6 +58,8 @@ fun AttachmentSelectorBottomSheet(
     onPickFromFiles: () -> Unit,
     onDismiss: () -> Unit,
     agentKind: com.example.gemini.domain.model.AgentKind = com.example.gemini.domain.model.AgentKind.AGY,
+    enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = emptySet(),
+    showLegacyAgents: Boolean = com.example.gemini.ui.agents.PickAgentsSpec.SHOW_LEGACY_AGENTS,
     onSelectAgentTier: ((com.example.gemini.domain.model.AgentKind) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
@@ -161,23 +165,9 @@ fun AttachmentSelectorBottomSheet(
                     )
                 }
 
-                // Agent Preference Selector Row ("Expert | Intelligent | Aura Free Models | API Key") + Model Sync
-                val tierTitle = when (agentKind) {
-                    com.example.gemini.domain.model.AgentKind.AGY -> "Expert"
-                    com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
-                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free Models"
-                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep Mode"
-                    com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek Harness"
-                    com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
-                }
-                val tierSubtitle = when (agentKind) {
-                    com.example.gemini.domain.model.AgentKind.AGY -> "Deep reasoning & autonomous coding"
-                    com.example.gemini.domain.model.AgentKind.CODEX -> "Precision logic & verification"
-                    com.example.gemini.domain.model.AgentKind.OPENCODE -> "Free cloud & everyday coding"
-                    com.example.gemini.domain.model.AgentKind.CLAUDE -> "Deep architectural reasoning"
-                    com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek CLI agent"
-                    com.example.gemini.domain.model.AgentKind.API_KEY -> "Direct OpenAI, Anthropic, Grok & Gemini keys"
-                }
+                // Dynamic Agent Preference Selector Row (reads from AgentKind.entries so new agents appear automatically)
+                val tierTitle = agentKind.tierTitle
+                val tierSubtitle = agentKind.tierSubtitle
                 var isTierExpanded by remember { mutableStateOf(false) }
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -206,12 +196,7 @@ fun AttachmentSelectorBottomSheet(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = when (agentKind) {
-                                        com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
-                                        com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
-                                        com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
-                                        else -> Icons.Outlined.WorkspacePremium
-                                    },
+                                    imageVector = agentTierIcon(agentKind),
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(18.dp)
@@ -259,19 +244,21 @@ fun AttachmentSelectorBottomSheet(
                                     .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                val tiers = listOf(
-                                    Triple(com.example.gemini.domain.model.AgentKind.AGY, "Expert", "Deep reasoning & full autonomy"),
-                                    Triple(com.example.gemini.domain.model.AgentKind.CODEX, "Intelligent", "Precision coding & structured analysis"),
-                                    Triple(com.example.gemini.domain.model.AgentKind.OPENCODE, "Aura Free Models", "Free cloud & everyday coding"),
-                                    Triple(com.example.gemini.domain.model.AgentKind.API_KEY, "API Key", "Direct keys for OpenAI, Grok, Claude & Gemini")
-                                )
-                                tiers.forEach { (kind, name, desc) ->
+                                val tiers = remember(agentKind, showLegacyAgents) {
+                                    com.example.gemini.domain.model.AgentKind.switcherOptions(
+                                        current = agentKind,
+                                        showLegacy = showLegacyAgents
+                                    )
+                                }
+                                tiers.forEach { kind ->
                                     val selected = kind == agentKind
+                                    val needsEnable = enabledAgents.isNotEmpty() && kind !in enabledAgents
                                     Surface(
                                         onClick = {
                                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                             onSelectAgentTier?.invoke(kind)
                                             isTierExpanded = false
+                                            onDismiss()
                                         },
                                         shape = RoundedCornerShape(12.dp),
                                         color = if (selected) Color.White else Color.Transparent,
@@ -283,20 +270,38 @@ fun AttachmentSelectorBottomSheet(
                                                 .padding(horizontal = 12.dp, vertical = 9.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
+                                            Icon(
+                                                imageVector = agentTierIcon(kind),
+                                                contentDescription = null,
+                                                tint = if (selected) Color(0xFF171717) else Color(0xFF525252),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = name,
+                                                    text = kind.tierTitle,
                                                     fontSize = 13.5.sp,
                                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                                     color = Color(0xFF171717)
                                                 )
                                                 Text(
-                                                    text = desc,
+                                                    text = kind.tierSubtitle,
                                                     fontSize = 11.5.sp,
                                                     color = Color(0xFF737373)
                                                 )
                                             }
-                                            if (selected) {
+                                            if (needsEnable && !selected) {
+                                                Text(
+                                                    text = "Add",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF525252),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(Color(0xFFEAE9E4))
+                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            } else if (selected) {
                                                 Box(
                                                     modifier = Modifier
                                                         .size(8.dp)
@@ -553,4 +558,13 @@ private fun AttachmentCard(
             )
         }
     }
+}
+
+private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): ImageVector = when (kind) {
+    com.example.gemini.domain.model.AgentKind.AGY -> Icons.Outlined.WorkspacePremium
+    com.example.gemini.domain.model.AgentKind.CLAUDE -> Icons.Outlined.Code
+    com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
+    com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
+    com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
+    com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
 }

@@ -143,12 +143,15 @@ object JarvisVoice {
         stopPulse()
     }
 
-    private fun clean(text: String): String = text
-        .replace(Regex("```[\\s\\S]*?```"), " code omitted ")
-        .replace(Regex("[*_`#>]+"), "")
-        .replace(Regex("https?://\\S+"), " link ")
-        .replace(Regex("\\s+"), " ")
-        .trim()
+    private fun clean(text: String): String {
+        val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(text)
+        return sanitized
+            .replace(Regex("```[\\s\\S]*?```"), " code omitted ")
+            .replace(Regex("[*_`#>]+"), "")
+            .replace(Regex("https?://\\S+"), " link ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
 
     private fun startPulse() {
         if (pulse?.isActive == true) return

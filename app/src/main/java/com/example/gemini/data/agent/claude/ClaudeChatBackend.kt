@@ -66,6 +66,20 @@ class ClaudeChatBackend(
     private val _conversationError = MutableStateFlow<String?>(null)
     override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
 
+    override fun clearTransientNetworkError() {
+        val err = _conversationError.value.orEmpty()
+        if (err.isNotBlank() && com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = err, currentlyOnline = false)) {
+            _conversationError.value = null
+        }
+        val notice = _startupStatus.value.orEmpty()
+        if (notice == "Connection lost" || (notice.startsWith("Provider error") &&
+                com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(title = "Provider error", message = notice, currentlyOnline = false))
+        ) {
+            _startupStatus.value = null
+            retryNoticeShown = false
+        }
+    }
+
     private val _startupStatus = MutableStateFlow<String?>(null)
     /** Set while a sent message waits for the claude process to boot (seconds on a phone), or while compacting. */
     val startupStatus: StateFlow<String?> = _startupStatus.asStateFlow()
@@ -1694,7 +1708,12 @@ class ClaudeChatBackend(
             else -> "cannot reach the provider"
         }
         retryNoticeShown = true
-        _startupStatus.value = "Provider error: $reason. Retrying in ${delaySec}s · attempt $attempt${if (max != null) " of $max" else ""}"
+        val isNetwork = status == null || !com.example.gemini.domain.chat.NetworkErrorPolicy.isOnline
+        _startupStatus.value = if (isNetwork) {
+            "Connection lost"
+        } else {
+            "Provider error: $reason. Retrying in ${delaySec}s · attempt $attempt${if (max != null) " of $max" else ""}"
+        }
     }
 
     private fun clearStartupNotice() {

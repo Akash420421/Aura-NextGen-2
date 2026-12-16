@@ -328,17 +328,21 @@ object JarvisPreferences {
             liveModel.set("models/gemini-3.8-live")
         }
         if (permanentMaleVoice.value) {
-            val resolvedMale = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(liveVoice.value, enforcePermanentMale = true)
-            if (liveVoice.value != resolvedMale) {
-                liveVoice.set(resolvedMale)
-            }
-            if (ttsVoice.value == "aura-asteria-en" || ttsVoice.value == "Puck" ||
-                ttsVoice.value in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES
-            ) {
-                ttsVoice.set(resolvedMale)
-            }
-            if (persona.value != "male") {
-                persona.set("male")
+            if (persona.value.equals("female", ignoreCase = true) || persona.value.equals("neutral", ignoreCase = true)) {
+                permanentMaleVoice.set(false)
+            } else {
+                val resolvedMale = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(liveVoice.value, enforcePermanentMale = true)
+                if (liveVoice.value != resolvedMale) {
+                    liveVoice.set(resolvedMale)
+                }
+                if (ttsVoice.value == "aura-asteria-en" || ttsVoice.value == "Puck" ||
+                    ttsVoice.value in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES
+                ) {
+                    ttsVoice.set(resolvedMale)
+                }
+                if (persona.value != "male") {
+                    persona.set("male")
+                }
             }
         }
         // #24 Lock optimal Jarvis Manager defaults cleanly since Tasks UI is hidden

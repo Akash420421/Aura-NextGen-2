@@ -230,3 +230,10 @@ fun effortLabel(level: String?): String = when (level) {
     "xhigh" -> "Extra high"
     else -> level.replaceFirstChar { it.uppercase() }
 }
+
+/** Returns the option right after [current] in [options], wrapping cleanly to the start. */
+fun <T> nextCycleOption(options: List<T>, current: T): T {
+    if (options.isEmpty()) return current
+    val index = options.indexOf(current)
+    return if (index < 0) options.first() else options[(index + 1) % options.size]
+}

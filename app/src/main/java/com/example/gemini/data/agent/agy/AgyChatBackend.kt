@@ -69,6 +69,17 @@ class AgyChatBackend(
     private val _conversationError = store.conversationError
     override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
 
+    override fun clearTransientNetworkError() {
+        val err = _conversationError.value.orEmpty()
+        if (err.isNotBlank() && com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = err, currentlyOnline = false)) {
+            _conversationError.value = null
+        }
+        val bridgeErr = (_bridgeUiState.value as? AntigravityBridgeUiState.Error)?.reason.orEmpty()
+        if (bridgeErr.isNotBlank() && com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = bridgeErr, currentlyOnline = false)) {
+            _bridgeUiState.value = AntigravityBridgeUiState.Connected
+        }
+    }
+
     private val _userEmail = store.userEmail
     private val _attachments = store.attachments
     private val _terminatedToolDialog = store.terminatedToolDialog

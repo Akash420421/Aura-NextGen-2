@@ -24,6 +24,7 @@ interface AgentChatBackend {
     fun retryConnections()
     fun onAppForegrounded()
     fun onAppBackgrounded() {}
+    fun clearTransientNetworkError() {}
 
     /**
      * The id a project checkpoint of this user [message] was saved under (see ProjectCheckpoints.beforeTurn), or null

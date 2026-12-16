@@ -227,8 +227,8 @@ fun CodexControlsStrip(
     val status by backend.status.collectAsState()
     val models by backend.availableModels.collectAsState()
     val selectedModelId by backend.selectedModelId.collectAsState()
-    var effortSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
+    val cycleEfforts = remember(efforts) { (listOf("") + efforts).distinct() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) {
         if (status?.installed == true && status?.code_mode_host_ready == false) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -277,28 +277,8 @@ fun CodexControlsStrip(
                 icon = Icons.Outlined.Psychology,
                 color = CodexAccent,
                 highlighted = effort == "high" || effort == "xhigh" || effort == "max" || effort == "ultra",
-                onClick = { effortSheet = true }
+                onClick = { backend.selectEffort(com.example.gemini.ui.claude.nextCycleOption(cycleEfforts, effort)) }
             )
-        }
-    }
-    if (effortSheet) {
-        com.example.gemini.ui.claude.ClaudePickerSheet("Reasoning", "how long Codex thinks before answering", { effortSheet = false }, agent = AgentKind.CODEX) {
-            efforts.forEach { e ->
-                com.example.gemini.ui.claude.PickerOption(
-                    title = codexEffortLabel(e),
-                    description = when (e) {
-                        "low", "minimal", "none" -> "Fast answers for simple tasks."
-                        "medium" -> "Balanced: the usual choice."
-                        "high" -> "Thinks longer on hard problems (uses more of your limits)."
-                        else -> "Longest thinking (uses the most of your limits)."
-                    },
-                    color = CodexAccent,
-                    selected = e == effort,
-                    icon = Icons.Outlined.Psychology,
-                    onClick = { backend.selectEffort(e); effortSheet = false }
-                )
-            }
-            SheetNote("Applies to the next message and to new chats.")
         }
     }
     // a model of another provider was picked in this chat: asked here (the strip is on screen with every Codex chat)

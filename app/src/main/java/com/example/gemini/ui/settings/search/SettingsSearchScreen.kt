@@ -157,7 +157,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.HOME_SCREEN -> Icons.Outlined.Widgets to c.accentTeal
         SettingsSection.SERVERS -> Icons.Outlined.Dns to c.info
         SettingsSection.AGENTS -> Icons.Outlined.SmartToy to MaterialTheme.colorScheme.primary
-        SettingsSection.CAPABILITIES -> Icons.Outlined.AutoAwesome to c.accentTeal
+        SettingsSection.CAPABILITIES -> Icons.Outlined.Tune to c.accentTeal
         SettingsSection.CONNECTORS -> Icons.Outlined.Hub to c.accentIndigo
         SettingsSection.VOICE_DICTATION -> Icons.Outlined.GraphicEq to c.accentTeal
         SettingsSection.PRIVACY -> Icons.Outlined.Lock to c.info
@@ -166,7 +166,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD ->
             Icons.Outlined.WorkspacePremium to GeminiBlue
         SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> Icons.Outlined.AutoAwesome to ClaudeAccent
-        SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.Bolt to OpenCodeAccent
+        SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.CloudQueue to OpenCodeAccent
         SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
         SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
         SettingsSection.API_KEY -> Icons.Outlined.VpnKey to DirectApiAccent

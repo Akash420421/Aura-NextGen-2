@@ -18,6 +18,14 @@ object ThoughtLeakFilter {
         """(?m)^\s*\*\*(?:Thinking|Assessing|Formulating|Crafting|Planning|Analyzing|Responding|Reviewing|Checking|Clarifying|Confirming)[^*\n]{0,80}\*\*\s*$""",
         RegexOption.IGNORE_CASE
     )
+    private val HTML_SILENT_COMMENT_REGEX = Regex(
+        """<!--[\s\S]*?(?:SILENT|PAUSE|NO[\s_-]*SPEECH|INTERNAL|SUPPRESS)[\s\S]*?-->|<!--\s*-->""",
+        RegexOption.IGNORE_CASE
+    )
+    private val BRACE_CONTROL_TAG_REGEX = Regex(
+        """\{\s*(?:pause|silence|silent|wait|break|breath|sigh|cough|no[\s_-]*speech)[^}]{0,32}\}""",
+        RegexOption.IGNORE_CASE
+    )
 
     private val META_SENTENCE_REGEXES = listOf(
         Regex("""(?i)^let\s+me\s+keep\s+(?:it|this|my\s+(?:response|reply|answer))\s+brief(?:\s+and\s+natural|\s+in\s+\d+\s+sentences?)?[^.!?\n]*[.!?]?\s*"""),
@@ -38,7 +46,9 @@ object ThoughtLeakFilter {
 
     fun sanitizeVoiceTranscript(raw: String): String {
         if (raw.isBlank()) return ""
-        var text = raw
+        var text = com.example.gemini.data.live.HindiAsrNormalizer.stripSystemNoiseTags(raw)
+            .replace(HTML_SILENT_COMMENT_REGEX, " ")
+            .replace(BRACE_CONTROL_TAG_REGEX, " ")
             .replace(CLOSED_THOUGHT_TAG_REGEX, " ")
             .replace(UNCLOSED_THOUGHT_TAG_REGEX, " ")
             .replace(BOLD_THINKING_HEADER_REGEX, "\n")

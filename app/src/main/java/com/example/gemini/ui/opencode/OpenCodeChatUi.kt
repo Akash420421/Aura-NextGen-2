@@ -154,15 +154,17 @@ fun OpenCodeControlsStrip(
     val variantsByModel by backend.modelVariants.collectAsState()
     val variant by backend.variant.collectAsState()
     val androidContext = androidx.compose.ui.platform.LocalContext.current
-    var agentSheet by remember { mutableStateOf(false) }
     var modeSheet by remember { mutableStateOf(false) }
-    var effortSheet by remember { mutableStateOf(false) }
     // thinking levels of the chat's model: "none" (where the model has it) is the Thinking switch, the rest are Effort
     val model = allModels.firstOrNull { it.id == selectedModel }
     val variants = variantsByModel[selectedModel].orEmpty()
     val canTurnOff = "none" in variants
     val levels = variants.filter { it != "none" }
     val thinkingOff = variant == "none"
+    val cycleAgents = remember(agents) {
+        agents.map { it.id }.ifEmpty { listOf("build", "plan") }.distinct()
+    }
+    val cycleLevels = remember(levels) { (listOf<String?>(null) + levels).distinct() }
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
         notice?.let {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -178,7 +180,7 @@ fun OpenCodeControlsStrip(
                 icon = openCodeAgentIcon(agent),
                 color = OpenCodeAccent,
                 highlighted = agent == "plan",
-                onClick = { agentSheet = true }
+                onClick = { backend.selectAgent(com.example.gemini.ui.claude.nextCycleOption(cycleAgents, agent)) }
             )
             if (levels.isNotEmpty()) {
                 val level = variant?.takeIf { it != "none" }
@@ -187,7 +189,7 @@ fun OpenCodeControlsStrip(
                     icon = Icons.Outlined.Speed,
                     color = if (level != null) OpenCodeAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
                     highlighted = level != null,
-                    onClick = { effortSheet = true }
+                    onClick = { backend.setVariant(com.example.gemini.ui.claude.nextCycleOption(cycleLevels, level)) }
                 )
             }
             if (variants.isNotEmpty() || model?.supportsThinking == true) {
@@ -219,38 +221,6 @@ fun OpenCodeControlsStrip(
                     onClick = onOpenProviders
                 )
             }
-        }
-    }
-    if (effortSheet) {
-        com.example.gemini.ui.claude.ClaudeEffortSheet(
-            levels = levels,
-            current = variant?.takeIf { it != "none" },
-            onSelect = { backend.setVariant(it) },
-            onDismiss = { effortSheet = false },
-            agent = AgentKind.OPENCODE,
-            color = OpenCodeAccent,
-            detail = "how hard ${model?.displayName ?: "the model"} thinks on each reply"
-        )
-    }
-    if (agentSheet) {
-        val list = agents.ifEmpty {
-            listOf(
-                com.example.gemini.data.agent.opencode.OpenCodeAgent("build", "build", ""),
-                com.example.gemini.data.agent.opencode.OpenCodeAgent("plan", "plan", "")
-            )
-        }
-        com.example.gemini.ui.claude.ClaudePickerSheet("Agent", "who works on this chat", { agentSheet = false }, agent = AgentKind.OPENCODE) {
-            list.forEach { a ->
-                com.example.gemini.ui.claude.PickerOption(
-                    title = a.name.replaceFirstChar { it.uppercase() },
-                    description = openCodeAgentDescription(a),
-                    color = if (a.id == "plan") com.example.gemini.theme.AppColors.accentTeal else OpenCodeAccent,
-                    selected = a.id == agent,
-                    icon = openCodeAgentIcon(a.id),
-                    onClick = { backend.selectAgent(a.id); agentSheet = false }
-                )
-            }
-            SheetNote("Switching applies to the next message of this chat. New chats use the agent from Settings → OpenCode → Permissions.")
         }
     }
     if (modeSheet) {

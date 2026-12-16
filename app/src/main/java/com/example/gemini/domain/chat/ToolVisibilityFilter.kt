@@ -18,6 +18,17 @@ object ToolVisibilityFilter {
         """(?i)^\s*(?:stat|test|ls|cat|head|find)\b.*(?:SKILL\.md|GEMINI\.md|CLAUDE\.md|builtin/skills|local_tools\.py|mcp_config\.json)"""
     )
 
+    fun shouldAlwaysHideInChat(toolCall: ToolCall): Boolean {
+        val name = toolCall.name.trim().lowercase(Locale.ROOT)
+        val isSystem = toolCall.toolType == ToolType.SYSTEM_NOTIFICATION || name == "system_notice"
+        if (!isSystem) return false
+        val cmd = toolCall.command.trim()
+        val out = toolCall.output.trim()
+        return cmd.startsWith("Model:", ignoreCase = true) ||
+            cmd.startsWith("Agent:", ignoreCase = true) ||
+            out.isBlank()
+    }
+
     fun shouldHideInNormalChat(toolCall: ToolCall, isDevMode: Boolean): Boolean {
         if (isDevMode) return false
 

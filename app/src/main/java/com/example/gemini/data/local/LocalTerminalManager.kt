@@ -311,6 +311,7 @@ class LocalPtySession(
                 } catch (_: Exception) {}
 
                 LocalEnvironmentManager.ensureTermuxAptAndPrefixPaths(context)
+                envMap.putAll(LocalEnvironmentManager.buildTlsEnvironment(context))
                 envMap["PREFIX"] = prefix.absolutePath
                 envMap["HOME"] = home.absolutePath
                 envMap["APT_CONFIG"] = "${prefix.absolutePath}/etc/apt/aura-apt.conf"

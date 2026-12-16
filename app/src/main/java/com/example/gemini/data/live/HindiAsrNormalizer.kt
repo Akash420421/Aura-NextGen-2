@@ -52,7 +52,17 @@ object HindiAsrNormalizer {
         "que ha pasado",
         "esto qué es",
         "esto que es",
-        "obrigado por assistir"
+        "obrigado por assistir",
+        "abre instagram",
+        "abrir instagram",
+        "leer el"
+    )
+
+    private val GERMAN_OR_VIETNAMESE_SHORT_HALLUCINATIONS = setOf(
+        "hallo", "tschüss", "danke", "bitte", "jawohl", "guten tag",
+        "não", "nao", "sim", "olá", "obrigado", "obrigada",
+        "hồ", "ho", "vâng", "không", "cảm ơn",
+        "abre", "leer", "si", "sí"
     )
 
     private val FOREIGN_FILLER_PHRASES = listOf(
@@ -72,14 +82,14 @@ object HindiAsrNormalizer {
     )
 
     private val NON_SPEECH_BRACKETED_REGEX = Regex(
-        """^[\[\(\*<]?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|laughter|silence|silent|noise|inaudible|background\s+noise|background\s+music|singing|cough|sigh|typing|static|hum|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>]*$""",
+        """^[\[\(\*<\{]?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|laughter|silence|silent|pause|wait|noise|inaudible|background\s+noise|background\s+music|singing|cough|sigh|typing|static|hum|música|aplausos|risas|संगीत|ताली|शोर)\s*[\]\)\*>\}]*$""",
         RegexOption.IGNORE_CASE
     )
     private val SYSTEM_NOISE_TAG_REGEX = Regex(
-        """(?iu)</?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|silence|music|noise|inaudible|laughter|applause)\s*/?\s*>|[\[\(]\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|silence|inaudible|noise)\s*[\]\)]"""
+        """(?iu)</?\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|silence|silent|pause|music|noise|inaudible|laughter|applause)\s*/?\s*>|<!--[\s\S]*?(?:SILENT|PAUSE|NO[\s_-]*SPEECH|SILENCE)[\s\S]*?-->|<!--\s*-->|[\[\(\{]\s*(?:nospeech|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|speech[\s_-]*not[\s_-]*detected|blank[\s_-]*audio|no[\s_-]*audio|music|applause|silence|silent|pause|inaudible|noise)\s*[\]\)\}]"""
     )
     private val SPANISH_ACCENT_OR_FILLER_REGEX = Regex(
-        """(?iu)(?:[ñ¿¡áéíóú]|(?<!\p{L})(?:gracias|subt[ií]tulos|suscr[ií]bete|bienvenidos|entonces|tambi[eé]n|buenos|buenas|siguiente|m[uú]sica|aplausos|hablamos)(?!\p{L}))"""
+        """(?iu)(?:[ñ¿¡áéíóúãõçàèìòù]|[\u1EA0-\u1EF9]|(?<!\p{L})(?:gracias|subt[ií]tulos|suscr[ií]bete|bienvenidos|entonces|tambi[eé]n|buenos|buenas|siguiente|m[uú]sica|aplausos|hablamos|abre|leer)(?!\p{L}))"""
     )
     private val CJK_KANA_HANGUL_REGEX = Regex("[\\u3040-\\u30FF\\u4E00-\\u9FFF\\uAC00-\\uD7AF]+")
     private val CYRILLIC_REGEX = Regex("[\\u0400-\\u04FF]+")
@@ -192,6 +202,9 @@ object HindiAsrNormalizer {
         text = INBUILT_BROWSER_REGEX.replace(text, "In-Built Browser")
         text = INCOGNITO_REGEX.replace(text, "Incognito")
         text = THREE_DOTS_REGEX.replace(text, "3 dots")
+        // Hinglish Reel/Comment ASR repairs ("Cebit this reel" -> "Save this reel")
+        text = Regex("""(?iu)(?<!\p{L})(?:cebit|cevit|savit|sabot|sebit|save it)\s+(this\s+reel|reel)(?!\p{L})""")
+            .replace(text) { "save ${it.groupValues[1]}" }
 
         val lower = text.lowercase(Locale.ROOT)
         val hasIceContext = lower.contains("baraf") || lower.contains("ice") || lower.contains("pighal")
@@ -274,11 +287,15 @@ object HindiAsrNormalizer {
         if (NON_SPEECH_BRACKETED_REGEX.matches(trimmed)) return true
 
         val lower = trimmed.lowercase(Locale.ROOT)
-        val alphaOnly = lower.replace(Regex("[^\\p{L}]"), " ").replace(Regex("\\s+"), " ").trim()
+        val alphaOnly = lower.replace(Regex("[^\\p{L}\\s]"), " ").replace(Regex("\\s+"), " ").trim()
         if (alphaOnly in MEANINGLESS_NON_CONVERSATIONAL_SOLO) return true
         val langLower = activeLanguageTag.trim().lowercase(Locale.ROOT)
         val allowSpanishOrPortuguese = langLower.startsWith("es") || langLower.startsWith("pt")
         val allowItalian = langLower.startsWith("it")
+        val allowGermanOrViet = langLower.startsWith("de") || langLower.startsWith("vi")
+        if (!allowSpanishOrPortuguese && !allowGermanOrViet && alphaOnly in GERMAN_OR_VIETNAMESE_SHORT_HALLUCINATIONS) {
+            return true
+        }
 
         if (!allowSpanishOrPortuguese && (trimmed.contains("¿") || trimmed.contains("¡"))) return true
         if (!allowSpanishOrPortuguese && SPANISH_ACCENT_OR_FILLER_REGEX.containsMatchIn(trimmed)) return true

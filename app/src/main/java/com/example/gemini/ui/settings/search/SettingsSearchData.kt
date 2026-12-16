@@ -16,6 +16,7 @@ internal object SettingsSearchData {
         SettingsSection.OPENCODE_PAGE,
         SettingsSection.CODEX_PAGE,
         SettingsSection.DSH_PAGE,
+        SettingsSection.JARVIS_SETUP,
     )
 
     private fun subPages(section: SettingsSection): List<Triple<String, String, String>> = when (section) {

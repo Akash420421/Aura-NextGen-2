@@ -1168,6 +1168,7 @@ private fun ToolsAndAttachmentsOverlay(
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val thinkingPref by viewModel.thinkingPreference.collectAsState()
     val newChatAgent by viewModel.newChatAgent.collectAsState()
+    val enabledAgents by viewModel.enabledAgents.collectAsState()
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -1357,6 +1358,7 @@ private fun ToolsAndAttachmentsOverlay(
             onPickFromFiles = { overlay.showAttachFromFiles = true },
             onDismiss = { overlay.showAttachmentSelector = false },
             agentKind = currentConv?.agent ?: newChatAgent,
+            enabledAgents = enabledAgents,
             onSelectAgentTier = { targetAgent -> viewModel.switchAgentPreference(targetAgent) }
         )
     }

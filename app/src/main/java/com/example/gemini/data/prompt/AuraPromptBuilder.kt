@@ -11,8 +11,10 @@ object AuraPromptBuilder {
     /** Core identity, spoken-language, voice-style and truthfulness rules. */
     fun coreVoicePrompt(
         enforceMalePersona: Boolean = true,
+        personaMode: String = if (enforceMalePersona) "male" else "neutral",
         customUserPrompt: String = "",
         savedUserName: String? = null,
+        aboutUserInstructions: String = "",
         quizReadOnlyLocked: Boolean = false,
         appHintsBlock: String = "",
         intentsSummary: String = "",
@@ -20,8 +22,10 @@ object AuraPromptBuilder {
         currentDateTime: String = ""
     ): String = AuraVoicePromptProfile.compileRealtimePrompt(
         enforceMalePersona = enforceMalePersona,
+        personaMode = personaMode,
         customUserPrompt = customUserPrompt,
         savedUserName = savedUserName,
+        aboutUserInstructions = aboutUserInstructions,
         quizReadOnlyLocked = quizReadOnlyLocked,
         appHintsBlock = appHintsBlock,
         intentsSummary = intentsSummary,

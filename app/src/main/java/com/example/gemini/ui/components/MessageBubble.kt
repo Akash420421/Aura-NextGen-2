@@ -159,9 +159,10 @@ fun MessageBubble(
                         .clickable { showUserActions = !showUserActions }
                         .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
+                    val linkedContent = remember(message.content) { linkifyPlainHttpUrls(message.content) }
                     SelectionContainer {
                         Text(
-                            text = message.content,
+                            text = linkedContent,
                             fontSize = 15.sp,
                             lineHeight = 22.sp,
                             color = MaterialTheme.colorScheme.onSurface

@@ -155,8 +155,8 @@ class HeadsetAudioRouter(
     fun currentRouteInfo(): AudioRouteInfo = cachedRouteInfo
 
     @Suppress("DEPRECATION")
-    private fun requestVoiceFocus() {
-        if (hasFocus) return
+    private fun requestVoiceFocus(force: Boolean = false) {
+        if (hasFocus && !force) return
         // A live voice conversation is an ongoing call, not a one-shot command:
         // AUDIOFOCUS_GAIN is the correct long-lived focus. TRANSIENT_EXCLUSIVE can be
         // silently dropped when the screen locks on some OEMs, leaving the mic muted.
@@ -165,12 +165,12 @@ class HeadsetAudioRouter(
                 .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build()
-            val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            val req = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(attrs)
                 .setAcceptsDelayedFocusGain(true)
                 .setOnAudioFocusChangeListener(focusChangeListener)
                 .build()
-            audioFocusRequest = req
+                .also { audioFocusRequest = it }
             audioManager.requestAudioFocus(req)
         } else {
             audioManager.requestAudioFocus(
@@ -180,17 +180,16 @@ class HeadsetAudioRouter(
             )
         }
         hasFocus = (result == AudioManager.AUDIOFOCUS_REQUEST_GRANTED)
-        VoiceDiagnostics.logVoice('I', "audio_focus_request granted=$hasFocus code=$result")
+        VoiceDiagnostics.logVoice('I', "audio_focus_request force=$force granted=$hasFocus code=$result")
     }
 
     /**
      * Re-asserts communication focus and the speaker/headset route after the screen
-     * turns off/on or a lock-screen keyguard event: some OEM audio HALs reset the
-     * route (and transient focus) on lock, which otherwise makes live voice go silent.
+     * turns off/on, app switches back from another media app, or keyguard unlocks.
      */
-    fun reassert(reason: String) {
-        VoiceDiagnostics.logVoice('I', "audio_route_reassert reason=$reason hasFocus=$hasFocus")
-        runCatching { requestVoiceFocus() }
+    fun reassert(reason: String, forceFocus: Boolean = false) {
+        VoiceDiagnostics.logVoice('I', "audio_route_reassert reason=$reason forceFocus=$forceFocus hasFocus=$hasFocus")
+        runCatching { requestVoiceFocus(force = forceFocus) }
         runCatching { routeToOptimalAudio() }
     }
 

@@ -246,14 +246,15 @@ object AdbConnectManager {
             }
             // Termux is rolling-release: installing only android-tools can leave older libraries (libprotobuf…) that the new
             // adb can't link against, so refresh the package lists and bring its direct dependencies up to date too
-            val keepConfigs = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
-            val pkg = if (LocalEnvironmentManager.isTermuxPackage(appContext)) "android-tools" else "adb"
-            val command = "apt-get update && apt-get install -y $keepConfigs $pkg && " +
-                "apt-get install -y $keepConfigs ${'$'}(apt-cache depends $pkg | awk '/Depends:/ && ${'$'}2 !~ /^</ {print ${'$'}2}')"
+            val command = if (LocalEnvironmentManager.isTermuxPackage(appContext)) {
+                LocalEnvironmentManager.buildPackageInstallScript(appContext, "android-tools", "adb version")
+            } else {
+                LocalEnvironmentManager.buildPackageInstallScript(appContext, "adb", "adb version")
+            }
             appendInstallLog("$ $command")
             val result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
             refreshNow()
-            val ok = _state.value.adbInstalled == true
+            val ok = _state.value.adbInstalled == true && result.exitCode == 0
             _state.update {
                 it.copy(installing = false, installError = if (ok) null else "Install failed (exit ${result.exitCode}). Check the log above, or run \"pkg upgrade\" in the terminal and try again.")
             }

@@ -1272,3 +1272,74 @@ func TestPluginListCache(t *testing.T) {
 		t.Fatal("served for another profile")
 	}
 }
+
+func TestBuildEnvInjectsCertsAndPrefix(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	prefix := filepath.Join(tmp, "usr")
+	tlsDir := filepath.Join(prefix, "etc", "tls")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(tlsDir, 0o755)
+	certPath := filepath.Join(tlsDir, "cert.pem")
+	_ = os.WriteFile(certPath, []byte("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n"), 0o644)
+
+	t.Setenv("NODE_OPTIONS", "--max-old-space-size=512")
+	t.Setenv("SSL_CERT_FILE", "")
+	t.Setenv("NODE_EXTRA_CA_CERTS", "")
+	t.Setenv("PREFIX", "")
+	t.Setenv("TMPDIR", "")
+
+	m := NewManager(home, home, "")
+	joined := "\n" + strings.Join(m.buildEnv(prefix), "\n") + "\n"
+	if strings.Contains(joined, "\nNODE_OPTIONS=") {
+		t.Fatalf("expected NODE_OPTIONS stripped, got:\n%s", joined)
+	}
+	for _, want := range []string{
+		"PREFIX=" + prefix,
+		"TMPDIR=" + filepath.Join(prefix, "tmp"),
+		"SSL_CERT_FILE=" + certPath,
+		"NODE_EXTRA_CA_CERTS=" + certPath,
+		filepath.Join(prefix, "bin"),
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("expected %q in env, got:\n%s", want, joined)
+		}
+	}
+}
+
+func TestInstallTermuxPackageListUsesBashAndAptFallback(t *testing.T) {
+	tmp := t.TempDir()
+	home := filepath.Join(tmp, "home")
+	prefix := filepath.Join(tmp, "usr")
+	binDir := filepath.Join(prefix, "bin")
+	tlsDir := filepath.Join(prefix, "etc", "tls")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(tlsDir, 0o755)
+	certPath := filepath.Join(tlsDir, "cert.pem")
+	_ = os.WriteFile(certPath, []byte("dummy-cert\n"), 0o644)
+	logFile := filepath.Join(tmp, "calls.log")
+
+	realSh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no POSIX sh on PATH")
+	}
+	_ = os.WriteFile(filepath.Join(binDir, "bash"), []byte(fmt.Sprintf("#!%s\necho \"bash:$*\" >> %q\nexit 1\n", realSh, logFile)), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "pkg"), []byte(fmt.Sprintf("#!%s\necho \"direct-pkg:$*\" >> %q\nexit 1\n", realSh, logFile)), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "apt-get"), []byte(fmt.Sprintf("#!%s\necho \"apt-get:$*\" >> %q\nexit 0\n", realSh, logFile)), 0o755)
+
+	m := NewManager(home, home, "")
+	j := &installJob{Kind: "install"}
+	if err := m.installTermuxPackageList(context.Background(), j, prefix, []string{"nodejs", "ripgrep", "pnpm"}); err != nil {
+		t.Fatalf("expected apt-get fallback to succeed, got %v (log:\n%s)", err, j.Log.String())
+	}
+	calls, _ := os.ReadFile(logFile)
+	s := string(calls)
+	if !strings.Contains(s, "bash:"+filepath.Join(binDir, "pkg")+" install -y nodejs ripgrep pnpm") {
+		t.Fatalf("expected pkg invoked via bash, got:\n%s", s)
+	}
+	if !strings.Contains(s, "apt-get:-o Acquire::https::CaInfo="+certPath+" update") ||
+		!strings.Contains(s, "apt-get:-o Acquire::https::CaInfo="+certPath+" install -y nodejs ripgrep pnpm") {
+		t.Fatalf("expected apt-get fallback with CaInfo, got:\n%s", s)
+	}
+}

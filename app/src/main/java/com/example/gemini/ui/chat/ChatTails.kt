@@ -99,6 +99,20 @@ internal object ChatTails {
         if (dir == null) dir = File(context.filesDir, "chat_tails")
     }
 
+    /** Non-mutating read of cached in-memory or disk tail messages for cross-chat search. */
+    suspend fun peekMessages(id: String, agent: AgentKind): List<ChatMessage> {
+        synchronized(memory) { memory[id]?.messages }?.let { return it }
+        val root = dir ?: return emptyList()
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val file = fileOf(root, agent, id)
+                if (!file.isFile) return@runCatching emptyList()
+                val tail = json.decodeFromString(DiskTail.serializer(), file.readText())
+                if (tail.chatId == id) tail.messages else emptyList()
+            }.getOrDefault(emptyList())
+        }
+    }
+
     /** True while chat [chatId] shows its kept tail (its agent is still loading it: more of it is not known yet). */
     fun isShowing(chatId: String): Boolean = showing?.chatId == chatId
 

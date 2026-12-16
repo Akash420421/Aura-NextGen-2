@@ -59,6 +59,7 @@ import com.example.gemini.data.agent.dsh.DshChatBackend
 import com.example.gemini.data.agent.dsh.DshState
 import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.components.DshAccent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.example.gemini.ui.settings.SettingsSection
 import com.example.gemini.ui.settings.search.searchableSetting
@@ -162,7 +163,6 @@ private fun DshServerPage(backend: DshChatBackend) {
     val jobRunning = job?.running == true
     var loading by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
-    var confirmInstall by remember { mutableStateOf(false) }
     var confirmRemove by remember { mutableStateOf(false) }
     var deleteSettings by remember { mutableStateOf(false) }
     var showLog by remember { mutableStateOf(false) }
@@ -177,7 +177,16 @@ private fun DshServerPage(backend: DshChatBackend) {
         backend.refreshCliJob()
         reload()
     }
-    LaunchedEffect(jobRunning) { if (!jobRunning && job != null) reload() }
+    LaunchedEffect(jobRunning) {
+        if (jobRunning) {
+            while (true) {
+                delay(1500)
+                backend.refreshCliJob()
+            }
+        } else if (job != null) {
+            reload()
+        }
+    }
     fun done(okText: String): (String?) -> Unit = { err ->
         busy = false
         com.example.gemini.ui.components.AppToastHelper.showToast(err ?: okText,
@@ -238,7 +247,7 @@ private fun DshServerPage(backend: DshChatBackend) {
                 val customBin = st?.custom_bin?.isNotBlank() == true
                 if (st != null && !st.installed && !customBin) {
                     Button(
-                        onClick = { confirmInstall = true },
+                        onClick = { backend.startCliJob("install") },
                         enabled = !jobRunning,
                         shape = RoundedCornerShape(12.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)
@@ -341,16 +350,6 @@ private fun DshServerPage(backend: DshChatBackend) {
         }
     }
 
-    if (confirmInstall) AlertDialog(
-        onDismissRequest = { confirmInstall = false },
-        title = { Text("Install DeepSeek Harness?", fontWeight = FontWeight.Bold) },
-        text = { Text("The server downloads dsh and its packages: a minute or two and 0.7 GB. Keep the app open meanwhile; the log shows the progress.") },
-        confirmButton = {
-            Button(onClick = { confirmInstall = false; backend.startCliJob("install") },
-                colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)) { Text("Install") }
-        },
-        dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } }
-    )
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false },
         title = { Text("Remove DeepSeek Harness?", fontWeight = FontWeight.Bold) },

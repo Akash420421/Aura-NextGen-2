@@ -906,6 +906,7 @@ class MainActivity : SafeComponentActivity() {
             return
         }
         com.example.gemini.data.live.ChatContextBridge.isMainActivityResumed = true
+        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onAppForegrounded(this) }
         if (com.example.gemini.ui.components.PermissionUtils.hasNotificationPermission(this)) {
             com.example.gemini.data.service.TermuxService.start(this)
         }

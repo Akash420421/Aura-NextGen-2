@@ -186,7 +186,8 @@ object VoiceSessionStore {
         if (textChunk.isEmpty()) return
         if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val updatedSession: PersistedVoiceSession
-        val targetMessage: ChatMessage
+        val targetMessage: ChatMessage?
+        var removedMessageId: String? = null
         synchronized(activeSessions) {
             val existing = activeSessions[conversationId]
             if (existing == null) {
@@ -205,10 +206,19 @@ object VoiceSessionStore {
                 if (last != null && last.role == MessageRole.ASSISTANT && last.viaVoice) {
                     val merged = ChatContextBridge.mergeVoiceTranscriptChunks(last.content, textChunk)
                     val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(merged)
-                    if (clean.isBlank()) return
-                    val updated = last.copy(content = clean)
-                    msgs[msgs.size - 1] = updated
-                    targetMessage = updated
+                    if (clean.isBlank()) {
+                        if (last.toolCalls.isEmpty()) {
+                            msgs.removeAt(msgs.size - 1)
+                            removedMessageId = last.id
+                            targetMessage = null
+                        } else {
+                            return
+                        }
+                    } else {
+                        val updated = last.copy(content = clean)
+                        msgs[msgs.size - 1] = updated
+                        targetMessage = updated
+                    }
                 } else {
                     val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
                     if (clean.isBlank()) return
@@ -225,7 +235,8 @@ object VoiceSessionStore {
         _conversations.value = listOf(updatedSession.conversation) + _conversations.value.filter { it.id != conversationId }
 
         scope.launch {
-            chatDb?.upsertMessage(targetMessage)
+            removedMessageId?.let { chatDb?.deleteMessage(it) }
+            targetMessage?.let { chatDb?.upsertMessage(it) }
             saveSessionToDisk(updatedSession)
         }
     }

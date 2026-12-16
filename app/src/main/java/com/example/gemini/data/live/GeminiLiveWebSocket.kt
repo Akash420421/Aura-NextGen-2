@@ -46,7 +46,7 @@ class GeminiLiveWebSocket(
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .connectTimeout(8, TimeUnit.SECONDS)
             .retryOnConnectionFailure(true)
-            .pingInterval(45, TimeUnit.SECONDS)
+            .pingInterval(25, TimeUnit.SECONDS)
             .build()
     }
 
@@ -76,6 +76,16 @@ class GeminiLiveWebSocket(
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
         isManuallyStopped.set(false)
+        initiateConnection()
+    }
+
+    fun ensureConnectedIfNeeded(scope: CoroutineScope?) {
+        if (isManuallyStopped.get() || isConnected.get()) return
+        if (scope != null) coroutineScope = scope
+        reconnectJob?.cancel()
+        reconnectJob = null
+        consecutiveReconnects = 0
+        Log.i(TAG, "WebSocket disconnected while session active; reconnecting immediately...")
         initiateConnection()
     }
 
@@ -161,8 +171,13 @@ class GeminiLiveWebSocket(
                             scheduleReconnect()
                             return
                         }
-                        listener.onError("Gemini setup rejected: $reason", isFatal = true, errorCode = "SETUP_REJECTED")
-                        listener.onConnectionStateChanged("OFFLINE")
+                        if (!isManuallyStopped.get()) {
+                            Log.w(TAG, "Gemini setup 1008 ($reason); retrying connection...")
+                            listener.onConnectionStateChanged("RECONNECTING...")
+                            scheduleReconnect()
+                        } else {
+                            listener.onConnectionStateChanged("OFFLINE")
+                        }
                     } else if (!isManuallyStopped.get()) {
                         listener.onConnectionStateChanged("RECONNECTING...")
                         scheduleReconnect()
@@ -215,8 +230,13 @@ class GeminiLiveWebSocket(
             })
         } catch (e: Exception) {
             Log.e(TAG, "Error initiating WebSocket: ${e.message}", e)
-            listener.onError("Connection failed: ${e.message}", isFatal = true, errorCode = "CONNECTION_FAILED")
-            listener.onConnectionStateChanged("OFFLINE")
+            if (!isManuallyStopped.get()) {
+                listener.onError("Connection issue: ${e.message}. Reconnecting...", isFatal = false, errorCode = "CONNECTION_RETRY")
+                listener.onConnectionStateChanged("RECONNECTING...")
+                scheduleReconnect()
+            } else {
+                listener.onConnectionStateChanged("OFFLINE")
+            }
         }
     }
 
@@ -387,17 +407,17 @@ class GeminiLiveWebSocket(
             // 0f-3. open_chat_by_name
             put(JSONObject().apply {
                 put("name", "open_chat_by_name")
-                put("description", "Loads or opens ANY specific chat, pinned chat, archived chat, old project chat, or renamed conversation inside Aura by searching title, project, pinned status, or database metadata. Keeps Voice Mode active by default when speaking in Voice unless stay_in_voice=false.")
+                put("description", "Finds and opens ANY specific chat, pinned chat, archived chat, old project chat, or conversation inside Aura using exact title, project, time hint ('10 minute pehle', 'kal'), topic hint ('video banane'), or generated-image hint ('cat ki image'). Opens the chat screen visually while keeping Voice Mode running.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("chat_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "The name, project, keyword, or pin reference of the chat to load (e.g. 'pinned chat', 'Flipkart E-Commerce Website Design', 'Project Alpha')")
+                            put("description", "The chat name, topic, time hint ('10 minute pehle'), media hint ('cat ki image'), or pin reference of the conversation to open.")
                         })
                         put("stay_in_voice", JSONObject().apply {
                             put("type", "BOOLEAN")
-                            put("description", "Keep Voice Mode active on screen while switching active chat context (default true). Set false ONLY when user explicitly asks to leave Voice and open the text chat screen.")
+                            put("description", "Default false (opens the matching chat screen in front of the user while Voice keeps running). Set true ONLY when user explicitly says stay on Voice Orb screen.")
                         })
                     })
                     put("required", JSONArray().apply { put("chat_name") })
@@ -407,7 +427,7 @@ class GeminiLiveWebSocket(
             // 0f-4. open_chat_by_id
             put(JSONObject().apply {
                 put("name", "open_chat_by_id")
-                put("description", "Loads or opens a conversation by its exact or partial conversation ID. Keeps Voice Mode active unless stay_in_voice=false.")
+                put("description", "Opens a conversation visibly on screen by its exact or partial conversation ID while keeping Voice Mode active.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -417,7 +437,7 @@ class GeminiLiveWebSocket(
                         })
                         put("stay_in_voice", JSONObject().apply {
                             put("type", "BOOLEAN")
-                            put("description", "Keep Voice Mode active (default true); set false ONLY if leaving Voice to show chat screen.")
+                            put("description", "Default false (opens chat screen visibly while Voice runs); set true ONLY to stay on Voice Orb screen.")
                         })
                     })
                     put("required", JSONArray().apply { put("chat_id") })
@@ -2745,14 +2765,11 @@ class GeminiLiveWebSocket(
 
     private fun scheduleReconnect() {
         reconnectJob?.cancel()
+        if (isManuallyStopped.get()) return
         val attempt = consecutiveReconnects
-        if (attempt >= VoiceConfig.SESSION_RECONNECT_MAX_ATTEMPTS) {
-            Log.e(TAG, "Max WebSocket reconnect attempts ($attempt) exhausted.")
-            listener.onError("Voice connection lost after multiple retries. Tap mic to reconnect.", isFatal = true, errorCode = "RECONNECT_EXHAUSTED")
-            return
-        }
         consecutiveReconnects = attempt + 1
-        val backoffMs = minOf(8000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceAtMost(3)))
+        // Exponential backoff capped at 15s; never permanently drops an active/muted voice session.
+        val backoffMs = minOf(15_000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceAtMost(4)))
         reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
             delay(backoffMs)
             if (!isManuallyStopped.get()) {

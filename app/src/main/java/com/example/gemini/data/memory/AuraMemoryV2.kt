@@ -483,7 +483,7 @@ object AuraMemoryV2 {
         }
 
         // 4. City / location
-        (Regex("(?i)\\b(?:i\\s+live\\s+in|i\\s+am\\s+from|main\\s+|mein\\s+)([a-zA-Z\\s]{2,26}?)\\s+(?:mein\\s+rehta\\s+hoon|mein\\s+rehti\\s+hoon|se\\s+hoon)(?:[.,!]|$)")
+        (Regex("(?i)\\b(?:i\\s+live\\s+in|i\\s+am\\s+from|main\\s+|mein\\s+)([a-zA-Z\\s]{2,26}?)\\s+(?:mein\\s+rehta\\s+(?:hoon|hun|hu)|mein\\s+rehti\\s+(?:hoon|hun|hu)|me\\s+rehta\\s+(?:hoon|hun|hu)|me\\s+rehti\\s+(?:hoon|hun|hu)|se\\s+(?:hoon|hun|hu))(?:[.,!]|$)")
             .find(clean)
             ?: Regex("(?i)\\b(?:i\\s+live\\s+in|my\\s+city\\s+is|my\\s+hometown\\s+is|mera\\s+shehar)\\s+([a-zA-Z\\s]{2,26})(?:[.,!]|$)")
                 .find(clean))?.let { m ->
@@ -503,10 +503,10 @@ object AuraMemoryV2 {
         }
 
         // 6. Profession
-        (Regex("(?i)\\b(?:i\\s+work\\s+as|i\\s+am\\s+a|main\\s+ek|main)\\s+([a-zA-Z\\s]{3,32}?)\\s+(?:hoon|kaam\\s+karta\\s+hoon|kaam\\s+karti\\s+hoon)(?:[.,!]|$)")
+        (Regex("(?i)\\b(?:i\\s+work\\s+as|i\\s+am\\s+a|main\\s+ek|main)\\s+([a-zA-Z\\s]{3,32}?)\\s+(?:hoon|hun|hu|kaam\\s+karta\\s+(?:hoon|hun|hu)|kaam\\s+karti\\s+(?:hoon|hun|hu))(?:[.,!]|$)")
             .find(clean))?.let { m ->
             val job = m.groupValues[1].trim()
-            if (job.length in 3..32 && job.lowercase() !in setOf("student", "user", "insaan", "aadmi")) {
+            if (job.length in 3..32 && job.lowercase() !in setOf("student", "user", "insaan", "aadmi", "ghar", "yahan", "idhar")) {
                 rememberFact("User works as $job", AuraMemoryItem.CATEGORY_PERSONAL, "user_profession")
             }
         }
@@ -521,7 +521,7 @@ object AuraMemoryV2 {
             }
 
         // 8. General favourites
-        Regex("(?i)\\b(?:my\\s+favou?rite|mera\\s+favou?rite|mera\\s+pasandida)\\s+([a-zA-Z\\s]{2,20})\\s+(?:is|are|hai)\\s+([\\p{L}0-9\\s]{2,36})(?:[.,!]|$)")
+        Regex("(?i)\\b(?:my\\s+favou?rite|mera\\s+favou?rite|meri\\s+favou?rite|mera\\s+pasandida)\\s+([a-zA-Z\\s]{2,20})\\s+(?:is|are|hai)\\s+([\\p{L}0-9\\s]{2,36})(?:[.,!]|$)")
             .find(clean)?.let { m ->
                 val topic = m.groupValues[1].trim().lowercase(Locale.ROOT)
                 val value = m.groupValues[2].trim()
@@ -531,18 +531,18 @@ object AuraMemoryV2 {
             }
 
         // 9. Preferences / dislikes
-        Regex("(?i)\\b(?:always\\s+remember\\s+i\\s+prefer|meri\\s+preference\\s+hai|mujhe\\s+hamesha|mujhe)\\s+([\\p{L}0-9\\s]{3,36}?)\\s+(?:pasand\\s+hai|prefer|chahiye\\s+hota\\s+hai)(?:[.,!]|$)")
+        Regex("(?i)\\b(?:always\\s+remember\\s+i\\s+prefer|meri\\s+preference\\s+hai|mujhe\\s+hamesha|mujhe)\\s+([\\p{L}0-9\\s]{2,40}?)\\s+(?:pasand\\s+hai|bahut\\s+pasand\\s+hai|prefer|chahiye\\s+hota\\s+hai|accha\\s+lagta\\s+hai)(?:[.,!]|$)")
             .find(clean)?.let { m ->
                 val pref = m.groupValues[1].trim()
-                if (pref.length in 3..36) {
+                if (pref.length in 2..40) {
                     rememberFact("User prefers $pref", AuraMemoryItem.CATEGORY_PREFERENCE, "pref_${normalizeTopicKey(pref)}")
                 }
             }
 
-        Regex("(?i)\\b(?:i\\s+dislike|i\\s+hate|mujhe)\\s+([\\p{L}0-9\\s]{3,36}?)\\s*(?:nahi\\s+pasand|pasand\\s+nahi)(?:\\s+hai)?(?:[.,!]|$)")
+        Regex("(?i)\\b(?:i\\s+dislike|i\\s+hate|mujhe)\\s+([\\p{L}0-9\\s]{2,40}?)\\s*(?:nahi\\s+pasand|pasand\\s+nahi|bekar\\s+lagta)(?:\\s+hai)?(?:[.,!]|$)")
             .find(clean)?.let { m ->
                 val disliked = m.groupValues[1].trim()
-                if (disliked.length in 3..36) {
+                if (disliked.length in 2..40) {
                     rememberFact("User dislikes $disliked", AuraMemoryItem.CATEGORY_PREFERENCE, "dislike_${normalizeTopicKey(disliked)}")
                 }
             }
@@ -560,7 +560,7 @@ object AuraMemoryV2 {
         }
 
         // 11. Routines
-        Regex("(?i)\\b(?:main\\s+roz|i\\s+usually|i\\s+always|meri\\s+routine\\s+hai)\\s+([\\p{L}0-9\\s:]{4,60}?)(?:[.,!]|$)")
+        Regex("(?i)\\b(?:main\\s+roz|main\\s+daily|i\\s+usually|i\\s+always|meri\\s+routine\\s+hai)\\s+([\\p{L}0-9\\s:]{4,60}?)(?:[.,!]|$)")
             .find(clean)?.let { m ->
                 val routine = m.groupValues[1].trim()
                 if (routine.length in 4..60) {
@@ -569,7 +569,7 @@ object AuraMemoryV2 {
             }
 
         // 12. Active project / goal
-        Regex("(?i)\\b(?:main\\s+)([\\p{L}0-9\\s]{3,40}?)\\s+(?:par|pe)\\s+kaam\\s+kar\\s+raha\\s+hoon(?:[.,!]|$)")
+        Regex("(?i)\\b(?:main\\s+)([\\p{L}0-9\\s]{3,40}?)\\s+(?:par|pe)\\s+kaam\\s+kar\\s+(?:raha|rahi)\\s+(?:hoon|hun|hu)(?:[.,!]|$)")
             .find(clean)?.let { m ->
                 val project = m.groupValues[1].trim()
                 if (project.length in 3..40) {
@@ -593,19 +593,21 @@ object AuraMemoryV2 {
             return true
         }
         val signals = listOf(
-            "remember", "yaad", "mera ", "meri ", "mere ", "my ", "i am ", "i'm ", "i live",
-            "i work", "i like", "i love", "i hate", "i prefer", "pasand", "birthday", "janamdin",
-            "favorite", "favourite", "exam", "meeting", "routine", "subah", "hamesha", "never ",
-            "always ", "bhai", "dost", "papa", "mummy", "wife", "boss", "naam", "college", "office",
-            "project", "website", "deadline", "goal", "plan"
+            "remember", "yaad", "note", "mera ", "meri ", "mere ", "my ", "i am ", "i'm ", "i live",
+            "rehta", "rehti", "i work", "i like", "i love", "i hate", "i prefer", "pasand", "birthday",
+            "janamdin", "favorite", "favourite", "exam", "meeting", "routine", "subah", "hamesha",
+            "never ", "always ", "bhai", "dost", "behen", "papa", "mummy", "wife", "boss", "naam",
+            "college", "school", "office", "project", "website", "deadline", "goal", "plan", "baje",
+            "study", "job", "business", "city", "chahiye", "lagta"
         )
         if (signals.any { lower.contains(it) }) return true
         val transientOnly = Regex(
-            "(?i)^(open|close|band|kholo|chalu|scroll|swipe|volume|brightness|battery|" +
+            "(?i)^(open|close|band|kholo|khol|chalu|scroll|swipe|volume|brightness|battery|" +
                 "pause|play|resume|next|previous|like|skip|screenshot|dial|call)\\b.*"
         )
-        if (transientOnly.matches(trimmed) && trimmed.split(Regex("\\s+")).size <= 8) return false
-        return trimmed.split(Regex("\\s+")).size >= 6
+        val wordCount = trimmed.split(Regex("\\s+")).size
+        if (transientOnly.matches(trimmed) && wordCount <= 8) return false
+        return wordCount >= 4 && trimmed.length >= 16
     }
 
     /**
@@ -634,7 +636,7 @@ object AuraMemoryV2 {
 
         bgScope.launch {
             runCatching { extractWithGeminiFlash(cleanUser, assistantResponse, isVoice) }
-                .onFailure { Log.d(TAG, "Background auto-memory skipped/failed: ${it.message}") }
+                .onFailure { Log.w(TAG, "Background auto-memory failed: ${it.message}") }
         }
     }
 
@@ -642,7 +644,10 @@ object AuraMemoryV2 {
         val apiKey = com.example.gemini.data.jarvis.JarvisPreferences.liveApiKey.value.trim().ifBlank {
             com.example.gemini.data.jarvis.JarvisPreferences.ttsApiKey.value.trim()
         }
-        if (apiKey.isBlank()) return
+        if (apiKey.isBlank()) {
+            Log.w(TAG, "extractWithGeminiFlash skipped: empty API key")
+            return
+        }
 
         val existingSnapshot = _memories.value.take(20).joinToString("\n") {
             "- [${it.category}|${it.topicKey}] ${it.text}"
@@ -657,6 +662,7 @@ object AuraMemoryV2 {
             append("- Deadlines/exams/appointments/important plans or explicit things to remember\n")
             append("- Daily routines or recurring habits\n")
             append("- Active projects, goals, and long-running work\n")
+            append("Understand English, Hindi, and Romanized Hinglish accurately.\n")
             append("DO NOT save greetings, one-off phone commands, temporary errors, or duplicates.\n\n")
             append("Existing stored memories:\n").append(existingSnapshot).append("\n\n")
             append("Channel: ").append(if (isVoice) "Live Voice" else "Text Chat").append('\n')
@@ -669,20 +675,23 @@ object AuraMemoryV2 {
             append("\"category\": \"PERSONAL|PREFERENCE|CONTACT|ROUTINE|PROJECT|NOTE\", \"topic_key\": \"short_snake_case_key_or_empty\"}]}")
         }
 
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().apply {
-                put(JSONObject().apply {
-                    put("parts", JSONArray().apply { put(JSONObject().put("text", prompt)) })
+        for (model in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")) {
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().apply {
+                    put(JSONObject().apply {
+                        put("parts", JSONArray().apply { put(JSONObject().put("text", prompt)) })
+                    })
                 })
-            })
-            put("generationConfig", JSONObject().apply {
-                put("temperature", 0.1)
-                put("maxOutputTokens", 240)
-                put("responseMimeType", "application/json")
-            })
-        }.toString()
+                put("generationConfig", JSONObject().apply {
+                    put("temperature", 0.1)
+                    put("maxOutputTokens", 512)
+                    put("responseMimeType", "application/json")
+                    if (model.startsWith("gemini-2.5")) {
+                        put("thinkingConfig", JSONObject().apply { put("thinkingBudget", 0) })
+                    }
+                })
+            }.toString()
 
-        for (model in listOf("gemini-2.5-flash", "gemini-2.0-flash")) {
             val req = Request.Builder()
                 .url("$BASE_GEMINI_URL/$model:generateContent")
                 .header("x-goog-api-key", apiKey)
@@ -690,7 +699,11 @@ object AuraMemoryV2 {
                 .build()
 
             aiClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) continue
+                if (!resp.isSuccessful) {
+                    val errBody = runCatching { resp.body?.string()?.take(200) }.getOrNull().orEmpty()
+                    Log.w(TAG, "Auto-memory HTTP ${resp.code} on $model: $errBody")
+                    continue
+                }
                 val rawBody = resp.body?.string() ?: continue
                 val json = JSONObject(rawBody)
                 val contentText = json.optJSONArray("candidates")
@@ -701,9 +714,13 @@ object AuraMemoryV2 {
                     ?.optString("text", "")
                     ?.trim()
                     .orEmpty()
-                if (contentText.isBlank()) return
-                val cleanJson = contentText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-                val parsed = JSONObject(cleanJson)
+                if (contentText.isBlank()) continue
+                val cleanedRaw = contentText.removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+                val jsonSlice = cleanedRaw.indexOf('{').let { start ->
+                    val end = cleanedRaw.lastIndexOf('}')
+                    if (start >= 0 && end > start) cleanedRaw.substring(start, end + 1) else cleanedRaw
+                }
+                val parsed = JSONObject(jsonSlice)
                 if (!parsed.optBoolean("should_save", false)) return
                 val arr = parsed.optJSONArray("memories") ?: return
                 for (i in 0 until arr.length().coerceAtMost(4)) {

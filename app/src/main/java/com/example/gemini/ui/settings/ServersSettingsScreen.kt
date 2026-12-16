@@ -80,6 +80,7 @@ import com.example.gemini.data.ssh.SshSessionFactory
 import com.example.gemini.theme.ClaudeTerracotta
 import com.example.gemini.theme.QuotaGreen
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,7 @@ import okhttp3.Request
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 // ==========================================
@@ -162,6 +164,11 @@ private suspend fun probeBridge(base: String, token: String, edge: Pair<String, 
     }
 }
 
+private object ProbedServerStatusCache {
+    val hub = ConcurrentHashMap<String, Boolean>()
+    val bridge = ConcurrentHashMap<String, Boolean>()
+}
+
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 internal fun ServersSubScreen(
@@ -231,6 +238,35 @@ internal fun ServersSubScreen(
     var isTestingHub by remember { mutableStateOf(false) }
     var bridgeTestStatus by remember { mutableStateOf<String?>(null) }
     var isTestingBridge by remember { mutableStateOf(false) }
+    val normalizedHubUrl = AuthPreferences.normalizeServerUrl(hubText, BuildConfig.HUB_PORT)
+    val normalizedBridgeUrl = AuthPreferences.normalizeServerUrl(bridgeText, BuildConfig.BRIDGE_PORT)
+    var liveHubReachable by remember(normalizedHubUrl) {
+        mutableStateOf(normalizedHubUrl?.let { ProbedServerStatusCache.hub[it] })
+    }
+    var liveBridgeReachable by remember(normalizedBridgeUrl) {
+        mutableStateOf(normalizedBridgeUrl?.let { ProbedServerStatusCache.bridge[it] })
+    }
+    var hasAutoProbedOnce by remember { mutableStateOf(false) }
+    LaunchedEffect(normalizedHubUrl, normalizedBridgeUrl, securityToken, remote, tunnel, edgeName, edgeValue) {
+        if (remote && tunnel) return@LaunchedEffect
+        if (hasAutoProbedOnce) delay(350)
+        hasAutoProbedOnce = true
+        val edge = edgeOrNull()
+        normalizedHubUrl?.let { url ->
+            launch {
+                val (ok, _) = probeHub(url, edge)
+                ProbedServerStatusCache.hub[url] = ok
+                liveHubReachable = ok
+            }
+        }
+        normalizedBridgeUrl?.let { url ->
+            launch {
+                val (ok, _) = probeBridge(url, securityToken, edge)
+                ProbedServerStatusCache.bridge[url] = ok
+                liveBridgeReachable = ok
+            }
+        }
+    }
     var sshTestStatus by remember { mutableStateOf<String?>(null) }
     var isTestingSsh by remember { mutableStateOf(false) }
     var saveFeedback by remember { mutableStateOf<String?>(null) }
@@ -676,10 +712,22 @@ internal fun ServersSubScreen(
                     fontSize = 11.sp, color = subtle
                 )
 
-                StatusLine(isServerOnline || hubTestStatus?.startsWith("✓") == true, "Hub", AuthPreferences.normalizeServerUrl(hubText, BuildConfig.HUB_PORT) ?: "invalid address")
+                val hubOnline = when {
+                    hubTestStatus?.startsWith("✓") == true -> true
+                    hubTestStatus?.startsWith("✗") == true -> false
+                    liveHubReachable != null -> liveHubReachable == true || isServerOnline
+                    else -> isServerOnline
+                }
+                StatusLine(hubOnline, "Hub", normalizedHubUrl ?: "invalid address")
                 hubTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
                 Spacer(Modifier.height(6.dp))
-                StatusLine(isBridgeOnline || bridgeTestStatus?.startsWith("✓") == true, "Bridge", AuthPreferences.normalizeServerUrl(bridgeText, BuildConfig.BRIDGE_PORT) ?: "invalid address")
+                val bridgeOnline = when {
+                    bridgeTestStatus?.startsWith("✓") == true -> true
+                    bridgeTestStatus?.startsWith("✗") == true -> false
+                    liveBridgeReachable != null -> liveBridgeReachable == true || isBridgeOnline
+                    else -> isBridgeOnline
+                }
+                StatusLine(bridgeOnline, "Bridge", normalizedBridgeUrl ?: "invalid address")
                 bridgeTestStatus?.let { Text(it, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = if (it.startsWith("✓")) QuotaGreen else Color.Red, modifier = Modifier.padding(top = 4.dp)) }
                 com.example.gemini.ui.agents.BridgeVersionLine(Modifier.padding(top = 6.dp))
 
@@ -694,6 +742,8 @@ internal fun ServersSubScreen(
                             coroutineScope.launch {
                                 val (ok, msg) = probeHub(url, edgeOrNull())
                                 isTestingHub = false
+                                ProbedServerStatusCache.hub[url] = ok
+                                liveHubReachable = ok
                                 hubTestStatus = if (ok) "✓ Hub reachable ($msg)" else "✗ Hub: $msg"
                             }
                         },
@@ -711,6 +761,8 @@ internal fun ServersSubScreen(
                             coroutineScope.launch {
                                 val (ok, msg) = probeBridge(url, securityToken, edgeOrNull())
                                 isTestingBridge = false
+                                ProbedServerStatusCache.bridge[url] = ok
+                                liveBridgeReachable = ok
                                 bridgeTestStatus = if (ok) "✓ Bridge reachable ($msg)" else "✗ Bridge: $msg"
                             }
                         },
@@ -901,6 +953,11 @@ internal fun ServersSubScreen(
             Text("Save Server & Security Settings", fontWeight = FontWeight.Bold)
         }
     }
+}
+
+private object ProbedServerStatusCache {
+    val hub = ConcurrentHashMap<String, Boolean>()
+    val bridge = ConcurrentHashMap<String, Boolean>()
 }
 
 @Composable

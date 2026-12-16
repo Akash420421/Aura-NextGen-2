@@ -17,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 data class AudioEffectsReport(
@@ -62,6 +63,7 @@ class AudioRecorder(
     private var frameChannel: Channel<ByteArray>? = null
     private val isRecording = AtomicBoolean(false)
     private val lastEffectsReport = AtomicReference<AudioEffectsReport?>(null)
+    private val lastFrameReceivedAtMs = AtomicLong(0L)
     val isMuted = AtomicBoolean(false)
 
     fun setMuted(muted: Boolean) {
@@ -76,6 +78,27 @@ class AudioRecorder(
     }
 
     fun getLastEffectsReport(): AudioEffectsReport? = lastEffectsReport.get()
+
+    /**
+     * Verifies capture health after returning from another app (e.g. YouTube) and restarts
+     * AudioRecord cleanly if another app pre-empted the mic stream or read loop stalled.
+     */
+    fun ensureCapturing(scope: CoroutineScope): Boolean {
+        val activeRec = audioRecord
+        val ageMs = System.currentTimeMillis() - lastFrameReceivedAtMs.get()
+        val healthy = isRecording.get() &&
+            activeRec != null &&
+            activeRec.state == AudioRecord.STATE_INITIALIZED &&
+            activeRec.recordingState == AudioRecord.RECORDSTATE_RECORDING &&
+            recordingJob?.isActive == true &&
+            consumerJob?.isActive == true &&
+            (lastFrameReceivedAtMs.get() == 0L || ageMs < 1500L)
+        if (healthy) return true
+
+        Log.w(TAG, "AudioRecorder stalled/preempted (recording=${isRecording.get()}, recState=${activeRec?.recordingState}, frameAgeMs=$ageMs). Restarting capture...")
+        stop()
+        return start(scope)
+    }
 
     @SuppressLint("MissingPermission")
     fun start(scope: CoroutineScope): Boolean {
@@ -139,17 +162,25 @@ class AudioRecorder(
                     var consecutiveErrors = 0
                     while (isActive && isRecording.get() && currentRecord != null) {
                         try {
+                            if (currentRecord.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                                Log.w(TAG, "AudioRecord no longer in RECORDSTATE_RECORDING (state=${currentRecord.recordingState}). Auto-recovering...")
+                                break
+                            }
                             val readBytes = currentRecord.read(buffer, 0, buffer.size)
                             if (readBytes > 0) {
                                 consecutiveErrors = 0
+                                lastFrameReceivedAtMs.set(System.currentTimeMillis())
                                 val chunkCopy = if (isMuted.get()) ByteArray(0) else buffer.copyOf(readBytes)
                                 channel.trySend(chunkCopy)
-                            } else if (readBytes < 0) {
+                            } else {
                                 consecutiveErrors++
-                                Log.w(TAG, "AudioRecord read error code: $readBytes (error count: $consecutiveErrors)")
+                                if (readBytes < 0) {
+                                    Log.w(TAG, "AudioRecord read error code: $readBytes (error count: $consecutiveErrors)")
+                                }
                                 delay(40)
-                                if (consecutiveErrors > 10 && isRecording.get()) {
-                                    Log.e(TAG, "Consecutive AudioRecord read errors exceeded limit. Auto-recovering...")
+                                val limit = if (readBytes < 0) 10 else 25
+                                if (consecutiveErrors > limit && isRecording.get()) {
+                                    Log.e(TAG, "Consecutive AudioRecord read stalls/errors ($consecutiveErrors) exceeded limit. Auto-recovering...")
                                     break
                                 }
                             }

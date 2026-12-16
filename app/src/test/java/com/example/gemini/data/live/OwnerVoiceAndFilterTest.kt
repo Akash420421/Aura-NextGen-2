@@ -267,7 +267,93 @@ class OwnerVoiceAndFilterTest {
         val prompt = AuraVoicePromptProfile.compileRealtimePrompt(enforceMalePersona = true)
         assertNotNull(prompt)
         assertTrue(prompt.contains("coughing"))
-        assertTrue(prompt.contains("100% SILENT"))
+        assertTrue(prompt.contains("<!-- SILENT -->"))
+        assertTrue(prompt.contains("kar sakta hoon"))
+        assertTrue(prompt.contains("MALE PERSONA LOCK"))
+
+        // Internal control tags (<no speech>{pause}, <!-- SILENT -->) must be completely stripped
+        assertEquals("", com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript("<no speech>{pause}"))
+        assertEquals("", com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript("<!-- SILENT -->"))
+        assertEquals(
+            "Haan theek hai",
+            com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript("<no speech>{pause} Haan <!-- SILENT --> theek hai {pause}")
+        )
+        assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("<!-- SILENT -->"))
+        assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("<no speech>{pause}"))
+
+        // Foreign hallucinations (German/Vietnamese/Portuguese/Spanish) rejected, Hinglish Reel fix applied, valid short speech kept
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("Hallo."))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("hồ"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("Abre Instagram."))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("leer el"))
+        assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("Não."))
+        assertFalse(HindiAsrNormalizer.isNoiseOrForeignHallucination("Hello"))
+        assertFalse(HindiAsrNormalizer.isNoiseOrForeignHallucination("Next"))
+        assertEquals("save this reel", HindiAsrNormalizer.normalize("Cebit this reel"))
+    }
+
+    @Test
+    fun `realtime prompt enforces male female neutral grammar and injects aboutUser`() {
+        val malePrompt = AuraVoicePromptProfile.compileRealtimePrompt(
+            personaMode = "male",
+            aboutUserInstructions = "Always call me Akash and reply in Hinglish."
+        )
+        assertTrue(malePrompt.contains("MALE PERSONA LOCK"))
+        assertTrue(malePrompt.contains("kar sakta hoon"))
+        assertTrue(malePrompt.contains("Always call me Akash and reply in Hinglish."))
+
+        val femalePrompt = AuraVoicePromptProfile.compileRealtimePrompt(
+            enforceMalePersona = false,
+            personaMode = "female"
+        )
+        assertTrue(femalePrompt.contains("FEMALE PERSONA LOCK"))
+        assertTrue(femalePrompt.contains("kar sakti hoon"))
+
+        val neutralPrompt = AuraVoicePromptProfile.compileRealtimePrompt(
+            enforceMalePersona = false,
+            personaMode = "neutral"
+        )
+        assertTrue(neutralPrompt.contains("NEUTRAL PERSONA"))
+    }
+
+    @Test
+    fun `voice session controller preserves muted state across socket disconnects and recovers from focus loss`() {
+        val controller = VoiceSessionController()
+        var lastMutedUi = false
+        var focusPaused = false
+        val ws = object : VoiceAudioTransport {
+            override fun isSessionReady(): Boolean = true
+            override fun isManualActivityControl(): Boolean = false
+            override fun sendActivityStart() {}
+            override fun sendActivityEnd() {}
+            override fun sendAudioChunk(pcm16k: ByteArray) {}
+            override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
+        }
+        val callbacks = VoiceUiCallbacks(
+            onStateVisualChanged = { _, muted, _ -> lastMutedUi = muted },
+            onAmplitudeChanged = {},
+            onSpokenSentenceUpdated = {},
+            onUserTurnStarted = {},
+            onBargeInConfirmed = {},
+            onMicPermissionOrHardwareError = {},
+            onFocusPausedChanged = { focusPaused = it }
+        )
+        controller.startSessionForTest(ws, callbacks)
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.SetMuted(true))
+        assertTrue(controller.isMuted.value)
+        assertTrue(lastMutedUi)
+
+        // Non-fatal socket disconnect while muted must preserve mute state without dropping session
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
+        assertTrue(controller.isMuted.value)
+        assertTrue(lastMutedUi)
+
+        // Unmute + focus loss then regain updates focusPaused cleanly
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.SetMuted(false))
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.LOST))
+        assertTrue(focusPaused)
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.GAINED))
+        assertFalse(focusPaused)
     }
 
     @Test

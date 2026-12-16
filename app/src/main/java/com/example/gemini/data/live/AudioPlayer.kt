@@ -46,9 +46,9 @@ class AudioPlayer(
 
     private fun initAudioTrack() {
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        // 192,000 bytes = 2 full seconds of 48kHz 16-bit mono PCM headroom (upsampled from 24kHz).
-        // Guarantees zero buffer underruns across network jitter and keeps hardware voip_rx AEC active.
-        val bufferSize = maxOf(minBufferSize * 8, 192000)
+        // ~500ms of 48kHz 16-bit mono PCM headroom (upsampled from 24kHz) keeps hardware voip_rx AEC active
+        // with low first-audio latency and smooth jitter absorption.
+        val bufferSize = maxOf(minBufferSize * 4, 48000)
 
         // USAGE_VOICE_COMMUNICATION lets Android hardware AEC pair playback reference with VOICE_COMMUNICATION mic.
         val attributes = AudioAttributes.Builder()
@@ -206,7 +206,7 @@ class AudioPlayer(
                     }
 
                     if (!isPlayingState.get()) {
-                        val firstChunk = audioQueue.poll(30, TimeUnit.MILLISECONDS)
+                        val firstChunk = audioQueue.poll(12, TimeUnit.MILLISECONDS)
                         if (firstChunk != null && firstChunk.isNotEmpty()) {
                             isTurnComplete.set(false)
                             isPlayingState.set(true)
@@ -237,7 +237,7 @@ class AudioPlayer(
                     }
 
                     // Currently playing
-                    val chunk = audioQueue.poll(20, TimeUnit.MILLISECONDS)
+                    val chunk = audioQueue.poll(12, TimeUnit.MILLISECONDS)
                     if (chunk != null && chunk.isNotEmpty()) {
                         silenceCounter = 0
                         val amplitude = AudioUtils.calculateRmsNormalized(chunk, chunk.size)
@@ -246,9 +246,9 @@ class AudioPlayer(
                     } else {
                         silenceCounter++
                         // Clean turn completion:
-                        // 1. If Gemini signaled turnComplete: wait 8 cycles (~160ms) of empty queue
-                        // 2. If generating: wait 40 cycles (~800ms) to tolerate packet jitter
-                        val shouldFinish = (isTurnComplete.get() && silenceCounter >= 8) || (silenceCounter >= 40)
+                        // 1. If Gemini signaled turnComplete: wait 7 cycles (~84ms) of empty queue
+                        // 2. If generating: wait 32 cycles (~384ms) to tolerate packet jitter
+                        val shouldFinish = (isTurnComplete.get() && silenceCounter >= 7) || (silenceCounter >= 32)
 
                         if (shouldFinish && isPlayingState.get()) {
                             isPlayingState.set(false)

@@ -517,6 +517,68 @@ class UiGroundingEngine {
             }
         }
 
+        // Fix 16b: Instagram Reels Comment Sheet — isolate bottom composer trigger ("Join the conversation..." /
+        // "What do you think of this?") & right-side Post/Send button so existing comments & heart/like icons are never tapped.
+        val isInstagramScreen = elements.any { it.viewId.contains("instagram", ignoreCase = true) }
+        if (isInstagramScreen) {
+            val isCommentSheetOpen = elements.any { el ->
+                val l = el.primaryLabel.lowercase(Locale.ROOT)
+                val v = el.viewId.lowercase(Locale.ROOT)
+                l.contains("join the conversation") || l.contains("what do you think") ||
+                    l.contains("add a comment") || l == "comments" ||
+                    v.contains("comment_composer") || v.contains("layout_comment_thread")
+            }
+            val wantsCommentTarget = query.contains("comment") || query.contains("join the conversation") ||
+                query.contains("what do you think") || query.contains("add a comment") ||
+                query.contains("comment box") || query.contains("comment input")
+            if (isCommentSheetOpen && wantsCommentTarget) {
+                val composerTarget = elements.firstOrNull { el ->
+                    val l = el.primaryLabel.lowercase(Locale.ROOT)
+                    val d = el.contentDescription.lowercase(Locale.ROOT)
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    !v.contains("like") && !l.contains("like") && !d.contains("like") &&
+                        (l.contains("join the conversation") || d.contains("join the conversation") ||
+                            l.contains("what do you think") || d.contains("what do you think") ||
+                            l.contains("add a comment") || d.contains("add a comment") ||
+                            v.contains("comment_composer") || v.contains("comment_edittext") ||
+                            v.contains("layout_comment_thread_edittext") || el.isEditable)
+                }
+                if (composerTarget != null) {
+                    Log.i(TAG, "Grounded Instagram comment composer: '${composerTarget.primaryLabel}' (id=${composerTarget.id})")
+                    return composerTarget
+                }
+            }
+            val wantsCommentPostBtn = isCommentSheetOpen && (
+                query == "send" || query == "post" || query.contains("send button") ||
+                    query.contains("post button") || query.contains("post comment") ||
+                    query.contains("send comment") || query.contains("upward") || query.contains("blue arrow")
+                )
+            if (wantsCommentPostBtn) {
+                val activeEdit = elements.firstOrNull { it.isEditable || it.className.contains("EditText", ignoreCase = true) }
+                val postBtn = elements.firstOrNull { el ->
+                    val l = el.primaryLabel.lowercase(Locale.ROOT)
+                    val d = el.contentDescription.lowercase(Locale.ROOT)
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    !el.isEditable && !v.contains("like") && (
+                        l == "post" || d == "post" || l == "send" || d == "send" ||
+                            d.contains("post comment") || v.contains("post_button") ||
+                            v.contains("comment_post") || v.contains("comment_send")
+                        )
+                } ?: activeEdit?.let { edit ->
+                    elements.filter { el ->
+                        !el.isEditable && el.isClickable &&
+                            !el.viewId.contains("like", ignoreCase = true) &&
+                            abs(el.bounds.centerY() - edit.bounds.centerY()) <= maxOf(90, edit.bounds.height()) &&
+                            el.bounds.left >= edit.bounds.right - 24
+                    }.maxByOrNull { it.bounds.right }
+                }
+                if (postBtn != null) {
+                    Log.i(TAG, "Grounded Instagram comment Post/Send button: '${postBtn.primaryLabel}' (id=${postBtn.id})")
+                    return postBtn
+                }
+            }
+        }
+
         // Explicit button clicks (send/generate/submit/enter) — NEVER route to input fields
         val isExplicitButtonQuery = query.contains("send button") || query.contains("generate button") ||
                 query.contains("submit button") || query.contains("enter button") ||

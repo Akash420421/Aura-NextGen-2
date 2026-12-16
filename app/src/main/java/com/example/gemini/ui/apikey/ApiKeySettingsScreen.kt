@@ -402,7 +402,14 @@ private fun ApiKeyProviderCard(
             ) {
                 Column(Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(provider.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            provider.name,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
                         Spacer(Modifier.width(8.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
@@ -413,6 +420,8 @@ private fun ApiKeyProviderCard(
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -791,12 +800,15 @@ private fun ModelsDevCatalogSheet(
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color(0xFF111827),
                                         maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Text(
                                         text = if (entry.dialect == ApiDialect.ANTHROPIC) "Anthropic" else "OpenAI",
                                         fontSize = 10.sp,
                                         color = Color(0xFF6B7280),
+                                        maxLines = 1,
+                                        softWrap = false,
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(Color(0xFFE5E7EB))

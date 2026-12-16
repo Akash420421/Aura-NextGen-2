@@ -88,7 +88,6 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         else -> "Smart Confirm Mode"
                     }
                 ),
-                row(JarvisSettingsPage.SETUP, I.Checklist, c.success, "Setup for Aura Voice"),
                 row(JarvisSettingsPage.WAKE, I.Hearing, c.accentTeal, "Waking Aura", if (hotword == "phrase") "Wake phrase" else "Button"),
                 row(JarvisSettingsPage.PERSONALITY, I.Face, c.accentPink, "Personality & you"),
                 row(JarvisSettingsPage.SCREEN, I.Visibility, c.info, "Screen & look")
@@ -127,7 +126,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
             return@Column
         }
         if (!JarvisController.isAttached) {
-            Text("Jarvis is starting…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text("Aura is starting…", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             return@Column
         }
         val vm = JarvisController.vm
@@ -147,7 +146,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         agentName
                     ) { P.agent.set(it); P.modelId.set("") }
                     if (agent == null) {
-                        Text("Pick the agent Jarvis talks to. Nothing is selected yet, so Jarvis can't answer.", fontSize = 12.5.sp, color = Color(0xFFF59E0B))
+                        Text("Pick the agent Aura talks to. Nothing is selected yet, so Aura can't answer.", fontSize = 12.5.sp, color = Color(0xFFF59E0B))
                     } else if (agent !in enabledAgents) {
                         Text("$agentTitle is turned off in Settings → Agents: turn it on, or pick another agent here.", fontSize = 12.5.sp, color = Color(0xFFF59E0B))
                     }
@@ -173,17 +172,30 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             }
                         }
                     }
-                    JHint("Jarvis talks to a normal hidden chat of this agent (find it under Jarvis in the chat list). A fast model feels best for voice; " +
+                    JHint("Aura uses the selected agent when handling background tasks. A fast model feels best for voice; " +
                         "big jobs run as tasks in their own chats.")
                 }
             }
             JarvisSettingsPage.PERSONALITY -> {
                 JCard(cardBg, cardBorder, "") {
                     val persona by P.persona.state.collectAsState()
-                    Text("Jarvis speaks as", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("" to "Not set", "female" to "Female", "male" to "Male", "neutral" to "Neutral"), persona) { P.persona.set(it) }
-                    JHint("The grammatical gender Jarvis uses for itself. It matters in languages like Hindi (“main kar rahi hoon” / “main kar raha hoon”). " +
-                        "Pick a matching voice under Voice output.")
+                    Text("Aura speaks as", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    JChips(listOf("" to "Not set", "female" to "Female", "male" to "Male", "neutral" to "Neutral"), persona) { chosen ->
+                        P.persona.set(chosen)
+                        when (chosen) {
+                            "male" -> {
+                                P.permanentMaleVoice.set(true)
+                                val male = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(P.liveVoice.value, enforcePermanentMale = true)
+                                P.liveVoice.set(male)
+                                P.ttsVoice.set(male)
+                            }
+                            "female", "neutral" -> {
+                                P.permanentMaleVoice.set(false)
+                            }
+                        }
+                    }
+                    JHint("The grammatical gender Aura uses for itself. It matters in languages like Hindi (“main kar rahi hoon” / “main kar raha hoon”). " +
+                        "Pick a matching voice under Gemini Live API.")
                     val about by P.aboutUser.state.collectAsState()
                     OutlinedTextField(
                         value = about, onValueChange = { P.aboutUser.set(it.take(2000)) },
@@ -191,8 +203,6 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         placeholder = { Text("e.g. Call me Santosh. Reply in Hinglish. I mostly work on the Aura AI project.", fontSize = 12.sp) },
                         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8
                     )
-                    JHint("Sent with the first message of every new Jarvis chat. When you change it (or the persona), the open chat is told with your next message. " +
-                        "Jarvis' own memory note (Settings → Jarvis → Jarvis chat) is separate: Jarvis edits that one itself.")
                     Spacer(Modifier.height(10.dp))
                     val customVoicePrompt by P.customVoicePrompt.state.collectAsState()
                     OutlinedTextField(
@@ -387,13 +397,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val hands by P.handsFree.state.collectAsState()
                     JSwitch(
                         "Hands-free mode",
-                        "Keeps Jarvis' microphone service running so the wake phrase and the headset button work with the screen off or another app open. " +
+                        "Keeps Aura's microphone service running so the wake phrase and the headset button work with the screen off or another app open. " +
                             "A notification shows its state with Talk / Send / Stop.",
                         hands, enabledSwitch = enabled
                     ) { JarvisController.setHandsFree(it) }
                     val headset by P.headsetButton.state.collectAsState()
                     JSwitch("Headset button", "With hands-free on: one press talks (or sends), two presses stop. Works while no music app holds the button.", headset) { P.headsetButton.set(it) }
-                    JHint("Quick Settings tile: pull down the notification shade, edit the tiles and add “Jarvis” to talk from anywhere with one tap.")
+                    JHint("Quick Settings tile: pull down the notification shade, edit the tiles and add “Aura” to talk from anywhere with one tap.")
                 }
             }
             JarvisSettingsPage.LISTEN -> {
@@ -448,12 +458,12 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             "When a phrase keeps firing by mistake, remove it or add a longer sentence instead (e.g. “jarvis send it now”).")
                     }
                     val listenAfter by P.listenAfter.state.collectAsState()
-                    Text("After Jarvis speaks, listen for your reply", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("After Aura speaks, listen for your reply", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("auto" to "When it expects an answer", "always" to "Always", "never" to "Never"), listenAfter) { P.listenAfter.set(it) }
                     JHint(when (listenAfter) {
-                        "always" -> "The microphone opens after every answer while you are talking to Jarvis."
-                        "never" -> "The microphone only opens when you tap or wake Jarvis (and when it asks you something it needs right away)."
-                        else -> "Jarvis decides: after “Done, want me to run it?” the microphone opens; after “Saved the file.” it does not. Questions always open it."
+                        "always" -> "The microphone opens after every answer while you are talking to Aura."
+                        "never" -> "The microphone only opens when you tap or wake Aura (and when it asks you something it needs right away)."
+                        else -> "Aura decides: after “Done, want me to run it?” the microphone opens; after “Saved the file.” it does not. Questions always open it."
                     })
                     if (listenAfter != "never") {
                         val follow by P.followUpSeconds.state.collectAsState()
@@ -466,20 +476,20 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     Text("Talking to other people nearby", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("off" to "Off", "smart" to "Smart", "strict" to "Strict"), side) { P.sideTalk.set(it) }
                     JHint(when (side) {
-                        "off" -> "Everything heard is for Jarvis."
-                        "strict" -> "During follow-up listening Jarvis only reacts when you say its name (or answer its question)."
-                        else -> "During follow-up listening Jarvis ignores what was clearly said to someone else, and filler like “um”."
+                        "off" -> "Everything heard is for Aura."
+                        "strict" -> "During follow-up listening Aura only reacts when you say its name (or answer its question)."
+                        else -> "During follow-up listening Aura ignores what was clearly said to someone else, and filler like “um”."
                     })
                     val busyB by P.busyBehavior.state.collectAsState()
-                    Text("Speaking while Jarvis is still working", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Speaking while Aura is still working", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("queue" to "Wait for it", "interrupt" to "Always interrupt", "smart" to "My interrupt phrases"), busyB) { P.busyBehavior.set(it) }
-                    if (busyB == "smart") JHint("Only a message that starts with one of your interrupt phrases (Voice shortcuts below) stops Jarvis' work; anything else waits.")
+                    if (busyB == "smart") JHint("Only a message that starts with one of your interrupt phrases (Voice shortcuts below) stops Aura's work; anything else waits.")
                     val earcons by P.earcons.state.collectAsState()
                     JSwitch("Tones when the microphone opens and closes", null, earcons) { P.earcons.set(it) }
                     val stt by P.sttEngine.state.collectAsState()
                     Text("Speech recognition", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("auto" to "Same as agent", "claude" to "Claude", "agy" to "Antigravity", "android" to "This device"), stt) { P.sttEngine.set(it) }
-                    JHint("“This device” uses Android's recognizer and needs no sign-in. If the agent's dictation fails, Jarvis switches to the device for the rest of the session.")
+                    JHint("“This device” uses Android's recognizer and needs no sign-in. If the agent's dictation fails, Aura switches to the device for the rest of the session.")
                     val lang by P.sttLanguage.state.collectAsState()
                     JField("Language (e.g. en, hi, es)", lang) { P.sttLanguage.set(it) }
                 }
@@ -487,8 +497,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     com.example.gemini.ui.components.MicSensitivityControls()
                 }
                 JCard(cardBg, cardBorder, "Voice shortcuts") {
-                    JHint("Your own phrases that act at once, without asking the model, when you say them on their own (optionally with “Jarvis” or “please”). " +
-                        "There are none until you add them, so a plain “okay” or “stop” in a conversation always goes to Jarvis like anything else.")
+                    JHint("Your own phrases that act at once, without asking the model, when you say them on their own (optionally with “Aura” or “please”). " +
+                        "There are none until you add them, so a plain “okay” or “stop” in a conversation always goes to Aura like anything else.")
                     val J = com.example.gemini.data.jarvis.JarvisPhrases
                     listOf(
                         Triple("Stop everything", P.cmdStop, "stop"),
@@ -499,7 +509,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         Triple("Quiet mode on", P.cmdQuietOn, "quiet_on"),
                         Triple("Quiet mode off", P.cmdQuietOff, "quiet_off"),
                         Triple("Start a new session", P.cmdNewSession, "new_session"),
-                        Triple("Interrupt Jarvis' work (starts a message)", P.interruptPhrases, "interrupt")
+                        Triple("Interrupt Aura's work (starts a message)", P.interruptPhrases, "interrupt")
                     ).forEach { (title, pref, id) ->
                         val raw by pref.state.collectAsState()
                         val list = remember(raw) { J.parse(raw) }
@@ -512,7 +522,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
             JarvisSettingsPage.VOICE -> {
                 JCard(cardBg, cardBorder, "") {
                     val quiet by P.quietMode.state.collectAsState()
-                    JSwitch("Quiet mode", "Jarvis shows its answers on the card instead of saying them (meetings, night). Also in quick settings (tune icon).", quiet) { P.quietMode.set(it) }
+                    JSwitch("Quiet mode", "Aura shows its answers on the card instead of saying them (meetings, night). Also in quick settings (tune icon).", quiet) { P.quietMode.set(it) }
                     val engine by P.ttsEngine.state.collectAsState()
                     JChips(
                         listOf(
@@ -661,7 +671,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             JField("Model (default tts-1)", model) { P.ttsModel.set(it) }
                             JField("Voice (default alloy)", voice) { P.ttsVoice.set(it) }
                         }
-                        JHint("If the online voice fails, Jarvis falls back to this device's voice.")
+                        JHint("If the online voice fails, Aura falls back to this device's voice.")
                     }
                     val rate by P.ttsRate.state.collectAsState()
                     JSlider("Speed", rate, 0.5f..2f, "%.1fx".format(rate)) { P.ttsRate.set(it) }
@@ -671,29 +681,29 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     err?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
                     OutlinedButton(onClick = { scope.launch { JarvisVoice.speak("Hello, I'm Aura. This is how I sound.", wait = false) } }) { Text("Test voice") }
                     val progress by P.speakProgress.state.collectAsState()
-                    JSwitch("Speak progress updates", "Jarvis says a short line while a long step runs.", progress) { P.speakProgress.set(it) }
-                    JHint("You can also say “speak slower”, “faster” or “repeat that”: Jarvis handles those at once, without asking the model.")
+                    JSwitch("Speak progress updates", "Aura says a short line while a long step runs.", progress) { P.speakProgress.set(it) }
+                    JHint("You can also say “speak slower”, “faster” or “repeat that”: Aura handles those at once, without asking the model.")
                 }
             }
             JarvisSettingsPage.TASKS -> {
                 JCard(cardBg, cardBorder, "") {
-                    JHint("Say “build the release and tell me when it's done”: Jarvis starts a task in its own chat and watches it. You can ask how it is going, " +
-                        "redirect it (“also run the tests”), stop it, or answer its questions by voice. Tasks are listed in the Jarvis panel.")
+                    JHint("Say “build the release and tell me when it's done”: Aura starts a task in its own chat and watches it. You can ask how it is going, " +
+                        "redirect it (“also run the tests”), stop it, or answer its questions by voice.")
                     val routing by P.eventRouting.state.collectAsState()
                     Text("When a task finishes, fails or gets stuck", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("model" to "Jarvis decides", "speak" to "Just tell me"), routing) { P.eventRouting.set(it) }
-                    JHint(if (routing == "model") "Jarvis reads the result, tells you the gist and follows up (asks you, passes answers on). Uses a model turn per event."
-                    else "Jarvis just announces it (“Release build is done”), without a model turn.")
+                    JChips(listOf("model" to "Aura decides", "speak" to "Just tell me"), routing) { P.eventRouting.set(it) }
+                    JHint(if (routing == "model") "Aura reads the result, tells you the gist and follows up (asks you, passes answers on). Uses a model turn per event."
+                    else "Aura just announces it (“Release build is done”), without a model turn.")
                     val taskAppr by P.taskApprovals.state.collectAsState()
                     Text("Approvals inside tasks", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("policy" to "Use my approval rules", "jarvis" to "Jarvis decides"), taskAppr) { P.taskApprovals.set(it) }
-                    JHint(if (taskAppr == "jarvis") "Jarvis approves what clearly serves the task's goal and asks you about anything risky or unclear (needs “Jarvis decides” above)."
+                    JChips(listOf("policy" to "Use my approval rules", "jarvis" to "Aura decides"), taskAppr) { P.taskApprovals.set(it) }
+                    JHint(if (taskAppr == "jarvis") "Aura approves what clearly serves the task's goal and asks you about anything risky or unclear (needs “Aura decides” above)."
                     else "Approvals follow “Approvals by voice” below: approved automatically or read out to you.")
                     val stall by P.stallMinutes.state.collectAsState()
                     Text("Report a task with no progress after", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("0" to "Never", "5" to "5 min", "10" to "10 min", "20" to "20 min", "45" to "45 min"), stall.toString()) { P.stallMinutes.set(it.toInt()) }
                     val done by P.announceDone.state.collectAsState()
-                    JSwitch("Say when any other chat finishes", "“<chat title> is done. Please check it.” for chats that are not Jarvis tasks.", done) { P.announceDone.set(it) }
+                    JSwitch("Say when any other chat finishes", "“<chat title> is done. Please check it.” for other background chats.", done) { P.announceDone.set(it) }
                     if (done) {
                         val off by P.announceOffscreenOnly.state.collectAsState()
                         JSwitch("Not for the chat I'm looking at", null, off) { P.announceOffscreenOnly.set(it) }
@@ -704,31 +714,27 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JSwitch("Warn when the 5-hour usage is almost gone", "Once per window, at about 15% left (Claude Code).", low) { P.announceUsageLow.set(it) }
                 }
                 JCard(cardBg, cardBorder, "Command center") {
-                    JHint("Open the Jarvis tab in the chat list and tap “New Jarvis chat” to type to Jarvis like in any chat. Give it a big job: it writes a " +
-                        "mission (goal, done-when, steps), creates teams of agents (e.g. builders and reviewers), hands out tasks in parallel, checks what comes " +
-                        "back and keeps going. The strip above the input shows the mission, the teams' tasks and the switches below.")
+                    JHint("Create a background task to work asynchronously on big jobs: Aura tracks progress, teams, and results cleanly.")
                     val speakDefault by P.managerSpeakDefault.state.collectAsState()
-                    JSwitch("Read replies out loud in new Jarvis chats", "Each chat has its own Voice switch on its strip; this is the default for new ones.", speakDefault) {
+                    JSwitch("Read replies out loud in voice chats", "Default voice readout setting for new sessions.", speakDefault) {
                         P.managerSpeakDefault.set(it)
                     }
                     val guard by P.waitGuard.state.collectAsState()
-                    Text("When Jarvis sleeps or polls while waiting for its tasks", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("When Aura sleeps or polls while waiting for its tasks", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("interrupt" to "Stop it, hand it the news", "remind" to "Only remind it", "off" to "Leave it"), guard) { P.waitGuard.set(it) }
                     JHint(when (guard) {
                         "interrupt" -> "A turn that waits (sleep, wait loops, wake-up timers) is stopped once news is waiting, or after 12 seconds while its tasks run; the news goes in at once."
                         "remind" -> "The next message tells it not to wait; the news still waits until its turn ends."
-                        else -> "No guard: news waits until Jarvis ends its turn by itself."
+                        else -> "No guard: news waits until Aura ends its turn by itself."
                     })
                     val batch by P.eventBatchMs.state.collectAsState()
                     Text("Collect news before sending it", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("0" to "At once", "2000" to "2 s", "5000" to "5 s", "15000" to "15 s"), batch.toString()) { P.eventBatchMs.set(it.toInt()) }
-                    JHint("Whatever comes in meanwhile, and everything that finished while Jarvis was busy, goes to it together in one message.")
+                    JHint("Whatever comes in meanwhile, and everything that finished while Aura was busy, goes to it together in one message.")
                     val nudges by P.autopilotMaxNudges.state.collectAsState()
                     Text("Autopilot gives up after", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("2" to "2 nudges", "4" to "4 nudges", "8" to "8 nudges", "15" to "15 nudges"), nudges.toString()) { P.autopilotMaxNudges.set(it.toInt()) }
-                    JHint("With autopilot on, Jarvis is nudged to continue whenever it stops while the mission is unfinished and nothing runs. Nudges in a row without progress pause it.")
-                    JHint("Whether Jarvis chats also show in All: Settings → Jarvis, “Jarvis chats in the chat list”.")
-                    JHint("Several Jarvis chats can work at the same time. Each one runs and hears about only its own tasks; they never steer each other's work.")
+                    JHint("With autopilot on, Aura continues automatically when a mission is unfinished and nothing runs. Nudges without progress pause it.")
                 }
             }
             JarvisSettingsPage.APPROVALS -> {
@@ -744,8 +750,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             "auto_readonly" -> "Reading files and searching is approved; anything else is read out and needs a yes."
                             "auto_except_risky" -> "Everything is approved except risky actions (deleting, pushing, installing from the web), which are read out first."
                             "auto_all" -> "Nothing is asked. Use only if you fully trust what the agents do."
-                            else -> "Jarvis reads each request out (“It wants to run the command…”) and waits for your yes or no."
-                        } + " Jarvis' own tools never need approval. The chat on screen is only handled while hands-free mode is on (tasks always are)."
+                            else -> "Aura reads each request out (“It wants to run the command…”) and waits for your yes or no."
+                        } + " Aura's own tools never need approval. The chat on screen is only handled while hands-free mode is on (tasks always are)."
                     )
                     if (confirmAll) {
                         AlertDialog(
@@ -758,8 +764,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     }
                     val allow by P.allowSettingChanges.state.collectAsState()
                     JSwitch(
-                        "Let Jarvis change app settings",
-                        "Theme, chat font size, floating bubble and switcher, new-chat agent. Jarvis' own voice and listening options can always be changed by voice; " +
+                        "Let Aura change app settings",
+                        "Theme, chat font size, floating bubble and switcher, new-chat agent. Aura's own voice and listening options can always be changed by voice; " +
                             "approval and security settings never.",
                         allow
                     ) { P.allowSettingChanges.set(it) }
@@ -769,47 +775,47 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                 JCard(cardBg, cardBorder, "") {
                     val screenOn by P.keepScreenOn.state.collectAsState()
                     Text("Keep the screen on", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("always" to "While Jarvis is on", "active" to "While it's active", "off" to "Never"), screenOn) { P.keepScreenOn.set(it) }
-                    JHint("“While it's active”: while Jarvis listens, works or speaks, or a task runs. Running chats of both agents keep the screen on anyway.")
+                    JChips(listOf("always" to "While Aura is on", "active" to "While it's active", "off" to "Never"), screenOn) { P.keepScreenOn.set(it) }
+                    JHint("“While it's active”: while Aura listens, works or speaks, or a task runs. Running chats of both agents keep the screen on anyway.")
                     val floatingEnabled by P.floatingOrbEnabled.state.collectAsState()
                     JSwitch("Show floating draggable bubble", "Display the draggable bubble overlay across the screen. Turn off to keep the UI clean and use the in-app Voice screen instead.", floatingEnabled) { P.floatingOrbEnabled.set(it) }
                     val size by P.orbSize.state.collectAsState()
                     Text("Orb while idle", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("tiny" to "Tiny", "small" to "Small", "normal" to "Normal", "hidden" to "Hidden"), size) { P.orbSize.set(it) }
-                    JHint("Drag the orb anywhere: it rests on the nearest edge. “Hidden” shows it only while Jarvis is active (use the tile, headset or wake phrase).")
+                    JHint("Drag the orb anywhere: it rests on the nearest edge. “Hidden” shows it only while Aura is active (use the tile, headset or wake phrase).")
                     val style by P.orbStyle.state.collectAsState()
                     JChips(listOf("floating" to "Floating card", "fullscreen" to "Full screen"), style) { P.orbStyle.set(it) }
                     val haptics by P.haptics.state.collectAsState()
                     JSwitch("Vibrate when listening starts", null, haptics) { P.haptics.set(it) }
                     val activity by P.showActivity.state.collectAsState()
-                    JSwitch("Show what Jarvis is doing", "A slim status line (“Checking the build…”) while it works.", activity) { P.showActivity.set(it) }
+                    JSwitch("Show what Aura is doing", "A slim status line (“Checking the build…”) while it works.", activity) { P.showActivity.set(it) }
                     val transcript by P.showTranscript.state.collectAsState()
-                    JSwitch("Show what Jarvis heard and said", null, transcript) { P.showTranscript.set(it) }
+                    JSwitch("Show what Aura heard and said", null, transcript) { P.showTranscript.set(it) }
                 }
             }
             JarvisSettingsPage.CHAT -> {
                 JCard(cardBg, cardBorder, "") {
                     val ctx by P.contextInPrompt.state.collectAsState()
-                    JSwitch("Send live context with every message", "Screen, project, chat on screen, tasks, approvals and timers, so Jarvis rarely has to look them up.", ctx) { P.contextInPrompt.set(it) }
+                    JSwitch("Send live context with every message", "Screen, project, chat on screen, tasks, approvals and timers, so Aura rarely has to look them up.", ctx) { P.contextInPrompt.set(it) }
                     val idle by P.rotateIdleMinutes.state.collectAsState()
                     Text("Start a fresh chat after idle time", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("0" to "Never", "5" to "5 min", "15" to "15 min", "30" to "30 min", "60" to "1 h", "180" to "3 h"), idle.toString()) { P.rotateIdleMinutes.set(it.toInt()) }
                     val maxMsgs by P.rotateMaxMessages.state.collectAsState()
                     Text("Start a fresh chat after this many messages", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("0" to "Never", "10" to "10", "20" to "20", "40" to "40", "80" to "80"), maxMsgs.toString()) { P.rotateMaxMessages.set(it.toInt()) }
-                    JHint("Both are off by default so Jarvis never forgets mid-task. A chat is only replaced when you speak the next message, never while it is working. " +
+                    JHint("Both are off by default so Aura never forgets mid-task. A chat is only replaced when you speak the next message, never while it is working. " +
                         "You can always say “start again” or “new session”.")
                     val carry by P.carryOver.state.collectAsState()
-                    JSwitch("Carry the conversation over", "A new chat starts with the Jarvis memory note and the last lines of the old conversation.", carry) { P.carryOver.set(it) }
+                    JSwitch("Carry the conversation over", "A new chat starts with Aura's memory note and the last lines of the old conversation.", carry) { P.carryOver.set(it) }
                     val count by P.currentChatMessages.state.collectAsState()
                     Text("Current chat: $count message${if (count == 1) "" else "s"}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
-                    OutlinedButton(onClick = { JarvisController.newSession(carry = carry); Toast.makeText(context, "The next message starts a new Jarvis chat", Toast.LENGTH_SHORT).show() }) {
+                    OutlinedButton(onClick = { JarvisController.newSession(carry = carry); Toast.makeText(context, "The next message starts a new Aura chat", Toast.LENGTH_SHORT).show() }) {
                         Text("Start a fresh chat now")
                     }
                     val memory by P.memory.state.collectAsState()
                     OutlinedTextField(
                         value = memory, onValueChange = { P.memory.set(it.take(4000)) },
-                        label = { Text("Jarvis memory (Jarvis can edit this too)") },
+                        label = { Text("Aura Voice note (editable)") },
                         modifier = Modifier.fillMaxWidth(), minLines = 3, maxLines = 8
                     )
                 }
@@ -965,7 +971,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
 
                     if (memoryList.isEmpty()) {
                         Text(
-                            "No memories stored yet. Tell Jarvis 'Remember that I like...' or add one above.",
+                            "No memories stored yet. Tell Aura 'Remember that I like...' or add one above.",
                             fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                         )

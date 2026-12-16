@@ -102,6 +102,13 @@ class DshChatBackend(
     override val messages: StateFlow<List<ChatMessage>> = _messages.asStateFlow()
     private val _conversationError = MutableStateFlow<String?>(null)
     override val conversationError: StateFlow<String?> = _conversationError.asStateFlow()
+
+    override fun clearTransientNetworkError() {
+        val err = _conversationError.value.orEmpty()
+        if (err.isNotBlank() && com.example.gemini.domain.chat.NetworkErrorPolicy.isTransientNetworkError(message = err, currentlyOnline = false)) {
+            _conversationError.value = null
+        }
+    }
     private val _isStreaming = MutableStateFlow(false)
     override val isStreaming: StateFlow<Boolean> = _isStreaming.asStateFlow()
     private val _isLoadingConversation = MutableStateFlow(false)
