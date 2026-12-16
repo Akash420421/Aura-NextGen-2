@@ -955,11 +955,6 @@ internal fun ServersSubScreen(
     }
 }
 
-private object ProbedServerStatusCache {
-    val hub = ConcurrentHashMap<String, Boolean>()
-    val bridge = ConcurrentHashMap<String, Boolean>()
-}
-
 @Composable
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 private fun ModeOption(label: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {

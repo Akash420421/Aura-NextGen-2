@@ -550,8 +550,8 @@ object ChatContextBridge {
                 val hintQ = topicTokens.joinToString(" ").ifBlank { query }
                 runCatching {
                     kotlinx.coroutines.withTimeoutOrNull(1_200L) {
-                        com.example.gemini.data.memory.MemoryBridgeClient.search(hintQ, limit = 8)
-                            .getOrNull()?.history?.map { it.chatId }?.toSet()
+                        com.example.gemini.data.memory.MemoryBridgeClient.search(hintQ)
+                            .getOrNull()?.history?.take(8)?.map { it.chatId }?.toSet()
                     } ?: emptySet()
                 }.getOrDefault(emptySet())
             }
