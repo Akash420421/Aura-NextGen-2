@@ -2,6 +2,7 @@ package com.example.gemini.data.local
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -317,10 +318,24 @@ class TermuxPrefixRepairTest {
             val syntaxOut = syntaxProc.inputStream.bufferedReader().readText()
             assertEquals("Syntax failed: $syntaxOut", 0, syntaxProc.waitFor())
 
-            // Execute sweep
-            val run1 = ProcessBuilder(shBin.absolutePath, scriptFile.absolutePath).redirectErrorStream(true).start()
+            // Seed half-configured maintainer scripts + non-script .list + $PREFIX/bin script before --pre sweep
+            val infoDir = File(prefixDir, "var/lib/dpkg/info").apply { mkdirs() }
+            val termuxExecPostinst = File(infoDir, "termux-exec.postinst").apply {
+                writeText("#!/data/data/com.termux/files/usr/bin/nonexistent-sh\n/data/data/com.termux/files/usr/bin/termux-exec-ld-preload-lib setup -v\n")
+                setExecutable(false, false)
+            }
+            val listFile = File(infoDir, "termux-exec.list").apply {
+                writeText("/data/data/com.termux/files/usr/bin/termux-exec-ld-preload-lib\n")
+            }
+            val binHelper = File(binDir, "termux-exec-ld-preload-lib").apply {
+                writeText("#!/data/data/com.termux/files/usr/bin/sh\n: \"\${TERMUX__PREFIX:=/data/data/com.termux/files/usr}\"\n")
+                setExecutable(false, false)
+            }
+
+            // Execute sweep --pre and --post
+            val run1 = ProcessBuilder(shBin.absolutePath, scriptFile.absolutePath, "--pre").redirectErrorStream(true).start()
             val out1 = run1.inputStream.bufferedReader().readText()
-            assertEquals("Sweep failed: $out1", 0, run1.waitFor())
+            assertEquals("Sweep --pre failed: $out1", 0, run1.waitFor())
 
             assertFalse(File(altDbDir, "pager").readText().contains("/data/data/com.termux"))
             assertEquals(
@@ -334,11 +349,113 @@ class TermuxPrefixRepairTest {
             for (k in TermuxPrefixRepair.TERMUX_APT_KEYRING_FILES) {
                 assertTrue("Expected keyring $k valid", File(trustedDir, k).isFile)
             }
+            val updatedPostinst = termuxExecPostinst.readText()
+            assertFalse(updatedPostinst.contains("/data/data/com.termux"))
+            assertTrue(updatedPostinst.startsWith("#!/system/bin/sh\n"))
+            assertTrue(termuxExecPostinst.canExecute())
+            assertTrue(updatedPostinst.contains("${prefixDir.absolutePath}/bin/termux-exec-ld-preload-lib"))
+            assertEquals("/data/data/com.termux/files/usr/bin/termux-exec-ld-preload-lib\n", listFile.readText())
+            assertFalse(binHelper.readText().contains("/data/data/com.termux"))
+            assertTrue(binHelper.readText().contains(prefixDir.absolutePath))
+            val hookLog = File(prefixDir, "var/log/aura-prefix-hook.log")
+            assertTrue(hookLog.isFile)
+            assertTrue(hookLog.readText().contains("--pre"))
 
-            // Idempotent 2nd run
-            val run2 = ProcessBuilder(shBin.absolutePath, scriptFile.absolutePath).redirectErrorStream(true).start()
+            // Idempotent 2nd run (--post)
+            val run2 = ProcessBuilder(shBin.absolutePath, scriptFile.absolutePath, "--post").redirectErrorStream(true).start()
             val out2 = run2.inputStream.bufferedReader().readText()
-            assertEquals("Second sweep failed: $out2", 0, run2.waitFor())
+            assertEquals("Second sweep --post failed: $out2", 0, run2.waitFor())
+            assertTrue(hookLog.readText().contains("--post"))
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `repairMaintainerScripts repairBinScriptsAndTermuxExec and parsePendingDpkgPackages work and stay idempotent`() {
+        val tempRoot = Files.createTempDirectory("aura_maint_repair_test").toFile()
+        try {
+            val filesDir = File(tempRoot, "data/user/0/com.aura.ai/files").apply { mkdirs() }
+            val prefixDir = File(filesDir, "usr").apply { mkdirs() }
+            val homeDir = File(filesDir, "home").apply { mkdirs() }
+            val binDir = File(prefixDir, "bin").apply { mkdirs() }
+            val infoDir = File(prefixDir, "var/lib/dpkg/info").apply { mkdirs() }
+
+            val shBin = File(binDir, "sh").apply {
+                writeText("#!/system/bin/sh\nexit 0\n")
+                setExecutable(true, false)
+            }
+
+            val postinst = File(infoDir, "termux-exec.postinst").apply {
+                writeText("#!/data/data/com.termux/files/usr/bin/sh\n${'$'}{TERMUX__PREFIX}/bin/termux-exec-ld-preload-lib setup -v\n")
+                setExecutable(false, false)
+            }
+            val missingInterp = File(infoDir, "lua51.postinst").apply {
+                writeText("#!/data/user/0/com.termux/files/usr/bin/missing-bin\nexport HOME=/data/data/com.termux/files/home\n")
+                setExecutable(false, false)
+            }
+            val listFile = File(infoDir, "coreutils.list").apply {
+                writeText("/data/data/com.termux/files/usr/bin/ls\n")
+            }
+            val binScript = File(binDir, "termux-exec-ld-preload-lib").apply {
+                writeText("#!/data/data/com.termux/files/usr/bin/sh\n: \"\${TERMUX__PREFIX:=/data/data/com.termux/files/usr}\"\n")
+            }
+            val statusFile = File(prefixDir, "var/lib/dpkg/status").apply {
+                parentFile?.mkdirs()
+                writeText(
+                    """
+                    Package: bash
+                    Status: install ok installed
+
+                    Package: termux-exec
+                    Status: install ok half-configured
+
+                    Package: ripgrep
+                    Status: install ok unpacked
+                    """.trimIndent() + "\n"
+                )
+            }
+
+            assertEquals(listOf("termux-exec", "ripgrep"), TermuxPrefixRepair.parsePendingDpkgPackages(statusFile))
+
+            val report = TermuxPrefixRepair.repairPrefixDirectories(
+                prefixDir = prefixDir,
+                homeDir = homeDir,
+                packageName = "com.aura.ai",
+                createBackup = true
+            )
+            assertEquals(2, report.rewrittenMaintainerScripts)
+            assertEquals(1, report.rewrittenBinScripts)
+            assertNotNull(report.backupDir)
+            assertTrue(File(report.backupDir!!, "dpkg-info-scripts/termux-exec.postinst").isFile)
+
+            assertTrue(postinst.readText().startsWith("#!${shBin.absolutePath}\n"))
+            assertTrue(postinst.canExecute())
+            assertTrue(missingInterp.readText().startsWith("#!${shBin.absolutePath}\n"))
+            assertTrue(missingInterp.readText().contains("HOME=${homeDir.absolutePath}"))
+            assertEquals("/data/data/com.termux/files/usr/bin/ls\n", listFile.readText())
+            assertTrue(binScript.readText().contains(": \"\${TERMUX__PREFIX:=${prefixDir.absolutePath}}\""))
+
+            // Fallback to /system/bin/sh when prefix sh isn't executable
+            val fallback = TermuxPrefixRepair.rewriteScriptContent(
+                raw = "#!/data/data/com.termux/files/usr/bin/missing-only -e\necho /data/data/com.termux/files/usr\n",
+                prefixDir = File(tempRoot, "no-such-prefix"),
+                homeDir = homeDir,
+                packageName = "com.aura.ai",
+                validateShebangExecutable = true
+            )
+            assertTrue(fallback.startsWith("#!/system/bin/sh -e\n"))
+
+            // Second run must be an exact no-op
+            val report2 = TermuxPrefixRepair.repairPrefixDirectories(
+                prefixDir = prefixDir,
+                homeDir = homeDir,
+                packageName = "com.aura.ai",
+                createBackup = false
+            )
+            assertEquals(0, report2.rewrittenMaintainerScripts)
+            assertEquals(0, report2.rewrittenBinScripts)
+            assertFalse(report2.madeLocalChanges)
         } finally {
             tempRoot.deleteRecursively()
         }

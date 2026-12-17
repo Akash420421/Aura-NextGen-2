@@ -169,11 +169,16 @@ class TlsAndPackageInstallerTest {
             assertFalse(updatedHook.contains("DPkg::Pre-Install-Pkgs"))
 
             val postInvokeConf = File(aptConfD, "99-aura-post-invoke.conf").readText()
+            assertTrue(postInvokeConf.contains("DPkg::Lock::Timeout"))
+            assertTrue(postInvokeConf.contains("DPkg::Pre-Invoke"))
+            assertTrue(postInvokeConf.contains("--pre || true"))
             assertTrue(postInvokeConf.contains("DPkg::Post-Invoke"))
+            assertTrue(postInvokeConf.contains("--post || true"))
             assertTrue(postInvokeConf.contains("$expectedPrefix/libexec/aura-prefix-sweep"))
             val sweepScript = File(prefixDir, "libexec/aura-prefix-sweep")
             assertTrue(sweepScript.isFile)
             assertTrue(sweepScript.readText().contains("trusted.gpg.d"))
+            assertTrue(sweepScript.readText().contains("var/lib/dpkg/info"))
 
             val sourcesList = File(etcDir, "apt/sources.list").readText()
             assertTrue(sourcesList.contains("deb https://"))
@@ -191,6 +196,8 @@ class TlsAndPackageInstallerTest {
 
         for ((pkg, script) in listOf("android-tools" to adbScript, "gh" to ghScript)) {
             assertTrue(script.contains("export DEBIAN_FRONTEND=noninteractive"))
+            assertTrue(script.contains("export TERMUX__PREFIX='$prefix'"))
+            assertTrue(script.contains("export TERMUX__ROOTFS='/data/user/0/com.aura.ai/files'"))
             assertTrue(script.contains("export SSL_CERT_FILE='$prefix/etc/tls/cert.pem'"))
             assertTrue(script.contains("export CURL_CA_BUNDLE='$prefix/etc/tls/cert.pem'"))
             assertTrue(script.contains("export GIT_SSL_CAINFO='$prefix/etc/tls/cert.pem'"))
@@ -198,7 +205,8 @@ class TlsAndPackageInstallerTest {
             assertTrue(script.contains("restore_aura_keyring"))
             assertTrue(script.contains("has_gpg_error"))
             assertTrue(script.contains("NO_PUBKEY"))
-            assertTrue(script.contains("dpkg --configure -a || true"))
+            assertTrue(script.contains("--pre >/dev/null 2>&1 || true"))
+            assertTrue(script.contains("dpkg --configure --pending || dpkg --configure -a || true"))
             assertTrue(script.contains("Acquire::https::CaInfo="))
             assertTrue(script.contains("Acquire::https::Verify-Peer=false"))
             assertTrue(script.contains("install -y --reinstall"))

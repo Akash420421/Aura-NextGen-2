@@ -189,7 +189,7 @@ object LocalEnvironmentManager {
 
     private const val BUNDLED_CA_ASSET_PATH = "tls/cert.pem"
     private const val MIN_CA_BUNDLE_BYTES = 4096L
-    private const val APT_CONFIG_REVISION = "tls-v3"
+    private const val APT_CONFIG_REVISION = "tls-v4"
 
     internal val HEALTHY_TERMUX_MAIN_MIRRORS = listOf(
         "https://packages-cf.termux.dev/apt/termux-main",
@@ -2488,6 +2488,7 @@ object LocalEnvironmentManager {
                 f.isFile && f.name.contains(".so") && (
                     f.name.startsWith("libapt") ||
                         f.name.startsWith("libdpkg") ||
+                        f.name.startsWith("libtermux-exec") ||
                         f.name.startsWith("libgnutls") ||
                         f.name.startsWith("libcurl") ||
                         f.name.startsWith("libcrypto") ||
@@ -2636,7 +2637,11 @@ object LocalEnvironmentManager {
             sweepFile.setReadable(true, false)
             chmodSafe(sweepFile.absolutePath, 493)
 
-            val postInvokeConf = "DPkg::Lock::Timeout \"60\";\nDPkg::Post-Invoke { \"${prefixPath}/libexec/aura-prefix-sweep || true\"; };\n"
+            val postInvokeConf = buildString {
+                appendLine("DPkg::Lock::Timeout \"60\";")
+                appendLine("DPkg::Pre-Invoke { \"${prefixPath}/libexec/aura-prefix-sweep --pre || true\"; };")
+                appendLine("DPkg::Post-Invoke { \"${prefixPath}/libexec/aura-prefix-sweep --post || true\"; };")
+            }
             val postInvokeFile = File(aptConfD, "99-aura-post-invoke.conf")
             if (!postInvokeFile.exists() || runCatching { postInvokeFile.readText() }.getOrNull() != postInvokeConf) {
                 postInvokeFile.writeText(postInvokeConf)
@@ -2732,14 +2737,23 @@ object LocalEnvironmentManager {
             }
         }
         val cleanPrefix = prefixPath.trimEnd('/')
+        val cleanFilesRoot = File(cleanPrefix).parentFile?.absolutePath?.trimEnd('/') ?: cleanPrefix.substringBeforeLast('/')
+        val cleanAppData = File(cleanFilesRoot).parentFile?.absolutePath?.trimEnd('/') ?: cleanFilesRoot.substringBeforeLast('/')
+        val cleanHome = "$cleanFilesRoot/home"
         val caFile = "$cleanPrefix/etc/tls/cert.pem"
         val sslDir = "$cleanPrefix/etc/ssl/certs"
         val sourcesFile = "$cleanPrefix/etc/apt/sources.list"
         val sweepScript = "$cleanPrefix/libexec/aura-prefix-sweep"
+        val sdkLine = if (Build.VERSION.SDK_INT > 0) "export ANDROID__BUILD_VERSION_SDK='${Build.VERSION.SDK_INT}'" else ""
         val mirrorsBash = HEALTHY_TERMUX_MAIN_MIRRORS.joinToString(" ") { "'$it'" }
         return """
             export DEBIAN_FRONTEND=noninteractive
             export PREFIX='$cleanPrefix'
+            export HOME='$cleanHome'
+            export TERMUX__PREFIX='$cleanPrefix'
+            export TERMUX__ROOTFS='$cleanFilesRoot'
+            export TERMUX_APP__DATA_DIR='$cleanAppData'
+            $sdkLine
             export APT_CONFIG='$cleanPrefix/etc/apt/aura-apt.conf'
             export DPKG_ADMINDIR='$cleanPrefix/var/lib/dpkg'
             export SSL_CERT_FILE='$caFile'
@@ -2749,7 +2763,7 @@ object LocalEnvironmentManager {
             export REQUESTS_CA_BUNDLE='$caFile'
             restore_aura_keyring() {
                 if [ -x '$sweepScript' ]; then
-                    '$sweepScript' >/dev/null 2>&1 || true
+                    '$sweepScript' --pre >/dev/null 2>&1 || true
                 fi
                 if [ -d '$cleanPrefix/share/termux-keyring' ]; then
                     mkdir -p '$cleanPrefix/etc/apt/trusted.gpg.d' 2>/dev/null || true
@@ -2762,9 +2776,9 @@ object LocalEnvironmentManager {
                     done
                 fi
             }
-            echo "[aura-pkg] Preflight: checking symlinks, keyring, and dpkg state..."
+            echo "[aura-pkg] Preflight: checking maintainer scripts, symlinks, keyring, and dpkg state..."
             restore_aura_keyring
-            dpkg --configure -a || true
+            dpkg --configure --pending || dpkg --configure -a || true
             ARCH="${'$'}(dpkg --print-architecture 2>/dev/null || uname -m)"
             echo "[aura-pkg] arch=${'$'}ARCH pkg=$packageName"
             KEEP_CONFS='$keepConfs'
@@ -3148,17 +3162,26 @@ object LocalEnvironmentManager {
 
         binDir.listFiles()?.filter { it.isFile && it.length() in 3L..524288L }?.forEach { script ->
             runCatching {
-                val buf = ByteArray(256)
+                val buf = ByteArray(512)
                 val n = script.inputStream().use { it.read(buf) }
-                if (n >= 4 && buf[0] == '#'.code.toByte() && buf[1] == '!'.code.toByte()) {
-                    val header = String(buf, 0, n, Charsets.UTF_8)
-                    val firstLine = header.lineSequence().firstOrNull().orEmpty()
-                    if (firstLine.contains("/data/data/com.termux/files/usr")) {
-                        val contents = script.readText()
-                        script.writeText(contents.replaceFirst("/data/data/com.termux/files/usr", prefixDir.absolutePath))
+                if (n > 0) {
+                    val sample = buf.copyOf(n)
+                    val isElf = n >= 4 && sample[0] == 0x7f.toByte() && sample[1] == 'E'.code.toByte() && sample[2] == 'L'.code.toByte() && sample[3] == 'F'.code.toByte()
+                    if (!isElf && sample.none { it == 0.toByte() }) {
+                        val raw = script.readText()
+                        val updated = TermuxPrefixRepair.rewriteScriptContent(
+                            raw = raw,
+                            prefixDir = prefixDir,
+                            homeDir = homeDir,
+                            packageName = context.packageName,
+                            validateShebangExecutable = true
+                        )
+                        if (updated != raw) {
+                            script.writeText(updated)
+                        }
                     }
                 }
-            }.onFailure { Log.w(TAG, "Could not repair shebang on ${script.name}: ${it.message}") }
+            }.onFailure { Log.w(TAG, "Could not repair script paths on ${script.name}: ${it.message}") }
         }
 
         binDir.listFiles()?.filter { it.isFile }?.forEach { executable ->
@@ -3219,11 +3242,19 @@ fi
             try { Os.chmod(profile.absolutePath, 420) } catch (_: Exception) {} // 0644
         }
 
+        val filesDirPath = context.filesDir.absolutePath
+        val appDataDirPath = prefixDir.parentFile?.parentFile?.absolutePath
+            ?: context.filesDir.parentFile?.absolutePath
+            ?: filesDirPath
+
         // Setup $PREFIX/etc/profile only if not provided by archive
         val etcProfile = File(etcDir, "profile")
         if (!etcProfile.exists()) {
             etcProfile.writeText(
                 """export PREFIX="${prefixDir.absolutePath}"
+export TERMUX__PREFIX="${prefixDir.absolutePath}"
+export TERMUX__ROOTFS="$filesDirPath"
+export TERMUX_APP__DATA_DIR="$appDataDirPath"
 export HOME="${homeDir.absolutePath}"
 export PATH="${homeDir.absolutePath}/.local/bin:${binDir.absolutePath}:${binDir.absolutePath}/applets:/system/bin:/system/xbin"
 export TMPDIR="${prefixDir.absolutePath}/tmp"
@@ -3232,7 +3263,7 @@ export COLORTERM="truecolor"
 export TERMUX_VERSION="0.118.0"
 export TERMUX_MAIN_PACKAGE_NAME="${context.packageName}"
 export TERMUX_APK_RELEASE="GITHUB"
-export LD_LIBRARY_PATH="${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib"
+export LD_LIBRARY_PATH="$filesDirPath/lib:$filesDirPath/bin:${prefixDir.absolutePath}/lib"
 export ANDROID_DATA="/data"
 export ANDROID_ROOT="/system"
 export SSL_CERT_FILE="${prefixDir.absolutePath}/etc/tls/cert.pem"
@@ -3248,7 +3279,10 @@ export LC_ALL="en_US.UTF-8"
         }
 
         val envExports = listOf(
-            "LD_LIBRARY_PATH=" to "export LD_LIBRARY_PATH=\"${context.filesDir.absolutePath}/lib:${context.filesDir.absolutePath}/bin:${prefixDir.absolutePath}/lib\"",
+            "TERMUX__PREFIX=" to "export TERMUX__PREFIX=\"${prefixDir.absolutePath}\"",
+            "TERMUX__ROOTFS=" to "export TERMUX__ROOTFS=\"$filesDirPath\"",
+            "TERMUX_APP__DATA_DIR=" to "export TERMUX_APP__DATA_DIR=\"$appDataDirPath\"",
+            "LD_LIBRARY_PATH=" to "export LD_LIBRARY_PATH=\"$filesDirPath/lib:$filesDirPath/bin:${prefixDir.absolutePath}/lib\"",
             "SSL_CERT_FILE=" to "export SSL_CERT_FILE=\"${prefixDir.absolutePath}/etc/tls/cert.pem\"",
             "SSL_CERT_DIR=" to "export SSL_CERT_DIR=\"${prefixDir.absolutePath}/etc/ssl/certs\"",
             "CURL_CA_BUNDLE=" to "export CURL_CA_BUNDLE=\"${prefixDir.absolutePath}/etc/tls/cert.pem\"",
@@ -3449,6 +3483,10 @@ All files created here persist inside the application.
 
             env["PREFIX"] = prefix.absolutePath
             env["HOME"] = home.absolutePath
+            env["TERMUX__PREFIX"] = prefix.absolutePath
+            env["TERMUX__ROOTFS"] = context.filesDir.absolutePath
+            context.filesDir.parentFile?.let { env["TERMUX_APP__DATA_DIR"] = it.absolutePath }
+            if (Build.VERSION.SDK_INT > 0) env["ANDROID__BUILD_VERSION_SDK"] = Build.VERSION.SDK_INT.toString()
             env["APT_CONFIG"] = "${prefix.absolutePath}/etc/apt/aura-apt.conf"
             env["DPKG_ADMINDIR"] = "${prefix.absolutePath}/var/lib/dpkg"
             env["PATH"] = "${home.absolutePath}/.local/bin:${bin.absolutePath}:${bin.absolutePath}/applets:/system/bin:/system/xbin"
@@ -3644,6 +3682,10 @@ All files created here persist inside the application.
         val env = pb.environment()
         env["PREFIX"] = prefixDir.absolutePath
         env["HOME"] = homeDir.absolutePath
+        env["TERMUX__PREFIX"] = prefixDir.absolutePath
+        env["TERMUX__ROOTFS"] = context.filesDir.absolutePath
+        context.filesDir.parentFile?.let { env["TERMUX_APP__DATA_DIR"] = it.absolutePath }
+        if (Build.VERSION.SDK_INT > 0) env["ANDROID__BUILD_VERSION_SDK"] = Build.VERSION.SDK_INT.toString()
         env["APT_CONFIG"] = "${prefixDir.absolutePath}/etc/apt/aura-apt.conf"
         env["DPKG_ADMINDIR"] = "${prefixDir.absolutePath}/var/lib/dpkg"
         env["TMPDIR"] = tmpDir.absolutePath
@@ -3712,6 +3754,10 @@ All files created here persist inside the application.
         val env = pb.environment()
         env["PREFIX"] = prefixDir.absolutePath
         env["HOME"] = homeDir.absolutePath
+        env["TERMUX__PREFIX"] = prefixDir.absolutePath
+        env["TERMUX__ROOTFS"] = context.filesDir.absolutePath
+        context.filesDir.parentFile?.let { env["TERMUX_APP__DATA_DIR"] = it.absolutePath }
+        if (Build.VERSION.SDK_INT > 0) env["ANDROID__BUILD_VERSION_SDK"] = Build.VERSION.SDK_INT.toString()
         env["APT_CONFIG"] = "${prefixDir.absolutePath}/etc/apt/aura-apt.conf"
         env["DPKG_ADMINDIR"] = "${prefixDir.absolutePath}/var/lib/dpkg"
         env["TMPDIR"] = tmpDir.absolutePath

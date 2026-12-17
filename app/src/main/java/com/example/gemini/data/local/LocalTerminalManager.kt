@@ -314,6 +314,12 @@ class LocalPtySession(
                 envMap.putAll(LocalEnvironmentManager.buildTlsEnvironment(context))
                 envMap["PREFIX"] = prefix.absolutePath
                 envMap["HOME"] = home.absolutePath
+                envMap["TERMUX__PREFIX"] = prefix.absolutePath
+                envMap["TERMUX__ROOTFS"] = context.filesDir.absolutePath
+                context.filesDir.parentFile?.let { envMap["TERMUX_APP__DATA_DIR"] = it.absolutePath }
+                if (android.os.Build.VERSION.SDK_INT > 0) {
+                    envMap["ANDROID__BUILD_VERSION_SDK"] = android.os.Build.VERSION.SDK_INT.toString()
+                }
                 envMap["APT_CONFIG"] = "${prefix.absolutePath}/etc/apt/aura-apt.conf"
                 envMap["DPKG_ADMINDIR"] = "${prefix.absolutePath}/var/lib/dpkg"
                 envMap["PATH"] = "${home.absolutePath}/.local/bin:${bin.absolutePath}:${bin.absolutePath}/applets:/system/bin:/system/xbin"

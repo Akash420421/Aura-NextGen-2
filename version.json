@@ -1,11 +1,11 @@
 {
-  "version_code": 272,
-  "version_name": "2.4.32",
+  "version_code": 273,
+  "version_name": "2.4.33",
   "min_supported_version_code": 1,
   "changelog": [
-    "Fix embedded Termux symlinks, dpkg alternatives database, and APT GPG keyrings (NO_PUBKEY) with one-time migration and Post-Invoke sweep",
-    "Auto-detect and repair broken npm package files via dpkg manifest verification and resilient apt-get retry/fallback",
-    "Harden DeepSeek Harness, GitHub CLI (gh), and Wireless ADB (android-tools) installers with preflight repair and step diagnostics"
+    "Fix dpkg maintainer scripts (termux-exec.postinst) and $PREFIX/bin helpers with Termux shebang/path rewriting plus DPkg::Pre-Invoke repair",
+    "Binary-patch libtermux-exec*.so, sync linker LD_PRELOAD on Android 10+, and export TERMUX__PREFIX across apt/dpkg/shell environments",
+    "Eliminate DPkg::Post-Invoke RunScripts error and auto-recover pending dpkg packages via non-blocking dpkg --configure --pending"
   ],
   "is_critical": false
 }

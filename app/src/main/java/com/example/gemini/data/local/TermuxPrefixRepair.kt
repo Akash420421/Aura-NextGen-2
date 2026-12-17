@@ -24,7 +24,16 @@ object TermuxPrefixRepair {
     private const val PREFS_NAME = "aura_prefix_repair"
     private const val KEY_REPAIR_REVISION = "repair_revision"
     private const val KEY_PENDING_REINSTALL = "pending_reinstall_packages"
-    const val CURRENT_REPAIR_REVISION = "prefix-repair-v1"
+    const val CURRENT_REPAIR_REVISION = "prefix-repair-v2"
+
+    internal val MAINTAINER_SCRIPT_EXTS = setOf(
+        "postinst", "preinst", "prerm", "postrm", "triggers", "config"
+    )
+    private val NON_SCRIPT_INFO_EXTS = setOf(
+        "list", "md5sums", "conffiles", "shlibs", "symbols", "clilibs", "menutest", "substvars"
+    )
+    private const val MAX_MAINTAINER_SCRIPT_BYTES = 1024 * 1024L
+    private const val MAX_BIN_SCRIPT_BYTES = 512 * 1024L
 
     internal val TERMUX_APT_KEYRING_FILES = listOf(
         "2096779623.gpg",
@@ -51,6 +60,9 @@ object TermuxPrefixRepair {
         val rewrittenAlternativesFiles: Int = 0,
         val relinkedAlternativesLinks: Int = 0,
         val restoredKeyrings: Int = 0,
+        val rewrittenMaintainerScripts: Int = 0,
+        val rewrittenBinScripts: Int = 0,
+        val configuredPendingPackages: Boolean = false,
         val brokenPackages: List<String> = emptyList(),
         val reinstalledPackages: List<String> = emptyList(),
         val backupDir: String? = null,
@@ -60,7 +72,10 @@ object TermuxPrefixRepair {
             get() = retargetedSymlinks > 0 ||
                 rewrittenAlternativesFiles > 0 ||
                 relinkedAlternativesLinks > 0 ||
-                restoredKeyrings > 0
+                restoredKeyrings > 0 ||
+                rewrittenMaintainerScripts > 0 ||
+                rewrittenBinScripts > 0 ||
+                configuredPendingPackages
     }
 
     internal fun foreignPackagesFor(packageName: String?): List<String> = buildList {
@@ -545,27 +560,313 @@ object TermuxPrefixRepair {
         return fixed
     }
 
+    // ---------------- Maintainer Script, Bin Script & termux-exec Helpers ----------------
+
+    private fun computePathRoots(prefixDir: File, homeDir: File): Pair<String, String> {
+        val cleanPrefix = normalizeDirPath(prefixDir.absolutePath)
+        val filesRoot = prefixDir.parentFile?.let { normalizeDirPath(it.absolutePath) }
+            ?: cleanPrefix.substringBeforeLast('/', "")
+        val appRoot = File(filesRoot).parentFile?.let { normalizeDirPath(it.absolutePath) }
+            ?: filesRoot.substringBeforeLast('/', "")
+        return filesRoot to appRoot
+    }
+
+    private fun startsWithPathBoundary(s: String, pathPrefix: String): Boolean {
+        if (pathPrefix.isEmpty() || !s.startsWith(pathPrefix)) return false
+        if (s.length == pathPrefix.length) return true
+        val next = s[pathPrefix.length]
+        return next == '/' || (!next.isLetterOrDigit() && next != '_' && next != '-' && next != '.')
+    }
+
+    internal fun rewriteTextPathPrefixes(
+        text: String,
+        prefixPath: String,
+        homePath: String,
+        targetPackageName: String? = inferPackageName(File(prefixPath))
+    ): String {
+        if (text.isEmpty() || text.indexOf('\u0000') >= 0) return text
+        val cleanPrefix = normalizeDirPath(prefixPath)
+        val cleanHome = normalizeDirPath(homePath)
+        val prefixFile = File(cleanPrefix)
+        val filesRoot = prefixFile.parentFile?.let { normalizeDirPath(it.absolutePath) }
+            ?: cleanPrefix.substringBeforeLast('/', "")
+        val appRoot = File(filesRoot).parentFile?.let { normalizeDirPath(it.absolutePath) }
+            ?: filesRoot.substringBeforeLast('/', "")
+
+        fun replaceGuarded(input: String, oldPrefix: String, replacement: String): String {
+            if (oldPrefix.isEmpty() || replacement.isEmpty() || oldPrefix == replacement || !input.contains(oldPrefix)) {
+                return input
+            }
+            val hostTmpUnderAncestor = isUnderPath(cleanPrefix, oldPrefix)
+            val escapedOld = Regex.escape(oldPrefix)
+            return Regex("(?<![A-Za-z0-9_./])$escapedOld(?=/|$|[^A-Za-z0-9_.-])").replace(input) { m ->
+                val rest = input.substring(m.range.first)
+                val alreadyTarget = startsWithPathBoundary(rest, cleanPrefix) ||
+                    startsWithPathBoundary(rest, cleanHome) ||
+                    startsWithPathBoundary(rest, filesRoot) ||
+                    startsWithPathBoundary(rest, appRoot) ||
+                    (hostTmpUnderAncestor && startsWithPathBoundary(rest, "$oldPrefix/tmp"))
+                if (alreadyTarget) m.value else replacement
+            }
+        }
+
+        var out = text
+        for (foreignPkg in foreignPackagesFor(targetPackageName)) {
+            for (dataScheme in listOf("/data/data/$foreignPkg", "/data/user/0/$foreignPkg")) {
+                out = replaceGuarded(out, "$dataScheme/files/usr", cleanPrefix)
+                out = replaceGuarded(out, "$dataScheme/files/home", cleanHome)
+                out = replaceGuarded(out, "$dataScheme/files", filesRoot)
+                out = replaceGuarded(out, "$dataScheme/usr", cleanPrefix)
+                out = replaceGuarded(out, "$dataScheme/home", cleanHome)
+                out = replaceGuarded(out, "$dataScheme/cache", "$appRoot/cache")
+            }
+        }
+        return out
+    }
+
+    internal fun rewriteScriptContent(
+        raw: String,
+        prefixDir: File,
+        homeDir: File,
+        packageName: String?,
+        validateShebangExecutable: Boolean = true
+    ): String {
+        if (raw.isEmpty() || raw.indexOf('\u0000') >= 0 || raw.startsWith("\u007fELF")) return raw
+        val cleanPrefix = normalizeDirPath(prefixDir.absolutePath)
+        val cleanHome = normalizeDirPath(homeDir.absolutePath)
+
+        var updated = rewriteTextPathPrefixes(raw, cleanPrefix, cleanHome, packageName)
+        if (!updated.startsWith("#!")) return updated
+
+        val nlIdx = updated.indexOf('\n')
+        val firstLine = if (nlIdx >= 0) updated.substring(0, nlIdx) else updated
+        val rest = if (nlIdx >= 0) updated.substring(nlIdx) else ""
+        val afterHashBang = firstLine.removePrefix("#!").trimStart()
+        val match = Regex("^(\\S+)(.*)$").find(afterHashBang) ?: return updated
+        val rawInterp = match.groupValues[1]
+        val argsSuffix = match.groupValues[2]
+
+        var interp = rewriteTermuxPathTarget(rawInterp, cleanPrefix, cleanHome, packageName)
+        if (validateShebangExecutable && interp != "/system/bin/sh" && interp != "/bin/sh") {
+            val interpFile = File(interp)
+            if (!interpFile.isFile || !interpFile.canExecute()) {
+                val base = interpFile.name
+                val prefixCandidate = File(prefixDir, "bin/$base")
+                val prefixSh = File(prefixDir, "bin/sh")
+                interp = when {
+                    prefixCandidate.isFile && prefixCandidate.canExecute() -> prefixCandidate.absolutePath
+                    prefixSh.isFile && prefixSh.canExecute() -> prefixSh.absolutePath
+                    else -> "/system/bin/sh"
+                }
+            }
+        }
+        val newFirstLine = "#!$interp$argsSuffix"
+        return if (newFirstLine == firstLine) updated else newFirstLine + rest
+    }
+
+    private fun isLooksLikeTextFile(file: File): Boolean {
+        val sample = runCatching {
+            file.inputStream().use { ins ->
+                val buf = ByteArray(512)
+                val n = ins.read(buf)
+                if (n <= 0) ByteArray(0) else buf.copyOf(n)
+            }
+        }.getOrNull() ?: return false
+        if (sample.isEmpty()) return false
+        if (sample.size >= 4 && sample[0] == 0x7f.toByte() && sample[1] == 'E'.code.toByte() && sample[2] == 'L'.code.toByte() && sample[3] == 'F'.code.toByte()) {
+            return false
+        }
+        return sample.none { it == 0.toByte() }
+    }
+
+    private fun writeFileAtomicallyPreservingMode(
+        target: File,
+        content: String,
+        ensureExecutable: Boolean
+    ): Boolean {
+        val parent = target.parentFile ?: return false
+        val wasExec = ensureExecutable || target.canExecute()
+        val origMode = if (isAndroidRuntime()) {
+            runCatching { Os.lstat(target.absolutePath).st_mode and 511 }.getOrNull()
+        } else null
+        val tmp = File(parent, ".${target.name}.tmp.${System.nanoTime()}")
+        return try {
+            tmp.writeText(content)
+            val mode = when {
+                origMode != null && origMode != 0 -> if (wasExec) (origMode or 493) else origMode
+                wasExec -> 493 // 0755
+                else -> 420 // 0644
+            }
+            if (wasExec) {
+                tmp.setExecutable(true, false)
+                tmp.setReadable(true, false)
+            } else {
+                tmp.setReadable(true, false)
+            }
+            runCatching { Os.chmod(tmp.absolutePath, mode) }
+            if (!tmp.renameTo(target)) {
+                tmp.copyTo(target, overwrite = true)
+                tmp.delete()
+                if (wasExec) target.setExecutable(true, false)
+                runCatching { Os.chmod(target.absolutePath, mode) }
+            }
+            true
+        } catch (t: Throwable) {
+            runCatching { tmp.delete() }
+            Log.w(TAG, "Atomic write failed for ${target.absolutePath}: ${t.message}")
+            false
+        }
+    }
+
+    internal fun repairMaintainerScripts(
+        prefixDir: File,
+        homeDir: File,
+        packageName: String?,
+        logs: MutableList<String>
+    ): Int {
+        val infoDir = File(prefixDir, "var/lib/dpkg/info")
+        if (!infoDir.isDirectory) return 0
+
+        val files = infoDir.listFiles()?.filter { f ->
+            if (!f.isFile || isSymlink(f)) return@filter false
+            if (f.name.startsWith(".") || f.name.endsWith(".tmp")) return@filter false
+            if (f.length() !in 1L..MAX_MAINTAINER_SCRIPT_BYTES) return@filter false
+            val ext = f.name.substringAfterLast('.', "")
+            if (ext in NON_SCRIPT_INFO_EXTS) return@filter false
+            ext in MAINTAINER_SCRIPT_EXTS || isLooksLikeTextFile(f)
+        }.orEmpty().sortedBy { it.name }
+
+        var count = 0
+        for (f in files) {
+            if (!isLooksLikeTextFile(f)) continue
+            val raw = runCatching { f.readText() }.getOrNull() ?: continue
+            val ext = f.name.substringAfterLast('.', "")
+            if (ext !in MAINTAINER_SCRIPT_EXTS && !raw.startsWith("#!")) continue
+            val updated = rewriteScriptContent(raw, prefixDir, homeDir, packageName, validateShebangExecutable = true)
+            if (updated != raw) {
+                val execScript = ext in setOf("postinst", "preinst", "prerm", "postrm", "config") || raw.startsWith("#!")
+                if (writeFileAtomicallyPreservingMode(f, updated, ensureExecutable = execScript)) {
+                    count++
+                    logs += "maintainer-script: rewrote ${f.name}"
+                }
+            }
+        }
+        return count
+    }
+
+    internal fun repairBinScriptsAndTermuxExec(
+        prefixDir: File,
+        homeDir: File,
+        packageName: String?,
+        logs: MutableList<String>
+    ): Int {
+        var count = 0
+        val binDir = File(prefixDir, "bin")
+        if (binDir.isDirectory) {
+            val scripts = binDir.listFiles()?.filter { f ->
+                f.isFile && !isSymlink(f) && !f.name.startsWith(".") &&
+                    f.length() in 3L..MAX_BIN_SCRIPT_BYTES && isLooksLikeTextFile(f)
+            }.orEmpty().sortedBy { it.name }
+
+            for (script in scripts) {
+                val raw = runCatching { script.readText() }.getOrNull() ?: continue
+                val updated = rewriteScriptContent(raw, prefixDir, homeDir, packageName, validateShebangExecutable = true)
+                if (updated != raw) {
+                    if (writeFileAtomicallyPreservingMode(script, updated, ensureExecutable = true)) {
+                        count++
+                        if (count <= 40) logs += "bin-script: rewrote ${script.name}"
+                    }
+                }
+            }
+        }
+
+        // Ensure primary termux-exec LD_PRELOAD library & compatibility symlink exist on disk
+        val libDir = File(prefixDir, "lib")
+        if (libDir.isDirectory) {
+            val directSo = File(libDir, "libtermux-exec-direct-ld-preload.so")
+            val linkerSo = File(libDir, "libtermux-exec-linker-ld-preload.so")
+            val activeSo = File(libDir, "libtermux-exec-ld-preload.so")
+            val compatLink = File(libDir, "libtermux-exec.so")
+
+            val preferLinker = if (isAndroidRuntime()) Build.VERSION.SDK_INT >= 29 else false
+            val preferred = when {
+                preferLinker && linkerSo.isFile -> linkerSo
+                directSo.isFile -> directSo
+                linkerSo.isFile -> linkerSo
+                else -> null
+            }
+            if (preferred != null && (!activeSo.exists() ||
+                    (preferLinker && directSo.isFile && activeSo.length() == directSo.length() &&
+                        runCatching { activeSo.readBytes().contentEquals(directSo.readBytes()) }.getOrDefault(false)))
+            ) {
+                val tmp = File(libDir, ".libtermux-exec-ld-preload.so.tmp")
+                runCatching {
+                    preferred.copyTo(tmp, overwrite = true)
+                    runCatching { Os.chmod(tmp.absolutePath, 493) }
+                    if (!tmp.renameTo(activeSo)) {
+                        tmp.copyTo(activeSo, overwrite = true)
+                        tmp.delete()
+                    }
+                    logs += "termux-exec: synced libtermux-exec-ld-preload.so -> ${preferred.name}"
+                }.onFailure { runCatching { tmp.delete() } }
+            }
+            if (activeSo.isFile && !compatLink.exists() && !isSymlink(compatLink)) {
+                setSymlink("libtermux-exec-ld-preload.so", compatLink)
+            }
+        }
+        return count
+    }
+
+    internal fun parsePendingDpkgPackages(statusFile: File): List<String> {
+        if (!statusFile.isFile) return emptyList()
+        val pending = linkedSetOf<String>()
+        var currentPkg: String? = null
+        var needsConfigure = false
+        runCatching {
+            statusFile.forEachLine { line ->
+                if (line.isBlank()) {
+                    if (currentPkg != null && needsConfigure) pending += currentPkg!!
+                    currentPkg = null
+                    needsConfigure = false
+                } else if (line.startsWith("Package:")) {
+                    currentPkg = line.removePrefix("Package:").trim()
+                } else if (line.startsWith("Status:")) {
+                    val v = line.removePrefix("Status:").trim()
+                    needsConfigure = v.contains("half-configured") ||
+                        v.contains("unpacked") ||
+                        v.contains("triggers-awaited") ||
+                        v.contains("triggers-pending")
+                }
+            }
+            if (currentPkg != null && needsConfigure) pending += currentPkg!!
+        }
+        return pending.toList()
+    }
+
     // ---------------- Pre-migration Backups & Shareable Repair Log ----------------
 
     internal fun backupBeforeRepair(prefixDir: File): String? {
         val trustedDir = File(prefixDir, "etc/apt/trusted.gpg.d")
         val altDir = File(prefixDir, "var/lib/dpkg/alternatives")
-        if (!trustedDir.exists() && !altDir.exists()) return null
+        val infoDir = File(prefixDir, "var/lib/dpkg/info")
+        if (!trustedDir.exists() && !altDir.exists() && !infoDir.exists()) return null
 
         val backupBase = File(prefixDir, "var/backups/aura-prefix-repair")
-        val existing = backupBase.listFiles()?.firstOrNull { it.isDirectory }
-        if (existing != null) {
+        val existing = backupBase.listFiles()?.filter { it.isDirectory }?.maxByOrNull { it.name }
+        if (existing != null && File(existing, "dpkg-info-scripts").isDirectory) {
             return existing.absolutePath
         }
 
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val snapshotDir = File(backupBase, stamp).apply { mkdirs() }
+        val snapshotDir = existing ?: File(
+            backupBase,
+            SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+        ).apply { mkdirs() }
 
-        fun copyTreeSafely(srcDir: File, dstDir: File) {
-            if (!srcDir.isDirectory) return
+        fun copyTreeSafely(srcDir: File, dstDir: File, filter: (File) -> Boolean = { true }) {
+            if (!srcDir.isDirectory || dstDir.exists()) return
             dstDir.mkdirs()
             val manifest = StringBuilder()
-            srcDir.listFiles().orEmpty().sortedBy { it.name }.forEach { item ->
+            srcDir.listFiles().orEmpty().filter(filter).sortedBy { it.name }.forEach { item ->
                 val outItem = File(dstDir, item.name)
                 if (isSymlink(item)) {
                     val target = readSymlinkTarget(item).orEmpty()
@@ -581,6 +882,9 @@ object TermuxPrefixRepair {
 
         copyTreeSafely(trustedDir, File(snapshotDir, "trusted.gpg.d"))
         copyTreeSafely(altDir, File(snapshotDir, "alternatives"))
+        copyTreeSafely(infoDir, File(snapshotDir, "dpkg-info-scripts")) { f ->
+            f.name.substringAfterLast('.', "") in MAINTAINER_SCRIPT_EXTS
+        }
         return snapshotDir.absolutePath
     }
 
@@ -592,7 +896,7 @@ object TermuxPrefixRepair {
             logFile.appendText(
                 buildString {
                     appendLine("=== [$stamp] Aura Prefix Repair ($CURRENT_REPAIR_REVISION) ===")
-                    appendLine("symlinks_retargeted=${report.retargetedSymlinks}, alternatives_rewritten=${report.rewrittenAlternativesFiles}, alternatives_relinked=${report.relinkedAlternativesLinks}, keyrings_restored=${report.restoredKeyrings}")
+                    appendLine("symlinks_retargeted=${report.retargetedSymlinks}, alternatives_rewritten=${report.rewrittenAlternativesFiles}, alternatives_relinked=${report.relinkedAlternativesLinks}, keyrings_restored=${report.restoredKeyrings}, maintainer_scripts=${report.rewrittenMaintainerScripts}, bin_scripts=${report.rewrittenBinScripts}, configured_pending=${report.configuredPendingPackages}")
                     appendLine("broken_packages=${if (report.brokenPackages.isEmpty()) "none" else report.brokenPackages.joinToString(",")}")
                     if (!report.backupDir.isNullOrBlank()) appendLine("backup_dir=${report.backupDir}")
                     for (line in detailLogs) {
@@ -757,6 +1061,9 @@ object TermuxPrefixRepair {
         val filesRoot = File(cleanPrefix).parentFile?.let { normalizeDirPath(it.absolutePath) }
             ?: cleanPrefix.substringBeforeLast('/')
         val isAntigem = packageName == "ai.antigem"
+        val skipAntigemTextRewrite = isAntigem ||
+            isUnderPath(cleanPrefix, "/data/data/ai.antigem/files") ||
+            isUnderPath(cleanPrefix, "/data/user/0/ai.antigem/files")
         val isTermux = packageName == "com.termux"
         val targetFilters = buildList {
             if (!isTermux) {
@@ -784,13 +1091,130 @@ object TermuxPrefixRepair {
             ""
         }
 
+        val hookAntigemSed = if (skipAntigemTextRewrite) {
+            ""
+        } else {
+            " \\\n" + """
+        -e 's|/data/data/ai\.antigem/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/user/0/ai\.antigem/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/data/ai\.antigem/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/user/0/ai\.antigem/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/data/ai\.antigem/files|'"${'$'}FILES_ROOT"'|g' \
+        -e 's|/data/user/0/ai\.antigem/files|'"${'$'}FILES_ROOT"'|g'
+            """.trimIndent()
+        }
+
         return """#!/system/bin/sh
 # Managed by Aura AI (edits are overwritten).
-# Keeps symlink targets, APT keyrings, and dpkg alternatives pointing inside runtime ${'$'}PREFIX/${'$'}HOME.
+# Keeps maintainer scripts, bin scripts, symlink targets, APT keyrings, and dpkg alternatives valid in ${'$'}PREFIX/${'$'}HOME.
 PREFIX='$cleanPrefix'
 HOME='$cleanHome'
 FILES_ROOT='$filesRoot'
 PKG_NAME='$packageName'
+SKIP_ANTIGEM_REWRITE='${if (skipAntigemTextRewrite) "1" else "0"}'
+PATH="${'$'}PREFIX/bin:${'$'}PREFIX/bin/applets:/system/bin:/system/xbin:${'$'}{PATH:-}"
+export PREFIX HOME PATH TERMUX__PREFIX="${'$'}PREFIX" TERMUX__ROOTFS="${'$'}FILES_ROOT"
+HOOK_MODE="${'$'}{1:-auto}"
+HOOK_LOG="${'$'}PREFIX/var/log/aura-prefix-hook.log"
+mkdir -p "${'$'}PREFIX/var/log" 2>/dev/null || true
+if [ -f "${'$'}HOOK_LOG" ]; then
+    _sz="$(wc -c < "${'$'}HOOK_LOG" 2>/dev/null || printf '0')"
+    if [ "${'$'}_sz" -gt 65536 ] 2>/dev/null; then
+        tail -c 32768 "${'$'}HOOK_LOG" > "${'$'}HOOK_LOG.tmp" 2>/dev/null && mv -f "${'$'}HOOK_LOG.tmp" "${'$'}HOOK_LOG" 2>/dev/null || true
+    fi
+fi
+log_hook() { printf '[%s] %s\n' "${'$'}HOOK_MODE" "${'$'}*" >> "${'$'}HOOK_LOG" 2>/dev/null || true; }
+
+rewrite_text_file() {
+    _rf="${'$'}1"
+    _default_exec="${'$'}2"
+    [ -f "${'$'}_rf" ] && [ ! -L "${'$'}_rf" ] && [ -s "${'$'}_rf" ] || return 0
+    _has_foreign=0
+    if grep -qE '/data/(data|user/0)/com\.termux/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
+        _has_foreign=1
+    elif [ "${'$'}SKIP_ANTIGEM_REWRITE" != 1 ] && grep -qE '/data/(data|user/0)/ai\.antigem/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
+        _has_foreign=1
+    fi
+    # Check if shebang interpreter is non-executable even if path was already rewritten
+    _l1=""
+    IFS= read -r _l1 < "${'$'}_rf" 2>/dev/null || true
+    _need_shb_fix=0
+    case "${'$'}_l1" in
+        '#!'*)
+            _shb="${'$'}{_l1#\#!}"
+            while [ "${'$'}_shb" != "${'$'}{_shb# }" ] || [ "${'$'}_shb" != "${'$'}{_shb#	}" ]; do
+                _shb="${'$'}{_shb# }"
+                _shb="${'$'}{_shb#	}"
+            done
+            _interp="${'$'}{_shb%% *}"
+            _interp="${'$'}{_interp%%	*}"
+            if [ -n "${'$'}_interp" ] && [ ! -x "${'$'}_interp" ]; then
+                _need_shb_fix=1
+            fi
+            ;;
+    esac
+    [ "${'$'}_has_foreign" = 1 ] || [ "${'$'}_need_shb_fix" = 1 ] || return 0
+
+    _tmp="${'$'}{_rf%/*}/.${'$'}{_rf##*/}.tmp.${'$'}${'$'}"
+    sed \
+        -e 's|/data/data/com\.termux/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/user/0/com\.termux/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/data/com\.termux/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/user/0/com\.termux/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/data/com\.termux/files|'"${'$'}FILES_ROOT"'|g' \
+        -e 's|/data/user/0/com\.termux/files|'"${'$'}FILES_ROOT"'|g' \
+        -e 's|/data/data/com\.termux/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/data/com\.termux/home|'"${'$'}HOME"'|g'${hookAntigemSed} "${'$'}_rf" > "${'$'}_tmp" 2>/dev/null || { rm -f "${'$'}_tmp" 2>/dev/null || true; return 0; }
+
+    # Validate rewritten shebang interpreter exists & is executable; fall back to $PREFIX/bin/sh or /system/bin/sh
+    _nl1=""
+    IFS= read -r _nl1 < "${'$'}_tmp" 2>/dev/null || true
+    case "${'$'}_nl1" in
+        '#!'*)
+            _shb="${'$'}{_nl1#\#!}"
+            while [ "${'$'}_shb" != "${'$'}{_shb# }" ] || [ "${'$'}_shb" != "${'$'}{_shb#	}" ]; do
+                _shb="${'$'}{_shb# }"
+                _shb="${'$'}{_shb#	}"
+            done
+            _interp="${'$'}{_shb%% *}"
+            _interp="${'$'}{_interp%%	*}"
+            _rest="${'$'}{_shb#"${'$'}_interp"}"
+            if [ -n "${'$'}_interp" ] && [ ! -x "${'$'}_interp" ]; then
+                _fb="/system/bin/sh"
+                [ -x "${'$'}PREFIX/bin/sh" ] && _fb="${'$'}PREFIX/bin/sh"
+                _tmp2="${'$'}{_tmp}.shb"
+                printf '#!%s%s\n' "${'$'}_fb" "${'$'}_rest" > "${'$'}_tmp2" 2>/dev/null && \
+                    tail -n +2 "${'$'}_tmp" >> "${'$'}_tmp2" 2>/dev/null && \
+                    mv -f "${'$'}_tmp2" "${'$'}_tmp" 2>/dev/null || rm -f "${'$'}_tmp2" 2>/dev/null || true
+            fi
+            ;;
+    esac
+    if [ "${'$'}_default_exec" = 1 ] || [ -x "${'$'}_rf" ]; then
+        chmod 0755 "${'$'}_tmp" 2>/dev/null || true
+    else
+        chmod 0644 "${'$'}_tmp" 2>/dev/null || true
+    fi
+    if ! cmp -s "${'$'}_rf" "${'$'}_tmp" 2>/dev/null; then
+        mv -f "${'$'}_tmp" "${'$'}_rf" 2>/dev/null && log_hook "rewrote ${_rf}" || rm -f "${'$'}_tmp" 2>/dev/null || true
+    else
+        rm -f "${'$'}_tmp" 2>/dev/null || true
+    fi
+}
+
+# 0a. Rewrite dpkg maintainer scripts (var/lib/dpkg/info/*.postinst|preinst|prerm|postrm|triggers|config)
+if [ -d "${'$'}PREFIX/var/lib/dpkg/info" ]; then
+    for _ms in "${'$'}PREFIX/var/lib/dpkg/info"/*.postinst "${'$'}PREFIX/var/lib/dpkg/info"/*.preinst "${'$'}PREFIX/var/lib/dpkg/info"/*.prerm "${'$'}PREFIX/var/lib/dpkg/info"/*.postrm "${'$'}PREFIX/var/lib/dpkg/info"/*.triggers "${'$'}PREFIX/var/lib/dpkg/info"/*.config; do
+        [ -f "${'$'}_ms" ] && [ ! -L "${'$'}_ms" ] || continue
+        case "${'$'}_ms" in *.triggers) rewrite_text_file "${'$'}_ms" 0 ;; *) rewrite_text_file "${'$'}_ms" 1 ;; esac
+    done
+fi
+
+# 0b. Rewrite text helper scripts in $PREFIX/bin (e.g. termux-exec-ld-preload-lib, pkg)
+if [ -d "${'$'}PREFIX/bin" ]; then
+    for _bs in termux-exec-ld-preload-lib termux-exec-system-linker-exec pkg apt-key dpkg-realpath; do
+        [ -f "${'$'}PREFIX/bin/${'$'}_bs" ] && [ ! -L "${'$'}PREFIX/bin/${'$'}_bs" ] && rewrite_text_file "${'$'}PREFIX/bin/${'$'}_bs" 1
+    done
+fi
 
 rewrite_target() {
     _t="${'$'}1"
@@ -970,14 +1394,14 @@ exit 0
     ): RepairReport {
         synchronized(repairLock) {
             if (!prefixDir.isDirectory) return RepairReport(skipped = true)
-            val cleanPrefix = normalizeDirPath(prefixDir.absolutePath)
-            val cleanHome = normalizeDirPath(homeDir.absolutePath)
             val detailLogs = mutableListOf<String>()
 
             val backupDir = if (createBackup) backupBeforeRepair(prefixDir) else null
             val fixedSymlinks = repairForeignSymlinks(prefixDir, homeDir, packageName, detailLogs)
             val restoredKeyrings = repairAptKeyring(prefixDir, detailLogs)
             val (rewrittenAltFiles, relinkedAltLinks) = repairAlternatives(prefixDir, homeDir, packageName, detailLogs)
+            val fixedMaintainer = repairMaintainerScripts(prefixDir, homeDir, packageName, detailLogs)
+            val fixedBinScripts = repairBinScriptsAndTermuxExec(prefixDir, homeDir, packageName, detailLogs)
             val brokenPkgs = findBrokenDpkgPackages(prefixDir, homeDir, packageName)
 
             val preliminary = RepairReport(
@@ -986,6 +1410,8 @@ exit 0
                 rewrittenAlternativesFiles = rewrittenAltFiles,
                 relinkedAlternativesLinks = relinkedAltLinks,
                 restoredKeyrings = restoredKeyrings,
+                rewrittenMaintainerScripts = fixedMaintainer,
+                rewrittenBinScripts = fixedBinScripts,
                 brokenPackages = brokenPkgs,
                 backupDir = backupDir
             )
@@ -1017,25 +1443,61 @@ exit 0
 
         val prefixDir = LocalEnvironmentManager.getPrefixDir(context)
         val homeDir = LocalEnvironmentManager.getHomeDir(context)
+        val dpkgStatusFile = File(prefixDir, "var/lib/dpkg/status")
+        val pendingDpkgPkgs = parsePendingDpkgPackages(dpkgStatusFile)
 
-        // Fast O(1) check after migration unless forced or pending reinstall still unresolved
-        if (!force && completedRev == CURRENT_REPAIR_REVISION && pendingReinstall.isEmpty()) {
-            // Cheap spot check for broken npm or dangling primary keyring
+        // Fast O(1) check after migration unless forced, pending configure exists, or broken packages remain
+        if (!force && completedRev == CURRENT_REPAIR_REVISION && pendingReinstall.isEmpty() && pendingDpkgPkgs.isEmpty()) {
             val keyringPresent = File(prefixDir, "share/termux-keyring/termux-autobuilds.gpg").let { it.isFile && it.length() > 0L }
             val keyringBroken = keyringPresent && !File(prefixDir, "etc/apt/trusted.gpg.d/termux-autobuilds.gpg").let { it.exists() && it.length() > 0L }
-            val quickBroken = !isNpmHealthy(prefixDir) || keyringBroken
+            val termuxExecPostinst = File(prefixDir, "var/lib/dpkg/info/termux-exec.postinst")
+            val termuxExecPostinstBroken = termuxExecPostinst.isFile && runCatching {
+                val first = termuxExecPostinst.bufferedReader().use { it.readLine().orEmpty() }
+                first.contains("/data/data/com.termux") || first.contains("/data/user/0/com.termux") ||
+                    (context.packageName != "ai.antigem" && first.contains("/data/data/ai.antigem"))
+            }.getOrDefault(false)
+            val quickBroken = !isNpmHealthy(prefixDir) || keyringBroken || termuxExecPostinstBroken
             if (!quickBroken) {
                 return RepairReport(skipped = true)
             }
         }
 
-        LocalEnvironmentManager.ensureTermuxAptAndPrefixPaths(context, force = force)
+        LocalEnvironmentManager.ensureTermuxAptAndPrefixPaths(context, force = true)
         val report = repairPrefixDirectories(
             prefixDir = prefixDir,
             homeDir = homeDir,
             packageName = context.packageName,
             createBackup = true
         )
+
+        var configuredPending = false
+        if (pendingDpkgPkgs.isNotEmpty() || allowPackageReinstall) {
+            val stillPending = parsePendingDpkgPackages(dpkgStatusFile)
+            if (stillPending.isNotEmpty()) {
+                val cleanPrefix = normalizeDirPath(prefixDir.absolutePath)
+                val configureCmd = buildString {
+                    append("export DEBIAN_FRONTEND=noninteractive ")
+                    append("PREFIX='$cleanPrefix' ")
+                    append("HOME='${normalizeDirPath(homeDir.absolutePath)}' ")
+                    append("TERMUX__PREFIX='$cleanPrefix' ")
+                    append("TERMUX__ROOTFS='${prefixDir.parentFile?.let { normalizeDirPath(it.absolutePath) } ?: ""}' ")
+                    append("ANDROID__BUILD_VERSION_SDK='${Build.VERSION.SDK_INT}' ")
+                    append("APT_CONFIG='$cleanPrefix/etc/apt/aura-apt.conf' ")
+                    append("DPKG_ADMINDIR='$cleanPrefix/var/lib/dpkg'; ")
+                    append("dpkg --configure --pending || dpkg --configure -a")
+                }
+                val cfgRes = kotlinx.coroutines.runBlocking {
+                    LocalEnvironmentManager.executeCommand(configureCmd, context = context, timeoutSeconds = 60L)
+                }
+                configuredPending = cfgRes.exitCode == 0
+                writeRepairLog(
+                    prefixDir,
+                    report.copy(configuredPendingPackages = configuredPending),
+                    listOf("dpkg --configure --pending (${stillPending.joinToString(",")}) exit=${cfgRes.exitCode}: ${cfgRes.output.take(400)}")
+                )
+                repairPrefixDirectories(prefixDir, homeDir, context.packageName, createBackup = false)
+            }
+        }
 
         val toReinstall = (report.brokenPackages + pendingReinstall).distinct()
         val reinstalled = mutableListOf<String>()
@@ -1053,7 +1515,7 @@ exit 0
             }
             if (result.exitCode == 0) {
                 reinstalled += toReinstall
-                // Re-verify after reinstall and sweep any newly unpacked symlinks/alternatives
+                // Re-verify after reinstall and sweep any newly unpacked symlinks/alternatives/scripts
                 val afterSweep = repairPrefixDirectories(prefixDir, homeDir, context.packageName, createBackup = false)
                 val remaining = afterSweep.brokenPackages
                 prefs.edit()
@@ -1061,6 +1523,7 @@ exit 0
                     .putStringSet(KEY_PENDING_REINSTALL, remaining.toSet())
                     .apply()
                 return report.copy(
+                    configuredPendingPackages = configuredPending,
                     reinstalledPackages = reinstalled,
                     brokenPackages = remaining
                 )
@@ -1072,7 +1535,10 @@ exit 0
             .putStringSet(KEY_PENDING_REINSTALL, toReinstall.toSet())
             .apply()
 
-        return report.copy(brokenPackages = toReinstall)
+        return report.copy(
+            configuredPendingPackages = configuredPending,
+            brokenPackages = toReinstall
+        )
     }
 
     fun getPendingReinstallPackages(context: Context): Set<String> =

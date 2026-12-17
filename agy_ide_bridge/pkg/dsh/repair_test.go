@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -133,5 +134,157 @@ exit 100
 	_ = os.WriteFile(filepath.Join(binDir, "pkg"), []byte(fmt.Sprintf("#!%s\nexit 1\n", realSh)), 0o755)
 	if err := m.installTermuxPackageList(context.Background(), j, prefix, []string{"nodejs"}); err != nil {
 		t.Fatalf("expected recovery after keyring repair, got %v (log:\n%s)", err, j.Log.String())
+	}
+}
+
+func TestRepairMaintainerAndBinScriptsAndDpkgPending(t *testing.T) {
+	realSh := ""
+	for _, cand := range []string{"/system/bin/sh", "/bin/sh"} {
+		if fi, err := os.Stat(cand); err == nil && !fi.IsDir() {
+			realSh = cand
+			break
+		}
+	}
+	if realSh == "" {
+		t.Skip("no POSIX sh available")
+	}
+
+	tmp := t.TempDir()
+	filesDir := filepath.Join(tmp, "data", "user", "0", "com.aura.ai", "files")
+	home := filepath.Join(filesDir, "home")
+	prefix := filepath.Join(filesDir, "usr")
+	binDir := filepath.Join(prefix, "bin")
+	infoDir := filepath.Join(prefix, "var", "lib", "dpkg", "info")
+	libDir := filepath.Join(prefix, "lib")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(infoDir, 0o755)
+	_ = os.MkdirAll(libDir, 0o755)
+	_ = os.MkdirAll(filepath.Join(prefix, "etc", "tls"), 0o755)
+	_ = os.WriteFile(filepath.Join(prefix, "etc", "tls", "cert.pem"), []byte("cert\n"), 0o644)
+
+	// Valid executable prefix/bin/sh for resolved Termux shebangs
+	prefixSh := filepath.Join(binDir, "sh")
+	_ = os.WriteFile(prefixSh, []byte("#!"+realSh+"\nexit 0\n"), 0o755)
+
+	// 1. Half-configured termux-exec.postinst (non-executable + Termux shebang + Termux paths)
+	postinstPath := filepath.Join(infoDir, "termux-exec.postinst")
+	_ = os.WriteFile(postinstPath, []byte("#!/data/data/com.termux/files/usr/bin/sh\n/data/data/com.termux/files/usr/bin/termux-exec-ld-preload-lib setup -v\n"), 0o644)
+
+	// 2. Maintainer script referencing missing interpreter -> falls back cleanly
+	missingInterpPostinst := filepath.Join(infoDir, "python.postinst")
+	_ = os.WriteFile(missingInterpPostinst, []byte("#!/data/data/com.termux/files/usr/bin/nonexistent-interp -e\nPATH=/data/user/0/com.termux/files/usr/bin\n"), 0o644)
+
+	// 3. Metadata .list file MUST remain untouched (contains original Termux paths intentionally)
+	listPath := filepath.Join(infoDir, "termux-exec.list")
+	origList := "/data/data/com.termux/files/usr/bin/termux-exec-ld-preload-lib\n"
+	_ = os.WriteFile(listPath, []byte(origList), 0o644)
+
+	// 4. $PREFIX/bin script with hardcoded TERMUX__PREFIX fallback
+	ldPreloadHelper := filepath.Join(binDir, "termux-exec-ld-preload-lib")
+	_ = os.WriteFile(ldPreloadHelper, []byte("#!/data/data/com.termux/files/usr/bin/sh\n: \"${TERMUX__PREFIX:=/data/data/com.termux/files/usr}\"\necho \"$TERMUX__PREFIX\"\n"), 0o644)
+
+	// 5. SDK >= 29 preload library mismatch should swap direct -> linker
+	_ = os.WriteFile(filepath.Join(libDir, "libtermux-exec-direct-ld-preload.so"), []byte("DIRECT"), 0o644)
+	_ = os.WriteFile(filepath.Join(libDir, "libtermux-exec-linker-ld-preload.so"), []byte("LINKER"), 0o644)
+	_ = os.WriteFile(filepath.Join(libDir, "libtermux-exec-ld-preload.so"), []byte("DIRECT"), 0o644)
+	t.Setenv("ANDROID__BUILD_VERSION_SDK", "34")
+
+	// Mock dpkg & apt-get to assert --configure --pending + env + clean postinst
+	dpkgLog := filepath.Join(tmp, "dpkg.log")
+	mockDpkg := fmt.Sprintf(`#!%s
+echo "$*" >> %q
+if [ "$1" = "--configure" ] && [ "$2" = "--pending" ]; then
+  if [ ! -x %q ]; then
+    echo "postinst not executable" >&2
+    exit 2
+  fi
+  exit 0
+fi
+exit 0
+`, realSh, dpkgLog, postinstPath)
+	_ = os.WriteFile(filepath.Join(binDir, "dpkg"), []byte(mockDpkg), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "bash"), []byte(fmt.Sprintf("#!%s\nexit 1\n", realSh)), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "pkg"), []byte(fmt.Sprintf("#!%s\nexit 1\n", realSh)), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "apt-get"), []byte(fmt.Sprintf("#!%s\nexit 0\n", realSh)), 0o755)
+
+	m := NewManager(home, home, "")
+	if runtime.GOOS == "android" {
+		t.Setenv("PREFIX", prefix)
+		env := strings.Join(m.env(), "\n")
+		if !strings.Contains(env, "TERMUX__PREFIX="+prefix) {
+			t.Fatalf("expected TERMUX__PREFIX=%s in m.env(), got:\n%s", prefix, env)
+		}
+		if !strings.Contains(env, "TERMUX__ROOTFS="+filesDir) {
+			t.Fatalf("expected TERMUX__ROOTFS=%s in m.env(), got:\n%s", filesDir, env)
+		}
+	}
+
+	j := &installJob{Kind: "install"}
+	if err := m.installTermuxPackageList(context.Background(), j, prefix, []string{"ripgrep"}); err != nil {
+		t.Fatalf("installTermuxPackageList failed: %v (log:\n%s)", err, j.Log.String())
+	}
+
+	gotPostinst, _ := os.ReadFile(postinstPath)
+	if strings.Contains(string(gotPostinst), "/data/data/com.termux") {
+		t.Fatalf("termux-exec.postinst still has com.termux:\n%s", gotPostinst)
+	}
+	if !strings.HasPrefix(string(gotPostinst), "#!"+prefixSh) {
+		t.Fatalf("expected %s shebang, got:\n%s", prefixSh, gotPostinst)
+	}
+	if fi, err := os.Stat(postinstPath); err != nil || fi.Mode().Perm()&0o100 == 0 {
+		t.Fatalf("expected termux-exec.postinst executable, got mode %v err %v", fi.Mode().Perm(), err)
+	}
+
+	gotMissing, _ := os.ReadFile(missingInterpPostinst)
+	if strings.Contains(string(gotMissing), "/data/data/com.termux") || strings.Contains(string(gotMissing), "/data/user/0/com.termux") {
+		t.Fatalf("python.postinst still contains com.termux:\n%s", gotMissing)
+	}
+	if !strings.HasPrefix(string(gotMissing), "#!"+prefixSh+" -e") {
+		t.Fatalf("expected fallback shebang with args, got:\n%s", gotMissing)
+	}
+
+	// If even $PREFIX/bin/sh is missing in another prefix, fallback goes to /system/bin/sh
+	noShPrefix := filepath.Join(t.TempDir(), "data", "user", "0", "com.aura.ai", "files", "usr")
+	noShInfoDir := filepath.Join(noShPrefix, "var", "lib", "dpkg", "info")
+	_ = os.MkdirAll(noShInfoDir, 0o755)
+	badOnly := filepath.Join(noShInfoDir, "nano.postinst")
+	_ = os.WriteFile(badOnly, []byte("#!/data/data/com.termux/files/usr/bin/nonexistent\n"), 0o644)
+	if fixed := repairMaintainerScriptsInPrefix(noShPrefix, filepath.Join(filepath.Dir(noShPrefix), "home"), "com.aura.ai"); fixed != 1 {
+		t.Fatalf("expected nano.postinst repaired, got %d", fixed)
+	}
+	gotNano, _ := os.ReadFile(badOnly)
+	if strings.TrimSpace(string(gotNano)) != "#!/system/bin/sh" {
+		t.Fatalf("expected #!/system/bin/sh fallback, got %q", string(gotNano))
+	}
+
+	// .list untouched
+	gotList, _ := os.ReadFile(listPath)
+	if string(gotList) != origList {
+		t.Fatalf(".list file modified: got %q, want %q", gotList, origList)
+	}
+
+	// bin script rewritten
+	gotHelper, _ := os.ReadFile(ldPreloadHelper)
+	if strings.Contains(string(gotHelper), "/data/data/com.termux") || !strings.Contains(string(gotHelper), prefix) {
+		t.Fatalf("termux-exec-ld-preload-lib not rewritten:\n%s", gotHelper)
+	}
+
+	// preload so synced to linker
+	gotPreload, _ := os.ReadFile(filepath.Join(libDir, "libtermux-exec-ld-preload.so"))
+	if string(gotPreload) != "LINKER" {
+		t.Fatalf("expected linker preload so synced, got %q", string(gotPreload))
+	}
+
+	// dpkg --configure --pending invoked
+	dpkgCalls, _ := os.ReadFile(dpkgLog)
+	if !strings.Contains(string(dpkgCalls), "--configure --pending") {
+		t.Fatalf("expected dpkg --configure --pending call, got:\n%s", dpkgCalls)
+	}
+
+	// Re-running preflight must be a strict no-op (idempotent)
+	s2 := m.repairPrefixPreflight(j, prefix)
+	if s2.maintainerScriptsFixed != 0 || s2.binScriptsFixed != 0 || s2.termuxExecPreloadSync {
+		t.Fatalf("expected idempotent second preflight, got %+v", s2)
 	}
 }

@@ -266,6 +266,10 @@ func (m *Manager) reinstallTermuxPackages(ctx context.Context, j *installJob, pr
 		return nil
 	}
 	m.repairPrefixPreflight(j, prefix)
+	dpkgBin := filepath.Join(prefix, "bin", "dpkg")
+	if _, err := os.Stat(dpkgBin); err == nil {
+		_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "--pending")
+	}
 	aptBin := filepath.Join(prefix, "bin", "apt-get")
 	if _, err := os.Stat(aptBin); err != nil {
 		return err
@@ -389,10 +393,10 @@ func (m *Manager) installTermuxPackageList(ctx context.Context, j *installJob, p
 	}
 	m.repairPrefixPreflight(j, prefix)
 
-	// Clear any interrupted dpkg journal before invoking pkg/apt.
+	// Clear any interrupted dpkg journal/half-configured packages before invoking pkg/apt.
 	dpkgBin := filepath.Join(prefix, "bin", "dpkg")
 	if _, err := os.Stat(dpkgBin); err == nil {
-		_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "-a")
+		_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "--pending")
 	}
 
 	pkgBin := filepath.Join(prefix, "bin", "pkg")
@@ -423,7 +427,7 @@ func (m *Manager) installTermuxPackageList(ctx context.Context, j *installJob, p
 	if err := m.runLogged(ctx, j, "", aptBin, installArgs...); err != nil {
 		m.repairPrefixPreflight(j, prefix)
 		if _, dErr := os.Stat(dpkgBin); dErr == nil {
-			_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "-a")
+			_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "--pending")
 		}
 		if retryErr := m.runLogged(ctx, j, "", aptBin, installArgs...); retryErr != nil {
 			return fmt.Errorf("apt-get install step failed for %s: %w", strings.Join(need, ", "), retryErr)

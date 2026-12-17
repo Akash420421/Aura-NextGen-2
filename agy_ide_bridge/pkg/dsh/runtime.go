@@ -61,6 +61,9 @@ func (m *Manager) buildEnv(prefix string) []string {
 		hasAptConf := false
 		hasDpkgAdmindir := false
 		hasDebianFrontend := false
+		hasTermuxPrefix := false
+		hasTermuxRootfs := false
+		hasTermuxAppDataDir := false
 		for _, e := range env {
 			if strings.HasPrefix(e, "APT_CONFIG=") && len(e) > len("APT_CONFIG=") {
 				hasAptConf = true
@@ -68,6 +71,12 @@ func (m *Manager) buildEnv(prefix string) []string {
 				hasDpkgAdmindir = true
 			} else if strings.HasPrefix(e, "DEBIAN_FRONTEND=") && len(e) > len("DEBIAN_FRONTEND=") {
 				hasDebianFrontend = true
+			} else if strings.HasPrefix(e, "TERMUX__PREFIX=") && len(e) > len("TERMUX__PREFIX=") {
+				hasTermuxPrefix = true
+			} else if strings.HasPrefix(e, "TERMUX__ROOTFS=") && len(e) > len("TERMUX__ROOTFS=") {
+				hasTermuxRootfs = true
+			} else if strings.HasPrefix(e, "TERMUX_APP__DATA_DIR=") && len(e) > len("TERMUX_APP__DATA_DIR=") {
+				hasTermuxAppDataDir = true
 			}
 		}
 		if !hasTmp {
@@ -75,6 +84,17 @@ func (m *Manager) buildEnv(prefix string) []string {
 		}
 		if !hasPrefix {
 			env = append(env, "PREFIX="+cleanPrefix)
+		}
+		if !hasTermuxPrefix {
+			env = append(env, "TERMUX__PREFIX="+cleanPrefix)
+		}
+		filesDir := filepath.Dir(cleanPrefix)
+		if !hasTermuxRootfs && filesDir != "" && filesDir != "/" && filesDir != "." {
+			env = append(env, "TERMUX__ROOTFS="+filesDir)
+		}
+		appDataDir := filepath.Dir(filesDir)
+		if !hasTermuxAppDataDir && appDataDir != "" && appDataDir != "/" && appDataDir != "." {
+			env = append(env, "TERMUX_APP__DATA_DIR="+appDataDir)
 		}
 		if !hasAptConf {
 			aptConf := filepath.Join(cleanPrefix, "etc", "apt", "aura-apt.conf")
