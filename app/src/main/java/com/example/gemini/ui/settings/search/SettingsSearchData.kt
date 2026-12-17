@@ -23,7 +23,7 @@ internal object SettingsSearchData {
         SettingsSection.CLAUDE_PAGE -> ClaudeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.OPENCODE_PAGE -> OpenCodeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.CODEX_PAGE -> CodexSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
-        SettingsSection.DSH_PAGE -> DshSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
+        SettingsSection.DSH_PAGE -> DshSettingsPage.entries.filter { it != DshSettingsPage.BROWSER }.map { Triple(it.name, it.title, it.subtitle) }
         else -> emptyList()
     }
 

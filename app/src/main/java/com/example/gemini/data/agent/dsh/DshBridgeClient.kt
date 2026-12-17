@@ -405,9 +405,9 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
         client.newCall(request).execute().use { resp ->
             val text = resp.body?.string().orEmpty()
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
-            if (resp.code == 404 && !isJson) throw DshUnavailableException("This server has no DeepSeek Harness support yet. Update and restart the server.", outdated = true)
+            if (resp.code == 404 && !isJson) throw DshUnavailableException("This server has no Open Aura IDE support yet. Update and restart the server.", outdated = true)
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
-                throw DshUnavailableException("The server was started with DeepSeek Harness turned off. Restart it to use it.", disabled = true)
+                throw DshUnavailableException("The server was started with Open Aura IDE turned off. Restart it to use it.", disabled = true)
             }
             if (!resp.isSuccessful && !isJson) error(text.trim().take(200).ifBlank { "HTTP ${resp.code}" })
             text
@@ -441,7 +441,7 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
         val o = answer(execute(post("/rpc", body)))
         if (o.bool("success") != true) {
             throw DshRpcException(
-                o.str("error")?.take(400) ?: "DeepSeek Harness did not answer",
+                o.str("error")?.take(400) ?: "Open Aura IDE did not answer",
                 code = o.long("code")?.toInt(),
                 unavailable = o.bool("dsh_unavailable") == true,
                 notInstalled = o.bool("not_installed") == true
@@ -452,7 +452,7 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
 
     /** Answers a waiting request (question, approval) with [result]. */
     suspend fun reply(key: String, result: JsonElement): Result<Unit> = runCatching {
-        checked(execute(post("/requests/$key/reply", buildJsonObject { put("result", result) })), "DeepSeek Harness did not take the answer")
+        checked(execute(post("/requests/$key/reply", buildJsonObject { put("result", result) })), "Open Aura IDE did not take the answer")
     }
 
     /** Requests waiting for an answer (questions, approvals), each `{key, method, params, session_id, seq}`. */
@@ -501,11 +501,11 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
 
     suspend fun status(): Result<DshStatus> = runCatching { DshJson.decodeFromString<DshStatus>(execute(get("/status"))) }
 
-    suspend fun start(): Result<Unit> = runCatching { checked(execute(post("/start")), "DeepSeek Harness did not start") }
+    suspend fun start(): Result<Unit> = runCatching { checked(execute(post("/start")), "Open Aura IDE did not start") }
 
-    suspend fun restart(): Result<Unit> = runCatching { checked(execute(post("/restart")), "DeepSeek Harness did not restart") }
+    suspend fun restart(): Result<Unit> = runCatching { checked(execute(post("/restart")), "Open Aura IDE did not restart") }
 
-    suspend fun stopProcess(): Result<Unit> = runCatching { checked(execute(post("/stop")), "DeepSeek Harness did not stop") }
+    suspend fun stopProcess(): Result<Unit> = runCatching { checked(execute(post("/stop")), "Open Aura IDE did not stop") }
 
     /** Starts installing ("install"), updating ("update") or removing ("remove") dsh on the server. */
     suspend fun startCliJob(action: String, deleteSettings: Boolean = false): Result<DshCliJob> = runCatching {

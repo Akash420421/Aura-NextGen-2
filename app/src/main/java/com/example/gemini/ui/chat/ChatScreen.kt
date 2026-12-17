@@ -3645,8 +3645,8 @@ fun ChatScreen(
                             else systemConnectionState.canSend,
                         isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
-                            com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "DeepSeek Harness is not installed yet. See Settings → DeepSeek Harness."
-                            com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use DeepSeek Harness."
+                            com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "Open Aura IDE is not installed yet. See Settings → Open Aura IDE."
+                            com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use Open Aura IDE."
                             else -> "The server is offline. Start it to send messages."
                         } else if (isCodexChat) when (codexState) {
                             com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Intelligent CLI is not installed yet. See Settings → Intelligent."

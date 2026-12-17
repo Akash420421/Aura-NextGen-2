@@ -139,7 +139,7 @@ object JarvisMcp {
             "goal" to prop("string", "Full instructions for the task's agent: what to do, where, constraints, how to verify and what to report back"),
             "title" to prop("string", "Short name, 2-5 words (e.g. \"Release build\")"),
             "team" to prop("string", "One of your teams (jarvis_team_create): its agent, model, project and role are used unless given here"),
-            "agent" to prop("string", "claude, agy, opencode, codex or dsh (default: the team's, else the app's new-chat agent). OpenCode runs any provider's models (OpenAI-compatible, NVIDIA, Groq, free models); Codex is OpenAI's agent on the user's ChatGPT plan; dsh is DeepSeek Harness (your API keys and endpoints)", listOf("claude", "agy", "opencode", "codex", "dsh")),
+            "agent" to prop("string", "claude, agy, opencode, codex or dsh (default: the team's, else the app's new-chat agent). OpenCode runs any provider's models (OpenAI-compatible, NVIDIA, Groq, free models); Codex is OpenAI's agent on the user's ChatGPT plan; dsh is Open Aura IDE (your API keys and endpoints)", listOf("claude", "agy", "opencode", "codex", "dsh")),
             "model" to prop("string", "Model id or part of its name (default: the team's, else the agent's default)"),
             "effort" to prop("string", "Reasoning effort / thinking level for claude (low, medium, high, xhigh, max), codex (e.g. low, medium, high, xhigh) or dsh (e.g. off, low, medium, high, max); default: the model's default. AGY has a model per thinking level: choose it with model instead"),
             "project" to prop("string", "Project name or path to work in (default: the team's, else the active project)"),
@@ -234,7 +234,7 @@ object JarvisMcp {
             "refresh" to prop("boolean", "Fetch fresh numbers first (default true)")))
         // ---- chats
         put(tool("jarvis_list_chats",
-            "List chats of Claude Code, Antigravity, OpenCode, Codex and DeepSeek Harness, newest first, with paging. Jarvis' own hidden chats are left out unless asked for.",
+            "List chats of Claude Code, Antigravity, OpenCode, Codex and Open Aura IDE, newest first, with paging. Jarvis' own hidden chats are left out unless asked for.",
             emptyList(),
             "agent" to prop("string", "Only this agent", listOf("all", "claude", "agy", "opencode", "codex", "dsh")),
             "running" to prop("boolean", "Only chats that are working right now"),
@@ -297,7 +297,7 @@ object JarvisMcp {
             "model" to prop("string", "Model id or part of its name, e.g. opus, sonnet, flash"),
             "scope" to prop("string", "screen (default) or jarvis", listOf("screen", "jarvis"))))
         put(tool("jarvis_set_effort",
-            "Set the reasoning effort (thinking level) of a Claude Code, Codex or DeepSeek Harness chat: with id that chat or task, without id the chat on screen. Applies to the chat's next message.",
+            "Set the reasoning effort (thinking level) of a Claude Code, Codex or Open Aura IDE chat: with id that chat or task, without id the chat on screen. Applies to the chat's next message.",
             listOf("level"),
             "level" to prop("string", "claude: low, medium, high, xhigh, max; codex: e.g. low, medium, high, xhigh; dsh: model's levels; or default"),
             "id" to prop("string", "Chat or task id to change (default: the chat on screen)")))
@@ -830,7 +830,7 @@ object JarvisMcp {
         "agy", "antigravity" -> AgentKind.AGY
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
-        "dsh", "deepseek", "deepseek harness" -> AgentKind.DSH
+        "dsh", "open aura ide", "open aura" -> AgentKind.DSH
         "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
@@ -855,7 +855,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "DeepSeek Harness"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {

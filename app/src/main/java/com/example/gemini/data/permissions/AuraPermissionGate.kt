@@ -69,7 +69,7 @@ object AuraPermissionGate {
         val type: PermissionType,
         val title: String,
         val message: String,
-        val allowLabel: String = "Allow Permission",
+        val allowLabel: String = "Allow",
         val onRetry: (() -> Unit)? = null
     )
 
@@ -148,7 +148,7 @@ object AuraPermissionGate {
         type: PermissionType,
         title: String,
         message: String,
-        allowLabel: String = "Allow Permission",
+        allowLabel: String = "Allow",
         onRetry: (() -> Unit)? = null
     ) {
         if (isGranted(context, type)) {
@@ -184,56 +184,58 @@ object AuraPermissionGate {
             Log.i(TAG, "Queued foreground permission prompt: $type ($title)")
         } else {
             activeBackgroundRequest = req
-            _pendingRequest.value = req
+            if (!isGranted(context, PermissionType.OVERLAY)) {
+                _pendingRequest.value = req
+            }
             PermissionOverlayService.show(context, req)
             Log.i(TAG, "Dispatched background overlay permission prompt: $type ($title)")
         }
     }
 
-    fun requestDndAccess(context: Context, actionDescription: String = "Do Not Disturb aur ringer/mute volume change", onRetry: (() -> Unit)? = null) {
+    fun requestDndAccess(context: Context, actionDescription: String = "ringtone and volume levels", onRetry: (() -> Unit)? = null) {
         request(
             context = context,
             type = PermissionType.NOTIFICATION_POLICY,
-            title = "Do Not Disturb Access Needed",
-            message = "$actionDescription karne ke liye Do Not Disturb Access permission chahiye. Agar aap Allow karte hain to main ye kaam turant kar sakta hoon.",
-            allowLabel = "Allow Permission",
+            title = "Do Not Disturb Access",
+            message = "Allow Do Not Disturb access in Settings to change $actionDescription.",
+            allowLabel = "Open Settings",
             onRetry = onRetry
         )
     }
 
-    fun requestWriteSettings(context: Context, actionDescription: String = "Brightness aur system settings change", onRetry: (() -> Unit)? = null) {
+    fun requestWriteSettings(context: Context, actionDescription: String = "brightness and device settings", onRetry: (() -> Unit)? = null) {
         request(
             context = context,
             type = PermissionType.WRITE_SETTINGS,
-            title = "Modify System Settings Permission",
-            message = "$actionDescription karne ke liye Modify System Settings permission chahiye. Agar aap Allow karte hain to main ye kaam turant kar sakta hoon.",
-            allowLabel = "Allow Permission",
+            title = "Modify System Settings",
+            message = "Allow Modify System Settings to adjust $actionDescription.",
+            allowLabel = "Open Settings",
             onRetry = onRetry
         )
     }
 
-    fun requestAccessibility(context: Context, actionDescription: String = "Screen & Chrome control", onRetry: (() -> Unit)? = null) {
+    fun requestAccessibility(context: Context, actionDescription: String = "screen inspection and control", onRetry: (() -> Unit)? = null) {
         request(
             context = context,
             type = PermissionType.ACCESSIBILITY,
-            title = "Accessibility Service Permission",
-            message = "$actionDescription ke liye Aura AI Automation enable karni hogi. Agar aap Allow karte hain to main ye kaam turant kar sakta hoon.",
-            allowLabel = "Open Accessibility Settings",
+            title = "Accessibility Access",
+            message = "Enable Aura AI Automation in Accessibility settings for $actionDescription.",
+            allowLabel = "Open Settings",
             onRetry = onRetry
         )
     }
 
     fun requestMediaImagesPermission(
         context: Context,
-        actionDescription: String = "Gallery se photos padhne aur bhejne",
+        actionDescription: String = "reading and sharing gallery photos",
         onRetry: (() -> Unit)? = null
     ) {
         request(
             context = context,
             type = PermissionType.READ_MEDIA_IMAGES,
-            title = "Photos & Media Permission",
-            message = "$actionDescription ke liye Photos permission chahiye. Allow tap karein.",
-            allowLabel = "Allow Photos Access",
+            title = "Photos & Media",
+            message = "Allow access to Photos & Media for $actionDescription.",
+            allowLabel = "Allow",
             onRetry = onRetry
         )
     }
@@ -242,9 +244,9 @@ object AuraPermissionGate {
         request(
             context = context,
             type = PermissionType.BATTERY_OPTIMIZATION,
-            title = "Battery Optimization Exemption",
-            message = "Vivo/MIUI/Samsung background restrictions Aura AI Automation ko band kar sakti hain. Battery optimization se exempt karein?",
-            allowLabel = "Exempt Battery",
+            title = "Battery Exemption",
+            message = "Exempt Aura AI from battery optimization so background automation stays reliable.",
+            allowLabel = "Open Settings",
             onRetry = onRetry
         )
     }
@@ -433,9 +435,9 @@ object AuraPermissionGate {
                 request(
                     context = context,
                     type = PermissionType.OVERLAY,
-                    title = "Display Over Other Apps Permission",
-                    message = "YouTube/Instagram jaise apps ke upar Aura ke permission popups dikhane ke liye Display Over Other Apps allow karein.",
-                    allowLabel = "Allow Overlay"
+                    title = "Display Over Other Apps",
+                    message = "Allow Aura AI to show permission prompts while you use other apps.",
+                    allowLabel = "Open Settings"
                 )
             }
         }

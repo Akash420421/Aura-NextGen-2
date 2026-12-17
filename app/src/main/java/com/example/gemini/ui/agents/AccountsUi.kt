@@ -397,7 +397,7 @@ fun AccountsDialog(
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 38.dp) },
-                            title = "DeepSeek Harness",
+                            title = "Open Aura IDE",
                             subtitle = if (entry.isReady) dshFacts.joinToString(" · ").ifBlank { "Connected & ready" } else entry.detail ?: "Tap to configure",
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {

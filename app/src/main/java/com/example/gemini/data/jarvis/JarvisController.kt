@@ -594,7 +594,7 @@ object JarvisController {
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
-        AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.DSH -> "Open Aura IDE"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -1815,12 +1815,12 @@ object JarvisController {
     private suspend fun sendDsh(prompt: String) {
         val b = jarvisDsh
         if (b.state.value.isBlocking || b.state.value == com.example.gemini.data.agent.dsh.DshState.CHECKING) b.refreshStatus()
-        if (b.state.value.isBlocking) throw JarvisSetupException("DeepSeek Harness is not available: ${b.state.value.label}. Check Settings, DeepSeek Harness.")
+        if (b.state.value.isBlocking) throw JarvisSetupException("Open Aura IDE is not available: ${b.state.value.label}. Check Settings, Open Aura IDE.")
         val wanted = JarvisPreferences.modelId.value
         if (wanted.isNotBlank()) {
             if (b.models.value.isEmpty()) { b.refreshModels(); var w = 0; while (b.models.value.isEmpty() && w < 80) { delay(250); w++ } }
             if (b.availableModels.value.isNotEmpty() && b.availableModels.value.none { it.id == wanted }) {
-                throw JarvisSetupException("The model I'm set to, ${b.modelLabel(wanted)}, is not available in DeepSeek Harness anymore. Pick another one in Settings, Jarvis, Agent.")
+                throw JarvisSetupException("The model I'm set to, ${b.modelLabel(wanted)}, is not available in Open Aura IDE anymore. Pick another one in Settings, Jarvis, Agent.")
             }
         }
         var id = JarvisPreferences.currentChatId.value
@@ -1907,7 +1907,7 @@ object JarvisController {
         AgentKind.DSH -> {
             val b = vm.dshBackend
             val levels = b.effortsOf(modelId ?: b.selectedModelId.value)
-            if (levels.isEmpty()) Result.failure(IllegalArgumentException("This DeepSeek Harness model has no reasoning effort (or its models are not loaded yet)."))
+            if (levels.isEmpty()) Result.failure(IllegalArgumentException("This Open Aura IDE model has no reasoning effort (or its models are not loaded yet)."))
             else Result.success(levels)
         }
         AgentKind.AGY -> Result.failure(IllegalArgumentException(
@@ -1953,10 +1953,10 @@ object JarvisController {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name -> jarvisDsh
                     vm.currentConversation.value?.id == id -> vm.dshBackend
                     task != null -> task
-                    else -> JarvisDriver.dshOf(id) ?: return "That DeepSeek Harness chat is not open: show it first with jarvis_open_chat, then set its effort."
+                    else -> JarvisDriver.dshOf(id) ?: return "That Open Aura IDE chat is not open: show it first with jarvis_open_chat, then set its effort."
                 }
                 val levels = b.effortsOf(b.selectedModelId.value)
-                if (levels.isEmpty()) return "This DeepSeek Harness model has no reasoning effort (or its models are not loaded yet)."
+                if (levels.isEmpty()) return "This Open Aura IDE model has no reasoning effort (or its models are not loaded yet)."
                 val chosen = level ?: b.defaultEffortOf(b.selectedModelId.value) ?: ""
                 if (chosen.isNotEmpty() && chosen !in levels) return "This chat's model supports these efforts: ${levels.joinToString()} (or default)."
                 b.selectEffort(chosen)

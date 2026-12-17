@@ -205,7 +205,7 @@ func (m *Manager) dshCommand() (*exec.Cmd, error) {
 	}
 	node := m.nodeBin()
 	if node == "" {
-		return nil, fmt.Errorf("Node.js was not found: DeepSeek Harness needs Node.js %s or newer", minNodeVersion)
+		return nil, fmt.Errorf("Node.js was not found: Open Aura IDE needs Node.js %s or newer", minNodeVersion)
 	}
 	cmd := exec.Command(node, m.dshArgs(m.l.current(), args...)...)
 	cmd.Env = m.env()

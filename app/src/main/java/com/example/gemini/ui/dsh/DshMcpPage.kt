@@ -285,7 +285,7 @@ fun DshMcpPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend, onOpen
         servers.filter { it.transport == DSH_MCP_STDIO && ReaManager.isReaCommand(it.command) }.associate { it.name to it.env }
     }
     if (showReaDialog) com.example.gemini.ui.settings.ReaServerDialog(
-        agent = "DeepSeek Harness",
+        agent = "Open Aura IDE",
         existing = reaServers,
         takenNames = servers.map { it.name }.toSet(),
         canReplace = true,
@@ -317,9 +317,9 @@ fun DshMcpPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend, onOpen
         ClaudeCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Tools DeepSeek Harness can call", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Tools Open Aura IDE can call", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Text(
-                        "Servers added here are mounted into every DeepSeek Harness chat. The model sees their tools as mcp__name__tool. Local commands run on the server.",
+                        "Servers added here are mounted into every Open Aura IDE chat. The model sees their tools as mcp__name__tool. Local commands run on the server.",
                         fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }
@@ -369,7 +369,7 @@ fun DshMcpPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend, onOpen
                     Icon(Icons.Outlined.Info, null, tint = AppColors.warning, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        "Applies when DeepSeek Harness restarts (it does by itself once no reply is running)",
+                        "Applies when Open Aura IDE restarts (it does by itself once no reply is running)",
                         fontSize = 11.5.sp, color = AppColors.warning
                     )
                 }
@@ -420,7 +420,7 @@ fun DshMcpPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend, onOpen
         AlertDialog(
             onDismissRequest = { toRemove = null },
             title = { Text("Remove ${srv.name}?", fontWeight = FontWeight.Bold) },
-            text = { Text("DeepSeek Harness chats will no longer have its tools.") },
+            text = { Text("Open Aura IDE chats will no longer have its tools.") },
             confirmButton = {
                 TextButton(onClick = { toRemove = null; removeServer(srv) }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             },
@@ -501,7 +501,7 @@ private fun DshMcpServerDialog(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Text(
-                        "It runs on the server, where DeepSeek Harness runs.",
+                        "It runs on the server, where Open Aura IDE runs.",
                         fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                     )
                 }

@@ -65,7 +65,7 @@ private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.CODEX -> "Codex"
     AgentKind.AGY -> "Antigravity (agy)"
     AgentKind.OPENCODE -> "OpenCode"
-    AgentKind.DSH -> "DeepSeek Harness"
+    AgentKind.DSH -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
 }
 
@@ -130,7 +130,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
             "OpenCode can't load Claude Code, Codex or Antigravity plugin bundles: install their skills (their skills/ folders) and MCP servers separately instead."
         )
         AgentKind.DSH -> listOf(
-            "DeepSeek Harness plugins are npm packages installed in Aura AI (Settings → DeepSeek Harness → Plugins); it can't load Claude Code, Codex or Antigravity plugin bundles: install their skills and MCP servers separately instead."
+            "Open Aura IDE plugins are npm packages installed in Aura AI (Settings → Open Aura IDE → Plugins); it can't load Claude Code, Codex or Antigravity plugin bundles: install their skills and MCP servers separately instead."
         )
         AgentKind.API_KEY -> listOf("Skip plugins: direct API chat has none.")
     }
@@ -139,7 +139,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.CODEX -> "`codex mcp add <name> -- <command> [args]`, or `codex mcp add <name> --url <url>`; check with `codex mcp list`"
         AgentKind.AGY -> "`agy mcp add <name> <command> [args]` (flags go before the name), or `agy mcp add <name> <url>`; check with `agy mcp list`"
         AgentKind.OPENCODE -> "`opencode mcp add --global <name> -- <command> [args]`, or `opencode mcp add --global <name> --url <url>`; check with `opencode mcp list`"
-        AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Aura AI (Settings → DeepSeek Harness → MCP servers), with the command or URL to use"
+        AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Aura AI (Settings → Open Aura IDE → MCP servers), with the command or URL to use"
         AgentKind.API_KEY -> "skip MCP servers: direct API chat has no tools"
     }
     return buildString {

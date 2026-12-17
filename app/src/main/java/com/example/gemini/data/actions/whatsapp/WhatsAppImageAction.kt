@@ -36,7 +36,7 @@ class WhatsAppImageAction : VoiceAction {
         confirmed: Boolean = true
     ): ActionResult = withContext(Dispatchers.IO) {
         if (!AuraPermissionGate.isGranted(context, AuraPermissionGate.PermissionType.READ_MEDIA_IMAGES)) {
-            AuraPermissionGate.requestMediaImagesPermission(context, "Gallery se photos WhatsApp par bhejne")
+            AuraPermissionGate.requestMediaImagesPermission(context, "sending gallery photos on WhatsApp")
             return@withContext ActionResult.NeedsPermission(
                 permissionName = "READ_MEDIA_IMAGES",
                 message = "Gallery photos access karne ke liye Photos permission allow popup screen par dikhaya hai."
@@ -69,9 +69,9 @@ class WhatsAppImageAction : VoiceAction {
                         AuraPermissionGate.request(
                             context = context,
                             type = AuraPermissionGate.PermissionType.READ_CONTACTS,
-                            title = "Contacts Permission Needed",
-                            message = "'$contactName' ka WhatsApp number dhoondhne ke liye Contacts permission allow karein.",
-                            allowLabel = "Allow Contacts"
+                            title = "Contacts Access",
+                            message = "Allow Contacts access to find $contactName on WhatsApp.",
+                            allowLabel = "Allow"
                         )
                         ActionResult.NeedsPermission(
                             permissionName = "READ_CONTACTS",

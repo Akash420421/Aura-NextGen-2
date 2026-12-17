@@ -762,7 +762,7 @@ class DshTranscript(var sessionId: String = "") {
                 }
                 // (a compaction the user stopped: its end says so once, quietly)
                 "command/done" -> if (d.str("kind") == "error" && !isStopNotice(d.str("text"))) {
-                    content.add(errorMarker("Command failed", d.str("text").orEmpty().ifBlank { "DeepSeek Harness could not run the command." }))
+                    content.add(errorMarker("Command failed", d.str("text").orEmpty().ifBlank { "Open Aura IDE could not run the command." }))
                 }
                 "compaction/end" -> {
                     val err = d.str("error") ?: d.o("error").str("message")
@@ -780,7 +780,7 @@ class DshTranscript(var sessionId: String = "") {
                             content.add(errorMarker(errorTitle(e), e.str("message") ?: "The model request failed."))
                         }
                         "max-tokens" -> content.add(errorMarker("Reply cut off",
-                            "The reply reached its output token limit (Settings → DeepSeek Harness → Providers → Max output tokens)."))
+                            "The reply reached its output token limit (Settings → Open Aura IDE → Providers → Max output tokens)."))
                     }
                     if (t > 0) lastAt = t
                 }
@@ -1047,7 +1047,7 @@ class DshTranscript(var sessionId: String = "") {
     }
 
     private fun questionnaireOf(q: Question): ChoiceQuestionnaire? {
-        var title = "DeepSeek Harness has a question"
+        var title = "Open Aura IDE has a question"
         val questions = q.questions.mapNotNull { o ->
             val qid = o.str("id") ?: return@mapNotNull null
             val opts = o.a("options").orEmpty().mapNotNull { it.obj() }
@@ -1111,7 +1111,7 @@ class DshTranscript(var sessionId: String = "") {
                 code == "INVALID_REQUEST" -> "The provider refused the request"
                 code.contains("CONTEXT") -> "The conversation is too long"
                 status != null && status >= 500 -> "The provider had an error"
-                else -> "DeepSeek Harness error"
+                else -> "Open Aura IDE error"
             }
         }
 

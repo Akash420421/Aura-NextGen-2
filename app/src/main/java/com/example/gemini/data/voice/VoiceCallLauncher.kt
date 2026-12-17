@@ -128,9 +128,9 @@ object VoiceCallLauncher {
             .setIntent(Intent(context, VoiceCallLaunchActivity::class.java).setAction(ACTION_CALL))
             .build()
 
-    /** "Voice call" in the launcher's long-press menu of the app icon (it can be dragged to the home screen from there). */
+    /** "Voice call" in the launcher's long-press menu of the app icon (hidden from launcher). */
     fun publishShortcut(context: Context) {
-        runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut(context)) }
+        runCatching { ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(SHORTCUT_ID)) }
             .onFailure { Log.w(TAG, "shortcut: ${it.message}") }
     }
 

@@ -47,9 +47,9 @@ object FoneClawSystemTools {
             AuraPermissionGate.request(
                 context = context,
                 type = AuraPermissionGate.PermissionType.READ_SMS,
-                title = "SMS Read Permission",
-                message = "Recent SMS / OTP messages padhne ke liye SMS permission allow karein.",
-                allowLabel = "Allow SMS"
+                title = "SMS Access",
+                message = "Allow SMS access to read recent messages and OTP codes.",
+                allowLabel = "Allow"
             )
             return JSONObject().put("status", "permission_required").put("permission", "READ_SMS")
                 .put("message", "SMS permission required. Allow popup screen par dikha diya hai.")
@@ -109,9 +109,9 @@ object FoneClawSystemTools {
             AuraPermissionGate.request(
                 context = context,
                 type = AuraPermissionGate.PermissionType.READ_CALL_LOG,
-                title = "Call Log Permission",
-                message = "Recent ya missed calls dekhne ke liye Call Logs permission allow karein.",
-                allowLabel = "Allow Call Logs"
+                title = "Call Log Access",
+                message = "Allow Call Log access to view recent or missed calls.",
+                allowLabel = "Allow"
             )
             return JSONObject().put("status", "permission_required").put("permission", "READ_CALL_LOG")
                 .put("message", "Call log permission popup screen par dikha diya hai.")
@@ -232,9 +232,9 @@ object FoneClawSystemTools {
             AuraPermissionGate.request(
                 context = context,
                 type = AuraPermissionGate.PermissionType.READ_CALENDAR,
-                title = "Calendar Permission",
-                message = "Upcoming calendar events dekhne ke liye Calendar permission allow karein.",
-                allowLabel = "Allow Calendar"
+                title = "Calendar Access",
+                message = "Allow Calendar access to view upcoming events.",
+                allowLabel = "Allow"
             )
             return JSONObject().put("status", "permission_required").put("permission", "READ_CALENDAR")
                 .put("message", "Calendar permission popup screen par dikha diya hai.")
@@ -401,7 +401,7 @@ object FoneClawSystemTools {
 
     fun openLatestMediaOrScreenshot(context: Context, screenshotsOnly: Boolean = true, oneBasedIndex: Int = 1): JSONObject {
         if (!AuraPermissionGate.isGranted(context, AuraPermissionGate.PermissionType.READ_MEDIA_IMAGES)) {
-            AuraPermissionGate.requestMediaImagesPermission(context, "Gallery / Screenshot kholne")
+            AuraPermissionGate.requestMediaImagesPermission(context, "opening gallery photos and screenshots")
             return JSONObject().put("status", "permission_required").put("permission", "READ_MEDIA_IMAGES")
                 .put("message", "Photos & Media permission popup screen par dikha diya hai.")
         }

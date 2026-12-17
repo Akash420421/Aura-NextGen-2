@@ -228,7 +228,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun dshNotSupported(action: String) {
-        com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in DeepSeek Harness chats", com.example.gemini.ui.components.ChatToastType.INFO)
+        com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in Open Aura IDE chats", com.example.gemini.ui.components.ChatToastType.INFO)
     }
 
     @Volatile
@@ -463,8 +463,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             else if (codexBackend.isCurrentChatActivelyRunning.value) add("Codex is replying")
             if (directApiBackend.isStreaming.value) add("API Key model is replying")
             val dshChats = dshBackend.conversations.value.filter { it.isRunning }
-            if (dshChats.isNotEmpty()) add("DeepSeek Harness is working in ${names(dshChats.map { it.title })}")
-            else if (dshBackend.isCurrentChatActivelyRunning.value) add("DeepSeek Harness is replying")
+            if (dshChats.isNotEmpty()) add("Open Aura IDE is working in ${names(dshChats.map { it.title })}")
+            else if (dshBackend.isCurrentChatActivelyRunning.value) add("Open Aura IDE is replying")
             if (tasks) add("A Jarvis task is running")
             if (jarvis) add(
                 when (com.example.gemini.data.jarvis.JarvisPreferences.keepScreenOn.value) {

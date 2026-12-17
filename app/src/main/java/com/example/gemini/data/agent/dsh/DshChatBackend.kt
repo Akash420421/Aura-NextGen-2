@@ -375,8 +375,8 @@ class DshChatBackend(
                         if (!j.running) {
                             val ok = j.exit_code == 0
                             _toasts.tryEmit(
-                                if (!ok) "DeepSeek Harness: that did not work (see the log in Settings)"
-                                else when (action) { "install" -> "DeepSeek Harness installed"; "remove" -> "DeepSeek Harness removed"; else -> "DeepSeek Harness is up to date" }
+                                if (!ok) "Open Aura IDE: that did not work (see the log in Settings)"
+                                else when (action) { "install" -> "Open Aura IDE installed"; "remove" -> "Open Aura IDE removed"; else -> "Open Aura IDE is up to date" }
                             )
                             refreshStatus()
                             if (ok && action != "remove") {
@@ -543,7 +543,7 @@ class DshChatBackend(
 
     /** Readable name of a model id ("DeepSeek V4.1 Flash · Sail"). */
     fun modelLabel(modelId: String): String {
-        if (modelId.isBlank()) return "DeepSeek Harness"
+        if (modelId.isBlank()) return "Open Aura IDE"
         val m = _availableModels.value.find { it.id == modelId }
         val provider = DshPreferences.providerOf(modelId)
         val providerName = m?.baseName ?: settings.config.value?.let { c ->
@@ -610,7 +610,7 @@ class DshChatBackend(
         val title = com.example.gemini.data.remote.PromptExpansion.cleanTitle(s.title).lines().firstOrNull { it.isNotBlank() }?.trim()
             ?.let { if (it.length > 80) it.take(80) + "…" else it }
             // ("New Chat" means a fresh chat to the chat screen: a listed chat whose title was all hidden text is not one)
-            ?: if (s.turns > 0) "DeepSeek Harness chat" else "New Chat"
+            ?: if (s.turns > 0) "Open Aura IDE chat" else "New Chat"
         val parent = s.parent_session.takeIf { it.isNotBlank() }
         return Conversation(
             id = s.id,
@@ -667,7 +667,7 @@ class DshChatBackend(
 
     override fun selectConversation(id: String) {
         val conv = _conversations.value.find { it.id == id }
-            ?: Conversation(id = id, title = "DeepSeek Harness chat", sessionId = id, agent = AgentKind.DSH)
+            ?: Conversation(id = id, title = "Open Aura IDE chat", sessionId = id, agent = AgentKind.DSH)
         store.currentConversation.value = conv
         if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
         _planMode.value = false
@@ -810,13 +810,13 @@ class DshChatBackend(
         if (conv.agent != AgentKind.DSH) return
         val st = _state.value
         if (st.isBlocking) {
-            _toasts.tryEmit("DeepSeek Harness is not available: ${st.label}. Check Settings → DeepSeek Harness.")
+            _toasts.tryEmit("Open Aura IDE is not available: ${st.label}. Check Settings → Open Aura IDE.")
             return
         }
         store.attachments.value = emptyList()
         val text = content.trim()
         val command = commandOf(text)
-        if (command != null && _status.value?.running != true) _toasts.tryEmit("Starting DeepSeek Harness first (15–30 seconds)…")
+        if (command != null && _status.value?.running != true) _toasts.tryEmit("Starting Open Aura IDE first (15–30 seconds)…")
         val title = if (command == null && (conv.title == "New Chat" || conv.title.isBlank())) {
             val first = com.example.gemini.data.remote.PromptExpansion.collapse(text.ifBlank { "Attachment" }).lines().firstOrNull { it.isNotBlank() } ?: "Chat"
             first.take(40) + if (first.length > 40) "..." else ""
@@ -860,7 +860,7 @@ class DshChatBackend(
         }
         if (!ensureCreated(conv)) {
             if (coldStart) { serverStarting = false; startLineUntil = 0L }
-            if (command == null) fail(clientId, "Could not start the DeepSeek Harness chat", null)
+            if (command == null) fail(clientId, "Could not start the Open Aura IDE chat", null)
             return
         }
         applyChatModel(id)
@@ -908,7 +908,7 @@ class DshChatBackend(
             drainQueue(id)
         }
         r.onFailure { e ->
-            if (command == null) fail(clientId, "DeepSeek Harness did not take the message", e)
+            if (command == null) fail(clientId, "Open Aura IDE did not take the message", e)
             else _toasts.tryEmit("$command failed: ${e.message}")
             return
         }
@@ -945,7 +945,7 @@ class DshChatBackend(
         if (path != null) {
             val r = client.rpc("session/working-directory/set", buildJsonObject { put("sessionId", conv.id); put("path", path) })
             if (r.isFailure) {
-                _toasts.tryEmit("Could not open the folder in DeepSeek Harness: ${r.exceptionOrNull()?.message}")
+                _toasts.tryEmit("Could not open the folder in Open Aura IDE: ${r.exceptionOrNull()?.message}")
                 return false
             }
         }
@@ -995,7 +995,7 @@ class DshChatBackend(
         Log.w(TAG, "$title: ${e?.message}")
         transcript.removeLocalPrompt(clientId)
         val notInstalled = (e as? DshRpcException)?.notInstalled == true
-        transcript.addError(title, if (notInstalled) "DeepSeek Harness is not installed on the server (Settings → DeepSeek Harness)." else e?.message ?: "Unknown error")
+        transcript.addError(title, if (notInstalled) "Open Aura IDE is not installed on the server (Settings → Open Aura IDE)." else e?.message ?: "Unknown error")
         attachedId?.let { if (!transcript.isTurnActive) running.remove(it) }
         publishConversations()
         emitNow()
@@ -1033,7 +1033,7 @@ class DshChatBackend(
     }
 
     override fun forkConversation(id: String) {
-        _toasts.tryEmit("DeepSeek Harness chats can't be copied.")
+        _toasts.tryEmit("Open Aura IDE chats can't be copied.")
     }
 
     fun renameConversation(id: String, title: String) {
@@ -1081,7 +1081,7 @@ class DshChatBackend(
     fun setPlanMode(on: Boolean) {
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.DSH } ?: return
         _planMode.value = on
-        if (_status.value?.running != true) _toasts.tryEmit("Starting DeepSeek Harness first (15–30 seconds)…")
+        if (_status.value?.running != true) _toasts.tryEmit("Starting Open Aura IDE first (15–30 seconds)…")
         backendScope.launch(worker) { send(conv, if (on) "/plan" else "/plan off", emptyList(), if (on) "/plan" else "/plan off") }
     }
 
@@ -1090,7 +1090,7 @@ class DshChatBackend(
         val conv = store.currentConversation.value?.takeIf { it.agent == AgentKind.DSH } ?: return
         backendScope.launch(worker) {
             if (conv.id !in knownSnapshot()) { _toasts.tryEmit("Nothing to compact yet."); return@launch }
-            if (_status.value?.running != true) _toasts.tryEmit("Starting DeepSeek Harness first (15–30 seconds)…")
+            if (_status.value?.running != true) _toasts.tryEmit("Starting Open Aura IDE first (15–30 seconds)…")
             send(conv, "/compact", emptyList(), "/compact")
         }
     }
@@ -1158,7 +1158,7 @@ class DshChatBackend(
         modelId?.takeIf { it.isNotBlank() }?.let { selectModel(it) }
         val conv = store.currentConversation.value ?: error("Could not create the chat")
         return withContext(worker) {
-            if (!ensureCreated(conv)) error("Could not create the DeepSeek Harness chat")
+            if (!ensureCreated(conv)) error("Could not create the Open Aura IDE chat")
             applyChatModel(conv.id)
             conv.id
         }
@@ -1252,7 +1252,7 @@ class DshChatBackend(
                 client.rpc("session/query", buildJsonObject {
                     put("sessionId", sid)
                     put("contentBlocks", JsonArray(listOf(buildJsonObject { put("type", "text"); put("text", note) })))
-                }).onFailure { _toasts.tryEmit("DeepSeek Harness did not get your note: ${it.message}") }
+                }).onFailure { _toasts.tryEmit("Open Aura IDE did not get your note: ${it.message}") }
             }
         }
     }
@@ -1382,7 +1382,7 @@ class DshChatBackend(
                         // every running turn ended with the process
                         running.clear()
                         transcript.settleAll()
-                        f.str("error")?.takeIf { it.isNotBlank() }?.let { _toasts.tryEmit("DeepSeek Harness stopped: ${it.take(160)}") }
+                        f.str("error")?.takeIf { it.isNotBlank() }?.let { _toasts.tryEmit("Open Aura IDE stopped: ${it.take(160)}") }
                         backendScope.launch { refreshStatus() }
                     }
                     "spawned" -> backendScope.launch {
@@ -1528,7 +1528,7 @@ class DshChatBackend(
         if (loadingHistory) return
         // a subagent's questions and approvals are answered in its parent chat
         val mine = pendingAll.values.filter { p -> p.sessionId == id || (p.sessionId != null && rootChatOf(p.sessionId) == id) }
-        transcript.startLine = if (serverStarting || System.currentTimeMillis() < startLineUntil) "Starting DeepSeek Harness… the first message after it starts takes 15–30 seconds." else null
+        transcript.startLine = if (serverStarting || System.currentTimeMillis() < startLineUntil) "Starting Open Aura IDE… the first message after it starts takes 15–30 seconds." else null
         // a plan review is approved in the approval panel (the plan shows as markdown there)
         val approvals = mine.filter { !it.isQuestion || it.isPlanReview }
         val awaiting = approvals.mapNotNull { it.callId }.toSet()
@@ -1590,11 +1590,11 @@ class DshChatBackend(
             com.example.gemini.data.remote.SlashCommandItem("compact", "/compact", "Summarize the chat so far to free the context window", "command"),
             com.example.gemini.data.remote.SlashCommandItem("plan", "/plan", "Plan mode: plan and ask for a review before changing anything (/plan off ends it)", "command"),
             // (takes the goal after it: never run on a tap)
-            com.example.gemini.data.remote.SlashCommandItem("goal", "/goal", "Set the chat's goal (dsh works until it is met)", "command", argumentHint = "what to do"),
+            com.example.gemini.data.remote.SlashCommandItem("goal", "/goal", "Set the chat's goal (Open Aura IDE works until it is met)", "command", argumentHint = "what to do"),
             com.example.gemini.data.remote.SlashCommandItem("model", "/model", "Pick the model", "app"),
             com.example.gemini.data.remote.SlashCommandItem("settings", "/settings", "Providers, keys, MCP servers and plugins", "app"),
-            com.example.gemini.data.remote.SlashCommandItem("mcp", "/mcp", "MCP servers DeepSeek Harness can use", "app"),
-            com.example.gemini.data.remote.SlashCommandItem("new", "/new", "Start a new DeepSeek Harness chat", "app")
+            com.example.gemini.data.remote.SlashCommandItem("mcp", "/mcp", "MCP servers Open Aura IDE can use", "app"),
+            com.example.gemini.data.remote.SlashCommandItem("new", "/new", "Start a new Open Aura IDE chat", "app")
         )
     }
 }

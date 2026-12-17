@@ -446,7 +446,7 @@ func main() {
 		mux.HandleFunc("/api/dsh/", func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"DeepSeek Harness is turned off in the app"}`))
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Open Aura IDE is turned off in the app"}`))
 		})
 	} else {
 		dshMgr = dsh.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customDshBin)

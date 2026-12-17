@@ -21,7 +21,7 @@ enum class HomeAction(
     NEW_CLAUDE("new_claude", { "Claude chat" }, { "A new Claude Code chat" }, 0xFFD97757, R.drawable.ic_home_add_chat, AgentKind.CLAUDE),
     NEW_OPENCODE("new_opencode", { "OpenCode chat" }, { "A new OpenCode chat" }, 0xFF10B981, R.drawable.ic_home_add_chat, AgentKind.OPENCODE),
     NEW_CODEX("new_codex", { "Codex chat" }, { "A new Codex chat" }, 0xFF8B5CF6, R.drawable.ic_home_add_chat, AgentKind.CODEX),
-    NEW_DSH("new_dsh", { "DeepSeek Harness chat" }, { "A new DeepSeek Harness chat" }, 0xFF4D6BFE, R.drawable.ic_home_add_chat, AgentKind.DSH),
+    NEW_DSH("new_dsh", { "Open Aura IDE chat" }, { "A new Open Aura IDE chat" }, 0xFF4D6BFE, R.drawable.ic_home_add_chat, AgentKind.DSH),
     TERMINAL("terminal", { "Terminal" }, { "The terminal page" }, 0xFF334155, R.drawable.ic_home_terminal),
     TERMINAL_WINDOW("terminal_window", { "Terminal window" }, { "The terminal in a window of its own" }, 0xFF1E293B, R.drawable.ic_home_window),
     BROWSER("browser", { "Browser" }, { "Aura AI's web browser" }, 0xFF0EA5E9, R.drawable.ic_home_browser),
@@ -53,7 +53,8 @@ enum class HomeAction(
     }
 
     /** Shown for these enabled agents (the agent-specific new chats only while their agent is on). */
-    fun availableFor(enabled: Collection<AgentKind>): Boolean = agent == null || agent in enabled
+    fun availableFor(enabled: Collection<AgentKind>): Boolean =
+        this != VOICE_CALL && (agent == null || agent in enabled)
 
     companion object {
         fun byId(id: String): HomeAction? = entries.firstOrNull { it.id == id }

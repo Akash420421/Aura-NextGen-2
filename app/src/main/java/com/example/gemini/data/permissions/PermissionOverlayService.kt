@@ -16,14 +16,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.text.TextUtils
 import android.util.Log
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import kotlin.math.min
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.gemini.R
@@ -102,7 +105,7 @@ class PermissionOverlayService : Service() {
         val type = runCatching { AuraPermissionGate.PermissionType.valueOf(typeName) }.getOrNull() ?: return null
         val title = intent.getStringExtra(EXTRA_TITLE)?.takeIf { it.isNotBlank() } ?: "Permission Required"
         val message = intent.getStringExtra(EXTRA_MESSAGE)?.takeIf { it.isNotBlank() } ?: "Aura needs this permission to continue."
-        val allowLabel = intent.getStringExtra(EXTRA_ALLOW_LABEL)?.takeIf { it.isNotBlank() } ?: "Allow Permission"
+        val allowLabel = intent.getStringExtra(EXTRA_ALLOW_LABEL)?.takeIf { it.isNotBlank() } ?: "Allow"
         return AuraPermissionGate.Request(
             id = reqId,
             type = type,
@@ -162,9 +165,10 @@ class PermissionOverlayService : Service() {
     private fun buildOverlayView(req: AuraPermissionGate.Request): View {
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density + 0.5f).toInt()
+        val cardWidth = min(resources.displayMetrics.widthPixels - dp(48), dp(336))
 
         val scrim = FrameLayout(this).apply {
-            setBackgroundColor(Color.argb(128, 15, 23, 42))
+            setBackgroundColor(Color.argb(115, 15, 23, 42))
             setPadding(dp(24), dp(24), dp(24), dp(24))
             setOnClickListener {
                 AuraPermissionGate.dismiss(req.id)
@@ -174,53 +178,104 @@ class PermissionOverlayService : Service() {
 
         val cardBackground = GradientDrawable().apply {
             setColor(Color.WHITE)
-            cornerRadius = dp(20).toFloat()
-            setStroke(dp(1), Color.argb(24, 15, 23, 42))
+            cornerRadius = dp(22).toFloat()
+            setStroke(dp(1), Color.parseColor("#E2E8F0"))
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground
-            elevation = dp(12).toFloat()
-            setPadding(dp(20), dp(20), dp(20), dp(18))
+            elevation = dp(16).toFloat()
+            setPadding(dp(20), dp(18), dp(20), dp(16))
             isClickable = true // Prevent clicks inside the card from triggering scrim dismiss
         }
 
-        val badgeView = TextView(this).apply {
-            text = "Aura AI"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#4F46E5"))
+        val iconBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#EFF6FF"))
+            cornerRadius = dp(12).toFloat()
+            setStroke(dp(1), Color.parseColor("#DBEAFE"))
         }
+
+        val iconBadge = FrameLayout(this).apply {
+            background = iconBg
+        }
+
+        val iconView = ImageView(this).apply {
+            setImageResource(R.drawable.ic_permission_shield)
+            setColorFilter(Color.parseColor("#2563EB"))
+        }
+        iconBadge.addView(
+            iconView,
+            FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
+        )
 
         val titleView = TextView(this).apply {
             text = req.title
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#111827"))
-            setPadding(0, dp(4), 0, 0)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            setTextColor(Color.parseColor("#0F172A"))
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+        }
+
+        val subtitleView = TextView(this).apply {
+            text = "Aura AI · Permission"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setTextColor(Color.parseColor("#64748B"))
+            maxLines = 1
+            setPadding(0, dp(1), 0, 0)
+        }
+
+        val titleColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(titleView)
+            addView(subtitleView)
+        }
+
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(iconBadge, LinearLayout.LayoutParams(dp(38), dp(38)))
+            addView(
+                titleColumn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(12)
+                }
+            )
         }
 
         val messageView = TextView(this).apply {
             text = req.message
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             setLineSpacing(dp(3).toFloat(), 1f)
-            setTextColor(Color.parseColor("#374151"))
-            setPadding(0, dp(8), 0, 0)
+            setTextColor(Color.parseColor("#475569"))
+            setPadding(0, dp(12), 0, 0)
+        }
+
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#F1F5F9"))
         }
 
         val buttonRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END or Gravity.CENTER_VERTICAL
-            setPadding(0, dp(18), 0, 0)
+            setPadding(0, dp(14), 0, 0)
+        }
+
+        val dismissBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#F1F5F9"))
+            cornerRadius = dp(100).toFloat()
         }
 
         val dismissBtn = TextView(this).apply {
-            text = "Not Now"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#6B7280"))
-            setPadding(dp(14), dp(10), dp(14), dp(10))
+            text = "Not now"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
+            setTextColor(Color.parseColor("#475569"))
+            background = dismissBg
+            isSingleLine = true
+            maxLines = 1
+            setPadding(dp(16), dp(9), dp(16), dp(9))
             setOnClickListener {
                 AuraPermissionGate.dismiss(req.id)
                 teardownAndStop()
@@ -228,17 +283,20 @@ class PermissionOverlayService : Service() {
         }
 
         val allowBg = GradientDrawable().apply {
-            setColor(Color.parseColor("#4F46E5"))
-            cornerRadius = dp(12).toFloat()
+            setColor(Color.parseColor("#2563EB"))
+            cornerRadius = dp(100).toFloat()
         }
 
         val allowBtn = TextView(this).apply {
             text = req.allowLabel
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-            setTypeface(typeface, Typeface.BOLD)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
+            setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD))
             setTextColor(Color.WHITE)
             background = allowBg
-            setPadding(dp(16), dp(10), dp(16), dp(10))
+            isSingleLine = true
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(18), dp(9), dp(18), dp(9))
             setOnClickListener {
                 AuraPermissionGate.approveFromOverlay(applicationContext, req.id, req)
                 teardownAndStop()
@@ -255,13 +313,18 @@ class PermissionOverlayService : Service() {
         buttonRow.addView(dismissBtn)
         buttonRow.addView(allowBtn, allowParams)
 
-        card.addView(badgeView)
-        card.addView(titleView)
+        card.addView(headerRow)
         card.addView(messageView)
+        card.addView(
+            divider,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(1)).apply {
+                topMargin = dp(14)
+            }
+        )
         card.addView(buttonRow)
 
         val cardParams = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.MATCH_PARENT,
+            cardWidth,
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.CENTER
         )
@@ -388,7 +451,7 @@ class PermissionOverlayService : Service() {
                 .setAutoCancel(true)
                 .setContentIntent(allowPi)
                 .addAction(0, req.allowLabel, allowPi)
-                .addAction(0, "Not Now", dismissPi)
+                .addAction(0, "Not now", dismissPi)
                 .build()
 
             runCatching { nm.notify(FALLBACK_NOTIF_ID, notif) }

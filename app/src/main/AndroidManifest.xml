@@ -320,6 +320,7 @@
         <!-- Voice call Quick Settings tile & launcher activity -->
         <service
             android:name="com.example.gemini.data.voice.VoiceCallTileService"
+            android:enabled="false"
             android:exported="true"
             android:icon="@drawable/ic_voice_call"
             android:label="Voice call"

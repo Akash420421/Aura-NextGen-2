@@ -348,7 +348,7 @@ class VolumeController(context: Context) {
             Log.w(TAG, "DND active without ACCESS_NOTIFICATION_POLICY for $label")
             com.example.gemini.data.permissions.AuraPermissionGate.requestDndAccess(
                 context = appContext,
-                actionDescription = "$label volume badalne",
+                actionDescription = "$label volume",
                 onRetry = {
                     applyStreamChange(label, streamType, action, requestedPercent, stepPercent, steps, silentFeedback)
                 }

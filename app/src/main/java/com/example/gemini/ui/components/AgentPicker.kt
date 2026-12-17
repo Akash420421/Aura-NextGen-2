@@ -37,7 +37,7 @@ val OpenCodeAccent = Color(0xFF10B981)
 /** Codex's color across the app. */
 val CodexAccent = Color(0xFF8B5CF6)
 
-/** DeepSeek Harness' color across the app. */
+/** Open Aura IDE's color across the app. */
 val DshAccent = Color(0xFF4D6BFE)
 
 /** API Key's color across the app. */
@@ -48,7 +48,7 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.CLAUDE -> "Claude"
     AgentKind.OPENCODE -> "Aura Free"
     AgentKind.CODEX -> "Intelligent"
-    AgentKind.DSH -> "DeepSeek Harness"
+    AgentKind.DSH -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
 }
 

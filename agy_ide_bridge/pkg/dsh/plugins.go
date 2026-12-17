@@ -217,7 +217,7 @@ func (m *Manager) removeLoadedBundle(ctx context.Context, name string) (json.Raw
 		return nil, err
 	}
 	if m.busy() {
-		return nil, fmt.Errorf("%s is switched off; remove it again when no reply is running (DeepSeek Harness has to restart without it first)", name)
+		return nil, fmt.Errorf("%s is switched off; remove it again when no reply is running (Open Aura IDE has to restart without it first)", name)
 	}
 	m.Stop()
 	if _, err := m.Ensure(ctx); err != nil {
@@ -251,7 +251,7 @@ func contains(list []string, s string) bool {
 }
 
 // errWebOff: browser access is turned off in the settings.
-var errWebOff = errors.New("browser access is off (turn it on in DeepSeek Harness's settings)")
+var errWebOff = errors.New("browser access is off (turn it on in Open Aura IDE's settings)")
 
 // handleWeb answers GET /web[?session=ID] with dsh's login link: opened in a browser on this device it logs in with
 // dsh's signed cookie (bound to 127.0.0.1:<port>, so it lasts across dsh restarts) and, with a session, opens that chat.
@@ -277,7 +277,7 @@ func (m *Manager) handleWeb(w http.ResponseWriter, r *http.Request) {
 		// browser access was turned on while a reply runs: dsh restarts with it once the chat is idle (or now with
 		// POST /restart, which stops the running reply)
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "web_enabled": true, "restart_required": true,
-			"error": "DeepSeek Harness has to restart to turn on browser access; it does when no reply is running"})
+			"error": "Open Aura IDE has to restart to turn on browser access; it does when no reply is running"})
 		return
 	}
 	res, err := m.control(ctx, "webUrl", nil)

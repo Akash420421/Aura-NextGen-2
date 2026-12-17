@@ -37,7 +37,7 @@ object HomeIcons {
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
         AgentKind.API_KEY -> "API key"
-        AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.DSH -> "Open Aura IDE"
     }
 
     /** One or two letters for a chat: the first letters of its first two words ("Fix login bug" → "FL"). */

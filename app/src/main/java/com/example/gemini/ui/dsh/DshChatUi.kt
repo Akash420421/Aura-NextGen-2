@@ -138,7 +138,7 @@ fun dshApprovalItems(pending: List<DshPending>, backend: DshChatBackend, message
             reason = p.reason?.takeIf { !it.startsWith("Ask first") && !it.startsWith("Auto-accept edits") },
             primary = ApprovalChoice("Allow once") { backend.approve(p.key) },
             always = if (name.isBlank()) emptyList() else listOf(ApprovalChoice("Always allow ${dshToolLabel(name)} in this chat", "It asks again in other chats.") { backend.allowAlways(p.key) }),
-            denyPlaceholder = "Tell DeepSeek Harness what to do instead",
+            denyPlaceholder = "Tell Open Aura IDE what to do instead",
             onDeny = { backend.deny(p.key, it) }
         )
     }
@@ -213,7 +213,6 @@ fun DshControlsStrip(backend: DshChatBackend) {
     var approvalsSheet by remember { mutableStateOf(false) }
     var contextSheet by remember { mutableStateOf(false) }
     var todoSheet by remember { mutableStateOf(false) }
-    var browserDialog by remember { mutableStateOf(false) }
     val cycleEfforts = remember(efforts) { (listOf("") + efforts).distinct() }
     // 4dp like the other agents' rows: the input area keeps its height when switching agents
     Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
@@ -221,7 +220,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
             Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Outlined.Info, null, tint = DshAccent, modifier = Modifier.size(12.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("New settings apply when DeepSeek Harness restarts (once no reply is running).", fontSize = 11.sp,
+                Text("New settings apply when Open Aura IDE restarts (once no reply is running).", fontSize = 11.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f), maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -266,12 +265,6 @@ fun DshControlsStrip(backend: DshChatBackend) {
                     onClick = { todoSheet = true }
                 )
             }
-            ControlChip(
-                text = "Browser",
-                icon = Icons.Outlined.Language,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                onClick = { browserDialog = true }
-            )
         }
     }
     if (contextSheet) {
@@ -279,7 +272,7 @@ fun DshControlsStrip(backend: DshChatBackend) {
         DshContextDialog(context, canCompact = !streaming, onCompact = { backend.compact() }) { contextSheet = false }
     }
     if (approvalsSheet) {
-        com.example.gemini.ui.claude.ClaudePickerSheet("Approvals", "What DeepSeek Harness asks before doing", { approvalsSheet = false }, agent = AgentKind.DSH) {
+        com.example.gemini.ui.claude.ClaudePickerSheet("Approvals", "What Open Aura IDE asks before doing", { approvalsSheet = false }, agent = AgentKind.DSH) {
             DshApprovals.MODES.forEach { m ->
                 com.example.gemini.ui.claude.PickerOption(
                     title = dshApprovalLabel(m), description = dshApprovalDescription(m), color = dshApprovalColor(m),
@@ -302,9 +295,6 @@ fun DshControlsStrip(backend: DshChatBackend) {
             }
         }
     }
-    if (browserDialog) {
-        DshBrowserDialog(backend, backend.currentConversation.value?.id) { browserDialog = false }
-    }
 }
 
 /**
@@ -319,7 +309,7 @@ fun DshContextDialog(info: DshTranscript.ContextInfo, canCompact: Boolean, onCom
         AlertDialog(
             onDismissRequest = { confirm = false },
             title = { Text("Compact this chat?", fontWeight = FontWeight.Bold) },
-            text = { Text("DeepSeek Harness summarizes the conversation so far and continues from the summary. The earlier messages stay on screen.", fontSize = 13.sp) },
+            text = { Text("Open Aura IDE summarizes the conversation so far and continues from the summary. The earlier messages stay on screen.", fontSize = 13.sp) },
             confirmButton = { TextButton(onClick = { onDismiss(); onCompact() }) { Text("Compact") } },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
         )
@@ -404,19 +394,19 @@ fun DshBrowserDialog(backend: DshChatBackend, sessionId: String?, onDismiss: () 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when {
                     // (the button below shows the progress: one spinner only)
-                    loading -> Text(if (dshRunning) "Asking DeepSeek Harness for the link… (it starts if it is not running)" else "Starting DeepSeek Harness for its web page (15–30 seconds)…",
+                    loading -> Text(if (dshRunning) "Asking Open Aura IDE for the link… (it starts if it is not running)" else "Starting Open Aura IDE for its web page (15–30 seconds)…",
                         fontSize = 13.sp, lineHeight = 18.sp)
                     l != null && !l.web_enabled -> Text(
-                        "Browser access is off. Turned on, DeepSeek Harness also serves its own web page on this device: the same chats, behind its own login.",
+                        "Browser access is off. Turned on, Open Aura IDE also serves its own web page on this device: the same chats, behind its own login.",
                         fontSize = 13.sp, lineHeight = 18.sp
                     )
                     l != null && l.restart_required -> Text(
-                        "DeepSeek Harness has to restart to turn on browser access. It does so by itself once no reply is running; restarting now stops the running reply.",
+                        "Open Aura IDE has to restart to turn on browser access. It does so by itself once no reply is running; restarting now stops the running reply.",
                         fontSize = 13.sp, lineHeight = 18.sp
                     )
                     l != null && l.success -> {
-                        Text(if (chat != null) "dsh's web page opens on this chat. The link signs the browser in (keep it to yourself)." else
-                            "dsh's web page opens on its chat list. The link signs the browser in (keep it to yourself).", fontSize = 13.sp, lineHeight = 18.sp)
+                        Text(if (chat != null) "Open Aura IDE's web page opens on this chat. The link signs the browser in (keep it to yourself)." else
+                            "Open Aura IDE's web page opens on its chat list. The link signs the browser in (keep it to yourself).", fontSize = 13.sp, lineHeight = 18.sp)
                         if (remote) Text("The server runs on another machine: the link works in a browser on that machine.", fontSize = 12.sp,
                             color = com.example.gemini.theme.AppColors.warning)
                     }
@@ -479,7 +469,7 @@ fun DshBrowserDialog(backend: DshChatBackend, sessionId: String?, onDismiss: () 
                     }) { Text("In your browser") }
                     TextButton(onClick = {
                         (context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
-                            ?.setPrimaryClip(ClipData.newPlainText("DeepSeek Harness", l.url))
+                            ?.setPrimaryClip(ClipData.newPlainText("Open Aura IDE", l.url))
                         com.example.gemini.ui.components.AppToastHelper.showToast("Link copied", com.example.gemini.ui.components.ChatToastType.SUCCESS)
                         onDismiss()
                     }) {
@@ -553,11 +543,11 @@ fun DshModelSheet(backend: DshChatBackend, onOpenSettings: () -> Unit, onDismiss
                 }
                 Spacer(Modifier.height(8.dp))
             }
-            if (live.isEmpty() && refreshing) Text("Starting DeepSeek Harness to list its models…", fontSize = 12.sp,
+            if (live.isEmpty() && refreshing) Text("Starting Open Aura IDE to list its models…", fontSize = 12.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.padding(vertical = 4.dp))
             error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 6.dp)) }
             if (models.isEmpty() && !refreshing) Text(
-                "No models yet: add a provider's key (or your own endpoint) in Settings → DeepSeek Harness → Providers.",
+                "No models yet: add a provider's key (or your own endpoint) in Settings → Open Aura IDE → Providers.",
                 fontSize = 13.sp, modifier = Modifier.padding(vertical = 8.dp)
             )
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
@@ -684,9 +674,9 @@ fun DshSetupPromptOnScreen(entry: com.example.gemini.ui.agents.AgentStatusEntry?
     com.example.gemini.ui.agents.AgentSetupPrompt(
         agent = AgentKind.DSH,
         title = when (state) {
-            DshState.CHECKING -> "Starting DeepSeek Harness…"
-            DshState.NOT_INSTALLED -> "DeepSeek Harness is not installed"
-            else -> "DeepSeek Harness is unavailable"
+            DshState.CHECKING -> "Starting Open Aura IDE…"
+            DshState.NOT_INSTALLED -> "Open Aura IDE is not installed"
+            else -> "Open Aura IDE is unavailable"
         },
         message = if (state == DshState.CHECKING) "Waiting for the server to come up." else entry?.detail ?: state.label,
         statusColor = entry?.color,

@@ -45,7 +45,7 @@ const (
 )
 
 // errNotInstalled: there is no dsh to start. A start that failed with it is stale once dsh is installed.
-var errNotInstalled = errors.New("DeepSeek Harness is not installed (install it in the app: Settings > DeepSeek Harness)")
+var errNotInstalled = errors.New("Open Aura IDE is not installed (install it in the app: Settings > Open Aura IDE)")
 
 // server→client requests the app answers; any other is declined at once so nothing hangs.
 var appHandledRequests = map[string]bool{

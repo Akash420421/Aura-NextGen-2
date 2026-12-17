@@ -87,7 +87,7 @@ func (j *installJob) snapshot() map[string]interface{} {
 // the working version in place.
 func (m *Manager) install(ctx context.Context, j *installJob) error {
 	if m.android() && runtime.GOARCH != "arm64" {
-		return fmt.Errorf("DeepSeek Harness is not supported on Android %s yet (only arm64 phones)", runtime.GOARCH)
+		return fmt.Errorf("Open Aura IDE is not supported on Android %s yet (only arm64 phones)", runtime.GOARCH)
 	}
 	node, err := m.ensureNode(ctx, j)
 	if err != nil {
@@ -98,11 +98,11 @@ func (m *Manager) install(ctx context.Context, j *installJob) error {
 	}
 	pnpm := m.pnpmBin()
 	if pnpm == "" {
-		return errors.New("pnpm was not found: DeepSeek Harness is installed with pnpm (npm install -g pnpm)")
+		return errors.New("pnpm was not found: Open Aura IDE is installed with pnpm (npm install -g pnpm)")
 	}
 	cur := m.l.installedVersion()
 	if cur == pinnedDshVersion && pnpmInstalled(m.l.versionDir(cur)) {
-		j.logf("DeepSeek Harness %s is installed; checking it again.", cur)
+		j.logf("Open Aura IDE %s is installed; checking it again.", cur)
 		dir := m.l.versionDir(cur)
 		if m.android() {
 			if err := m.applyAndroidFixes(j, dir); err != nil {
@@ -115,10 +115,10 @@ func (m *Manager) install(ctx context.Context, j *installJob) error {
 		m.afterInstall(j, node)
 		return nil
 	} else if cur == pinnedDshVersion {
-		j.logf("DeepSeek Harness %s was installed with npm, which keeps a copy of a library under every package that "+
+		j.logf("Open Aura IDE %s was installed with npm, which keeps a copy of a library under every package that "+
 			"pins another version of it (slower start, more storage): installing it again with pnpm.", cur)
 	} else if cur != "" {
-		j.logf("Installed: DeepSeek Harness %s. Installing %s, the version AntiGem supports.", cur, pinnedDshVersion)
+		j.logf("Installed: Open Aura IDE %s. Installing %s, the version Aura AI supports.", cur, pinnedDshVersion)
 	}
 	if err := m.checkSpace(); err != nil {
 		return err
@@ -145,7 +145,7 @@ func (m *Manager) install(ctx context.Context, j *installJob) error {
 	if m.android() {
 		pkgs = append(pkgs, "@img/sharp-wasm32@"+pinnedSharpVersion)
 	}
-	j.logf("Installing DeepSeek Harness %s with pnpm: about %d MB in ~610 packages…", pinnedDshVersion, installedSize>>20)
+	j.logf("Installing Open Aura IDE %s with pnpm: about %d MB in ~610 packages…", pinnedDshVersion, installedSize>>20)
 	if err := m.pnpmAdd(ctx, j, pnpm, stage, pkgs...); err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func (m *Manager) install(ctx context.Context, j *installJob) error {
 	if err := m.l.switchCurrent(pinnedDshVersion); err != nil {
 		return err
 	}
-	j.logf("Installed DeepSeek Harness %s.", pinnedDshVersion)
+	j.logf("Installed Open Aura IDE %s.", pinnedDshVersion)
 	m.afterInstall(j, node)
 	m.pruneVersions(j)
 	return nil
@@ -196,11 +196,11 @@ func (m *Manager) ensureNode(ctx context.Context, j *installJob) (string, error)
 	}
 	node := m.nodeBin()
 	if node == "" {
-		return "", fmt.Errorf("Node.js was not found: DeepSeek Harness needs Node.js %s or newer", minNodeVersion)
+		return "", fmt.Errorf("Node.js was not found: Open Aura IDE needs Node.js %s or newer", minNodeVersion)
 	}
 	v := m.toolVersion(node)
 	if !versionAtLeast(v, minNodeVersion) {
-		return "", fmt.Errorf("Node.js %s (%s) is too old: DeepSeek Harness %s needs %s or newer", v, node, pinnedDshVersion, minNodeVersion)
+		return "", fmt.Errorf("Node.js %s (%s) is too old: Open Aura IDE %s needs %s or newer", v, node, pinnedDshVersion, minNodeVersion)
 	}
 	j.logf("Node.js %s (%s)", v, node)
 	return node, nil
@@ -475,7 +475,7 @@ func (m *Manager) checkSpace() error {
 	if free == 0 || free >= installSpaceNeeded {
 		return nil
 	}
-	return fmt.Errorf("installing DeepSeek Harness needs about %.1f GB of free space (%.1f GB stay installed); %.1f GB are free",
+	return fmt.Errorf("installing Open Aura IDE needs about %.1f GB of free space (%.1f GB stay installed); %.1f GB are free",
 		gb(installSpaceNeeded), gb(installedSize), gb(free))
 }
 
@@ -516,7 +516,7 @@ func (m *Manager) afterInstall(j *installJob, node string) {
 		j.logf("Terminal command: %s", m.launcherPath())
 	}
 	if m.Running() {
-		j.logf("DeepSeek Harness restarts on its next use.")
+		j.logf("Open Aura IDE restarts on its next use.")
 		m.Stop()
 	}
 }
@@ -540,10 +540,10 @@ func (m *Manager) remove(j *installJob, deleteSettings bool) error {
 		}
 	}
 	_ = os.Remove(m.l.root) // only when nothing is left in it
-	j.logf("Removed DeepSeek Harness. Your dsh chats (~/.dsh) are kept.")
+	j.logf("Removed Open Aura IDE. Your chats (~/.dsh) are kept.")
 	if !deleteSettings {
 		if _, err := os.Stat(m.l.configFile()); err == nil {
-			j.logf("Kept your DeepSeek Harness settings and API keys.")
+			j.logf("Kept your Open Aura IDE settings and API keys.")
 		}
 	}
 	if m.android() {
@@ -604,7 +604,7 @@ export async function tryLockExclusive(fd) {}
 `
 
 func unsupportedOnAndroid(format string, a ...interface{}) error {
-	return fmt.Errorf("DeepSeek Harness %s is not supported on Android yet: %s", pinnedDshVersion, fmt.Sprintf(format, a...))
+	return fmt.Errorf("Open Aura IDE %s is not supported on Android yet: %s", pinnedDshVersion, fmt.Sprintf(format, a...))
 }
 
 // applyAndroidFixes replaces the files every copy of the fixed packages has, and points dsh's ripgrep at Termux's.
@@ -781,7 +781,7 @@ func linkRipgrep(dir, rg string) error {
 	manifest, _ := json.MarshalIndent(map[string]string{
 		"name":        "@vscode/" + name,
 		"version":     version,
-		"description": "Termux's ripgrep for DeepSeek Harness (written by AntiGem's bridge)",
+		"description": "Termux's ripgrep for Open Aura IDE (written by AntiGem's bridge)",
 	}, "", "  ")
 	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), append(manifest, '\n'), 0o644); err != nil {
 		return err
@@ -849,7 +849,7 @@ func (m *Manager) checkInstall(ctx context.Context, j *installJob, node, dir str
 				j.logf("%s", truncate(s, 2000))
 			}
 		}
-		return fmt.Errorf("DeepSeek Harness %s does not work on this device yet (%s)", pinnedDshVersion, strings.Join(failed, ", "))
+		return fmt.Errorf("Open Aura IDE %s does not work on this device yet (%s)", pinnedDshVersion, strings.Join(failed, ", "))
 	}
 
 	cmd = exec.CommandContext(cctx, node, m.dshArgs(dir, "--version")...)

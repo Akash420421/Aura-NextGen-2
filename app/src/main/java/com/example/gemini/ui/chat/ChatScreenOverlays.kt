@@ -14,6 +14,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,18 +34,32 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cancel
+import androidx.compose.material.icons.outlined.AccessibilityNew
+import androidx.compose.material.icons.outlined.BatterySaver
+import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.Contacts
+import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Layers
+import androidx.compose.material.icons.outlined.MarkChatUnread
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Phone
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DrawerState
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +92,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import com.example.gemini.data.agent.codex.CodexStatus
 import com.example.gemini.data.agent.dsh.DshStatus
@@ -848,40 +865,17 @@ private fun AgentDialogsOverlay(
         }
     }
     pendingPermissionRequest?.let { req ->
-        AlertDialog(
-            onDismissRequest = { com.example.gemini.data.permissions.AuraPermissionGate.dismiss() },
-            shape = RoundedCornerShape(18.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            title = {
-                Text(text = req.title, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            },
-            text = {
-                Text(
-                    text = req.message,
-                    fontSize = 14.5.sp,
-                    lineHeight = 21.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val perm = req.type.manifestPermission
-                        if (req.type.isRuntimePermission && perm != null) {
-                            runtimeGateLauncher.launch(perm)
-                        } else {
-                            com.example.gemini.data.permissions.AuraPermissionGate.launchSettingsFor(context, req)
-                        }
-                    }
-                ) {
-                    Text(req.allowLabel)
+        AuraPermissionGateDialog(
+            req = req,
+            onAllow = {
+                val perm = req.type.manifestPermission
+                if (req.type.isRuntimePermission && perm != null) {
+                    runtimeGateLauncher.launch(perm)
+                } else {
+                    com.example.gemini.data.permissions.AuraPermissionGate.launchSettingsFor(context, req)
                 }
             },
-            dismissButton = {
-                TextButton(onClick = { com.example.gemini.data.permissions.AuraPermissionGate.dismiss() }) {
-                    Text("Not Now")
-                }
-            }
+            onDismiss = { com.example.gemini.data.permissions.AuraPermissionGate.dismiss() }
         )
     }
 
@@ -1710,4 +1704,133 @@ private fun BoxScope.FloatingOverlaysAndScreens(
         )
     }
     if (pcConnectEnabled) com.example.gemini.ui.pc.PcUnreachablePrompt()
+}
+
+@Composable
+private fun AuraPermissionGateDialog(
+    req: com.example.gemini.data.permissions.AuraPermissionGate.Request,
+    onAllow: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val icon = when (req.type) {
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.ACCESSIBILITY -> Icons.Outlined.AccessibilityNew
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.NOTIFICATION_POLICY -> Icons.Outlined.DoNotDisturbOn
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.WRITE_SETTINGS -> Icons.Outlined.Tune
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.OVERLAY -> Icons.Outlined.Layers
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.BATTERY_OPTIMIZATION -> Icons.Outlined.BatterySaver
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.RECORD_AUDIO -> Icons.Outlined.Mic
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_CONTACTS -> Icons.Outlined.Contacts
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.CALL_PHONE,
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_CALL_LOG -> Icons.Outlined.Phone
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_SMS -> Icons.Outlined.MarkChatUnread
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_CALENDAR -> Icons.Outlined.CalendarToday
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_MEDIA_IMAGES -> Icons.Outlined.PhotoLibrary
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.POST_NOTIFICATIONS -> Icons.Outlined.Notifications
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .widthIn(max = 336.dp),
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 12.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        modifier = Modifier.size(38.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFEFF6FF),
+                        border = BorderStroke(1.dp, Color(0xFFDBEAFE))
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = Color(0xFF2563EB),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = req.title,
+                            fontSize = 15.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF0F172A),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Aura AI · Permission",
+                            fontSize = 11.5.sp,
+                            color = Color(0xFF64748B),
+                            maxLines = 1
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = req.message,
+                    fontSize = 13.5.sp,
+                    lineHeight = 19.sp,
+                    color = Color(0xFF475569)
+                )
+                Spacer(Modifier.height(14.dp))
+                HorizontalDivider(color = Color(0xFFF1F5F9))
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(100.dp),
+                        color = Color(0xFFF1F5F9)
+                    ) {
+                        Text(
+                            text = "Not now",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569),
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = onAllow,
+                        shape = RoundedCornerShape(100.dp),
+                        color = Color(0xFF2563EB)
+                    ) {
+                        Text(
+                            text = req.allowLabel,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

@@ -133,8 +133,8 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     OPENCODE_PAGE("Aura Free", "Free models, providers, MCP & approvals"),
     CODEX("Intelligent", "Account, permissions, MCP, server & install"),
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
-    DSH("DeepSeek Harness", "Install, providers & keys, MCP servers & approvals"),
-    DSH_PAGE("DeepSeek Harness", "Install, providers & keys, MCP servers & approvals"),
+    DSH("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
+    DSH_PAGE("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
     API_KEY("API key", "Use your own key with any provider"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
@@ -429,11 +429,11 @@ fun SettingsDialog(
                 dsh != null && com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
-            SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD, SettingsSection.AGY_VOICE,
+            SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
-            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS -> false
+            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS, SettingsSection.AGY_VOICE -> false
             else -> true
         }
     }
@@ -540,7 +540,7 @@ fun SettingsDialog(
                     Column {
                         Text(
                             text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "DeepSeek Harness · ${dshPage.title}" else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "Open Aura IDE · ${dshPage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -1277,14 +1277,11 @@ private fun AntigravitySettingsMenu(
         else -> "Not installed" to c.warning
     }
     val cloudOn by com.example.gemini.data.agent.agy.AgyCloud.enabled.collectAsState()
-    val voiceBubbleOn by com.example.gemini.data.voice.AgyVoicePreferences.bubble.collectAsState()
     SettingsRowList(
         cardBg = cardBg,
         groups = listOf(
             listOf(
-                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                SettingsRowItem(Icons.Outlined.HeadsetMic, GeminiBlue, SettingsSection.AGY_VOICE.title,
-                    if (voiceBubbleOn) "Floating on" else null, if (voiceBubbleOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_VOICE) }
+                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) }
             ),
             listOf(
                 SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },

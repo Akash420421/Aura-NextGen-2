@@ -311,18 +311,18 @@ private fun dpOutcome(result: JsonElement?): DpOutcome {
 
 /** dsh's ManagementError codes and read-only reasons. */
 private fun dpErrorText(code: String): String = when (code) {
-    "management-required" -> "Needed by DeepSeek Harness itself"
+    "management-required" -> "Needed by Open Aura IDE itself"
     "unaddressable" -> "Can't be switched on its own"
-    "unknown-plugin" -> "DeepSeek Harness doesn't know this plugin"
+    "unknown-plugin" -> "Open Aura IDE doesn't know this plugin"
     "invalid-spec" -> "Not a package name, repository or URL that can be installed"
     "already-installed" -> "Already installed"
     "ambiguous-install" -> "The package doesn't say clearly which bundle to install"
-    "not-bundle" -> "Not a DeepSeek Harness plugin bundle"
+    "not-bundle" -> "Not an Open Aura IDE plugin bundle"
     "not-removable" -> "It can't be removed"
-    "stop-profile" -> "It is loaded: DeepSeek Harness has to restart without it first"
+    "stop-profile" -> "It is loaded: Open Aura IDE has to restart without it first"
     "bundle-in-use" -> "Another bundle uses it"
     "stale-approval" -> "The approval is out of date: try the install again"
-    "incompatible-version" -> "Made for another DeepSeek Harness version"
+    "incompatible-version" -> "Made for another Open Aura IDE version"
     "unsupported-platform" -> "Not available on this device"
     "unexpected-package" -> "The download installed another package than expected"
     "operation-error" -> "The plugin manager failed"
@@ -348,7 +348,7 @@ private fun dpProblemText(problem: String?): String = when (problem) {
     "already-installed" -> "Already installed"
     "not-found" -> "Not found"
     "not-a-package" -> "Not a package"
-    "not-a-bundle" -> "Not a DeepSeek Harness plugin bundle"
+    "not-a-bundle" -> "Not an Open Aura IDE plugin bundle"
     "network" -> "The registry could not be reached"
     else -> "Can't be installed"
 }
@@ -386,8 +386,8 @@ private fun dpInspectView(spec: String, result: JsonElement): DpInspect {
         o.str("description")?.takeIf { it.isNotBlank() },
         dpKindText(o.str("kind")),
         when (bundle) {
-            true -> "A DeepSeek Harness plugin bundle"
-            false -> "Not a plugin bundle: DeepSeek Harness can't load it"
+            true -> "An Open Aura IDE plugin bundle"
+            false -> "Not a plugin bundle: Open Aura IDE can't load it"
             null -> "Whether it is a plugin bundle shows once it is downloaded"
         },
         o.str("host")?.let { host -> "Downloaded from $host" }
@@ -743,7 +743,7 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
         item(key = "head") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "Plugins add tools, services and panels to DeepSeek Harness.",
+                    "Plugins add tools, services and panels to Open Aura IDE.",
                     fontSize = 12.sp, color = muted, modifier = Modifier.weight(1f)
                 )
                 IconButton(onClick = { scope.launch { reload() } }, enabled = !loading) {
@@ -821,10 +821,10 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
             if (shipped.isNotEmpty()) {
                 item(key = "h_shipped") {
                     SearchableSetting(
-                        SettingsSection.DSH_PAGE, "Shipped with DeepSeek Harness", hint = "Switched on, a bundle loads when DeepSeek Harness restarts.",
+                        SettingsSection.DSH_PAGE, "Shipped with Open Aura IDE", hint = "Switched on, a bundle loads when Open Aura IDE restarts.",
                         keywords = "bundled builtin plugins", page = "PLUGINS"
                     ) {
-                        DpSection("Shipped with DeepSeek Harness", "Switched on, a bundle loads when DeepSeek Harness restarts.")
+                        DpSection("Shipped with Open Aura IDE", "Switched on, a bundle loads when Open Aura IDE restarts.")
                     }
                 }
                 bundleItems(shipped)
@@ -844,7 +844,7 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
             }
             item(key = "foot") {
                 DpHint(
-                    "Plugins are npm packages installed with pnpm into Aura AI's own DeepSeek Harness profile. A change applies when DeepSeek Harness restarts, which it does by itself once no reply is running."
+                    "Plugins are npm packages installed with pnpm into Aura AI's own Open Aura IDE profile. A change applies when Open Aura IDE restarts, which it does by itself once no reply is running."
                 )
             }
         }
@@ -852,7 +852,7 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
 
     if (confirmRestart) AlertDialog(
         onDismissRequest = { if (!restarting) confirmRestart = false },
-        title = { Text("Restart DeepSeek Harness now?", fontWeight = FontWeight.Bold) },
+        title = { Text("Restart Open Aura IDE now?", fontWeight = FontWeight.Bold) },
         text = { Text("Running replies stop. Plugin changes apply once it has started again.", fontSize = 13.5.sp) },
         confirmButton = {
             TextButton(enabled = !restarting, onClick = {
@@ -862,7 +862,7 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
                     confirmRestart = false
                     if (err != null) dpToast("Restart failed: $err", ok = false)
                     else {
-                        dpToast("DeepSeek Harness restarted")
+                        dpToast("Open Aura IDE restarted")
                         pending = false
                         scope.launch { reload() }
                     }
@@ -878,7 +878,7 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
             title = { Text("Remove ${b.title}?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    "It is uninstalled from DeepSeek Harness. If it is loaded, DeepSeek Harness first restarts without it (not while a reply is running).",
+                    "It is uninstalled from Open Aura IDE. If it is loaded, Open Aura IDE first restarts without it (not while a reply is running).",
                     fontSize = 13.5.sp
                 )
             },
@@ -953,7 +953,7 @@ private fun DpLoading(hasData: Boolean, slow: Boolean) {
             }
             Column {
                 Text(
-                    if (slow) "Starting DeepSeek Harness…" else "Loading…",
+                    if (slow) "Starting Open Aura IDE…" else "Loading…",
                     fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                 )
                 if (slow) DpHint("This can take about 15 seconds.")
@@ -968,7 +968,7 @@ private fun DpRestartBanner(restarting: Boolean, onRestart: () -> Unit) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
             .background(QuotaAmber.copy(alpha = 0.14f)).padding(14.dp)
     ) {
-        Text("Applies when DeepSeek Harness restarts (it does by itself once no reply is running)", fontSize = 12.5.sp, lineHeight = 17.sp)
+        Text("Applies when Open Aura IDE restarts (it does by itself once no reply is running)", fontSize = 12.5.sp, lineHeight = 17.sp)
         Spacer(Modifier.height(8.dp))
         OutlinedButton(onClick = onRestart, enabled = !restarting) {
             Text(if (restarting) "Restarting…" else "Restart now", fontSize = 12.sp, color = DshAccent)
@@ -1166,7 +1166,7 @@ private fun DpBundleCard(
             // rows have a live entry (and so a switch) only while the bundle is loaded
             val live = b.rows.any { r -> r.entryId?.let { plugins.containsKey(it) } == true }
             if (!live) DpHint(
-                if (b.enabled) "Its parts can be switched once DeepSeek Harness has restarted with it."
+                if (b.enabled) "Its parts can be switched once Open Aura IDE has restarted with it."
                 else "Switch it on to set its parts one by one."
             )
             b.rows.forEach { r ->
@@ -1229,7 +1229,7 @@ private fun DpVersionDialog(pick: DpVersionPick, onDismiss: () -> Unit, onUpdate
                                 if (v.prerelease) "Pre-release" else null,
                                 v.deprecated?.let { why -> "Deprecated: $why" },
                                 if (!v.bundle) "Not a plugin bundle" else null,
-                                if (v.incompatible) "Made for another DeepSeek Harness version" else null
+                                if (v.incompatible) "Made for another Open Aura IDE version" else null
                             )
                             if (facts.isNotEmpty()) DpHint(facts.joinToString(" · "))
                         }

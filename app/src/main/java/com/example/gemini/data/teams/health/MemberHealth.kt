@@ -44,7 +44,7 @@ object MemberHealth {
             // signed out of ChatGPT is checked below, once the model is known (a custom provider's model still works)
             AgentKind.CODEX -> vm.codexBackend.state.value.let { if (it.isBlocking && it != CodexState.SIGNED_OUT) return Status(false, "Codex: ${it.label}", fixOf(it.label)) }
             AgentKind.OPENCODE -> vm.openCodeBackend.state.value.let { if (it.isBlocking) return Status(false, "OpenCode: ${it.label}", fixOf(it.label)) }
-            AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "DeepSeek Harness: ${it.label}", fixOf(it.label)) }
+            AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "Open Aura IDE: ${it.label}", fixOf(it.label)) }
             AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Expert is not reachable", Fix.OPEN_TROUBLESHOOT)
             AgentKind.API_KEY -> {}
         }

@@ -105,7 +105,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
             if (allowGlobal) ensureDshTools()
             val b = newDsh()
             if (b.state.value.isBlocking) b.refreshStatus()
-            if (b.state.value.isBlocking) { b.stop(); error("DeepSeek Harness is not available: ${b.state.value.label}") }
+            if (b.state.value.isBlocking) { b.stop(); error("Open Aura IDE is not available: ${b.state.value.label}") }
             val id = runCatching { b.createChatNow(s.folder, s.model.ifBlank { null }) }.getOrElse { b.stop(); throw it }
             s.effort.takeIf { it.isNotBlank() }?.let { b.selectEffort(it) }
             DshSession(b, id)

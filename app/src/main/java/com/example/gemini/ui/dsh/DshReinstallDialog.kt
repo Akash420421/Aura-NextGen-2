@@ -42,17 +42,17 @@ fun DshReinstallDialog(backend: DshChatBackend) {
     AlertDialog(
         onDismissRequest = {},
         properties = DialogProperties(dismissOnClickOutside = false, dismissOnBackPress = false),
-        title = { Text("Reinstall DeepSeek Harness") },
+        title = { Text("Reinstall Open Aura IDE") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                Text("DeepSeek Harness on this server was installed with npm. npm kept a separate copy of one library (zod) under almost every dsh package, 67 copies, so dsh reads about 6,000 files every time it starts. Aura AI now installs it with pnpm, which keeps each package only once.", fontSize = 14.sp, lineHeight = 20.sp)
+                Text("Open Aura IDE on this server was installed with npm. npm kept a separate copy of one library (zod) under almost every package, 67 copies, so it reads about 6,000 files every time it starts. Aura AI now installs it with pnpm, which keeps each package only once.", fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(10.dp))
-                Text("After reinstalling:\n• DeepSeek Harness starts 2 to 2.5 times faster (on a test phone, 11–23 seconds became 5–10 seconds)\n• installing and updating it takes about half a minute instead of about 6 minutes\n• it takes 0.7 GB of storage instead of 1.1 GB", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
+                Text("After reinstalling:\n• Open Aura IDE starts 2 to 2.5 times faster (on a test phone, 11–23 seconds became 5–10 seconds)\n• installing and updating it takes about half a minute instead of about 6 minutes\n• it takes 0.7 GB of storage instead of 1.1 GB", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.height(10.dp))
-                Text("Reinstalling takes a minute or two. Your chats, settings, API keys and plugins stay as they are. DeepSeek Harness restarts at the end, so a reply that is still running then is stopped.", fontSize = 14.sp, lineHeight = 20.sp)
+                Text("Reinstalling takes a minute or two. Your chats, settings, API keys and plugins stay as they are. Open Aura IDE restarts at the end, so a reply that is still running then is stopped.", fontSize = 14.sp, lineHeight = 20.sp)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "You can also do it later: Settings → DeepSeek Harness → Install & server → Check / repair.",
+                    "You can also do it later: Settings → Open Aura IDE → Install & server → Check / repair.",
                     fontSize = 12.5.sp, lineHeight = 17.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )

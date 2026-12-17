@@ -111,7 +111,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
-        AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.DSH -> "Open Aura IDE"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -140,7 +140,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             AgentKind.AGY.name to "Antigravity",
                             AgentKind.OPENCODE.name to "OpenCode",
                             AgentKind.CODEX.name to "Codex",
-                            AgentKind.DSH.name to "DeepSeek Harness",
+                            AgentKind.DSH.name to "Open Aura IDE",
                             AgentKind.API_KEY.name to "API Key"
                         ),
                         agentName
@@ -301,7 +301,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                         else {
                                             val server = com.example.gemini.data.agent.dsh.DshMcpServer(name = name, transport = "streamable-http", url = url, headers = headers)
                                             vm.dshBackend.settings.saveMcp(cfg.mcp.filter { it.name != name } + server) { err ->
-                                                Toast.makeText(context, err ?: "Added to DeepSeek Harness", if (err == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+                                                Toast.makeText(context, err ?: "Added to Open Aura IDE", if (err == null) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
                                             }
                                         }
                                     }

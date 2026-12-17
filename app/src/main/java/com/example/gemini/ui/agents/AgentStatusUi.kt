@@ -278,10 +278,10 @@ fun dshStatusEntry(
     )
     return when (state) {
         com.example.gemini.data.agent.dsh.DshState.CHECKING -> entry("Starting… waiting for the server.")
-        com.example.gemini.data.agent.dsh.DshState.READY -> entry(status?.version?.takeIf { it.isNotBlank() }?.let { "dsh $it" })
-        com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> entry("DeepSeek Harness is not installed yet: the server installs it (a minute or two, 0.7 GB).", AgentStatusAction("Install", onSetup))
-        com.example.gemini.data.agent.dsh.DshState.DISABLED -> entry("The server was started with DeepSeek Harness turned off. Restart it to use it.", AgentStatusAction("Restart", onRestartServer))
-        com.example.gemini.data.agent.dsh.DshState.OUTDATED -> entry("This server has no DeepSeek Harness support yet. Update the app and restart the server.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.dsh.DshState.READY -> entry(status?.version?.takeIf { it.isNotBlank() }?.let { "v$it" })
+        com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> entry("Open Aura IDE is not installed yet: the server installs it (a minute or two, 0.7 GB).", AgentStatusAction("Install", onSetup))
+        com.example.gemini.data.agent.dsh.DshState.DISABLED -> entry("The server was started with Open Aura IDE turned off. Restart it to use it.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.dsh.DshState.OUTDATED -> entry("This server has no Open Aura IDE support yet. Update the app and restart the server.", AgentStatusAction("Restart", onRestartServer))
         com.example.gemini.data.agent.dsh.DshState.OFFLINE -> entry("The server is not running.", AgentStatusAction("Start", onRestartServer))
         com.example.gemini.data.agent.dsh.DshState.ERROR -> entry(status?.error, AgentStatusAction("Retry", onRetry))
     }
@@ -369,7 +369,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
                 AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
                 AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
-                AgentKind.DSH -> Text("DS", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
+                AgentKind.DSH -> Text("OA", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }

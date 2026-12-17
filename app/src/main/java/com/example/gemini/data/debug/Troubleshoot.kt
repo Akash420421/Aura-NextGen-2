@@ -275,7 +275,7 @@ object Troubleshoot {
         AgentKind.CLAUDE -> "Legacy Agent"
         AgentKind.OPENCODE -> "Aura Free"
         AgentKind.CODEX -> "Intelligent"
-        AgentKind.DSH -> "DeepSeek Harness"
+        AgentKind.DSH -> "Open Aura IDE"
         AgentKind.API_KEY -> "API key"
     }
 

@@ -329,7 +329,7 @@ fun DshProvidersPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) 
             Column(Modifier.weight(1f)) {
                 Text("Providers and keys", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text(
-                    "Where DeepSeek Harness gets its models. Keys are kept on the server and never shown again.",
+                    "Where Open Aura IDE gets its models. Keys are kept on the server and never shown again.",
                     fontSize = 11.5.sp, lineHeight = 15.sp, color = muted
                 )
             }
@@ -342,7 +342,7 @@ fun DshProvidersPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) 
                 }) { Icon(Icons.Outlined.Refresh, "Refresh") }
             }
         }
-        if (restartPending) ProvNote("Saved. DeepSeek Harness restarts with it when no reply is running.", DshAccent)
+        if (restartPending) ProvNote("Saved. Open Aura IDE restarts with it when no reply is running.", DshAccent)
         loadError?.let { ProvNote(it, QuotaRed) }
         val cfg = config
         if (cfg != null) {
@@ -440,12 +440,12 @@ private fun ProvDefaultModelCard(cfg: DshConfig, models: List<DshModel>, setting
     }
 
     ClaudeCard(Modifier.searchableSetting(
-        SettingsSection.DSH_PAGE, "Default model", hint = "Used when DeepSeek Harness starts and for chats started in the browser. Chats in the app pick their own model in the chat.",
+        SettingsSection.DSH_PAGE, "Default model", hint = "Used when Open Aura IDE starts and for chats started in the browser. Chats in the app pick their own model in the chat.",
         keywords = "model picker new chats", page = "PROVIDERS"
     )) {
         Text("Default model", fontWeight = FontWeight.Bold, fontSize = 14.sp)
         Text(
-            "Used when DeepSeek Harness starts and for chats started in the browser. Chats in the app pick their own model in the chat.",
+            "Used when Open Aura IDE starts and for chats started in the browser. Chats in the app pick their own model in the chat.",
             fontSize = 11.5.sp, lineHeight = 15.sp, color = muted
         )
         Spacer(Modifier.height(8.dp))
@@ -489,7 +489,7 @@ private fun ProvDefaultModelCard(cfg: DshConfig, models: List<DshModel>, setting
         }
         if (efforts.isEmpty()) {
             Text(
-                if (models.isEmpty()) "The model's effort levels show while DeepSeek Harness runs." else "This model has no effort levels.",
+                if (models.isEmpty()) "The model's effort levels show while Open Aura IDE runs." else "This model has no effort levels.",
                 fontSize = 11.sp, color = muted
             )
         }
@@ -599,7 +599,7 @@ private fun ProvDefaultModelSheet(
             errors[provider]?.let { e -> Text("Its models could not be listed: $e", fontSize = 11.5.sp, color = QuotaAmber) }
             if (all.isEmpty() && provider.isNotBlank()) {
                 Text(
-                    if (models.isEmpty()) "The model list is known while DeepSeek Harness runs. Refresh, or type a model id below."
+                    if (models.isEmpty()) "The model list is known while Open Aura IDE runs. Refresh, or type a model id below."
                     else "No models listed for this provider. Type a model id below.",
                     fontSize = 12.sp, color = muted
                 )
@@ -848,7 +848,7 @@ private fun ProvDeleteDialog(p: DshCustomProvider, cfg: DshConfig, settings: Dsh
         text = {
             Text(
                 if (isDefault) "It is the default model's provider. Pick another default model first."
-                else "Its models and its saved key are removed from DeepSeek Harness.",
+                else "Its models and its saved key are removed from Open Aura IDE.",
                 fontSize = 13.5.sp
             )
         },
@@ -1077,7 +1077,7 @@ private fun ProvEditor(
                     error?.let { Text(it, fontSize = 12.5.sp, color = QuotaRed, fontWeight = FontWeight.SemiBold) }
 
                     // ---- connection
-                    ProvSection("Connection", "Where DeepSeek Harness sends the requests, and how.") {
+                    ProvSection("Connection", "Where Open Aura IDE sends the requests, and how.") {
                         val idNote = when {
                             !isNew -> "Id $id"
                             name.isBlank() -> "The id is made from the name."
@@ -1309,7 +1309,7 @@ private fun ProvEditor(
                             }
                         }
                     }
-                    Text("Saving restarts DeepSeek Harness with it when no reply is running.", fontSize = 11.sp, color = muted)
+                    Text("Saving restarts Open Aura IDE with it when no reply is running.", fontSize = 11.sp, color = muted)
                 }
             }
         }
@@ -1456,7 +1456,7 @@ private fun ProvFetchedDialog(
                             Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
                                 Text(m.name.ifBlank { m.id }, fontSize = 13.sp)
                                 Text(fetchedDetails(m, added), fontSize = 10.5.sp, fontFamily = FontFamily.Monospace, color = muted)
-                                if (m.no_tools) Text("Cannot call tools, which DeepSeek Harness needs.", fontSize = 10.5.sp, color = QuotaAmber)
+                                if (m.no_tools) Text("Cannot call tools, which Open Aura IDE needs.", fontSize = 10.5.sp, color = QuotaAmber)
                                 if (m.detected.isNotBlank()) {
                                     val from = m.detected
                                     Text("Known from $from", fontSize = 10.sp, color = muted)

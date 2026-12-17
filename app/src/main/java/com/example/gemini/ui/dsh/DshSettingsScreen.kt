@@ -69,20 +69,20 @@ import com.example.gemini.ui.components.mergedIntoRow
 import com.example.gemini.ui.components.toggleRowSemantics
 import androidx.compose.ui.semantics.Role
 
-/** The pages of Settings → DeepSeek Harness (each opens from its row list). */
+/** The pages of Settings → Open Aura IDE (each opens from its row list). */
 enum class DshSettingsPage(private val titleText: () -> String, private val subtitleText: () -> String) {
-    SERVER({ "Install & server" }, { "Install, update or remove dsh; start, stop, logs" }),
+    SERVER({ "Install & server" }, { "Install, update or remove Open Aura IDE; start, stop, logs" }),
     PROVIDERS({ "Providers & models" }, { "API keys, your own endpoints, the default model" }),
-    MCP({ "MCP servers" }, { "Tools every DeepSeek Harness chat can call" }),
-    PLUGINS({ "Plugins" }, { "dsh's own plugins from npm or GitHub" }),
+    MCP({ "MCP servers" }, { "Tools every Open Aura IDE chat can call" }),
+    PLUGINS({ "Plugins" }, { "Open Aura IDE plugins from npm or GitHub" }),
     SKILLS({ "Skills" }, { "Add skills from GitHub, update or turn them off" }),
-    BROWSER({ "Browser access" }, { "dsh's web page for the same chats" }),
-    PERMISSIONS({ "Permissions" }, { "What dsh may do on this device" });
+    BROWSER({ "Browser access" }, { "Web page for the same chats" }),
+    PERMISSIONS({ "Permissions" }, { "What Open Aura IDE may do on this device" });
     val title: String get() = titleText()
     val subtitle: String get() = subtitleText()
 }
 
-/** Settings → DeepSeek Harness: one row per page, each with its current state. */
+/** Settings → Open Aura IDE: one row per page, each with its current state. */
 @Composable
 fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSettingsPage) -> Unit) {
     val state by backend.state.collectAsState()
@@ -113,7 +113,6 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
                 row(DshSettingsPage.MCP, Icons.Outlined.Hub, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" }),
                 row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
                 row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
-                row(DshSettingsPage.BROWSER, Icons.Outlined.Language, if (c?.web == true) "On" else "Off"),
                 row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
                     if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null)
             )
@@ -121,7 +120,7 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
     )
 }
 
-/** One page of Settings → DeepSeek Harness. */
+/** One page of Settings → Open Aura IDE. */
 @Composable
 fun DshSettingsScreen(
     backend: DshChatBackend,
@@ -197,18 +196,18 @@ private fun DshServerPage(backend: DshChatBackend) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val st = status
         ClaudeCard(Modifier.searchableSetting(
-            SettingsSection.DSH_PAGE, "DeepSeek Harness", hint = "Restarting or stopping ends replies that are running.",
+            SettingsSection.DSH_PAGE, "Open Aura IDE", hint = "Restarting or stopping ends replies that are running.",
             keywords = "install update restart stop version", page = "SERVER"
         )) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.example.gemini.ui.agents.AgentMark(com.example.gemini.domain.model.AgentKind.DSH, size = 40.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("DeepSeek Harness", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("Open Aura IDE", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
                         when {
                             st?.installed == true -> listOfNotNull(
-                                st.version.ifBlank { null }?.let { "dsh $it" },
+                                st.version.ifBlank { null }?.let { "v$it" },
                                 when {
                                     st.starting -> "starting…"
                                     st.running -> "running"
@@ -226,7 +225,7 @@ private fun DshServerPage(backend: DshChatBackend) {
             st?.custom_bin?.takeIf { it.isNotBlank() }?.let {
                 Spacer(Modifier.height(4.dp))
                 Text(it, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
-                Muted("The server runs this dsh (--dsh-bin): install and update it yourself.")
+                Muted("The server runs this custom binary (--dsh-bin): install and update it yourself.")
             }
             if (st != null && st.installed && st.update_available) {
                 Spacer(Modifier.height(6.dp))
@@ -237,7 +236,7 @@ private fun DshServerPage(backend: DshChatBackend) {
                 val pinned = st.pinned_version.ifBlank { "?" }
                 val size = gb(st.install_size_bytes.takeIf { it > 0 } ?: 700_000_000L)
                 Text(
-                    "DeepSeek Harness is not installed. The server installs the version the app was tested with ($pinned): it takes a minute or two and $size of storage.",
+                    "Open Aura IDE is not installed. The server installs the version the app was tested with ($pinned): it takes a minute or two and $size of storage.",
                     fontSize = 12.5.sp, lineHeight = 17.sp
                 )
                 if (st.free_bytes > 0) Muted("Free on the server: ${gb(st.free_bytes)} (needs about ${gb(st.install_needed_bytes)} while installing).")
@@ -257,11 +256,11 @@ private fun DshServerPage(backend: DshChatBackend) {
                         Text(if (jobRunning && job?.kind == "update") "Updating…" else if (st.update_available) "Update" else "Check / repair")
                     }
                     OutlinedButton(
-                        onClick = { busy = true; backend.restartServer(done("DeepSeek Harness restarted")) },
+                        onClick = { busy = true; backend.restartServer(done("Open Aura IDE restarted")) },
                         enabled = !busy && !jobRunning, shape = RoundedCornerShape(12.dp)
                     ) { Text(if (st.running) "Restart" else "Start") }
                     if (st.running) OutlinedButton(
-                        onClick = { busy = true; backend.stopServer(done("DeepSeek Harness stopped")) },
+                        onClick = { busy = true; backend.stopServer(done("Open Aura IDE stopped")) },
                         enabled = !busy && !jobRunning, shape = RoundedCornerShape(12.dp)
                     ) { Text("Stop") }
                 }
@@ -309,11 +308,11 @@ private fun DshServerPage(backend: DshChatBackend) {
         // ---- idle stop
         val cfg = config
         if (st != null && st.installed && cfg != null) ClaudeCard(Modifier.searchableSetting(
-            SettingsSection.DSH_PAGE, "Stop when idle", hint = "DeepSeek Harness uses about 300 MB while it runs. It starts on its own when a chat needs it (10–15 s).",
+            SettingsSection.DSH_PAGE, "Stop when idle", hint = "Open Aura IDE uses about 300 MB while it runs. It starts on its own when a chat needs it (10–15 s).",
             keywords = "idle memory ram minutes", page = "SERVER"
         )) {
             Text("Stop when idle", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Muted("DeepSeek Harness uses about 300 MB while it runs. It starts on its own when a chat needs it (10–15 s).")
+            Muted("Open Aura IDE uses about 300 MB while it runs. It starts on its own when a chat needs it (10–15 s).")
             Spacer(Modifier.height(8.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf(10, 30, 120, 0).forEach { m ->
@@ -339,23 +338,23 @@ private fun DshServerPage(backend: DshChatBackend) {
         }
 
         if (st != null && st.installed && st.custom_bin.isBlank()) ClaudeCard(Modifier.searchableSetting(
-            SettingsSection.DSH_PAGE, "Remove DeepSeek Harness", keywords = "uninstall delete free storage", page = "SERVER"
+            SettingsSection.DSH_PAGE, "Remove Open Aura IDE", keywords = "uninstall delete free storage", page = "SERVER"
         )) {
             Text("Remove", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Muted("Frees about ${gb(st.install_size_bytes.takeIf { it > 0 } ?: 700_000_000L)}. Your chats stay unless you delete the settings too.")
             Spacer(Modifier.height(8.dp))
             OutlinedButton(onClick = { confirmRemove = true }, enabled = !jobRunning, shape = RoundedCornerShape(12.dp)) {
-                Text("Remove DeepSeek Harness", color = MaterialTheme.colorScheme.error)
+                Text("Remove Open Aura IDE", color = MaterialTheme.colorScheme.error)
             }
         }
     }
 
     if (confirmRemove) AlertDialog(
         onDismissRequest = { confirmRemove = false },
-        title = { Text("Remove DeepSeek Harness?", fontWeight = FontWeight.Bold) },
+        title = { Text("Remove Open Aura IDE?", fontWeight = FontWeight.Bold) },
         text = {
             Column {
-                Text("dsh is stopped and its packages deleted. Running replies end.")
+                Text("Open Aura IDE is stopped and its packages deleted. Running replies end.")
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp).toggleRowSemantics(deleteSettings, { deleteSettings = it }, role = Role.Checkbox)) {
                     Checkbox(checked = deleteSettings, onCheckedChange = { deleteSettings = it }, modifier = Modifier.mergedIntoRow())
                     Text("Also delete its settings and keys", fontSize = 13.sp)
@@ -411,7 +410,7 @@ private fun DshBrowserPage(backend: DshChatBackend) {
                 )
             }
             config?.web_port?.takeIf { on && it > 0 }?.let { Muted("Address: 127.0.0.1:$it (only this device)", Modifier.padding(top = 6.dp)) }
-            if (restartPending) Muted("Applies when DeepSeek Harness restarts (it does by itself once no reply is running).", Modifier.padding(top = 6.dp))
+            if (restartPending) Muted("Applies when Open Aura IDE restarts (it does by itself once no reply is running).", Modifier.padding(top = 6.dp))
             if (on) {
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = { showLink = true }, shape = RoundedCornerShape(12.dp),
@@ -451,7 +450,7 @@ private fun DshPermissionsPage(backend: DshChatBackend) {
             )
         }
         Spacer(Modifier.height(4.dp))
-        Muted("DeepSeek Harness has no sandbox on Android, so the app asks for it: with Ask first, the chat shows Allow / Deny before a command, a file change, web access or an MCP tool runs. Change it per chat with the chip above the input.")
+        Muted("Open Aura IDE has no sandbox on Android, so the app asks for it: with Ask first, the chat shows Allow / Deny before a command, a file change, web access or an MCP tool runs. Change it per chat with the chip above the input.")
         Muted("Allow always remembers a tool for that chat only. Subagents cannot ask: what needs your OK goes back to the main chat, which asks you.")
     }
 }

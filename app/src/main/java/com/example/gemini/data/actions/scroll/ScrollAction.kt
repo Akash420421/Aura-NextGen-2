@@ -47,7 +47,7 @@ class ScrollAction(
 
             val service = AutomationAccessibilityService.instance
             if (service == null) {
-                AuraPermissionGate.requestAccessibility(context, "Screen scrolling")
+                AuraPermissionGate.requestAccessibility(context, "screen scrolling")
                 return@withContext ActionResult.NeedsPermission(
                     permissionName = "ACCESSIBILITY",
                     message = "Accessibility Service band hai. Screen par Allow popup dikha diya hai."

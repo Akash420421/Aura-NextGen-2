@@ -187,7 +187,7 @@ object JarvisTasks {
             AgentKind.DSH -> {
                 val b = newDshBackend()
                 if (b.state.value.isBlocking || b.state.value == com.example.gemini.data.agent.dsh.DshState.CHECKING) b.refreshStatus()
-                if (b.state.value.isBlocking) { b.stop(); error("DeepSeek Harness is not available: ${b.state.value.label}.") }
+                if (b.state.value.isBlocking) { b.stop(); error("Open Aura IDE is not available: ${b.state.value.label}.") }
                 val id = runCatching { b.createChatNow(projectPath, modelId) }.getOrElse { b.stop(); throw it }
                 effort?.let { b.selectEffort(it) }
                 b.sendMessage(prompt)
@@ -642,7 +642,7 @@ object JarvisTasks {
                 val msgs = b.messages.value
                 val last = msgs.lastOrNull()
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
-                    ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "DeepSeek Harness failed" }
+                    ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "Open Aura IDE failed" }
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
             AgentKind.API_KEY -> {
