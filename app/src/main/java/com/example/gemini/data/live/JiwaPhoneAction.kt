@@ -55,8 +55,8 @@ object JiwaActionSpec {
 
     const val MAX_STEPS = 8
     const val MAX_ROUNDS = 40
-    private const val DUPLICATE_STOP_STREAK = 2
-    private const val TURN_WINDOW_MS = 120_000L
+    internal const val DUPLICATE_STOP_STREAK = 2
+    internal const val TURN_WINDOW_MS = 120_000L
 
     fun normalizeEffect(raw: String?): String {
         val e = raw?.trim()?.lowercase()?.replace(' ', '_') ?: "none"
@@ -116,7 +116,7 @@ class JiwaBatchGuard(private val nowMs: () -> Long = { System.currentTimeMillis(
     @Synchronized
     fun check(steps: List<PhoneStep>, approved: Boolean): CheckResult {
         val now = nowMs()
-        if (lastBatchAtMs > 0L && now - lastBatchAtMs > TURN_WINDOW_MS) resetLocked()
+        if (lastBatchAtMs > 0L && now - lastBatchAtMs > JiwaActionSpec.TURN_WINDOW_MS) resetLocked()
 
         val risky = JiwaActionSpec.riskyEffectsIn(steps)
         if (risky.isNotEmpty() && !approved) {
@@ -133,7 +133,7 @@ class JiwaBatchGuard(private val nowMs: () -> Long = { System.currentTimeMillis(
         if (key == lastExecutedKey) {
             duplicateStreak++
             lastBatchAtMs = now
-            return if (duplicateStreak >= DUPLICATE_STOP_STREAK) {
+            return if (duplicateStreak >= JiwaActionSpec.DUPLICATE_STOP_STREAK) {
                 CheckResult(
                     Verdict.STOP_ROUNDS,
                     "Stopped: the same action batch was already executed twice. Pause and tell the user " +
