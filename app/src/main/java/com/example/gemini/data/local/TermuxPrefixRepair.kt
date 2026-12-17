@@ -1166,7 +1166,7 @@ rewrite_text_file() {
         -e 's|/data/data/com\.termux/usr|'"${'$'}PREFIX"'|g' \
         -e 's|/data/data/com\.termux/home|'"${'$'}HOME"'|g'${hookAntigemSed} "${'$'}_rf" > "${'$'}_tmp" 2>/dev/null || { rm -f "${'$'}_tmp" 2>/dev/null || true; return 0; }
 
-    # Validate rewritten shebang interpreter exists & is executable; fall back to $PREFIX/bin/sh or /system/bin/sh
+    # Validate rewritten shebang interpreter exists & is executable; fall back to PREFIX/bin/sh or /system/bin/sh
     _nl1=""
     IFS= read -r _nl1 < "${'$'}_tmp" 2>/dev/null || true
     case "${'$'}_nl1" in
@@ -1195,7 +1195,7 @@ rewrite_text_file() {
         chmod 0644 "${'$'}_tmp" 2>/dev/null || true
     fi
     if ! cmp -s "${'$'}_rf" "${'$'}_tmp" 2>/dev/null; then
-        mv -f "${'$'}_tmp" "${'$'}_rf" 2>/dev/null && log_hook "rewrote ${_rf}" || rm -f "${'$'}_tmp" 2>/dev/null || true
+        mv -f "${'$'}_tmp" "${'$'}_rf" 2>/dev/null && log_hook "rewrote ${'$'}{_rf}" || rm -f "${'$'}_tmp" 2>/dev/null || true
     else
         rm -f "${'$'}_tmp" 2>/dev/null || true
     fi
@@ -1209,7 +1209,7 @@ if [ -d "${'$'}PREFIX/var/lib/dpkg/info" ]; then
     done
 fi
 
-# 0b. Rewrite text helper scripts in $PREFIX/bin (e.g. termux-exec-ld-preload-lib, pkg)
+# 0b. Rewrite text helper scripts in PREFIX/bin (e.g. termux-exec-ld-preload-lib, pkg)
 if [ -d "${'$'}PREFIX/bin" ]; then
     for _bs in termux-exec-ld-preload-lib termux-exec-system-linker-exec pkg apt-key dpkg-realpath; do
         [ -f "${'$'}PREFIX/bin/${'$'}_bs" ] && [ ! -L "${'$'}PREFIX/bin/${'$'}_bs" ] && rewrite_text_file "${'$'}PREFIX/bin/${'$'}_bs" 1
