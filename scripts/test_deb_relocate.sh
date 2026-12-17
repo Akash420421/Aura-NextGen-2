@@ -11,9 +11,9 @@ BRIDGE_DIR="$ROOT_DIR/agy_ide_bridge"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/aura_deb_regtest.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
-echo "[regtest] 1. Building agy_ide_bridge..."
+echo "[regtest] 1. Building relocate-debs tool..."
 BRIDGE_BIN="$WORK/agy_ide_bridge"
-(cd "$BRIDGE_DIR" && go build -o "$BRIDGE_BIN" .)
+(cd "$BRIDGE_DIR" && go build -o "$BRIDGE_BIN" ./cmd/relocate-debs)
 
 if ! command -v dpkg >/dev/null 2>&1 || ! command -v dpkg-deb >/dev/null 2>&1; then
     echo "[regtest] dpkg / dpkg-deb unavailable; running Go debrelocate & dsh suites directly..."

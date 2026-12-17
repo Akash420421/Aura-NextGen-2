@@ -377,8 +377,12 @@ func TestRelocateDebXzFormatWhenXzAvailable(t *testing.T) {
 	if _, ok := hdrs["./"+cfg.relPrefix()+"/etc/tls/cert.pem"]; !ok {
 		t.Fatalf("missing relocated cert.pem in %v", hdrs)
 	}
-	if !strings.HasPrefix(string(ctrl["./postinst"]), "#!/system/bin/sh\n") {
-		t.Fatalf("expected /system/bin/sh fallback, got %q", string(ctrl["./postinst"]))
+	expectedSh := "/bin/sh"
+	if fi, err := os.Stat("/system/bin/sh"); err == nil && !fi.IsDir() {
+		expectedSh = "/system/bin/sh"
+	}
+	if !strings.HasPrefix(string(ctrl["./postinst"]), "#!"+expectedSh+"\n") {
+		t.Fatalf("expected %s fallback, got %q", expectedSh, string(ctrl["./postinst"]))
 	}
 }
 

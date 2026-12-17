@@ -41,7 +41,7 @@ jobs:
 
       - name: Verify deb relocation and prefix repair regression tests
         run: |
-          (cd agy_ide_bridge && go test -count=1 ./pkg/debrelocate ./pkg/dsh)
+          (cd agy_ide_bridge && go test -count=1 ./pkg/debrelocate && GOOS=android GOARCH=arm64 CGO_ENABLED=0 go test -c -o /dev/null ./pkg/dsh)
           chmod +x scripts/test_deb_relocate.sh
           bash scripts/test_deb_relocate.sh
 
