@@ -248,7 +248,7 @@ object GitHubManager {
     /** [quiet] skips the spinner, for background re-checks. */
     fun refresh(quiet: Boolean = false) = scope.launch {
         if (!quiet) _state.update { it.copy(refreshing = true) }
-        try { refreshNow() } finally { _state.update { it.copy(refreshing = false) } }
+        try { refreshNow(clearStaleOnSuccess = !quiet) } finally { _state.update { it.copy(refreshing = false) } }
     }
 
     /** Refreshes once, or again after switching between this phone and server mode. */
@@ -257,7 +257,7 @@ object GitHubManager {
     }
 
     /** Returns what was set up by itself on the way (see [ensureGitReady]), for messages. */
-    private suspend fun refreshNow(): List<String> {
+    private suspend fun refreshNow(clearStaleOnSuccess: Boolean = false): List<String> {
         val mode = remote
         if (stateRemote != null && stateRemote != mode) {
             // another machine: drop what was known about the old one
@@ -303,22 +303,25 @@ object GitHubManager {
                 if (st.isNotBlank() && st != "success") authProblem = entry.optString("error").ifBlank { "The saved GitHub login no longer works ($st)." }
             }
         }
-        _state.update {
-            it.copy(
+        _state.update { s ->
+            val clearLogs = ghInstalled && !s.installing && (clearStaleOnSuccess || s.installError != null || s.ghInstalled != true)
+            s.copy(
                 gitInstalled = value("GIT") == "1",
                 gitUserName = value("GITNAME")?.takeIf { v -> v.isNotBlank() },
                 gitUserEmail = value("GITEMAIL")?.takeIf { v -> v.isNotBlank() },
                 gitCredentialHelper = value("HELPER")?.contains("auth git-credential") == true,
                 ghInstalled = ghInstalled,
                 ghVersion = ghVersion,
+                installError = if (ghInstalled && !s.installing) null else s.installError,
+                installLog = if (clearLogs) emptyList() else s.installLog,
                 signedIn = signedIn,
                 scopes = scopes,
                 tokenSource = tokenSource,
                 gitProtocol = gitProtocol,
                 authProblem = authProblem,
-                account = if (signedIn) it.account else null,
-                repos = if (signedIn) it.repos else emptyList(),
-                reposLoaded = signedIn && it.reposLoaded
+                account = if (signedIn) s.account else null,
+                repos = if (signedIn) s.repos else emptyList(),
+                reposLoaded = signedIn && s.reposLoaded
             )
         }
         if (!signedIn) return emptyList()

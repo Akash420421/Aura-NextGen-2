@@ -258,10 +258,10 @@ exit 0
 		t.Fatalf("expected #!/system/bin/sh fallback, got %q", string(gotNano))
 	}
 
-	// .list untouched
+	// md5sums stays untouched, while .list paths are relocated cleanly
 	gotList, _ := os.ReadFile(listPath)
-	if string(gotList) != origList {
-		t.Fatalf(".list file modified: got %q, want %q", gotList, origList)
+	if string(gotList) != prefix+"/bin/termux-exec-ld-preload-lib\n" {
+		t.Fatalf(".list file not relocated: got %q, want %q", gotList, prefix+"/bin/termux-exec-ld-preload-lib\n")
 	}
 
 	// bin script rewritten
@@ -284,7 +284,75 @@ exit 0
 
 	// Re-running preflight must be a strict no-op (idempotent)
 	s2 := m.repairPrefixPreflight(j, prefix)
-	if s2.maintainerScriptsFixed != 0 || s2.binScriptsFixed != 0 || s2.termuxExecPreloadSync {
+	if s2.maintainerScriptsFixed != 0 || s2.binScriptsFixed != 0 || s2.dpkgDbFilesFixed != 0 || s2.termuxExecPreloadSync {
 		t.Fatalf("expected idempotent second preflight, got %+v", s2)
+	}
+}
+
+func TestRepairDpkgDbPathsAndWrapperRecovery(t *testing.T) {
+	tmp := t.TempDir()
+	filesDir := filepath.Join(tmp, "data", "user", "10", "com.aura.ai", "files")
+	home := filepath.Join(filesDir, "home")
+	prefix := filepath.Join(filesDir, "usr")
+	binDir := filepath.Join(prefix, "bin")
+	libexecDir := filepath.Join(prefix, "libexec")
+	infoDir := filepath.Join(prefix, "var", "lib", "dpkg", "info")
+	_ = os.MkdirAll(home, 0o755)
+	_ = os.MkdirAll(binDir, 0o755)
+	_ = os.MkdirAll(libexecDir, 0o755)
+	_ = os.MkdirAll(infoDir, 0o755)
+
+	listPath := filepath.Join(infoDir, "ca-certificates.list")
+	_ = os.WriteFile(listPath, []byte("/.\n/data\n/data/data\n/data/data/ai.antigem\n/data/data/ai.antigem/files/usr/etc/tls/cert.pem\n"), 0o644)
+
+	conffilesPath := filepath.Join(infoDir, "ca-certificates.conffiles")
+	_ = os.WriteFile(conffilesPath, []byte("/data/data/com.termux/files/usr/etc/tls/openssl.cnf\n"), 0o644)
+
+	diversPath := filepath.Join(prefix, "var", "lib", "dpkg", "diversions")
+	_ = os.WriteFile(diversPath, []byte("/data/data/ai.antigem/files/usr/bin/dpkg\n/data/data/ai.antigem/files/usr/bin/dpkg.distrib\n:\n"), 0o644)
+
+	statusPath := filepath.Join(prefix, "var", "lib", "dpkg", "status")
+	_ = os.WriteFile(statusPath, []byte("Package: apt\nStatus: install ok installed\nConffiles:\n /data/data/ai.antigem/files/usr/etc/apt/sources.list abc123\n\n"), 0o644)
+
+	// Simulate dpkg upgrade overwriting bin/dpkg with an ELF binary while aura-dpkg-wrapper exists
+	wrapperBody := "#!/system/bin/sh\n# aura-dpkg-wrapper\nexit 0\n"
+	_ = os.WriteFile(filepath.Join(libexecDir, "aura-dpkg-wrapper"), []byte(wrapperBody), 0o755)
+	_ = os.WriteFile(filepath.Join(binDir, "dpkg"), []byte("\x7fELF\x02\x01\x01\x00NEW_DPKG"), 0o755)
+
+	m := NewManager(home, home, "")
+	stats := m.repairPrefixPreflight(&installJob{}, prefix)
+	if stats.dpkgDbFilesFixed != 5 {
+		t.Fatalf("expected 5 dpkg db/wrapper repairs, got %+v", stats)
+	}
+
+	gotList, _ := os.ReadFile(listPath)
+	if strings.Contains(string(gotList), "/data/data/") || !strings.Contains(string(gotList), "\n"+prefix+"/etc/tls/cert.pem\n") {
+		t.Fatalf("list not properly relocated:\n%s", gotList)
+	}
+	gotConf, _ := os.ReadFile(conffilesPath)
+	if strings.TrimSpace(string(gotConf)) != prefix+"/etc/tls/openssl.cnf" {
+		t.Fatalf("conffiles = %q", string(gotConf))
+	}
+	gotDiv, _ := os.ReadFile(diversPath)
+	if strings.Contains(string(gotDiv), "/data/data/") || !strings.Contains(string(gotDiv), prefix+"/bin/dpkg.distrib") {
+		t.Fatalf("diversions = %q", string(gotDiv))
+	}
+	gotStatus, _ := os.ReadFile(statusPath)
+	if !strings.Contains(string(gotStatus), " "+prefix+"/etc/apt/sources.list abc123") || !strings.Contains(string(gotStatus), "Status: install ok installed") {
+		t.Fatalf("status Conffiles not relocated:\n%s", gotStatus)
+	}
+	gotDpkg, _ := os.ReadFile(filepath.Join(binDir, "dpkg"))
+	if string(gotDpkg) != wrapperBody {
+		t.Fatalf("expected restored wrapper, got %q", string(gotDpkg))
+	}
+	gotDistrib, _ := os.ReadFile(filepath.Join(binDir, "dpkg.distrib"))
+	if !strings.HasPrefix(string(gotDistrib), "\x7fELF") {
+		t.Fatalf("expected moved ELF at dpkg.distrib, got %q", string(gotDistrib))
+	}
+
+	// Second pass must be idempotent
+	stats2 := m.repairPrefixPreflight(&installJob{}, prefix)
+	if stats2.dpkgDbFilesFixed != 0 {
+		t.Fatalf("expected 0 on second pass, got %+v", stats2)
 	}
 }

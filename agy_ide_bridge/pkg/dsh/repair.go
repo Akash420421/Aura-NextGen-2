@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"gemini-server/pkg/debrelocate"
 )
 
 var termuxAptKeyringFiles = []string{
@@ -40,56 +42,17 @@ func isUnderDir(path, root string) bool {
 	return path == root || strings.HasPrefix(path, root+"/")
 }
 
-// rewriteTermuxTarget maps foreign /data/data/com.termux (or foreign ai.antigem) absolute paths
+// rewriteTermuxTarget maps foreign /data/(data|user/<uid>)/(com.termux|ai.antigem) absolute paths
 // onto the runtime prefix/home while leaving relative, already-rewritten, and external paths intact.
 func rewriteTermuxTarget(rawTarget, prefix, home, thisPkg string) string {
-	if rawTarget == "" || !strings.HasPrefix(rawTarget, "/") {
+	cfg, err := debrelocate.NewConfig(prefix, home, "")
+	if err != nil {
 		return rawTarget
 	}
-	cleanPrefix := strings.TrimRight(prefix, "/")
-	cleanHome := strings.TrimRight(home, "/")
-	filesRoot := filepath.Dir(cleanPrefix)
-	appRoot := filepath.Dir(filesRoot)
-
-	if isUnderDir(rawTarget, cleanPrefix) || (cleanHome != "" && isUnderDir(rawTarget, cleanHome)) {
-		return rawTarget
+	if thisPkg != "" {
+		cfg.PkgName = thisPkg
 	}
-
-	var foreignPkgs []string
-	if thisPkg != "com.termux" {
-		foreignPkgs = append(foreignPkgs, "com.termux")
-	}
-	if thisPkg != "" && thisPkg != "ai.antigem" {
-		foreignPkgs = append(foreignPkgs, "ai.antigem")
-	}
-
-	for _, fpkg := range foreignPkgs {
-		for _, base := range []string{"/data/data/" + fpkg, "/data/user/0/" + fpkg} {
-			if !isUnderDir(rawTarget, base) {
-				continue
-			}
-			rel := strings.TrimPrefix(rawTarget, base)
-			switch {
-			case rel == "/files/usr" || strings.HasPrefix(rel, "/files/usr/"):
-				return cleanPrefix + strings.TrimPrefix(rel, "/files/usr")
-			case (rel == "/files/home" || strings.HasPrefix(rel, "/files/home/")) && cleanHome != "":
-				return cleanHome + strings.TrimPrefix(rel, "/files/home")
-			case rel == "/files" || strings.HasPrefix(rel, "/files/"):
-				return filesRoot + strings.TrimPrefix(rel, "/files")
-			case rel == "/usr" || strings.HasPrefix(rel, "/usr/"):
-				return cleanPrefix + strings.TrimPrefix(rel, "/usr")
-			case (rel == "/home" || strings.HasPrefix(rel, "/home/")) && cleanHome != "":
-				return cleanHome + strings.TrimPrefix(rel, "/home")
-			case rel == "/cache" || strings.HasPrefix(rel, "/cache/"):
-				return appRoot + rel
-			case rel == "":
-				return cleanPrefix
-			default:
-				return filesRoot + rel
-			}
-		}
-	}
-	return rawTarget
+	return cfg.RewriteAbsPath(rawTarget)
 }
 
 type prefixRepairStats struct {
@@ -99,6 +62,7 @@ type prefixRepairStats struct {
 	alternativesLinks      int
 	maintainerScriptsFixed int
 	binScriptsFixed        int
+	dpkgDbFilesFixed       int
 	termuxExecPreloadSync  bool
 }
 
@@ -198,10 +162,13 @@ func (m *Manager) repairPrefixPreflight(j *installJob, prefix string) prefixRepa
 	// 5. Rewrite fallback paths in $PREFIX/bin scripts & align libtermux-exec-ld-preload.so
 	stats.binScriptsFixed, stats.termuxExecPreloadSync = repairBinScriptsAndTermuxExecInPrefix(prefix, home, thisPkg)
 
-	if j != nil && (stats.symlinksFixed > 0 || stats.keyringsRestored > 0 || stats.alternativesFixed > 0 || stats.alternativesLinks > 0 || stats.maintainerScriptsFixed > 0 || stats.binScriptsFixed > 0 || stats.termuxExecPreloadSync) {
-		j.logf("Preflight repaired prefix: symlinks=%d, keyrings=%d, alternatives=%d (links=%d), maintainer_scripts=%d, bin_scripts=%d, exec_preload=%v",
+	// 6. Rewrite foreign prefix paths in var/lib/dpkg/info/*.{list,conffiles}, diversions, status Conffiles, and keep dpkg wrapper active
+	stats.dpkgDbFilesFixed = repairDpkgDbPathsInPrefix(prefix, home, thisPkg)
+
+	if j != nil && (stats.symlinksFixed > 0 || stats.keyringsRestored > 0 || stats.alternativesFixed > 0 || stats.alternativesLinks > 0 || stats.maintainerScriptsFixed > 0 || stats.binScriptsFixed > 0 || stats.dpkgDbFilesFixed > 0 || stats.termuxExecPreloadSync) {
+		j.logf("Preflight repaired prefix: symlinks=%d, keyrings=%d, alternatives=%d (links=%d), maintainer_scripts=%d, bin_scripts=%d, dpkg_db=%d, exec_preload=%v",
 			stats.symlinksFixed, stats.keyringsRestored, stats.alternativesFixed, stats.alternativesLinks,
-			stats.maintainerScriptsFixed, stats.binScriptsFixed, stats.termuxExecPreloadSync)
+			stats.maintainerScriptsFixed, stats.binScriptsFixed, stats.dpkgDbFilesFixed, stats.termuxExecPreloadSync)
 	}
 	return stats
 }
@@ -454,174 +421,26 @@ func hasAnySuffix(name string, suffixes []string) bool {
 	return false
 }
 
-func isAsciiIdentOrPathChar(b byte) bool {
-	return (b >= 'a' && b <= 'z') ||
-		(b >= 'A' && b <= 'Z') ||
-		(b >= '0' && b <= '9') ||
-		b == '_'
-}
-
-func startsWithPathBoundary(s, pathPrefix string) bool {
-	if pathPrefix == "" || !strings.HasPrefix(s, pathPrefix) {
-		return false
-	}
-	if len(s) == len(pathPrefix) {
-		return true
-	}
-	next := s[len(pathPrefix)]
-	return next == '/' || (!isAsciiIdentOrPathChar(next) && next != '-' && next != '.')
-}
-
-func replaceExactPathPrefix(input, oldPrefix, newPrefix, cleanPrefix, cleanHome, filesRoot string) string {
-	if oldPrefix == "" || newPrefix == "" || oldPrefix == newPrefix || !strings.Contains(input, oldPrefix) {
-		return input
-	}
-	hostTmpUnderAncestor := cleanPrefix != "" && isUnderDir(cleanPrefix, oldPrefix)
-	var b strings.Builder
-	b.Grow(len(input))
-	i := 0
-	for i < len(input) {
-		idx := strings.Index(input[i:], oldPrefix)
-		if idx < 0 {
-			b.WriteString(input[i:])
-			break
-		}
-		absIdx := i + idx
-		endIdx := absIdx + len(oldPrefix)
-
-		prevOK := true
-		if absIdx > 0 {
-			prev := input[absIdx-1]
-			if isAsciiIdentOrPathChar(prev) || prev == '/' || prev == '.' {
-				prevOK = false
-			}
-		}
-		nextOK := true
-		if endIdx < len(input) {
-			next := input[endIdx]
-			if next != '/' && (isAsciiIdentOrPathChar(next) || next == '-' || next == '.') {
-				nextOK = false
-			}
-		}
-
-		restAtMatch := input[absIdx:]
-		alreadyTarget := startsWithPathBoundary(restAtMatch, cleanPrefix) ||
-			startsWithPathBoundary(restAtMatch, cleanHome) ||
-			startsWithPathBoundary(restAtMatch, filesRoot) ||
-			(hostTmpUnderAncestor && startsWithPathBoundary(restAtMatch, oldPrefix+"/tmp"))
-
-		if prevOK && nextOK && !alreadyTarget {
-			b.WriteString(input[i:absIdx])
-			b.WriteString(newPrefix)
-		} else {
-			b.WriteString(input[i:endIdx])
-		}
-		i = endIdx
-	}
-	return b.String()
-}
-
 func rewriteScriptTextPrefixes(text, prefix, home, thisPkg string) string {
-	if text == "" || prefix == "" {
+	cfg, err := debrelocate.NewConfig(prefix, home, "")
+	if err != nil {
 		return text
 	}
-	cleanPrefix := strings.TrimRight(prefix, "/")
-	cleanHome := strings.TrimRight(home, "/")
-	filesRoot := filepath.Dir(cleanPrefix)
-
-	var foreignPkgs []string
-	if thisPkg != "com.termux" {
-		foreignPkgs = append(foreignPkgs, "com.termux")
+	if thisPkg != "" {
+		cfg.PkgName = thisPkg
 	}
-	if thisPkg != "" && thisPkg != "ai.antigem" {
-		foreignPkgs = append(foreignPkgs, "ai.antigem")
-	}
-
-	out := text
-	for _, fpkg := range foreignPkgs {
-		for _, base := range []string{"/data/data/" + fpkg, "/data/user/0/" + fpkg} {
-			out = replaceExactPathPrefix(out, base+"/files/usr", cleanPrefix, cleanPrefix, cleanHome, filesRoot)
-			if cleanHome != "" {
-				out = replaceExactPathPrefix(out, base+"/files/home", cleanHome, cleanPrefix, cleanHome, filesRoot)
-			}
-			if filesRoot != "" && filesRoot != "/" && filesRoot != "." {
-				out = replaceExactPathPrefix(out, base+"/files", filesRoot, cleanPrefix, cleanHome, filesRoot)
-			}
-		}
-	}
-	return out
-}
-
-func isRegularExecutableFile(path string) bool {
-	if path == "" {
-		return false
-	}
-	fi, err := os.Stat(path)
-	return err == nil && !fi.IsDir() && fi.Mode().Perm()&0o111 != 0
+	return cfg.RewriteText(text)
 }
 
 func rewritePrefixScriptContent(raw, prefix, home, thisPkg string) string {
-	if raw == "" || prefix == "" {
+	cfg, err := debrelocate.NewConfig(prefix, home, "")
+	if err != nil {
 		return raw
 	}
-	cleanPrefix := strings.TrimRight(prefix, "/")
-	cleanHome := strings.TrimRight(home, "/")
-
-	nl := strings.IndexByte(raw, '\n')
-	var firstLine, rest string
-	if nl < 0 {
-		firstLine = raw
-	} else {
-		firstLine = raw[:nl]
-		rest = raw[nl:]
+	if thisPkg != "" {
+		cfg.PkgName = thisPkg
 	}
-
-	if !strings.HasPrefix(firstLine, "#!") {
-		return rewriteScriptTextPrefixes(raw, cleanPrefix, cleanHome, thisPkg)
-	}
-
-	cr := ""
-	if strings.HasSuffix(firstLine, "\r") {
-		cr = "\r"
-		firstLine = strings.TrimSuffix(firstLine, "\r")
-	}
-
-	afterBang := firstLine[2:]
-	trimmed := strings.TrimLeft(afterBang, " \t")
-	leadingWS := afterBang[:len(afterBang)-len(trimmed)]
-	interp := trimmed
-	args := ""
-	if sep := strings.IndexAny(trimmed, " \t"); sep >= 0 {
-		interp = trimmed[:sep]
-		args = trimmed[sep:]
-	}
-
-	resolved := interp
-	if interp != "" && interp != "/system/bin/sh" && interp != "/bin/sh" {
-		candidate := rewriteTermuxTarget(interp, cleanPrefix, cleanHome, thisPkg)
-		if isRegularExecutableFile(candidate) {
-			resolved = candidate
-		} else if candidate != interp || isUnderDir(candidate, cleanPrefix) {
-			base := filepath.Base(candidate)
-			alt := ""
-			if base != "" && base != "." && base != "/" {
-				alt = filepath.Join(cleanPrefix, "bin", base)
-			}
-			prefixSh := filepath.Join(cleanPrefix, "bin", "sh")
-			switch {
-			case isRegularExecutableFile(alt):
-				resolved = alt
-			case isRegularExecutableFile(prefixSh):
-				resolved = prefixSh
-			default:
-				resolved = "/system/bin/sh"
-			}
-		}
-	}
-
-	rewrittenArgs := rewriteScriptTextPrefixes(args, cleanPrefix, cleanHome, thisPkg)
-	rewrittenRest := rewriteScriptTextPrefixes(rest, cleanPrefix, cleanHome, thisPkg)
-	return "#!" + leadingWS + resolved + rewrittenArgs + cr + rewrittenRest
+	return cfg.RewriteScript(raw, true)
 }
 
 func writeFileAtomicWithPerm(path, content string, perm os.FileMode) error {
@@ -781,4 +600,173 @@ func repairBinScriptsAndTermuxExecInPrefix(prefix, home, thisPkg string) (int, b
 		}
 	}
 	return fixed, preloadSynced
+}
+
+// repairDpkgDbPathsInPrefix rewrites foreign Termux/AntiGem paths in dpkg DB files
+// (info/*.list, info/*.conffiles, diversions, and status Conffiles:) and keeps bin/dpkg wrapper intact.
+func repairDpkgDbPathsInPrefix(prefix, home, thisPkg string) int {
+	cfg, err := debrelocate.NewConfig(prefix, home, "")
+	if err != nil {
+		return 0
+	}
+	if thisPkg != "" {
+		cfg.PkgName = thisPkg
+	}
+
+	fixed := 0
+	// Keep bin/dpkg wrapper in place if a dpkg upgrade overwrote it with ELF
+	dpkgPath := filepath.Join(cfg.Prefix, "bin", "dpkg")
+	wrapperTpl := filepath.Join(cfg.Prefix, "libexec", "aura-dpkg-wrapper")
+	if tplBytes, wErr := os.ReadFile(wrapperTpl); wErr == nil && len(tplBytes) > 0 {
+		if dBytes, dErr := os.ReadFile(dpkgPath); dErr == nil && len(dBytes) >= 4 && dBytes[0] == 0x7f && dBytes[1] == 'E' && dBytes[2] == 'L' && dBytes[3] == 'F' {
+			distribPath := filepath.Join(cfg.Prefix, "bin", "dpkg.distrib")
+			_ = os.Rename(dpkgPath, distribPath)
+			_ = writeFileAtomicWithPerm(dpkgPath, string(tplBytes), 0o755)
+			fixed++
+		}
+	}
+
+	infoDir := filepath.Join(cfg.Prefix, "var", "lib", "dpkg", "info")
+	if entries, err := os.ReadDir(infoDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if !strings.HasSuffix(name, ".list") && !strings.HasSuffix(name, ".conffiles") {
+				continue
+			}
+			p := filepath.Join(infoDir, name)
+			fi, err := os.Lstat(p)
+			if err != nil || !fi.Mode().IsRegular() || fi.Size() == 0 || fi.Size() > 8*1024*1024 {
+				continue
+			}
+			rawBytes, err := os.ReadFile(p)
+			if err != nil {
+				continue
+			}
+			raw := string(rawBytes)
+			if !strings.Contains(raw, "com.termux") && !strings.Contains(raw, "ai.antigem") {
+				continue
+			}
+			var updated string
+			if strings.HasSuffix(name, ".list") {
+				updated = rewriteDpkgListText(raw, cfg)
+			} else {
+				updated = cfg.RewriteText(raw)
+			}
+			if updated != raw {
+				if writeFileAtomicWithPerm(p, updated, fi.Mode().Perm()) == nil {
+					fixed++
+				}
+			}
+		}
+	}
+
+	diversPath := filepath.Join(cfg.Prefix, "var", "lib", "dpkg", "diversions")
+	if fi, err := os.Lstat(diversPath); err == nil && fi.Mode().IsRegular() {
+		if rawBytes, rErr := os.ReadFile(diversPath); rErr == nil {
+			raw := string(rawBytes)
+			updated := cfg.RewriteText(raw)
+			if updated != raw && writeFileAtomicWithPerm(diversPath, updated, fi.Mode().Perm()) == nil {
+				fixed++
+			}
+		}
+	}
+
+	statusPath := filepath.Join(cfg.Prefix, "var", "lib", "dpkg", "status")
+	if fi, err := os.Lstat(statusPath); err == nil && fi.Mode().IsRegular() {
+		if rawBytes, rErr := os.ReadFile(statusPath); rErr == nil && strings.Contains(string(rawBytes), "Conffiles:") {
+			raw := string(rawBytes)
+			lines := strings.Split(raw, "\n")
+			inConffiles := false
+			changed := false
+			for i, line := range lines {
+				if strings.HasPrefix(line, "Conffiles:") {
+					inConffiles = true
+				} else if inConffiles && strings.HasPrefix(line, " ") {
+					rest := line[1:]
+					if sp := strings.IndexByte(rest, ' '); sp > 0 {
+						orig := rest[:sp]
+						mapped := cfg.RewriteAbsPath(orig)
+						if mapped != orig {
+							lines[i] = " " + mapped + rest[sp:]
+							changed = true
+						}
+					}
+				} else {
+					inConffiles = false
+				}
+			}
+			if changed && writeFileAtomicWithPerm(statusPath, strings.Join(lines, "\n"), fi.Mode().Perm()) == nil {
+				fixed++
+			}
+		}
+	}
+	return fixed
+}
+
+func rewriteDpkgListText(raw string, cfg debrelocate.Config) string {
+	var ancChain []string
+	cur := cfg.AppRoot
+	for len(cur) > 1 && cur != "/data" {
+		ancChain = append([]string{cur}, ancChain...)
+		next := filepath.Dir(cur)
+		if next == cur || next == "" || next == "." {
+			break
+		}
+		cur = next
+	}
+	trailingNl := strings.HasSuffix(raw, "\n")
+	lines := strings.Split(raw, "\n")
+	if trailingNl {
+		lines = lines[:len(lines)-1]
+	}
+	seen := make(map[string]bool, len(lines))
+	out := make([]string, 0, len(lines))
+	for _, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if line == "/data/data" || line == "/data/data/" {
+			if !strings.HasPrefix(cfg.FilesRoot, "/data/data/") {
+				trailing := strings.HasSuffix(line, "/")
+				for _, anc := range ancChain {
+					cand := anc
+					if trailing && !strings.HasSuffix(cand, "/") {
+						cand += "/"
+					}
+					if !seen[cand] {
+						seen[cand] = true
+						out = append(out, cand)
+					}
+				}
+				continue
+			}
+		}
+		trailing := strings.HasSuffix(line, "/") && len(line) > 1
+		trimmed := strings.TrimRight(line, "/")
+		if trimmed == "/data/data/com.termux" || trimmed == "/data/user/0/com.termux" ||
+			(cfg.PkgName != "ai.antigem" && (trimmed == "/data/data/ai.antigem" || trimmed == "/data/user/0/ai.antigem")) {
+			if !isUnderDir(cfg.FilesRoot, trimmed) {
+				cand := cfg.AppRoot
+				if trailing && !strings.HasSuffix(cand, "/") {
+					cand += "/"
+				}
+				if !seen[cand] {
+					seen[cand] = true
+					out = append(out, cand)
+				}
+				continue
+			}
+		}
+		mapped := cfg.RewriteAbsPath(trimmed)
+		if trailing && mapped != "" && !strings.HasSuffix(mapped, "/") {
+			mapped += "/"
+		}
+		if !seen[mapped] {
+			seen[mapped] = true
+			out = append(out, mapped)
+		}
+	}
+	res := strings.Join(out, "\n")
+	if trailingNl && res != "" {
+		res += "\n"
+	}
+	return res
 }

@@ -39,6 +39,12 @@ jobs:
         with:
           go-version-file: 'agy_ide_bridge/go.mod'
 
+      - name: Verify deb relocation and prefix repair regression tests
+        run: |
+          (cd agy_ide_bridge && go test -count=1 ./pkg/debrelocate ./pkg/dsh)
+          chmod +x scripts/test_deb_relocate.sh
+          bash scripts/test_deb_relocate.sh
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 

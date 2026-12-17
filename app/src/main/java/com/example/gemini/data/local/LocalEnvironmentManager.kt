@@ -189,7 +189,7 @@ object LocalEnvironmentManager {
 
     private const val BUNDLED_CA_ASSET_PATH = "tls/cert.pem"
     private const val MIN_CA_BUNDLE_BYTES = 4096L
-    private const val APT_CONFIG_REVISION = "tls-v4"
+    private const val APT_CONFIG_REVISION = "tls-v5"
 
     internal val HEALTHY_TERMUX_MAIN_MIRRORS = listOf(
         "https://packages-cf.termux.dev/apt/termux-main",
@@ -354,8 +354,7 @@ object LocalEnvironmentManager {
         val candidates = listOfNotNull(
             prefix?.let { File(it, "lib/libtermux-exec.so") },
             filesDir?.let { File(it, "usr/lib/libtermux-exec.so") },
-            File("/data/data/$packageName/files/usr/lib/libtermux-exec.so"),
-            File("/data/user/0/$packageName/files/usr/lib/libtermux-exec.so")
+            File("/data/data/$packageName/files/usr/lib/libtermux-exec.so")
         ).distinctBy { it.absolutePath }
         return candidates.firstOrNull { it.isFile && it.canRead() }
     }
@@ -370,7 +369,6 @@ object LocalEnvironmentManager {
             "${context.filesDir.absolutePath}/lib",
             "${context.filesDir.absolutePath}/bin",
             "/data/data/${context.packageName}/files/usr/lib",
-            "/data/user/0/${context.packageName}/files/usr/lib",
             "/system/lib64",
             "/system/lib"
         ).distinct().joinToString(":")
@@ -2050,6 +2048,7 @@ object LocalEnvironmentManager {
                     context = appContext
                 )
             } else {
+                runCatching { LocalServerManager.ensureBridgeBinary(appContext) }
                 configureEnvironmentFiles(appContext, prefixDir, binDir, etcDir, homeDir, projectsDir)
                 val initialRepair = TermuxPrefixRepair.repairPrefixDirectories(
                     prefixDir = prefixDir,
@@ -2058,7 +2057,7 @@ object LocalEnvironmentManager {
                     createBackup = false
                 )
                 if (initialRepair.madeLocalChanges || initialRepair.brokenPackages.isNotEmpty()) {
-                    log("Prefix sweep: symlinks=${initialRepair.retargetedSymlinks}, alt=${initialRepair.rewrittenAlternativesFiles}, keyring=${initialRepair.restoredKeyrings}, pendingReinstall=${initialRepair.brokenPackages}")
+                    log("Prefix sweep: symlinks=${initialRepair.retargetedSymlinks}, alt=${initialRepair.rewrittenAlternativesFiles}, keyring=${initialRepair.restoredKeyrings}, dpkgDb=${initialRepair.rewrittenDpkgDbFiles}, pendingReinstall=${initialRepair.brokenPackages}")
                 }
             }
 
@@ -2392,6 +2391,9 @@ object LocalEnvironmentManager {
      */
     fun ensureTermuxAptAndPrefixPaths(context: Context, force: Boolean = false) {
         ensureCaCertificatesProvisioned(context)
+        if (isTermuxInstalled(context)) {
+            runCatching { LocalServerManager.ensureBridgeBinary(context) }
+        }
         val prefixDir = getPrefixDir(context)
         val homeDir = getHomeDir(context)
         val etcDir = getEtcDir(context)
@@ -2399,12 +2401,16 @@ object LocalEnvironmentManager {
         val tlsConfExists = File(etcDir, "apt/apt.conf.d/99-aura-tls.conf").exists()
         val postInvokeExists = File(etcDir, "apt/apt.conf.d/99-aura-post-invoke.conf").exists()
         val sweepScriptExists = File(prefixDir, "libexec/aura-prefix-sweep").exists()
+        val dpkgWrapperExists = File(prefixDir, "libexec/aura-dpkg-wrapper").exists() &&
+            (!File(prefixDir, "bin/dpkg.distrib").exists() ||
+                (File(prefixDir, "bin/dpkg").isFile &&
+                    runCatching { File(prefixDir, "bin/dpkg").readText().contains("aura-dpkg-wrapper") }.getOrDefault(false)))
         val sourcesExists = File(etcDir, "apt/sources.list").exists()
         val caReady = isValidCaBundle(File(etcDir, "tls/cert.pem")) &&
             isValidCaBundle(File(etcDir, "ssl/certs/ca-certificates.crt"))
         if (!force && lastAptReadyPrefix == key &&
             File(etcDir, "apt/aura-apt.conf").exists() &&
-            tlsConfExists && postInvokeExists && sweepScriptExists && sourcesExists && caReady
+            tlsConfExists && postInvokeExists && sweepScriptExists && dpkgWrapperExists && sourcesExists && caReady
         ) {
             return
         }
@@ -2421,7 +2427,8 @@ object LocalEnvironmentManager {
         glibcLib: File
     ) {
         val filesNorm = context.filesDir.absolutePath.trimEnd('/').let {
-            if (it.startsWith("/data/user/0/")) "/data/data/" + it.removePrefix("/data/user/0/") else it
+            val userMatch = Regex("^/data/user/\\d+/").find(it)
+            if (userMatch != null) "/data/data/" + it.substring(userMatch.range.last + 1) else it
         }
         val pkgBaseNorm = filesNorm.removeSuffix("/files")
         val replacements = mutableListOf<Pair<ByteArray, ByteArray>>()
@@ -2526,6 +2533,197 @@ object LocalEnvironmentManager {
         }
     }
 
+    internal fun buildDpkgWrapperScriptText(prefixPath: String, homePath: String): String {
+        val cleanPrefix = prefixPath.trimEnd('/')
+        val cleanHome = homePath.trimEnd('/')
+        return """#!/system/bin/sh
+# aura-dpkg-wrapper: Relocates Termux/foreign .deb archives dynamically before invoking dpkg.distrib.
+SCRIPT_DIR="$(cd "$(dirname "${'$'}0")" 2>/dev/null && pwd)"
+DEFAULT_PREFIX='$cleanPrefix'
+DEFAULT_HOME='$cleanHome'
+if [ -n "${'$'}{SCRIPT_DIR:-}" ] && [ "${'$'}{SCRIPT_DIR%/bin}" != "${'$'}SCRIPT_DIR" ]; then
+    PREFIX="${'$'}{PREFIX:-${'$'}{SCRIPT_DIR%/bin}}"
+else
+    PREFIX="${'$'}{PREFIX:-${'$'}DEFAULT_PREFIX}"
+fi
+PREFIX="${'$'}{PREFIX%/}"
+FILES_ROOT="${'$'}{PREFIX%/*}"
+HOME="${'$'}{HOME:-${'$'}FILES_ROOT/home}"
+if [ -z "${'$'}HOME" ] || [ "${'$'}HOME" = "/home" ]; then HOME="${'$'}DEFAULT_HOME"; fi
+export PREFIX HOME TERMUX__PREFIX="${'$'}{TERMUX__PREFIX:-${'$'}PREFIX}" TERMUX__ROOTFS="${'$'}{TERMUX__ROOTFS:-${'$'}FILES_ROOT}" DPKG_ADMINDIR="${'$'}{DPKG_ADMINDIR:-${'$'}PREFIX/var/lib/dpkg}"
+case ":${'$'}{LD_LIBRARY_PATH:-}:" in
+    *":${'$'}PREFIX/lib:"*) ;;
+    *) export LD_LIBRARY_PATH="${'$'}PREFIX/lib${'$'}{LD_LIBRARY_PATH:+:${'$'}LD_LIBRARY_PATH}" ;;
+esac
+REAL="${'$'}PREFIX/bin/dpkg.distrib"
+BRIDGE="${'$'}PREFIX/bin/agy_ide_bridge"
+
+install=0
+recursive=0
+for a in "${'$'}@"; do
+    case "${'$'}a" in
+        --install|--unpack|--record-avail) install=1 ;;
+        --recursive) recursive=1 ;;
+        --*) ;;
+        -?*)
+            case "${'$'}a" in *[iA]*) install=1 ;; esac
+            case "${'$'}a" in *R*) recursive=1 ;; esac
+            ;;
+    esac
+done
+
+[ "${'$'}install" = 1 ] || exec "${'$'}REAL" "${'$'}@"
+
+has_deb=0
+for a in "${'$'}@"; do
+    if [ -f "${'$'}a" ]; then
+        case "${'$'}a" in *.deb) has_deb=1; break ;; esac
+    elif [ "${'$'}recursive" = 1 ] && [ -d "${'$'}a" ]; then
+        has_deb=1; break
+    fi
+done
+[ "${'$'}has_deb" = 1 ] || exec "${'$'}REAL" "${'$'}@"
+
+if [ ! -x "${'$'}BRIDGE" ]; then
+    echo "[aura-dpkg] ERROR: missing ${'$'}BRIDGE required to relocate .deb packages for ${'$'}PREFIX" >&2
+    exit 1
+fi
+
+TMP="${'$'}{TMPDIR:-${'$'}PREFIX/tmp}"
+mkdir -p "${'$'}TMP" 2>/dev/null || true
+work="$(mktemp -d "${'$'}TMP/aura-dpkg.XXXXXX")" || exit 1
+trap 'rm -rf "${'$'}work"' EXIT
+trap 'exit 130' INT TERM
+
+_tab="$(printf '\t')"
+map_file="${'$'}work/map.tsv"
+n=0
+pidx=0
+arg_idx=0
+for a in "${'$'}@"; do
+    if [ -f "${'$'}a" ]; then
+        case "${'$'}a" in
+            *.deb)
+                pidx=$((pidx + 1))
+                sub="${'$'}work/p${'$'}pidx"
+                mkdir -p "${'$'}sub"
+                if ! "${'$'}BRIDGE" relocate-debs --prefix "${'$'}PREFIX" --home "${'$'}HOME" --files-root "${'$'}FILES_ROOT" --out-dir "${'$'}sub" "${'$'}a" >> "${'$'}map_file"; then
+                    echo "[aura-dpkg] ERROR: failed relocating ${'$'}a" >&2
+                    exit 1
+                fi
+                ;;
+        esac
+    elif [ "${'$'}recursive" = 1 ] && [ -d "${'$'}a" ]; then
+        arg_idx=$((arg_idx + 1))
+        rdir="${'$'}work/dir${'$'}arg_idx"
+        mkdir -p "${'$'}rdir"
+        rmap="${'$'}work/rmap${'$'}arg_idx.tsv"
+        find -L "${'$'}a" -type f -name '*.deb' > "${'$'}work/rlist${'$'}arg_idx" 2>/dev/null || true
+        while IFS= read -r debp; do
+            [ -n "${'$'}debp" ] || continue
+            pidx=$((pidx + 1))
+            sub="${'$'}work/p${'$'}pidx"
+            mkdir -p "${'$'}sub"
+            if ! "${'$'}BRIDGE" relocate-debs --prefix "${'$'}PREFIX" --home "${'$'}HOME" --files-root "${'$'}FILES_ROOT" --out-dir "${'$'}sub" "${'$'}debp" >> "${'$'}rmap"; then
+                echo "[aura-dpkg] ERROR: failed relocating ${'$'}debp" >&2
+                exit 1
+            fi
+        done < "${'$'}work/rlist${'$'}arg_idx"
+        if [ -s "${'$'}rmap" ]; then
+            while IFS="${'$'}_tab" read -r orig_p new_p; do
+                [ -n "${'$'}new_p" ] || continue
+                n=$((n + 1))
+                if [ "${'$'}new_p" = "${'$'}orig_p" ]; then
+                    ln -s "$(readlink -f "${'$'}orig_p" 2>/dev/null || printf '%s' "${'$'}orig_p")" "${'$'}rdir/${'$'}n-${'$'}{orig_p##*/}"
+                else
+                    mv -f "${'$'}new_p" "${'$'}rdir/${'$'}n-${'$'}{orig_p##*/}"
+                fi
+            done < "${'$'}rmap"
+            printf '%s\t%s\n' "${'$'}a" "${'$'}rdir" >> "${'$'}map_file"
+        fi
+    fi
+done
+
+[ -s "${'$'}map_file" ] || exec "${'$'}REAL" "${'$'}@"
+
+count=${'$'}#
+i=0
+while [ "${'$'}i" -lt "${'$'}count" ]; do
+    a="${'$'}1"
+    shift
+    i=$((i + 1))
+    mapped=""
+    while IFS="${'$'}_tab" read -r k v; do
+        if [ "${'$'}k" = "${'$'}a" ] && [ -n "${'$'}v" ]; then
+            mapped="${'$'}v"
+            break
+        fi
+    done < "${'$'}map_file"
+    [ -n "${'$'}mapped" ] && a="${'$'}mapped"
+    set -- "${'$'}@" "${'$'}a"
+done
+
+"${'$'}REAL" "${'$'}@"
+"""
+    }
+
+    private fun isElfBinaryFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 4) return false
+        return runCatching {
+            file.inputStream().use { s ->
+                val b = ByteArray(4)
+                s.read(b) == 4 && b[0] == 0x7f.toByte() && b[1] == 'E'.code.toByte() && b[2] == 'L'.code.toByte() && b[3] == 'F'.code.toByte()
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun ensureDpkgWrapperInstalled(prefixDir: File, homeDir: File, packageName: String) {
+        val prefixPath = prefixDir.absolutePath.trimEnd('/')
+        val homePath = homeDir.absolutePath.trimEnd('/')
+        val binDir = File(prefixDir, "bin").apply { mkdirs() }
+        val libexecDir = File(prefixDir, "libexec").apply { mkdirs() }
+        chmodSafe(libexecDir.absolutePath, 493)
+
+        val wrapperBody = buildDpkgWrapperScriptText(prefixPath, homePath)
+        val wrapperTpl = File(libexecDir, "aura-dpkg-wrapper")
+        if (!wrapperTpl.exists() || runCatching { wrapperTpl.readText() }.getOrNull() != wrapperBody) {
+            wrapperTpl.writeText(wrapperBody)
+        }
+        wrapperTpl.setExecutable(true, false)
+        wrapperTpl.setReadable(true, false)
+        chmodSafe(wrapperTpl.absolutePath, 493)
+
+        val dpkgFile = File(binDir, "dpkg")
+        val distribFile = File(binDir, "dpkg.distrib")
+        if (isElfBinaryFile(dpkgFile)) {
+            if (!distribFile.exists()) {
+                if (!dpkgFile.renameTo(distribFile)) {
+                    dpkgFile.copyTo(distribFile, overwrite = true)
+                    dpkgFile.delete()
+                }
+                val diversFile = File(prefixDir, "var/lib/dpkg/diversions").apply { parentFile?.mkdirs() }
+                val existingDiv = if (diversFile.isFile) runCatching { diversFile.readText() }.getOrDefault("") else ""
+                if (!existingDiv.contains("${prefixPath}/bin/dpkg\n")) {
+                    diversFile.appendText("${prefixPath}/bin/dpkg\n${prefixPath}/bin/dpkg.distrib\n:\n")
+                }
+            } else {
+                dpkgFile.delete()
+            }
+        }
+        if (distribFile.exists()) {
+            distribFile.setExecutable(true, false)
+            chmodSafe(distribFile.absolutePath, 493)
+        }
+        if (distribFile.exists() || packageName != "com.termux") {
+            if (!dpkgFile.exists() || runCatching { dpkgFile.readText() }.getOrNull() != wrapperBody) {
+                dpkgFile.writeText(wrapperBody)
+            }
+            dpkgFile.setExecutable(true, false)
+            dpkgFile.setReadable(true, false)
+            chmodSafe(dpkgFile.absolutePath, 493)
+        }
+    }
+
     internal fun writeTermuxAptConfigs(
         prefixDir: File,
         etcDir: File,
@@ -2619,6 +2817,9 @@ object LocalEnvironmentManager {
                 tlsConfFile.writeText(tlsConfBody)
                 tlsConfFile.setReadable(true, false)
             }
+
+            // Install managed Aura bin/dpkg relocation wrapper (relocates .deb archives dynamically before dpkg.distrib)
+            ensureDpkgWrapperInstalled(prefixDir, homeDir, packageName)
 
             // Write libexec/aura-prefix-sweep and DPkg::Post-Invoke hook so newly unpacked symlinks,
             // alternatives DB paths, and APT keyrings are automatically swept after every apt/dpkg run.
@@ -2881,7 +3082,7 @@ object LocalEnvironmentManager {
             if ! apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName; then
                 echo "[aura-pkg] First install attempt failed; running prefix/dpkg repair and retrying..."
                 restore_aura_keyring
-                dpkg --configure -a || true
+                dpkg --configure --pending || dpkg --configure -a || true
                 if ! apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName; then
                     echo "[aura-pkg] ERROR: apt-get install failed for $packageName." >&2
                     exit 100

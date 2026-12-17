@@ -28,6 +28,7 @@ import (
 	"gemini-server/pkg/claude"
 	"gemini-server/pkg/codex"
 	"gemini-server/pkg/config"
+	"gemini-server/pkg/debrelocate"
 	"gemini-server/pkg/dsh"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/hub"
@@ -149,6 +150,9 @@ func stdoutIsTerminal() bool {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "relocate-debs" {
+		os.Exit(debrelocate.RunCLI(os.Args[2:]))
+	}
 	cfg := config.LoadConfig()
 
 	var unpatchOnly bool

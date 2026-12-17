@@ -24,7 +24,7 @@ object TermuxPrefixRepair {
     private const val PREFS_NAME = "aura_prefix_repair"
     private const val KEY_REPAIR_REVISION = "repair_revision"
     private const val KEY_PENDING_REINSTALL = "pending_reinstall_packages"
-    const val CURRENT_REPAIR_REVISION = "prefix-repair-v2"
+    const val CURRENT_REPAIR_REVISION = "prefix-repair-v3"
 
     internal val MAINTAINER_SCRIPT_EXTS = setOf(
         "postinst", "preinst", "prerm", "postrm", "triggers", "config"
@@ -62,6 +62,7 @@ object TermuxPrefixRepair {
         val restoredKeyrings: Int = 0,
         val rewrittenMaintainerScripts: Int = 0,
         val rewrittenBinScripts: Int = 0,
+        val rewrittenDpkgDbFiles: Int = 0,
         val configuredPendingPackages: Boolean = false,
         val brokenPackages: List<String> = emptyList(),
         val reinstalledPackages: List<String> = emptyList(),
@@ -75,6 +76,7 @@ object TermuxPrefixRepair {
                 restoredKeyrings > 0 ||
                 rewrittenMaintainerScripts > 0 ||
                 rewrittenBinScripts > 0 ||
+                rewrittenDpkgDbFiles > 0 ||
                 configuredPendingPackages
     }
 
@@ -119,44 +121,47 @@ object TermuxPrefixRepair {
         val appRoot = File(filesRoot).parentFile?.let { normalizeDirPath(it.absolutePath) }
             ?: filesRoot.substringBeforeLast('/', "")
 
-        if (isUnderPath(target, cleanPrefix) || isUnderPath(target, cleanHome)) {
+        val normTarget = normalizeDirPath(target)
+        if (isUnderPath(target, cleanPrefix) ||
+            isUnderPath(target, cleanHome) ||
+            isUnderPath(target, filesRoot) ||
+            isUnderPath(filesRoot, normTarget)
+        ) {
             return target
         }
 
-        // Handle `/data/data/<thisPkg>/files/usr|home` <-> `/data/user/0/<thisPkg>/files/usr|home` equivalence
         val thisPkg = targetPackageName?.takeIf { it.isNotBlank() }
         val foreignPkgs = foreignPackagesFor(thisPkg)
 
         for (foreignPkg in foreignPkgs) {
-            for (rootPrefix in listOf("/data/data/$foreignPkg", "/data/user/0/$foreignPkg")) {
-                if (!isUnderPath(target, rootPrefix)) continue
-                val relAfterPkg = target.removePrefix(rootPrefix) // "" or "/..."
+            val escaped = Regex.escape(foreignPkg)
+            val prefixMatch = Regex("^/data/(?:data|user/\\d+)/$escaped(/.*)?$").find(target) ?: continue
+            val relAfterPkg = prefixMatch.groupValues[1] // "" or "/..."
 
-                when {
-                    relAfterPkg == "/files/usr" || relAfterPkg.startsWith("/files/usr/") -> {
-                        return cleanPrefix + relAfterPkg.removePrefix("/files/usr")
-                    }
-                    relAfterPkg == "/files/home" || relAfterPkg.startsWith("/files/home/") -> {
-                        return cleanHome + relAfterPkg.removePrefix("/files/home")
-                    }
-                    relAfterPkg == "/files" || relAfterPkg.startsWith("/files/") -> {
-                        return filesRoot + relAfterPkg.removePrefix("/files")
-                    }
-                    relAfterPkg == "/usr" || relAfterPkg.startsWith("/usr/") -> {
-                        return cleanPrefix + relAfterPkg.removePrefix("/usr")
-                    }
-                    relAfterPkg == "/home" || relAfterPkg.startsWith("/home/") -> {
-                        return cleanHome + relAfterPkg.removePrefix("/home")
-                    }
-                    relAfterPkg == "/cache" || relAfterPkg.startsWith("/cache/") -> {
-                        return appRoot + relAfterPkg
-                    }
-                    relAfterPkg.isEmpty() -> {
-                        return cleanPrefix
-                    }
-                    else -> {
-                        return filesRoot + relAfterPkg
-                    }
+            when {
+                relAfterPkg == "/files/usr" || relAfterPkg.startsWith("/files/usr/") -> {
+                    return cleanPrefix + relAfterPkg.removePrefix("/files/usr")
+                }
+                relAfterPkg == "/files/home" || relAfterPkg.startsWith("/files/home/") -> {
+                    return cleanHome + relAfterPkg.removePrefix("/files/home")
+                }
+                relAfterPkg == "/files" || relAfterPkg.startsWith("/files/") -> {
+                    return filesRoot + relAfterPkg.removePrefix("/files")
+                }
+                relAfterPkg == "/usr" || relAfterPkg.startsWith("/usr/") -> {
+                    return cleanPrefix + relAfterPkg.removePrefix("/usr")
+                }
+                relAfterPkg == "/home" || relAfterPkg.startsWith("/home/") -> {
+                    return cleanHome + relAfterPkg.removePrefix("/home")
+                }
+                relAfterPkg == "/cache" || relAfterPkg.startsWith("/cache/") -> {
+                    return appRoot + relAfterPkg
+                }
+                relAfterPkg.isEmpty() -> {
+                    return cleanPrefix
+                }
+                else -> {
+                    return filesRoot + relAfterPkg
                 }
             }
         }
@@ -593,33 +598,32 @@ object TermuxPrefixRepair {
         val appRoot = File(filesRoot).parentFile?.let { normalizeDirPath(it.absolutePath) }
             ?: filesRoot.substringBeforeLast('/', "")
 
-        fun replaceGuarded(input: String, oldPrefix: String, replacement: String): String {
-            if (oldPrefix.isEmpty() || replacement.isEmpty() || oldPrefix == replacement || !input.contains(oldPrefix)) {
-                return input
-            }
-            val hostTmpUnderAncestor = isUnderPath(cleanPrefix, oldPrefix)
-            val escapedOld = Regex.escape(oldPrefix)
-            return Regex("(?<![A-Za-z0-9_./])$escapedOld(?=/|$|[^A-Za-z0-9_.-])").replace(input) { m ->
+        fun replaceGuardedRegex(input: String, oldRegex: String, suffixKind: String, replacement: String): String {
+            if (replacement.isEmpty() || !input.contains("/data/")) return input
+            return Regex("(?<![A-Za-z0-9_./])($oldRegex)$suffixKind(?=/|$|[^A-Za-z0-9_.-])").replace(input) { m ->
+                val matchedBase = m.groupValues[1]
+                val hostTmpUnderAncestor = isUnderPath(cleanPrefix, "$matchedBase/files/usr") ||
+                    isUnderPath(cleanPrefix, "$matchedBase/files")
                 val rest = input.substring(m.range.first)
                 val alreadyTarget = startsWithPathBoundary(rest, cleanPrefix) ||
                     startsWithPathBoundary(rest, cleanHome) ||
                     startsWithPathBoundary(rest, filesRoot) ||
                     startsWithPathBoundary(rest, appRoot) ||
-                    (hostTmpUnderAncestor && startsWithPathBoundary(rest, "$oldPrefix/tmp"))
-                if (alreadyTarget) m.value else replacement
+                    (hostTmpUnderAncestor && (startsWithPathBoundary(rest, "$matchedBase/files/usr/tmp") ||
+                        startsWithPathBoundary(rest, "$matchedBase/usr/tmp")))
+                if (alreadyTarget || matchedBase + suffixKind == replacement) m.value else replacement
             }
         }
 
         var out = text
         for (foreignPkg in foreignPackagesFor(targetPackageName)) {
-            for (dataScheme in listOf("/data/data/$foreignPkg", "/data/user/0/$foreignPkg")) {
-                out = replaceGuarded(out, "$dataScheme/files/usr", cleanPrefix)
-                out = replaceGuarded(out, "$dataScheme/files/home", cleanHome)
-                out = replaceGuarded(out, "$dataScheme/files", filesRoot)
-                out = replaceGuarded(out, "$dataScheme/usr", cleanPrefix)
-                out = replaceGuarded(out, "$dataScheme/home", cleanHome)
-                out = replaceGuarded(out, "$dataScheme/cache", "$appRoot/cache")
-            }
+            val basePattern = "/data/(?:data|user/\\d+)/${Regex.escape(foreignPkg)}"
+            out = replaceGuardedRegex(out, basePattern, "/files/usr", cleanPrefix)
+            out = replaceGuardedRegex(out, basePattern, "/files/home", cleanHome)
+            out = replaceGuardedRegex(out, basePattern, "/files", filesRoot)
+            out = replaceGuardedRegex(out, basePattern, "/usr", cleanPrefix)
+            out = replaceGuardedRegex(out, basePattern, "/home", cleanHome)
+            out = replaceGuardedRegex(out, basePattern, "/cache", "$appRoot/cache")
         }
         return out
     }
@@ -885,7 +889,148 @@ object TermuxPrefixRepair {
         copyTreeSafely(infoDir, File(snapshotDir, "dpkg-info-scripts")) { f ->
             f.name.substringAfterLast('.', "") in MAINTAINER_SCRIPT_EXTS
         }
+        val diversFile = File(prefixDir, "var/lib/dpkg/diversions")
+        if (diversFile.isFile) {
+            runCatching { diversFile.copyTo(File(snapshotDir, "diversions"), overwrite = true) }
+        }
         return snapshotDir.absolutePath
+    }
+
+    /**
+     * Rewrites foreign `/data/data/com.termux|ai.antigem` paths in `info/*.list`, `info/*.conffiles`,
+     * `var/lib/dpkg/diversions`, and `Conffiles:` lines inside `var/lib/dpkg/status`.
+     * Prevents EACCES (`Permission denied`) when upgrading/removing packages from upstream bootstrap archives.
+     */
+    internal fun repairDpkgDbPaths(
+        prefixDir: File,
+        homeDir: File,
+        packageName: String?,
+        logs: MutableList<String>
+    ): Int {
+        val cleanPrefix = normalizeDirPath(prefixDir.absolutePath)
+        val cleanHome = normalizeDirPath(homeDir.absolutePath)
+        val (filesRoot, appRoot) = computePathRoots(prefixDir, homeDir)
+        val foreignPkgs = foreignPackagesFor(packageName)
+        if (foreignPkgs.isEmpty()) return 0
+
+        val foreignPkgRegex = foreignPkgs.joinToString("|") { Regex.escape(it) }
+        val foreignListPrefixRe = Regex("^(/data/(?:data|user/\\d+)/(?:$foreignPkgRegex))(/.*)?$")
+        var count = 0
+
+        fun rewriteListText(raw: String): String {
+            val outLines = ArrayList<String>()
+            val seen = HashSet<String>()
+            val ancestorChain = buildList {
+                var cur = appRoot
+                while (cur.length > 1 && cur != "/data") {
+                    add(0, cur)
+                    cur = cur.substringBeforeLast('/', "")
+                    if (cur.isEmpty()) break
+                }
+            }
+            val lines = raw.split('\n')
+            val endsWithNewline = raw.endsWith("\n")
+            val iter = if (endsWithNewline) lines.dropLast(1) else lines
+            for (line in iter) {
+                val trimmed = line.trimEnd('\r')
+                val trailingSlash = trimmed.endsWith("/") && trimmed.length > 1
+                val normalized = trimmed.trimEnd('/')
+                if (trimmed == "/data/data" || trimmed == "/data/data/") {
+                    if (!filesRoot.startsWith("/data/data/")) {
+                        for (anc in ancestorChain) {
+                            val formatted = if (trailingSlash) "$anc/" else anc
+                            if (seen.add(formatted)) outLines += formatted
+                        }
+                        continue
+                    }
+                }
+                val m = foreignListPrefixRe.matchEntire(normalized)
+                if (m != null && !isUnderPath(cleanPrefix, normalized) && !isUnderPath(filesRoot, normalized)) {
+                    val rel = m.groupValues[2]
+                    val mapped = when {
+                        rel.isEmpty() -> appRoot
+                        rel == "/files/usr" || rel.startsWith("/files/usr/") -> cleanPrefix + rel.removePrefix("/files/usr")
+                        rel == "/files/home" || rel.startsWith("/files/home/") -> cleanHome + rel.removePrefix("/files/home")
+                        rel == "/files" || rel.startsWith("/files/") -> filesRoot + rel.removePrefix("/files")
+                        else -> rewriteTermuxPathTarget(normalized, cleanPrefix, cleanHome, packageName)
+                    }
+                    val finalLine = if (trailingSlash && !mapped.endsWith("/")) "$mapped/" else mapped
+                    if (seen.add(finalLine)) outLines += finalLine
+                } else {
+                    if (seen.add(trimmed)) outLines += trimmed
+                }
+            }
+            val joined = outLines.joinToString("\n")
+            return if (endsWithNewline && joined.isNotEmpty()) "$joined\n" else joined
+        }
+
+        val infoDir = File(prefixDir, "var/lib/dpkg/info")
+        if (infoDir.isDirectory) {
+            val dbFiles = infoDir.listFiles { f ->
+                f.isFile && !isSymlink(f) && (f.name.endsWith(".list") || f.name.endsWith(".conffiles"))
+            }.orEmpty().sortedBy { it.name }
+            for (f in dbFiles) {
+                val raw = runCatching { f.readText() }.getOrNull() ?: continue
+                if (!raw.contains("com.termux") && !raw.contains("ai.antigem")) continue
+                val updated = if (f.name.endsWith(".list")) rewriteListText(raw) else rewriteTextPathPrefixes(raw, cleanPrefix, cleanHome, packageName)
+                if (updated != raw && writeFileAtomicallyPreservingMode(f, updated, ensureExecutable = false)) {
+                    count++
+                    if (count <= 30) logs += "dpkg-db: rewrote ${f.name}"
+                }
+            }
+        }
+
+        val diversFile = File(prefixDir, "var/lib/dpkg/diversions")
+        if (diversFile.isFile && !isSymlink(diversFile)) {
+            val raw = runCatching { diversFile.readText() }.getOrNull()
+            if (raw != null && (raw.contains("com.termux") || raw.contains("ai.antigem"))) {
+                val updated = rewriteTextPathPrefixes(raw, cleanPrefix, cleanHome, packageName)
+                if (updated != raw && writeFileAtomicallyPreservingMode(diversFile, updated, ensureExecutable = false)) {
+                    count++
+                    logs += "dpkg-db: rewrote diversions"
+                }
+            }
+        }
+
+        val statusFile = File(prefixDir, "var/lib/dpkg/status")
+        if (statusFile.isFile && !isSymlink(statusFile)) {
+            val raw = runCatching { statusFile.readText() }.getOrNull()
+            if (raw != null && raw.contains("Conffiles:")) {
+                val sb = StringBuilder(raw.length)
+                var inConffiles = false
+                var statusChanged = false
+                val lines = raw.split('\n')
+                val hasTrailingNl = raw.endsWith("\n")
+                val iter = if (hasTrailingNl) lines.dropLast(1) else lines
+                for (i in iter.indices) {
+                    val line = iter[i]
+                    if (line.startsWith("Conffiles:")) {
+                        inConffiles = true
+                        sb.append(line).append('\n')
+                    } else if (inConffiles && line.startsWith(" ")) {
+                        val spaceIdx = line.indexOf(' ', startIndex = 1)
+                        if (spaceIdx > 1) {
+                            val origPath = line.substring(1, spaceIdx)
+                            val rest = line.substring(spaceIdx)
+                            val mapped = rewriteTermuxPathTarget(origPath, cleanPrefix, cleanHome, packageName)
+                            if (mapped != origPath) statusChanged = true
+                            sb.append(' ').append(mapped).append(rest).append('\n')
+                        } else {
+                            sb.append(line).append('\n')
+                        }
+                    } else {
+                        inConffiles = false
+                        sb.append(line).append('\n')
+                    }
+                }
+                val updated = if (hasTrailingNl) sb.toString() else sb.toString().removeSuffix("\n")
+                if (statusChanged && writeFileAtomicallyPreservingMode(statusFile, updated, ensureExecutable = false)) {
+                    count++
+                    logs += "dpkg-db: rewrote Conffiles paths in status"
+                }
+            }
+        }
+        return count
     }
 
     private fun writeRepairLog(prefixDir: File, report: RepairReport, detailLogs: List<String>): String? {
@@ -896,7 +1041,7 @@ object TermuxPrefixRepair {
             logFile.appendText(
                 buildString {
                     appendLine("=== [$stamp] Aura Prefix Repair ($CURRENT_REPAIR_REVISION) ===")
-                    appendLine("symlinks_retargeted=${report.retargetedSymlinks}, alternatives_rewritten=${report.rewrittenAlternativesFiles}, alternatives_relinked=${report.relinkedAlternativesLinks}, keyrings_restored=${report.restoredKeyrings}, maintainer_scripts=${report.rewrittenMaintainerScripts}, bin_scripts=${report.rewrittenBinScripts}, configured_pending=${report.configuredPendingPackages}")
+                    appendLine("symlinks_retargeted=${report.retargetedSymlinks}, alternatives_rewritten=${report.rewrittenAlternativesFiles}, alternatives_relinked=${report.relinkedAlternativesLinks}, keyrings_restored=${report.restoredKeyrings}, maintainer_scripts=${report.rewrittenMaintainerScripts}, bin_scripts=${report.rewrittenBinScripts}, dpkg_db_files=${report.rewrittenDpkgDbFiles}, configured_pending=${report.configuredPendingPackages}")
                     appendLine("broken_packages=${if (report.brokenPackages.isEmpty()) "none" else report.brokenPackages.joinToString(",")}")
                     if (!report.backupDir.isNullOrBlank()) appendLine("backup_dir=${report.backupDir}")
                     for (line in detailLogs) {
@@ -938,28 +1083,27 @@ object TermuxPrefixRepair {
         }.distinct()
 
         for (pkg in pkgNames) {
-            for (scheme in listOf("/data/data/$pkg", "/data/user/0/$pkg")) {
-                if (!isUnderPath(trimmed, scheme)) continue
-                val rel = trimmed.removePrefix(scheme).trimEnd('/')
-                if (rel.isEmpty() || rel == "/files" || rel == "/files/usr" || rel == "/files/home") {
-                    return null
+            val schemeRe = Regex("^/data/(?:data|user/\\d+)/${Regex.escape(pkg)}(/.*)?$")
+            val match = schemeRe.matchEntire(trimmed) ?: continue
+            val rel = match.groupValues[1].trimEnd('/')
+            if (rel.isEmpty() || rel == "/files" || rel == "/files/usr" || rel == "/files/home") {
+                return null
+            }
+            // Handle both standard `files/usr`, `files/home`, and fixed-length `files/u0+`, `files/h0+`
+            return when {
+                rel.startsWith("/files/usr/") -> File(cleanPrefix, rel.removePrefix("/files/usr/"))
+                rel.startsWith("/files/home/") -> File(cleanHome, rel.removePrefix("/files/home/"))
+                Regex("^/files/u0+$").matches(rel) -> null
+                rel.matches(Regex("^/files/u0+/.*")) -> {
+                    val after = rel.substringAfter("/files/").substringAfter('/')
+                    if (after.isEmpty()) null else File(cleanPrefix, after)
                 }
-                // Handle both standard `files/usr`, `files/home`, and fixed-length `files/u0+`, `files/h0+`
-                return when {
-                    rel.startsWith("/files/usr/") -> File(cleanPrefix, rel.removePrefix("/files/usr/"))
-                    rel.startsWith("/files/home/") -> File(cleanHome, rel.removePrefix("/files/home/"))
-                    Regex("^/files/u0+$").matches(rel) -> null
-                    rel.matches(Regex("^/files/u0+/.*")) -> {
-                        val after = rel.substringAfter("/files/").substringAfter('/')
-                        if (after.isEmpty()) null else File(cleanPrefix, after)
-                    }
-                    Regex("^/files/h0+$").matches(rel) -> null
-                    rel.matches(Regex("^/files/h0+/.*")) -> {
-                        val after = rel.substringAfter("/files/").substringAfter('/')
-                        if (after.isEmpty()) null else File(cleanHome, after)
-                    }
-                    else -> null
+                Regex("^/files/h0+$").matches(rel) -> null
+                rel.matches(Regex("^/files/h0+/.*")) -> {
+                    val after = rel.substringAfter("/files/").substringAfter('/')
+                    if (after.isEmpty()) null else File(cleanHome, after)
                 }
+                else -> null
             }
         }
         return null
@@ -1068,11 +1212,11 @@ object TermuxPrefixRepair {
         val targetFilters = buildList {
             if (!isTermux) {
                 add("-lname '/data/data/com.termux*'")
-                add("-lname '/data/user/0/com.termux*'")
+                add("-lname '/data/user/*/com.termux*'")
             }
             if (!isAntigem) {
                 add("-lname '/data/data/ai.antigem*'")
-                add("-lname '/data/user/0/ai.antigem*'")
+                add("-lname '/data/user/*/ai.antigem*'")
             }
         }.joinToString(" -o ")
         val findCmdBlock = if (targetFilters.isNotEmpty()) {
@@ -1096,11 +1240,11 @@ object TermuxPrefixRepair {
         } else {
             " \\\n" + """
         -e 's|/data/data/ai\.antigem/files/usr|'"${'$'}PREFIX"'|g' \
-        -e 's|/data/user/0/ai\.antigem/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/user/[0-9][0-9]*/ai\.antigem/files/usr|'"${'$'}PREFIX"'|g' \
         -e 's|/data/data/ai\.antigem/files/home|'"${'$'}HOME"'|g' \
-        -e 's|/data/user/0/ai\.antigem/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/user/[0-9][0-9]*/ai\.antigem/files/home|'"${'$'}HOME"'|g' \
         -e 's|/data/data/ai\.antigem/files|'"${'$'}FILES_ROOT"'|g' \
-        -e 's|/data/user/0/ai\.antigem/files|'"${'$'}FILES_ROOT"'|g'
+        -e 's|/data/user/[0-9][0-9]*/ai\.antigem/files|'"${'$'}FILES_ROOT"'|g'
             """.trimIndent()
         }
 
@@ -1130,9 +1274,9 @@ rewrite_text_file() {
     _default_exec="${'$'}2"
     [ -f "${'$'}_rf" ] && [ ! -L "${'$'}_rf" ] && [ -s "${'$'}_rf" ] || return 0
     _has_foreign=0
-    if grep -qE '/data/(data|user/0)/com\.termux/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
+    if grep -qE '/data/(data|user/[0-9]+)/com\.termux/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
         _has_foreign=1
-    elif [ "${'$'}SKIP_ANTIGEM_REWRITE" != 1 ] && grep -qE '/data/(data|user/0)/ai\.antigem/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
+    elif [ "${'$'}SKIP_ANTIGEM_REWRITE" != 1 ] && grep -qE '/data/(data|user/[0-9]+)/ai\.antigem/(files|usr|home)' "${'$'}_rf" 2>/dev/null; then
         _has_foreign=1
     fi
     # Check if shebang interpreter is non-executable even if path was already rewritten
@@ -1158,11 +1302,11 @@ rewrite_text_file() {
     _tmp="${'$'}{_rf%/*}/.${'$'}{_rf##*/}.tmp.${'$'}${'$'}"
     sed \
         -e 's|/data/data/com\.termux/files/usr|'"${'$'}PREFIX"'|g' \
-        -e 's|/data/user/0/com\.termux/files/usr|'"${'$'}PREFIX"'|g' \
+        -e 's|/data/user/[0-9][0-9]*/com\.termux/files/usr|'"${'$'}PREFIX"'|g' \
         -e 's|/data/data/com\.termux/files/home|'"${'$'}HOME"'|g' \
-        -e 's|/data/user/0/com\.termux/files/home|'"${'$'}HOME"'|g' \
+        -e 's|/data/user/[0-9][0-9]*/com\.termux/files/home|'"${'$'}HOME"'|g' \
         -e 's|/data/data/com\.termux/files|'"${'$'}FILES_ROOT"'|g' \
-        -e 's|/data/user/0/com\.termux/files|'"${'$'}FILES_ROOT"'|g' \
+        -e 's|/data/user/[0-9][0-9]*/com\.termux/files|'"${'$'}FILES_ROOT"'|g' \
         -e 's|/data/data/com\.termux/usr|'"${'$'}PREFIX"'|g' \
         -e 's|/data/data/com\.termux/home|'"${'$'}HOME"'|g'${hookAntigemSed} "${'$'}_rf" > "${'$'}_tmp" 2>/dev/null || { rm -f "${'$'}_tmp" 2>/dev/null || true; return 0; }
 
@@ -1201,13 +1345,30 @@ rewrite_text_file() {
     fi
 }
 
-# 0a. Rewrite dpkg maintainer scripts (var/lib/dpkg/info/*.postinst|preinst|prerm|postrm|triggers|config)
+# 0. Keep Aura dpkg relocation wrapper intact if a dpkg upgrade overwrote bin/dpkg
+if [ -f "${'$'}PREFIX/libexec/aura-dpkg-wrapper" ] && [ -e "${'$'}PREFIX/bin/dpkg" ]; then
+    if ! grep -q "aura-dpkg-wrapper" "${'$'}PREFIX/bin/dpkg" 2>/dev/null; then
+        _dpkg_l1=""
+        IFS= read -r _dpkg_l1 < "${'$'}PREFIX/bin/dpkg" 2>/dev/null || true
+        case "${'$'}_dpkg_l1" in
+            '#!'*) ;;
+            *) mv -f "${'$'}PREFIX/bin/dpkg" "${'$'}PREFIX/bin/dpkg.distrib" 2>/dev/null || true ;;
+        esac
+        cp -f "${'$'}PREFIX/libexec/aura-dpkg-wrapper" "${'$'}PREFIX/bin/dpkg.aura-tmp" 2>/dev/null && \
+            chmod 0755 "${'$'}PREFIX/bin/dpkg.aura-tmp" 2>/dev/null && \
+            mv -f "${'$'}PREFIX/bin/dpkg.aura-tmp" "${'$'}PREFIX/bin/dpkg" 2>/dev/null && \
+            log_hook "restored bin/dpkg wrapper" || rm -f "${'$'}PREFIX/bin/dpkg.aura-tmp" 2>/dev/null || true
+    fi
+fi
+
+# 0a. Rewrite dpkg maintainer scripts and conffiles/diversions under var/lib/dpkg
 if [ -d "${'$'}PREFIX/var/lib/dpkg/info" ]; then
-    for _ms in "${'$'}PREFIX/var/lib/dpkg/info"/*.postinst "${'$'}PREFIX/var/lib/dpkg/info"/*.preinst "${'$'}PREFIX/var/lib/dpkg/info"/*.prerm "${'$'}PREFIX/var/lib/dpkg/info"/*.postrm "${'$'}PREFIX/var/lib/dpkg/info"/*.triggers "${'$'}PREFIX/var/lib/dpkg/info"/*.config; do
+    for _ms in "${'$'}PREFIX/var/lib/dpkg/info"/*.postinst "${'$'}PREFIX/var/lib/dpkg/info"/*.preinst "${'$'}PREFIX/var/lib/dpkg/info"/*.prerm "${'$'}PREFIX/var/lib/dpkg/info"/*.postrm "${'$'}PREFIX/var/lib/dpkg/info"/*.triggers "${'$'}PREFIX/var/lib/dpkg/info"/*.config "${'$'}PREFIX/var/lib/dpkg/info"/*.conffiles; do
         [ -f "${'$'}_ms" ] && [ ! -L "${'$'}_ms" ] || continue
-        case "${'$'}_ms" in *.triggers) rewrite_text_file "${'$'}_ms" 0 ;; *) rewrite_text_file "${'$'}_ms" 1 ;; esac
+        case "${'$'}_ms" in *.triggers|*.conffiles) rewrite_text_file "${'$'}_ms" 0 ;; *) rewrite_text_file "${'$'}_ms" 1 ;; esac
     done
 fi
+[ -f "${'$'}PREFIX/var/lib/dpkg/diversions" ] && rewrite_text_file "${'$'}PREFIX/var/lib/dpkg/diversions" 0
 
 # 0b. Rewrite text helper scripts in PREFIX/bin (e.g. termux-exec-ld-preload-lib, pkg)
 if [ -d "${'$'}PREFIX/bin" ]; then
@@ -1402,6 +1563,7 @@ exit 0
             val (rewrittenAltFiles, relinkedAltLinks) = repairAlternatives(prefixDir, homeDir, packageName, detailLogs)
             val fixedMaintainer = repairMaintainerScripts(prefixDir, homeDir, packageName, detailLogs)
             val fixedBinScripts = repairBinScriptsAndTermuxExec(prefixDir, homeDir, packageName, detailLogs)
+            val fixedDpkgDbFiles = repairDpkgDbPaths(prefixDir, homeDir, packageName, detailLogs)
             val brokenPkgs = findBrokenDpkgPackages(prefixDir, homeDir, packageName)
 
             val preliminary = RepairReport(
@@ -1412,6 +1574,7 @@ exit 0
                 restoredKeyrings = restoredKeyrings,
                 rewrittenMaintainerScripts = fixedMaintainer,
                 rewrittenBinScripts = fixedBinScripts,
+                rewrittenDpkgDbFiles = fixedDpkgDbFiles,
                 brokenPackages = brokenPkgs,
                 backupDir = backupDir
             )

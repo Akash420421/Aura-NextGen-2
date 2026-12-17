@@ -1,11 +1,11 @@
 {
-  "version_code": 273,
-  "version_name": "2.4.33",
+  "version_code": 274,
+  "version_name": "2.4.34",
   "min_supported_version_code": 1,
   "changelog": [
-    "Fix dpkg maintainer scripts (termux-exec.postinst) and $PREFIX/bin helpers with Termux shebang/path rewriting plus DPkg::Pre-Invoke repair",
-    "Binary-patch libtermux-exec*.so, sync linker LD_PRELOAD on Android 10+, and export TERMUX__PREFIX across apt/dpkg/shell environments",
-    "Eliminate DPkg::Post-Invoke RunScripts error and auto-recover pending dpkg packages via non-blocking dpkg --configure --pending"
+    "Preprocess Termux .deb archives cleanly in managed $PREFIX/bin/dpkg wrapper (via agy_ide_bridge relocate-debs) so ./data/data/com.termux paths unpack directly into dynamic runtime PREFIX without Permission denied or ELF corruption",
+    "Preserve upstream SHA256 archives in apt cache, rewrite var/lib/dpkg/info/*.list/.conffiles/diversions and status Conffiles dynamically for clean installs, upgrades, and removes",
+    "Clear stale connector install errors/logs upon external install refresh (ADB Connect, GitHub CLI, DSH), remove hardcoded com.termux/user/0 paths, and add CI deb-relocation regression suite"
   ],
   "is_critical": false
 }

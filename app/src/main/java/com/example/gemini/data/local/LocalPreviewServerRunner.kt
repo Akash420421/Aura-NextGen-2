@@ -29,7 +29,6 @@ object LocalPreviewServerRunner {
     const val DEFAULT_PORT = 3000
     private const val PREFERRED_PORT = DEFAULT_PORT
     private const val MAX_PORT = 3025
-    private const val DEFAULT_PROJECTS_DIR = "/data/user/0/com.termux/files/home/projects"
 
     private val invalidPythonHtmlRegex = Regex(
         pattern = """(?i)\bpython3?\s+(?:[^\s;|&]*\.html?|["'][^"']*\.html?["'])(\s|$)""",
@@ -107,7 +106,7 @@ object LocalPreviewServerRunner {
         preferredPort: Int = PREFERRED_PORT,
         openInBrowser: Boolean = true
     ): PreviewResult = withContext(Dispatchers.IO) {
-        val resolvedDir = resolveProjectDirectory(projectDir)
+        val resolvedDir = resolveProjectDirectory(context, projectDir)
             ?: return@withContext PreviewResult(
                 success = false,
                 message = "Could not locate a valid project folder with index.html or package.json."
@@ -124,7 +123,8 @@ object LocalPreviewServerRunner {
 
         val chosenPort = findAvailablePort(preferredPort)
         val escapedDir = resolvedDir.replace("'", "'\"'\"'")
-        val logFile = "/data/user/0/com.termux/files/usr/tmp/aura_preview_$chosenPort.log"
+        val tmpDir = LocalEnvironmentManager.getTmpDir(context).apply { mkdirs() }
+        val logFile = File(tmpDir, "aura_preview_$chosenPort.log").absolutePath
 
         val (serverKind, launchCmd) = when {
             hasNodeProject && isVite && hasDevScript -> {
@@ -257,11 +257,12 @@ object LocalPreviewServerRunner {
         )
     }
 
-    private fun resolveProjectDirectory(explicitDir: String?): String? {
+    private fun resolveProjectDirectory(context: Context, explicitDir: String?): String? {
+        val defaultProjectsDir = LocalEnvironmentManager.getProjectsDir(context)
         val candidates = mutableListOf<File>()
         if (!explicitDir.isNullOrBlank()) {
             val raw = explicitDir.trim()
-            val f = if (raw.startsWith("/")) File(raw) else File(DEFAULT_PROJECTS_DIR, raw)
+            val f = if (raw.startsWith("/")) File(raw) else File(defaultProjectsDir, raw)
             candidates.add(if (f.isFile) f.parentFile ?: f else f)
         }
         val activeDir = AuraAgentEventBus.activeProject.value.workspaceDir
@@ -282,7 +283,7 @@ object LocalPreviewServerRunner {
             if (dir.exists() && dir.isDirectory) return dir.absolutePath
         }
 
-        val base = File(DEFAULT_PROJECTS_DIR)
+        val base = defaultProjectsDir
         if (base.exists() && base.isDirectory) {
             val recentSub = base.listFiles()
                 ?.filter { it.isDirectory && (File(it, "index.html").exists() || File(it, "package.json").exists()) }

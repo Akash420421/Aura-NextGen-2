@@ -206,16 +206,25 @@ object AdbConnectManager {
     /** [quiet] skips the spinner, for background re-checks. */
     fun refresh(quiet: Boolean = false) = scope.launch {
         if (!quiet) _state.update { it.copy(refreshing = true) }
-        try { refreshNow() } finally { _state.update { it.copy(refreshing = false) } }
+        try { refreshNow(clearStaleOnSuccess = !quiet) } finally { _state.update { it.copy(refreshing = false) } }
     }
 
-    private suspend fun refreshNow() {
+    private suspend fun refreshNow(clearStaleOnSuccess: Boolean = false) {
         // Run adb itself: a present binary can still fail to start ("CANNOT LINK EXECUTABLE")
         val found = shell("command -v adb >/dev/null 2>&1 || exit 127; adb version", 15)
         val output = found.output.trim()
         val works = found.exitCode == 0 && output.startsWith("Android Debug Bridge")
         val broken = if (!works && found.exitCode != 127) output.ifBlank { "adb exited with code ${found.exitCode}" }.take(600) else null
-        _state.update { it.copy(adbInstalled = works, adbBroken = broken, adbVersion = output.lineSequence().firstOrNull()?.takeIf { works }) }
+        _state.update { s ->
+            val clearLogs = works && !s.installing && (clearStaleOnSuccess || s.installError != null || s.adbInstalled != true)
+            s.copy(
+                adbInstalled = works,
+                adbBroken = broken,
+                adbVersion = output.lineSequence().firstOrNull()?.takeIf { works },
+                installError = if (works && !s.installing) null else s.installError,
+                installLog = if (clearLogs) emptyList() else s.installLog
+            )
+        }
         if (!works) {
             _state.update { it.copy(devices = emptyList()) }
             return

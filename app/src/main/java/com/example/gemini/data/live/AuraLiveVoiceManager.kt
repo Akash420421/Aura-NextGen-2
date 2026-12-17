@@ -3739,7 +3739,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (pathStr.isBlank()) {
                         JSONObject().put("status", "error").put("message", "path cannot be empty")
                     } else {
-                        val baseDir = File("/data/user/0/com.termux/files/home/projects")
+                    val baseDir = appContext?.let { LocalEnvironmentManager.getProjectsDir(it) }
+                        ?: File(System.getenv("HOME")?.takeIf { it.isNotBlank() } ?: ".", "projects")
                         if (!baseDir.exists()) baseDir.mkdirs()
                         val targetFile = if (pathStr.startsWith("/")) File(pathStr) else File(baseDir, pathStr)
                         targetFile.parentFile?.mkdirs()
@@ -3755,7 +3756,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "read_project_file" -> {
                     val pathStr = args.optString("path", "").trim()
-                    val baseDir = File("/data/user/0/com.termux/files/home/projects")
+                    val baseDir = appContext?.let { LocalEnvironmentManager.getProjectsDir(it) }
+                        ?: File(System.getenv("HOME")?.takeIf { it.isNotBlank() } ?: ".", "projects")
                     val targetFile = if (pathStr.startsWith("/")) File(pathStr) else File(baseDir, pathStr)
                     if (!targetFile.exists()) {
                         JSONObject().put("status", "error").put("message", "File not found: ${targetFile.absolutePath}")

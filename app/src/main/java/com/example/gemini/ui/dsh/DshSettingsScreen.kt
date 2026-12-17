@@ -268,11 +268,11 @@ private fun DshServerPage(backend: DshChatBackend) {
                 if (jobRunning || busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = DshAccent)
             }
             if (st?.installed == true) Muted("Restarting or stopping ends replies that are running.", Modifier.padding(top = 8.dp))
-            st?.error?.takeIf { it.isNotBlank() }?.let {
+            st?.error?.takeIf { it.isNotBlank() && st.installed != true }?.let {
                 Spacer(Modifier.height(6.dp))
                 Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, maxLines = 6, overflow = TextOverflow.Ellipsis)
             }
-            job?.let { j ->
+            job?.takeUnless { j -> st?.installed == true && !j.running && j.kind == "install" && j.exit_code != 0 }?.let { j ->
                 Spacer(Modifier.height(10.dp))
                 Text(
                     "${when (j.kind) { "update" -> "Update"; "remove" -> "Remove"; else -> "Install" }}: " + when {

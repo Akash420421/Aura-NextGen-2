@@ -406,6 +406,8 @@ class TermuxPrefixRepairTest {
                     """
                     Package: bash
                     Status: install ok installed
+                    Conffiles:
+                     /data/data/ai.antigem/files/usr/etc/bash.bashrc deadbeef1234
 
                     Package: termux-exec
                     Status: install ok half-configured
@@ -414,6 +416,9 @@ class TermuxPrefixRepairTest {
                     Status: install ok unpacked
                     """.trimIndent() + "\n"
                 )
+            }
+            val diversFile = File(prefixDir, "var/lib/dpkg/diversions").apply {
+                writeText("/data/user/10/ai.antigem/files/usr/bin/dpkg\n/data/user/10/ai.antigem/files/usr/bin/dpkg.distrib\n:\n")
             }
 
             assertEquals(listOf("termux-exec", "ripgrep"), TermuxPrefixRepair.parsePendingDpkgPackages(statusFile))
@@ -426,14 +431,18 @@ class TermuxPrefixRepairTest {
             )
             assertEquals(2, report.rewrittenMaintainerScripts)
             assertEquals(1, report.rewrittenBinScripts)
+            assertEquals(3, report.rewrittenDpkgDbFiles)
             assertNotNull(report.backupDir)
             assertTrue(File(report.backupDir!!, "dpkg-info-scripts/termux-exec.postinst").isFile)
+            assertTrue(File(report.backupDir!!, "diversions").isFile)
 
             assertTrue(postinst.readText().startsWith("#!${shBin.absolutePath}\n"))
             assertTrue(postinst.canExecute())
             assertTrue(missingInterp.readText().startsWith("#!${shBin.absolutePath}\n"))
             assertTrue(missingInterp.readText().contains("HOME=${homeDir.absolutePath}"))
-            assertEquals("/data/data/com.termux/files/usr/bin/ls\n", listFile.readText())
+            assertEquals("${prefixDir.absolutePath}/bin/ls\n", listFile.readText())
+            assertEquals("${prefixDir.absolutePath}/bin/dpkg\n${prefixDir.absolutePath}/bin/dpkg.distrib\n:\n", diversFile.readText())
+            assertTrue(statusFile.readText().contains(" ${prefixDir.absolutePath}/etc/bash.bashrc deadbeef1234"))
             assertTrue(binScript.readText().contains(": \"\${TERMUX__PREFIX:=${prefixDir.absolutePath}}\""))
 
             // Fallback to /system/bin/sh when prefix sh isn't executable
@@ -455,6 +464,7 @@ class TermuxPrefixRepairTest {
             )
             assertEquals(0, report2.rewrittenMaintainerScripts)
             assertEquals(0, report2.rewrittenBinScripts)
+            assertEquals(0, report2.rewrittenDpkgDbFiles)
             assertFalse(report2.madeLocalChanges)
         } finally {
             tempRoot.deleteRecursively()

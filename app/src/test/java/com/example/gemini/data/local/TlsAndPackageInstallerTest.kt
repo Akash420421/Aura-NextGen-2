@@ -233,4 +233,110 @@ class TlsAndPackageInstallerTest {
             }
         }
     }
+
+    @Test
+    fun `writeTermuxAptConfigs installs managed dpkg wrapper diverts ELF dpkg and relocates apt cached debs`() {
+        val tempRoot = Files.createTempDirectory("aura_dpkg_wrapper_test").toFile()
+        try {
+            val appBase = File(tempRoot, "data/user/10/com.example.aura").apply { mkdirs() }
+            val filesDir = File(appBase, "files").apply { mkdirs() }
+            val prefixDir = File(filesDir, "usr").apply { mkdirs() }
+            val etcDir = File(prefixDir, "etc").apply { mkdirs() }
+            val homeDir = File(filesDir, "home").apply { mkdirs() }
+            val binDir = File(prefixDir, "bin").apply { mkdirs() }
+
+            // Seed ELF dpkg binary (as in upstream Termux bootstrap) without dpkg.distrib yet
+            val elfDpkgBytes = "\u007fELF\u0002\u0001\u0001ORIG_DPKG".toByteArray()
+            File(binDir, "dpkg").writeBytes(elfDpkgBytes)
+
+            LocalEnvironmentManager.writeTermuxAptConfigs(
+                prefixDir = prefixDir,
+                etcDir = etcDir,
+                homeDir = homeDir,
+                packageName = "com.example.aura",
+                cacheBaseDir = appBase
+            )
+
+            val distribFile = File(binDir, "dpkg.distrib")
+            assertTrue("Expected ELF dpkg moved to dpkg.distrib", distribFile.isFile)
+            assertEquals(elfDpkgBytes.decodeToString(), distribFile.readBytes().decodeToString())
+
+            val diversText = File(prefixDir, "var/lib/dpkg/diversions").readText()
+            assertTrue(diversText.contains("${prefixDir.absolutePath}/bin/dpkg\n${prefixDir.absolutePath}/bin/dpkg.distrib\n:\n"))
+
+            val wrapperFile = File(binDir, "dpkg")
+            val wrapperText = wrapperFile.readText()
+            assertTrue(wrapperText.contains("aura-dpkg-wrapper"))
+            assertTrue(wrapperText.contains("relocate-debs"))
+            assertFalse("Wrapper must NOT skip apt cache archives", wrapperText.contains("*/cache/apt/archives/*) return 1"))
+            assertTrue(File(prefixDir, "libexec/aura-dpkg-wrapper").isFile)
+
+            val shBin = listOfNotNull(
+                File("/system/bin/sh").takeIf { it.canExecute() },
+                File("/bin/sh").takeIf { it.canExecute() },
+                File("/data/data/ai.antigem/files/usr/bin/bash").takeIf { it.canExecute() },
+                File("/data/user/0/ai.antigem/files/usr/bin/bash").takeIf { it.canExecute() }
+            ).firstOrNull() ?: return
+
+            // Syntax check wrapper
+            val syntax = ProcessBuilder(shBin.absolutePath, "-n", wrapperFile.absolutePath).redirectErrorStream(true).start()
+            val synOut = syntax.inputStream.bufferedReader().readText()
+            assertEquals("dpkg wrapper syntax error: $synOut", 0, syntax.waitFor())
+
+            // Execution check: with DPKG_FRONTEND_LOCKED=1 and deb inside var/cache/apt/archives/,
+            // wrapper must call agy_ide_bridge relocate-debs and pass relocated temp path to dpkg.distrib
+            val realArgsLog = File(tempRoot, "real_args.log")
+            distribFile.writeText(
+                """#!${shBin.absolutePath}
+printf '%s\n' "$@" > '${realArgsLog.absolutePath}'
+exit 0
+"""
+            )
+            distribFile.setExecutable(true, false)
+
+            val bridgeFile = File(binDir, "agy_ide_bridge")
+            val bridgeCallsLog = File(tempRoot, "bridge_calls.log")
+            bridgeFile.writeText(
+                """#!${shBin.absolutePath}
+printf '%s\n' "$*" >> '${bridgeCallsLog.absolutePath}'
+out_dir=""
+prev=""
+last=""
+for a in "$@"; do
+  if [ "$prev" = "--out-dir" ]; then out_dir="$a"; fi
+  prev="$a"
+  last="$a"
+done
+reloc="$out_dir/reloc_${'$'}{last##*/}"
+cp "$last" "$reloc"
+printf '%s\t%s\n' "$last" "$reloc"
+exit 0
+"""
+            )
+            bridgeFile.setExecutable(true, false)
+
+            val archivesDir = File(prefixDir, "var/cache/apt/archives").apply { mkdirs() }
+            val cachedDeb = File(archivesDir, "ca-certificates_1_all.deb").apply { writeText("CACHED_RAW_DEB") }
+
+            val run = ProcessBuilder(
+                shBin.absolutePath, wrapperFile.absolutePath,
+                "--unpack", cachedDeb.absolutePath
+            ).apply {
+                environment()["DPKG_FRONTEND_LOCKED"] = "1"
+                environment()["TMPDIR"] = File(prefixDir, "tmp").apply { mkdirs() }.absolutePath
+                redirectErrorStream(true)
+            }.start()
+            val runOut = run.inputStream.bufferedReader().readText()
+            assertEquals("dpkg wrapper execution failed: $runOut", 0, run.waitFor())
+
+            val bridgeLogText = bridgeCallsLog.readText()
+            assertTrue("Expected relocate-debs --prefix ${prefixDir.absolutePath}", bridgeLogText.contains("relocate-debs --prefix ${prefixDir.absolutePath}"))
+            val realArgs = realArgsLog.readText().lines().filter { it.isNotBlank() }
+            assertEquals("--unpack", realArgs[0])
+            assertTrue("dpkg.distrib must receive relocated copy, got ${realArgs[1]}", realArgs[1] != cachedDeb.absolutePath && realArgs[1].contains("reloc_ca-certificates_1_all.deb"))
+            assertEquals("CACHED_RAW_DEB", cachedDeb.readText())
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
 }
