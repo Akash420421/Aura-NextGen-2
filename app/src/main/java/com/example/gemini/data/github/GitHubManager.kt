@@ -388,13 +388,48 @@ object GitHubManager {
         if (installJob?.isActive == true || remote) return
         installJob = scope.launch {
             _state.update { it.copy(installing = true, installLog = emptyList(), installError = null) }
-            val command = LocalEnvironmentManager.buildPackageInstallScript(appContext, "gh", "gh --version")
+            appendInstallLog("Checking prefix symlinks & APT keyring...")
+            val repair = runCatching {
+                com.example.gemini.data.local.TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                    context = appContext,
+                    force = false,
+                    allowPackageReinstall = false
+                )
+            }.getOrNull()
+            if (repair != null && repair.madeLocalChanges) {
+                appendInstallLog("✓ Repaired prefix (symlinks=${repair.retargetedSymlinks}, alt=${repair.rewrittenAlternativesFiles}, keyring=${repair.restoredKeyrings})")
+            }
+
+            var command = LocalEnvironmentManager.buildPackageInstallScript(appContext, "gh", "gh --version")
             appendInstallLog("$ $command")
-            val result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
+            var result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
             refreshNow()
-            val ok = _state.value.ghInstalled == true && result.exitCode == 0 && !_state.value.ghVersion.isNullOrBlank()
+            var ok = _state.value.ghInstalled == true && result.exitCode == 0 && !_state.value.ghVersion.isNullOrBlank()
+            if (!ok) {
+                appendInstallLog("First attempt did not complete (exit ${result.exitCode}); running full prefix & keyring repair and retrying once...")
+                runCatching {
+                    com.example.gemini.data.local.TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                        context = appContext,
+                        force = true,
+                        allowPackageReinstall = false
+                    )
+                }
+                command = LocalEnvironmentManager.buildPackageInstallScript(appContext, "gh", "gh --version")
+                result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
+                refreshNow()
+                ok = _state.value.ghInstalled == true && result.exitCode == 0 && !_state.value.ghVersion.isNullOrBlank()
+            }
+            val failedDetail = _state.value.installLog.lastOrNull { it.contains("[aura-pkg] ERROR:") }
+                ?.substringAfter("[aura-pkg] ERROR:")?.trim()
             _state.update {
-                it.copy(installing = false, installError = if (ok) null else "Install failed (exit ${result.exitCode}). Check the log above, or run \"pkg install gh\" in the terminal.")
+                it.copy(
+                    installing = false,
+                    installError = if (ok) null else buildString {
+                        append("Install failed (exit ${result.exitCode})")
+                        if (!failedDetail.isNullOrBlank()) append(": $failedDetail") else append(".")
+                        append(" Check the log above, or run \"pkg install gh\" in the terminal.")
+                    }
+                )
             }
             if (ok) appendInstallLog("✓ ${_state.value.ghVersion ?: "gh installed"}")
         }

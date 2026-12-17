@@ -189,7 +189,7 @@ object LocalEnvironmentManager {
 
     private const val BUNDLED_CA_ASSET_PATH = "tls/cert.pem"
     private const val MIN_CA_BUNDLE_BYTES = 4096L
-    private const val APT_CONFIG_REVISION = "tls-v2"
+    private const val APT_CONFIG_REVISION = "tls-v3"
 
     internal val HEALTHY_TERMUX_MAIN_MIRRORS = listOf(
         "https://packages-cf.termux.dev/apt/termux-main",
@@ -1726,12 +1726,40 @@ object LocalEnvironmentManager {
                                         targetFile.setWritable(true, true)
                                         try { targetFile.delete() } catch (_: Exception) {}
                                     }
-                                    val symlinkTarget = entry.linkName
-                                    if (!symlinkTarget.isNullOrBlank()) {
+                                    val rawLinkTarget = entry.linkName
+                                    if (!rawLinkTarget.isNullOrBlank()) {
+                                        val symlinkTarget = if (isUbuntuMode) {
+                                            rawLinkTarget
+                                        } else {
+                                            TermuxPrefixRepair.rewriteTermuxPathTarget(
+                                                rawTarget = rawLinkTarget,
+                                                prefixPath = prefixDir.absolutePath,
+                                                homePath = homeDir.absolutePath,
+                                                targetPackageName = appContext.packageName
+                                            )
+                                        }
                                         try {
                                             Os.symlink(symlinkTarget, targetFile.absolutePath)
                                         } catch (e: Exception) {
                                             Log.w(TAG, "Failed creating symlink $cleanPath -> $symlinkTarget: ${e.message}")
+                                        }
+                                    }
+                                } else if (entry.isLink) {
+                                    if (targetFile.exists() || isSymlink(targetFile)) {
+                                        targetFile.setWritable(true, true)
+                                        try { targetFile.delete() } catch (_: Exception) {}
+                                    }
+                                    val hardTarget = if (isUbuntuMode) {
+                                        val rel = ubuntuLegacyRelativePath(entry.linkName.removePrefix("./").removePrefix("/"))
+                                        if (rel.isBlank() || rel == "/") null else File(destDir, rel)
+                                    } else {
+                                        TermuxPrefixRepair.rewriteTarHardlinkTarget(entry.linkName, prefixDir, homeDir)
+                                    }
+                                    if (hardTarget != null && hardTarget.exists()) {
+                                        try {
+                                            Os.link(hardTarget.absolutePath, targetFile.absolutePath)
+                                        } catch (_: Exception) {
+                                            runCatching { hardTarget.copyTo(targetFile, overwrite = true) }
                                         }
                                     }
                                 } else if (entry.isDirectory) {
@@ -1861,8 +1889,18 @@ object LocalEnvironmentManager {
                                         targetFile.setWritable(true, true)
                                         try { targetFile.delete() } catch (_: Exception) {}
                                     }
-                                    val symlinkTarget = zip.getUnixSymlink(entry)
-                                    if (!symlinkTarget.isNullOrBlank()) {
+                                    val rawSymlinkTarget = zip.getUnixSymlink(entry)
+                                    if (!rawSymlinkTarget.isNullOrBlank()) {
+                                        val symlinkTarget = if (isUbuntuMode) {
+                                            rawSymlinkTarget
+                                        } else {
+                                            TermuxPrefixRepair.rewriteTermuxPathTarget(
+                                                rawTarget = rawSymlinkTarget,
+                                                prefixPath = prefixDir.absolutePath,
+                                                homePath = homeDir.absolutePath,
+                                                targetPackageName = appContext.packageName
+                                            )
+                                        }
                                         Os.symlink(symlinkTarget, targetFile.absolutePath)
                                     }
                                 } catch (e: Exception) {
@@ -1972,7 +2010,17 @@ object LocalEnvironmentManager {
                                         linkFile.setWritable(true, true)
                                         try { linkFile.delete() } catch (_: Exception) {}
                                     }
-                                    Os.symlink(target, linkFile.absolutePath)
+                                    val rewrittenTarget = if (isUbuntuMode) {
+                                        target
+                                    } else {
+                                        TermuxPrefixRepair.rewriteTermuxPathTarget(
+                                            rawTarget = target,
+                                            prefixPath = prefixDir.absolutePath,
+                                            homePath = homeDir.absolutePath,
+                                            targetPackageName = appContext.packageName
+                                        )
+                                    }
+                                    Os.symlink(rewrittenTarget, linkFile.absolutePath)
                                 }
                             } catch (e: Exception) {
                                 Log.w(TAG, "Error creating symlink for $linkRelPath -> $target: ${e.message}")
@@ -2003,6 +2051,15 @@ object LocalEnvironmentManager {
                 )
             } else {
                 configureEnvironmentFiles(appContext, prefixDir, binDir, etcDir, homeDir, projectsDir)
+                val initialRepair = TermuxPrefixRepair.repairPrefixDirectories(
+                    prefixDir = prefixDir,
+                    homeDir = homeDir,
+                    packageName = appContext.packageName,
+                    createBackup = false
+                )
+                if (initialRepair.madeLocalChanges || initialRepair.brokenPackages.isNotEmpty()) {
+                    log("Prefix sweep: symlinks=${initialRepair.retargetedSymlinks}, alt=${initialRepair.rewrittenAlternativesFiles}, keyring=${initialRepair.restoredKeyrings}, pendingReinstall=${initialRepair.brokenPackages}")
+                }
             }
 
             // STEP 4: Strict Verification
@@ -2061,6 +2118,15 @@ object LocalEnvironmentManager {
             updateInstallNotification(appContext, "Installation Complete", "Termux Linux environment is verified and ready!", 100, ongoing = false, force = true)
             log("✅ Local environment ready and verified! Total space: ${getFormattedDiskSpace(appContext)}")
             LocalTerminalManager.autoLaunchServerIfReady(appContext)
+            managerScope.launch {
+                runCatching {
+                    TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                        context = appContext,
+                        force = true,
+                        allowPackageReinstall = true
+                    )
+                }
+            }
             return@withContext true
 
         } catch (e: Exception) {
@@ -2331,12 +2397,14 @@ object LocalEnvironmentManager {
         val etcDir = getEtcDir(context)
         val key = "$APT_CONFIG_REVISION:${context.packageName}:${prefixDir.absolutePath}"
         val tlsConfExists = File(etcDir, "apt/apt.conf.d/99-aura-tls.conf").exists()
+        val postInvokeExists = File(etcDir, "apt/apt.conf.d/99-aura-post-invoke.conf").exists()
+        val sweepScriptExists = File(prefixDir, "libexec/aura-prefix-sweep").exists()
         val sourcesExists = File(etcDir, "apt/sources.list").exists()
         val caReady = isValidCaBundle(File(etcDir, "tls/cert.pem")) &&
             isValidCaBundle(File(etcDir, "ssl/certs/ca-certificates.crt"))
         if (!force && lastAptReadyPrefix == key &&
             File(etcDir, "apt/aura-apt.conf").exists() &&
-            tlsConfExists && sourcesExists && caReady
+            tlsConfExists && postInvokeExists && sweepScriptExists && sourcesExists && caReady
         ) {
             return
         }
@@ -2406,7 +2474,8 @@ object LocalEnvironmentManager {
         if (binDir.exists()) {
             val aptBins = setOf(
                 "apt", "apt-get", "apt-cache", "apt-config", "apt-key", "apt-mark",
-                "dpkg", "dpkg-deb", "dpkg-divert", "dpkg-query", "dpkg-split", "dpkg-trigger",
+                "dpkg", "dpkg.distrib", "dpkg-deb", "dpkg-divert", "dpkg-query", "dpkg-split", "dpkg-trigger",
+                "update-alternatives", "gpgv", "gpg-error",
                 "curl", "git", "gh"
             )
             binDir.listFiles()?.filter { it.isFile && it.name in aptBins }?.forEach { f ->
@@ -2528,21 +2597,17 @@ object LocalEnvironmentManager {
                 }
             }
 
-            // Ensure apt DPkg::Pre-Install-Pkgs hook doesn't rewrite com.termux .debs to ai.antigem or fail on missing path
+            // Disable legacy in-place .deb relocator hook in Phase 1 (preserves apt archive cache & avoids
+            // invalid path/binary mutation; symlink targets, alternatives DB, and keyrings are repaired via Post-Invoke).
             val relocateHook = File(aptConfD, "99antigem-relocate")
             if (relocateHook.exists()) {
-                if (packageName == "com.termux") {
-                    relocateHook.writeText("// Package ID is com.termux; no .deb path relocation needed.\n")
+                val msg = if (packageName == "com.termux") {
+                    "// Package ID is com.termux; no .deb path relocation needed.\n"
                 } else {
-                    val scriptFile = File(prefixDir, "libexec/antigem/relocate-debs")
-                    if (scriptFile.exists()) {
-                        relocateHook.writeText(
-                            "// Rewrites downloaded .deb files for $packageName before dpkg installs them.\n" +
-                                "DPkg::Pre-Install-Pkgs { \"${scriptFile.absolutePath} --apt\"; };\n"
-                        )
-                    } else {
-                        relocateHook.writeText("// Relocator binary absent; hook disabled.\n")
-                    }
+                    "// Legacy in-place .deb relocator disabled; handled by Aura Post-Invoke sweep.\n"
+                }
+                if (runCatching { relocateHook.readText() }.getOrNull() != msg) {
+                    relocateHook.writeText(msg)
                 }
             }
 
@@ -2552,6 +2617,30 @@ object LocalEnvironmentManager {
             if (!tlsConfFile.exists() || runCatching { tlsConfFile.readText() }.getOrNull() != tlsConfBody) {
                 tlsConfFile.writeText(tlsConfBody)
                 tlsConfFile.setReadable(true, false)
+            }
+
+            // Write libexec/aura-prefix-sweep and DPkg::Post-Invoke hook so newly unpacked symlinks,
+            // alternatives DB paths, and APT keyrings are automatically swept after every apt/dpkg run.
+            val libexecDir = File(prefixDir, "libexec").apply { mkdirs() }
+            chmodSafe(libexecDir.absolutePath, 493)
+            val sweepFile = File(libexecDir, "aura-prefix-sweep")
+            val sweepBody = TermuxPrefixRepair.buildPrefixSweepScriptText(
+                prefixPath = prefixPath,
+                homePath = homePath,
+                packageName = packageName
+            )
+            if (!sweepFile.exists() || runCatching { sweepFile.readText() }.getOrNull() != sweepBody) {
+                sweepFile.writeText(sweepBody)
+            }
+            sweepFile.setExecutable(true, false)
+            sweepFile.setReadable(true, false)
+            chmodSafe(sweepFile.absolutePath, 493)
+
+            val postInvokeConf = "DPkg::Lock::Timeout \"60\";\nDPkg::Post-Invoke { \"${prefixPath}/libexec/aura-prefix-sweep || true\"; };\n"
+            val postInvokeFile = File(aptConfD, "99-aura-post-invoke.conf")
+            if (!postInvokeFile.exists() || runCatching { postInvokeFile.readText() }.getOrNull() != postInvokeConf) {
+                postInvokeFile.writeText(postInvokeConf)
+                postInvokeFile.setReadable(true, false)
             }
 
             // Ensure sources.list has a valid active Termux repository (apt picks binary-<dpkg arch> automatically)
@@ -2605,6 +2694,14 @@ object LocalEnvironmentManager {
     ): String {
         ensureCaCertificatesProvisioned(context)
         ensureTermuxAptAndPrefixPaths(context, force = true)
+        if (isTermuxPackage(context) && isTermuxInstalled(context)) {
+            TermuxPrefixRepair.repairPrefixDirectories(
+                prefixDir = getPrefixDir(context),
+                homeDir = getHomeDir(context),
+                packageName = context.packageName,
+                createBackup = false
+            )
+        }
         val isTermux = isTermuxPackage(context)
         val prefixPath = if (isTermux) getPrefixDir(context).absolutePath.trimEnd('/') else null
         return buildAptInstallScript(
@@ -2622,7 +2719,9 @@ object LocalEnvironmentManager {
         verifyCommand: String? = null
     ): String {
         val keepConfs = "-o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold"
-        val verifySuffix = verifyCommand?.takeIf { it.isNotBlank() }?.let { " && $it" } ?: ""
+        val verifySuffix = verifyCommand?.takeIf { it.isNotBlank() }?.let {
+            " && ( $it || { echo '[aura-pkg] ERROR: verification step failed ($it)' >&2; exit 1; } )"
+        } ?: ""
         if (!isTermuxEnv || prefixPath.isNullOrBlank()) {
             return buildString {
                 append("export DEBIAN_FRONTEND=noninteractive && ")
@@ -2636,6 +2735,7 @@ object LocalEnvironmentManager {
         val caFile = "$cleanPrefix/etc/tls/cert.pem"
         val sslDir = "$cleanPrefix/etc/ssl/certs"
         val sourcesFile = "$cleanPrefix/etc/apt/sources.list"
+        val sweepScript = "$cleanPrefix/libexec/aura-prefix-sweep"
         val mirrorsBash = HEALTHY_TERMUX_MAIN_MIRRORS.joinToString(" ") { "'$it'" }
         return """
             export DEBIAN_FRONTEND=noninteractive
@@ -2647,11 +2747,28 @@ object LocalEnvironmentManager {
             export CURL_CA_BUNDLE='$caFile'
             export GIT_SSL_CAINFO='$caFile'
             export REQUESTS_CA_BUNDLE='$caFile'
+            restore_aura_keyring() {
+                if [ -x '$sweepScript' ]; then
+                    '$sweepScript' >/dev/null 2>&1 || true
+                fi
+                if [ -d '$cleanPrefix/share/termux-keyring' ]; then
+                    mkdir -p '$cleanPrefix/etc/apt/trusted.gpg.d' 2>/dev/null || true
+                    for _k in 2096779623.gpg agnostic-apollo.gpg grimler.gpg kcubeterm.gpg landfillbaby.gpg mradityaalok.gpg termux-autobuilds.gpg thunder-coding.gpg; do
+                        _src="$cleanPrefix/share/termux-keyring/${'$'}_k"
+                        _dst="$cleanPrefix/etc/apt/trusted.gpg.d/${'$'}_k"
+                        if [ -s "${'$'}_src" ]; then
+                            ln -sfn "${'$'}_src" "${'$'}_dst" 2>/dev/null || cp "${'$'}_src" "${'$'}_dst" 2>/dev/null || true
+                        fi
+                    done
+                fi
+            }
+            echo "[aura-pkg] Preflight: checking symlinks, keyring, and dpkg state..."
+            restore_aura_keyring
             dpkg --configure -a || true
             ARCH="${'$'}(dpkg --print-architecture 2>/dev/null || uname -m)"
             echo "[aura-pkg] arch=${'$'}ARCH pkg=$packageName"
             KEEP_CONFS='$keepConfs'
-            TLS_OPTS="-o Acquire::https::CaInfo=$caFile -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true -o Acquire::Retries=3"
+            TLS_OPTS="-o Acquire::https::CaInfo=$caFile -o Acquire::https::Verify-Peer=true -o Acquire::https::Verify-Host=true -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60"
             LOG_FILE="${'$'}{TMPDIR:-$cleanPrefix/tmp}/aura_apt_${'$'}${'$'}.log"
             SRC_FILE='$sourcesFile'
             SRC_BAK="${'$'}{TMPDIR:-$cleanPrefix/tmp}/aura_sources_${'$'}${'$'}.bak"
@@ -2673,7 +2790,7 @@ object LocalEnvironmentManager {
                     RC=${'$'}?
                     cat "${'$'}LOG_FILE"
                 fi
-                if [ "${'$'}RC" -eq 0 ] && grep -qiE "certificate verification failed|no system certificates|issuer is unknown|could not handshake|some index files failed to download|failed to fetch" "${'$'}LOG_FILE" 2>/dev/null; then
+                if [ "${'$'}RC" -eq 0 ] && grep -qiE "certificate verification failed|no system certificates|issuer is unknown|could not handshake|some index files failed to download|failed to fetch|NO_PUBKEY|GPG error|signatures couldn't be verified|is not signed" "${'$'}LOG_FILE" 2>/dev/null; then
                     return 100
                 fi
                 return "${'$'}RC"
@@ -2681,19 +2798,32 @@ object LocalEnvironmentManager {
             has_tls_error() {
                 grep -qiE "certificate verification failed|no system certificates|issuer is unknown|certificate is not trusted|could not handshake|cafile" "${'$'}LOG_FILE" 2>/dev/null
             }
+            has_gpg_error() {
+                grep -qiE "NO_PUBKEY|GPG error|signatures couldn't be verified|public key is not available|is not signed" "${'$'}LOG_FILE" 2>/dev/null
+            }
             run_tls_bootstrap_once() {
-                echo "[aura-pkg] Running one-time ca-certificates TLS bootstrap..."
-                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update && \
-                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false install -y --reinstall ${'$'}KEEP_CONFS ca-certificates && \
-                ([ -s "${'$'}SSL_CERT_FILE" ] && cp "${'$'}SSL_CERT_FILE" "$sslDir/ca-certificates.crt" 2>/dev/null || true) && \
+                echo "[aura-pkg] Running one-time emergency TLS bootstrap..."
+                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false update || true
+                apt-get -o Acquire::https::Verify-Peer=false -o Acquire::https::Verify-Host=false install -y --reinstall ${'$'}KEEP_CONFS ca-certificates || true
+                ([ -s "${'$'}SSL_CERT_FILE" ] && cp "${'$'}SSL_CERT_FILE" "$sslDir/ca-certificates.crt" 2>/dev/null || true)
+                restore_aura_keyring
                 run_strict_update
             }
             BOOTSTRAPPED=0
+            GPG_REPAIRED=0
             UPDATED=0
             if run_strict_update; then
                 UPDATED=1
             else
-                if has_tls_error; then
+                if [ "${'$'}GPG_REPAIRED" -eq 0 ] && has_gpg_error; then
+                    GPG_REPAIRED=1
+                    echo "[aura-pkg] GPG/NO_PUBKEY detected; restoring keyring symlinks and retrying update..."
+                    restore_aura_keyring
+                    if run_strict_update; then
+                        UPDATED=1
+                    fi
+                fi
+                if [ "${'$'}UPDATED" -ne 1 ] && [ "${'$'}BOOTSTRAPPED" -eq 0 ] && has_tls_error; then
                     BOOTSTRAPPED=1
                     if run_tls_bootstrap_once; then
                         UPDATED=1
@@ -2707,6 +2837,15 @@ object LocalEnvironmentManager {
                             UPDATED=1
                             break
                         fi
+                        if [ "${'$'}GPG_REPAIRED" -eq 0 ] && has_gpg_error; then
+                            GPG_REPAIRED=1
+                            echo "[aura-pkg] Restoring keyring after mirror GPG error..."
+                            restore_aura_keyring
+                            if run_strict_update; then
+                                UPDATED=1
+                                break
+                            fi
+                        fi
                         if [ "${'$'}BOOTSTRAPPED" -eq 0 ] && has_tls_error; then
                             BOOTSTRAPPED=1
                             if run_tls_bootstrap_once; then
@@ -2718,12 +2857,24 @@ object LocalEnvironmentManager {
                 fi
             fi
             if [ "${'$'}UPDATED" -ne 1 ]; then
+                echo "[aura-pkg] ERROR: apt-get update failed across primary and fallback mirrors." >&2
                 [ -f "${'$'}SRC_BAK" ] && cp "${'$'}SRC_BAK" "${'$'}SRC_FILE" 2>/dev/null || true
                 cleanup_aura_apt
                 exit 100
             fi
             cleanup_aura_apt
-            apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName$verifySuffix
+            echo "[aura-pkg] Installing $packageName..."
+            if ! apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName; then
+                echo "[aura-pkg] First install attempt failed; running prefix/dpkg repair and retrying..."
+                restore_aura_keyring
+                dpkg --configure -a || true
+                if ! apt-get ${'$'}TLS_OPTS install -y ${'$'}KEEP_CONFS ca-certificates $packageName; then
+                    echo "[aura-pkg] ERROR: apt-get install failed for $packageName." >&2
+                    exit 100
+                fi
+            fi
+            restore_aura_keyring
+            ${verifyCommand?.takeIf { it.isNotBlank() }?.let { "$it || { echo '[aura-pkg] ERROR: verification command failed ($it)' >&2; exit 1; }" } ?: ":"}
         """.trimIndent().trimEnd()
     }
 
@@ -2898,10 +3049,32 @@ object LocalEnvironmentManager {
                                     if (targetFile.exists() || isSymlink(targetFile)) {
                                         targetFile.delete()
                                     }
-                                    Os.symlink(tarEntry.linkName, targetFile.absolutePath)
+                                    val rewritten = TermuxPrefixRepair.rewriteTermuxPathTarget(
+                                        rawTarget = tarEntry.linkName,
+                                        prefixPath = prefixDir.absolutePath,
+                                        homePath = getHomeDir(appContext).absolutePath,
+                                        targetPackageName = appContext.packageName
+                                    )
+                                    Os.symlink(rewritten, targetFile.absolutePath)
                                 } catch (e: Exception) {
                                     // Non-fatal symlink notice
                                 }
+                            } else if (tarEntry.isLink) {
+                                try {
+                                    targetFile.parentFile?.mkdirs()
+                                    if (targetFile.exists() || isSymlink(targetFile)) {
+                                        targetFile.delete()
+                                    }
+                                    val hardTarget = TermuxPrefixRepair.rewriteTarHardlinkTarget(
+                                        tarEntry.linkName,
+                                        prefixDir,
+                                        getHomeDir(appContext)
+                                    )
+                                    if (hardTarget != null && hardTarget.exists()) {
+                                        runCatching { Os.link(hardTarget.absolutePath, targetFile.absolutePath) }
+                                            .onFailure { runCatching { hardTarget.copyTo(targetFile, overwrite = true) } }
+                                    }
+                                } catch (_: Exception) {}
                             } else {
                                 targetFile.parentFile?.mkdirs()
                                 FileOutputStream(targetFile).use { fos ->

@@ -1,13 +1,11 @@
 {
-  "version_code": 271,
-  "version_name": "2.4.31",
+  "version_code": 272,
+  "version_name": "2.4.32",
   "min_supported_version_code": 1,
   "changelog": [
-    "Add DeepSeek Harness and future AgentKind entries dynamically to the + agent switcher with 1-tap Install & server setup (no app restart)",
-    "Fix DeepSeek Harness Termux/TLS installer environment and bash pkg wrapper for reliable downloading",
-    "Fix Voice Mode mic resume on app switch, idle/mute disconnects, leaked tags, Hindi/English STT biasing, Male gender grammar, IG Reels comments, and memory persistence",
-    "Bundle Mozilla root CA certificates and repair embedded Termux apt TLS configuration for ADB (android-tools) and GitHub CLI (gh)",
-    "Upgrade Chat & Settings UI: tap-to-cycle effort/reasoning/mode chips, hide system switch noise, clickable links, smoother upward scroll, clean network errors, and icon/layout fixes"
+    "Fix embedded Termux symlinks, dpkg alternatives database, and APT GPG keyrings (NO_PUBKEY) with one-time migration and Post-Invoke sweep",
+    "Auto-detect and repair broken npm package files via dpkg manifest verification and resilient apt-get retry/fallback",
+    "Harden DeepSeek Harness, GitHub CLI (gh), and Wireless ADB (android-tools) installers with preflight repair and step diagnostics"
   ],
   "is_critical": false
 }

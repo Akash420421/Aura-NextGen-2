@@ -123,6 +123,13 @@ class MainActivity : SafeComponentActivity() {
         // temporary video / attachment / share copies left from earlier runs
         lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             runCatching { com.example.gemini.data.files.CacheJanitor.trimAll(applicationContext, force = true) }
+            runCatching {
+                com.example.gemini.data.local.TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                    context = applicationContext,
+                    force = false,
+                    allowPackageReinstall = true
+                )
+            }.onFailure { CrashLogger.recordNonFatal(applicationContext, "TermuxPrefixRepair.startup", it) }
         }
         runCatching { com.example.gemini.data.remote.AndroidLocalBridgeServer.instance.start(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AndroidLocalBridgeServer.start", it) }

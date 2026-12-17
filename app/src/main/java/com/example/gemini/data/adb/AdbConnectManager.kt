@@ -246,17 +246,54 @@ object AdbConnectManager {
             }
             // Termux is rolling-release: installing only android-tools can leave older libraries (libprotobuf…) that the new
             // adb can't link against, so refresh the package lists and bring its direct dependencies up to date too
-            val command = if (LocalEnvironmentManager.isTermuxPackage(appContext)) {
+            appendInstallLog("Checking prefix symlinks & APT keyring...")
+            val repair = runCatching {
+                com.example.gemini.data.local.TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                    context = appContext,
+                    force = false,
+                    allowPackageReinstall = false
+                )
+            }.getOrNull()
+            if (repair != null && repair.madeLocalChanges) {
+                appendInstallLog("✓ Repaired prefix (symlinks=${repair.retargetedSymlinks}, alt=${repair.rewrittenAlternativesFiles}, keyring=${repair.restoredKeyrings})")
+            }
+
+            fun buildAdbCmd(): String = if (LocalEnvironmentManager.isTermuxPackage(appContext)) {
                 LocalEnvironmentManager.buildPackageInstallScript(appContext, "android-tools", "adb version")
             } else {
                 LocalEnvironmentManager.buildPackageInstallScript(appContext, "adb", "adb version")
             }
+
+            var command = buildAdbCmd()
             appendInstallLog("$ $command")
-            val result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
+            var result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
             refreshNow()
-            val ok = _state.value.adbInstalled == true && result.exitCode == 0
+            var ok = _state.value.adbInstalled == true && result.exitCode == 0
+            if (!ok) {
+                appendInstallLog("First attempt did not complete (exit ${result.exitCode}); running full prefix & keyring repair and retrying once...")
+                runCatching {
+                    com.example.gemini.data.local.TermuxPrefixRepair.repairTermuxPrefixIfNeeded(
+                        context = appContext,
+                        force = true,
+                        allowPackageReinstall = false
+                    )
+                }
+                command = buildAdbCmd()
+                result = shell(command, 900) { line -> if (line.isNotBlank()) appendInstallLog(line) }
+                refreshNow()
+                ok = _state.value.adbInstalled == true && result.exitCode == 0
+            }
+            val failedDetail = _state.value.installLog.lastOrNull { it.contains("[aura-pkg] ERROR:") }
+                ?.substringAfter("[aura-pkg] ERROR:")?.trim()
             _state.update {
-                it.copy(installing = false, installError = if (ok) null else "Install failed (exit ${result.exitCode}). Check the log above, or run \"pkg upgrade\" in the terminal and try again.")
+                it.copy(
+                    installing = false,
+                    installError = if (ok) null else buildString {
+                        append("Install failed (exit ${result.exitCode})")
+                        if (!failedDetail.isNullOrBlank()) append(": $failedDetail") else append(".")
+                        append(" Check the log above, or run \"pkg upgrade\" in the terminal and try again.")
+                    }
+                )
             }
             if (ok) appendInstallLog("✓ ${_state.value.adbVersion ?: "adb installed"}")
         }

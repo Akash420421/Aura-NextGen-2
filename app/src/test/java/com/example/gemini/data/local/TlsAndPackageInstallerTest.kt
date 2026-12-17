@@ -168,6 +168,13 @@ class TlsAndPackageInstallerTest {
             val updatedHook = File(aptConfD, "99antigem-relocate").readText()
             assertFalse(updatedHook.contains("DPkg::Pre-Install-Pkgs"))
 
+            val postInvokeConf = File(aptConfD, "99-aura-post-invoke.conf").readText()
+            assertTrue(postInvokeConf.contains("DPkg::Post-Invoke"))
+            assertTrue(postInvokeConf.contains("$expectedPrefix/libexec/aura-prefix-sweep"))
+            val sweepScript = File(prefixDir, "libexec/aura-prefix-sweep")
+            assertTrue(sweepScript.isFile)
+            assertTrue(sweepScript.readText().contains("trusted.gpg.d"))
+
             val sourcesList = File(etcDir, "apt/sources.list").readText()
             assertTrue(sourcesList.contains("deb https://"))
             assertTrue(sourcesList.contains("stable main"))
@@ -188,12 +195,15 @@ class TlsAndPackageInstallerTest {
             assertTrue(script.contains("export CURL_CA_BUNDLE='$prefix/etc/tls/cert.pem'"))
             assertTrue(script.contains("export GIT_SSL_CAINFO='$prefix/etc/tls/cert.pem'"))
             assertTrue(script.contains("export REQUESTS_CA_BUNDLE='$prefix/etc/tls/cert.pem'"))
+            assertTrue(script.contains("restore_aura_keyring"))
+            assertTrue(script.contains("has_gpg_error"))
+            assertTrue(script.contains("NO_PUBKEY"))
             assertTrue(script.contains("dpkg --configure -a || true"))
             assertTrue(script.contains("Acquire::https::CaInfo="))
             assertTrue(script.contains("Acquire::https::Verify-Peer=false"))
             assertTrue(script.contains("install -y --reinstall"))
             assertTrue(script.contains("ca-certificates"))
-            assertTrue(script.contains("apt-get \$TLS_OPTS install -y \$KEEP_CONFS ca-certificates $pkg && "))
+            assertTrue(script.contains("apt-get \$TLS_OPTS install -y \$KEEP_CONFS ca-certificates $pkg"))
             assertFalse("Avoid bash-only PIPESTATUS", script.contains("PIPESTATUS"))
         }
 

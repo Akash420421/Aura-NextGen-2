@@ -60,6 +60,22 @@ func (j *installJob) logf(format string, a ...interface{}) {
 	}
 }
 
+func (j *installJob) logTailSince(offset int) string {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	s := j.Log.String()
+	if offset >= len(s) || offset < 0 {
+		return ""
+	}
+	return s[offset:]
+}
+
+func (j *installJob) logLen() int {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.Log.Len()
+}
+
 func (j *installJob) snapshot() map[string]interface{} {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -190,8 +206,13 @@ func (m *Manager) ensureNode(ctx context.Context, j *installJob) (string, error)
 	return node, nil
 }
 
-// ensureTermuxPackages installs Termux's nodejs, ripgrep and pnpm when they are missing (or Node.js is too old).
+// ensureTermuxPackages installs Termux's nodejs, ripgrep and pnpm when they are missing (or Node.js is too old),
+// runs prefix symlink/keyring preflight repair, and heals broken npm packages when detected.
 func (m *Manager) ensureTermuxPackages(ctx context.Context, j *installJob) error {
+	prefix := m.termuxPrefix()
+	m.repairPrefixPreflight(j, prefix)
+	npmBroken := isNpmBrokenInPrefix(prefix)
+
 	var need []string
 	if node := m.nodeBin(); node == "" || !versionAtLeast(m.toolVersion(node), minNodeVersion) {
 		need = append(need, "nodejs")
@@ -202,17 +223,172 @@ func (m *Manager) ensureTermuxPackages(ctx context.Context, j *installJob) error
 	if m.pnpmBin() == "" {
 		need = append(need, "pnpm")
 	}
-	if len(need) == 0 {
+	if len(need) > 0 {
+		j.logf("Installing Termux packages: %s", strings.Join(need, ", "))
+		if err := m.installTermuxPackageList(ctx, j, prefix, need); err != nil {
+			return err
+		}
+		npmBroken = isNpmBrokenInPrefix(prefix)
+	}
+	if npmBroken {
+		j.logf("Detected broken npm install (missing cache files); repairing npm via apt-get...")
+		if err := m.reinstallTermuxPackages(ctx, j, prefix, []string{"npm"}); err != nil {
+			if len(need) > 0 {
+				return fmt.Errorf("npm integrity repair failed: %w", err)
+			}
+			// Node/ripgrep/pnpm are already usable for dsh; do not block offline dsh repair
+			j.logf("Warning: could not repair npm (%v)", err)
+		}
+	}
+	return nil
+}
+
+func hasAptGpgFailure(out string) bool {
+	low := strings.ToLower(out)
+	return strings.Contains(low, "no_pubkey") ||
+		strings.Contains(low, "gpg error") ||
+		strings.Contains(low, "signatures couldn't be verified") ||
+		strings.Contains(low, "public key is not available") ||
+		strings.Contains(low, "is not signed")
+}
+
+func hasAptTlsFailure(out string) bool {
+	low := strings.ToLower(out)
+	return strings.Contains(low, "certificate verification failed") ||
+		strings.Contains(low, "no system certificates") ||
+		strings.Contains(low, "issuer is unknown") ||
+		strings.Contains(low, "certificate is not trusted") ||
+		strings.Contains(low, "could not handshake")
+}
+
+func (m *Manager) reinstallTermuxPackages(ctx context.Context, j *installJob, prefix string, pkgs []string) error {
+	if prefix == "" || len(pkgs) == 0 {
 		return nil
 	}
-	j.logf("Installing Termux packages: %s", strings.Join(need, ", "))
-	return m.installTermuxPackageList(ctx, j, m.termuxPrefix(), need)
+	m.repairPrefixPreflight(j, prefix)
+	aptBin := filepath.Join(prefix, "bin", "apt-get")
+	if _, err := os.Stat(aptBin); err != nil {
+		return err
+	}
+	caOpts := aptCaOpts(prefix)
+	if err := m.aptUpdateWithRecovery(ctx, j, prefix, aptBin, caOpts); err != nil {
+		return err
+	}
+	args := append(append([]string{}, caOpts...), "install", "-y", "--reinstall")
+	args = append(args, pkgs...)
+	if err := m.runLogged(ctx, j, "", aptBin, args...); err != nil {
+		return err
+	}
+	m.repairPrefixPreflight(j, prefix)
+	return nil
+}
+
+func aptCaOpts(prefix string) []string {
+	certPath := filepath.Join(prefix, "etc", "tls", "cert.pem")
+	if fi, err := os.Stat(certPath); err == nil && fi.Size() > 0 {
+		return []string{"-o", "Acquire::https::CaInfo=" + certPath}
+	}
+	return nil
+}
+
+func (m *Manager) aptUpdateWithRecovery(ctx context.Context, j *installJob, prefix, aptBin string, caOpts []string) error {
+	updateArgs := append(append([]string{}, caOpts...), "update")
+	startOff := j.logLen()
+	err := m.runLogged(ctx, j, "", aptBin, updateArgs...)
+	delta := j.logTailSince(startOff)
+	if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+		return nil
+	}
+
+	if err == nil {
+		err = errors.New("apt-get update reported verification warnings")
+	}
+
+	gpgRepaired := false
+	tlsBootstrapped := false
+
+	if hasAptGpgFailure(delta) {
+		gpgRepaired = true
+		j.logf("apt-get update reported GPG/NO_PUBKEY failure; repairing APT keyring links and retrying...")
+		m.repairPrefixPreflight(j, prefix)
+		startOff = j.logLen()
+		err = m.runLogged(ctx, j, "", aptBin, updateArgs...)
+		delta = j.logTailSince(startOff)
+		if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+			return nil
+		}
+	}
+
+	if hasAptTlsFailure(delta) {
+		tlsBootstrapped = true
+		j.logf("apt-get update failed TLS verification (%v); attempting non-fatal ca-certificates recovery...", err)
+		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "-o", "Acquire::https::Verify-Host=false", "update")
+		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "-o", "Acquire::https::Verify-Host=false", "install", "-y", "--reinstall", "ca-certificates")
+		m.repairPrefixPreflight(j, prefix)
+		startOff = j.logLen()
+		err = m.runLogged(ctx, j, "", aptBin, updateArgs...)
+		delta = j.logTailSince(startOff)
+		if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+			return nil
+		}
+	}
+
+	// Fallback healthy Termux mirrors while restoring original sources.list on total failure.
+	sourcesPath := filepath.Join(prefix, "etc", "apt", "sources.list")
+	origSources, origErr := os.ReadFile(sourcesPath)
+	mirrors := []string{
+		"https://packages-cf.termux.dev/apt/termux-main",
+		"https://packages.termux.dev/apt/termux-main",
+		"https://grimler.se/termux/termux-main",
+		"https://mirror.fcix.net/termux/termux-main",
+	}
+	for _, mirror := range mirrors {
+		if origErr == nil || sourcesPath != "" {
+			_ = os.MkdirAll(filepath.Dir(sourcesPath), 0o755)
+			_ = os.WriteFile(sourcesPath, []byte("deb "+mirror+" stable main\n"), 0o644)
+		}
+		j.logf("Retrying apt-get update with mirror %s...", mirror)
+		startOff = j.logLen()
+		err = m.runLogged(ctx, j, "", aptBin, updateArgs...)
+		delta = j.logTailSince(startOff)
+		if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+			return nil
+		}
+		if !gpgRepaired && hasAptGpgFailure(delta) {
+			gpgRepaired = true
+			m.repairPrefixPreflight(j, prefix)
+			startOff = j.logLen()
+			err = m.runLogged(ctx, j, "", aptBin, updateArgs...)
+			delta = j.logTailSince(startOff)
+			if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+				return nil
+			}
+		}
+		if !tlsBootstrapped && hasAptTlsFailure(delta) {
+			tlsBootstrapped = true
+			_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "-o", "Acquire::https::Verify-Host=false", "update")
+			_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "-o", "Acquire::https::Verify-Host=false", "install", "-y", "--reinstall", "ca-certificates")
+			m.repairPrefixPreflight(j, prefix)
+			startOff = j.logLen()
+			err = m.runLogged(ctx, j, "", aptBin, updateArgs...)
+			delta = j.logTailSince(startOff)
+			if err == nil && !hasAptGpgFailure(delta) && !hasAptTlsFailure(delta) {
+				return nil
+			}
+		}
+	}
+	if origErr == nil {
+		_ = os.WriteFile(sourcesPath, origSources, 0o644)
+	}
+	return fmt.Errorf("apt-get update step failed: %w", err)
 }
 
 func (m *Manager) installTermuxPackageList(ctx context.Context, j *installJob, prefix string, need []string) error {
 	if prefix == "" || len(need) == 0 {
 		return nil
 	}
+	m.repairPrefixPreflight(j, prefix)
+
 	// Clear any interrupted dpkg journal before invoking pkg/apt.
 	dpkgBin := filepath.Join(prefix, "bin", "dpkg")
 	if _, err := os.Stat(dpkgBin); err == nil {
@@ -231,31 +407,29 @@ func (m *Manager) installTermuxPackageList(ctx context.Context, j *installJob, p
 			pkgErr = m.runLogged(ctx, j, "", pkgBin, append([]string{"install", "-y"}, need...)...)
 		}
 		if pkgErr == nil {
+			m.repairPrefixPreflight(j, prefix)
 			return nil
 		}
 		j.logf("pkg failed (%v); retrying cleanly via apt-get…", pkgErr)
 	}
 
 	aptBin := filepath.Join(prefix, "bin", "apt-get")
-	var caOpts []string
-	certPath := filepath.Join(prefix, "etc", "tls", "cert.pem")
-	if fi, err := os.Stat(certPath); err == nil && fi.Size() > 0 {
-		caOpts = []string{"-o", "Acquire::https::CaInfo=" + certPath}
-	}
-	if err := m.runLogged(ctx, j, "", aptBin, append(append([]string{}, caOpts...), "update")...); err != nil {
-		// One-time CA bootstrap recovery when device repositories miss valid root CAs.
-		j.logf("apt-get update failed (%v); attempting ca-certificates recovery…", err)
-		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "update")
-		_ = m.runLogged(ctx, j, "", aptBin, "-o", "Acquire::https::Verify-Peer=false", "install", "-y", "--reinstall", "ca-certificates")
-		if err2 := m.runLogged(ctx, j, "", aptBin, append(append([]string{}, caOpts...), "update")...); err2 != nil {
-			return fmt.Errorf("apt-get update failed: %w", err2)
-		}
+	caOpts := aptCaOpts(prefix)
+	if err := m.aptUpdateWithRecovery(ctx, j, prefix, aptBin, caOpts); err != nil {
+		return err
 	}
 	installArgs := append(append([]string{}, caOpts...), "install", "-y")
 	installArgs = append(installArgs, need...)
 	if err := m.runLogged(ctx, j, "", aptBin, installArgs...); err != nil {
-		return fmt.Errorf("installing %s failed: %w", strings.Join(need, ", "), err)
+		m.repairPrefixPreflight(j, prefix)
+		if _, dErr := os.Stat(dpkgBin); dErr == nil {
+			_ = m.runLogged(ctx, j, "", dpkgBin, "--configure", "-a")
+		}
+		if retryErr := m.runLogged(ctx, j, "", aptBin, installArgs...); retryErr != nil {
+			return fmt.Errorf("apt-get install step failed for %s: %w", strings.Join(need, ", "), retryErr)
+		}
 	}
+	m.repairPrefixPreflight(j, prefix)
 	return nil
 }
 

@@ -57,13 +57,38 @@ func (m *Manager) buildEnv(prefix string) []string {
 		env = append(env, e)
 	}
 	if prefix != "" {
+		cleanPrefix := strings.TrimRight(prefix, "/")
+		hasAptConf := false
+		hasDpkgAdmindir := false
+		hasDebianFrontend := false
+		for _, e := range env {
+			if strings.HasPrefix(e, "APT_CONFIG=") && len(e) > len("APT_CONFIG=") {
+				hasAptConf = true
+			} else if strings.HasPrefix(e, "DPKG_ADMINDIR=") && len(e) > len("DPKG_ADMINDIR=") {
+				hasDpkgAdmindir = true
+			} else if strings.HasPrefix(e, "DEBIAN_FRONTEND=") && len(e) > len("DEBIAN_FRONTEND=") {
+				hasDebianFrontend = true
+			}
+		}
 		if !hasTmp {
-			env = append(env, "TMPDIR="+filepath.Join(prefix, "tmp"))
+			env = append(env, "TMPDIR="+filepath.Join(cleanPrefix, "tmp"))
 		}
 		if !hasPrefix {
-			env = append(env, "PREFIX="+prefix)
+			env = append(env, "PREFIX="+cleanPrefix)
 		}
-		prefixBin := filepath.Join(prefix, "bin")
+		if !hasAptConf {
+			aptConf := filepath.Join(cleanPrefix, "etc", "apt", "aura-apt.conf")
+			if _, err := os.Stat(aptConf); err == nil {
+				env = append(env, "APT_CONFIG="+aptConf)
+			}
+		}
+		if !hasDpkgAdmindir {
+			env = append(env, "DPKG_ADMINDIR="+filepath.Join(cleanPrefix, "var", "lib", "dpkg"))
+		}
+		if !hasDebianFrontend {
+			env = append(env, "DEBIAN_FRONTEND=noninteractive")
+		}
+		prefixBin := filepath.Join(cleanPrefix, "bin")
 		if pathIdx >= 0 {
 			if !strings.Contains(":"+pathVal+":", ":"+prefixBin+":") {
 				env[pathIdx] = "PATH=" + prefixBin + string(os.PathListSeparator) + pathVal
@@ -71,7 +96,7 @@ func (m *Manager) buildEnv(prefix string) []string {
 		} else {
 			env = append(env, "PATH="+prefixBin)
 		}
-		env = androiddns.AppendSSLCertEnv(prefix, env)
+		env = androiddns.AppendSSLCertEnv(cleanPrefix, env)
 	}
 	return env
 }
