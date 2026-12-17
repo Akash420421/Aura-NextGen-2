@@ -155,18 +155,18 @@ class DeviceControlsAndReelFixTest {
     }
 
     @Test
-    fun `AuraMemoryManager auto-extraction gate, dedupe similarity, and topic key helpers work cleanly`() {
-        assertFalse(AuraMemoryManager.shouldRunAiMemoryExtraction("ok"))
-        assertFalse(AuraMemoryManager.shouldRunAiMemoryExtraction("volume 50 percent kar do"))
-        assertTrue(AuraMemoryManager.shouldRunAiMemoryExtraction("Mera exam next Monday subah 9 baje hai yaad rakhna"))
-        assertTrue(AuraMemoryManager.shouldRunAiMemoryExtraction("I prefer dark minimal themes for my websites and apps"))
+    fun `AuraMemoryV2 auto-extraction gate, dedupe similarity, and topic key helpers work cleanly`() {
+        assertFalse(com.example.gemini.data.memory.AuraMemoryV2.shouldRunAiMemoryExtraction("ok"))
+        assertFalse(com.example.gemini.data.memory.AuraMemoryV2.shouldRunAiMemoryExtraction("volume 50 percent kar do"))
+        assertTrue(com.example.gemini.data.memory.AuraMemoryV2.shouldRunAiMemoryExtraction("Mera exam next Monday subah 9 baje hai yaad rakhna"))
+        assertTrue(com.example.gemini.data.memory.AuraMemoryV2.shouldRunAiMemoryExtraction("I prefer dark minimal themes for my websites and apps"))
 
         assertTrue(
-            AuraMemoryManager.isNearDuplicate(
+            com.example.gemini.data.memory.AuraMemoryV2.isNearDuplicate(
                 "User wakes up at 6 AM for gym everyday",
                 "user wakes up at 6 AM for gym everyday!"
             )
         )
-        assertEquals("favorite_color", AuraMemoryManager.normalizeTopicKey("Favorite Color!"))
+        assertEquals("favorite_color", com.example.gemini.data.memory.AuraMemoryV2.normalizeTopicKey("Favorite Color!"))
     }
 }

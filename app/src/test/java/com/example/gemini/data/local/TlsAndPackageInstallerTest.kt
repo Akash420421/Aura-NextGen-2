@@ -303,13 +303,13 @@ out_dir=""
 prev=""
 last=""
 for a in "$@"; do
-  if [ "$prev" = "--out-dir" ]; then out_dir="$a"; fi
-  prev="$a"
-  last="$a"
+  if [ "${'$'}prev" = "--out-dir" ]; then out_dir="${'$'}a"; fi
+  prev="${'$'}a"
+  last="${'$'}a"
 done
-reloc="$out_dir/reloc_${'$'}{last##*/}"
-cp "$last" "$reloc"
-printf '%s\t%s\n' "$last" "$reloc"
+reloc="${'$'}out_dir/reloc_${'$'}{last##*/}"
+cp "${'$'}last" "${'$'}reloc"
+printf '%s\t%s\n' "${'$'}last" "${'$'}reloc"
 exit 0
 """
             )
