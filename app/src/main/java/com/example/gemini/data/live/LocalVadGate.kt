@@ -216,10 +216,10 @@ class LocalVadGate(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     @Volatile
-    var noiseFilterStrength: VoiceConfig.NoiseFilterStrength = VoiceConfig.NoiseFilterStrength.NORMAL
+    var noiseFilterStrength: VoiceConfig.NoiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
 
     @Volatile
-    var sensitivityLevel: Float = 0.72f
+    var sensitivityLevel: Float = 0.58f
 
     var noiseFloorDb: Float = VoiceConfig.INITIAL_NOISE_FLOOR_DB
         private set
@@ -275,8 +275,8 @@ class LocalVadGate(
         val strength = noiseFilterStrength
 
         // Mild user slider adjustment around VoiceConfig baseline:
-        // sensitivity 0.72 is baseline (0 offset), 1.0 gives -0.05 prob ease, 0.0 adds +0.10 strictness.
-        val sliderOffset = ((0.72f - sensitivityLevel.coerceIn(0f, 1f)) * 0.14f).coerceIn(-0.05f, 0.10f)
+        // sensitivity 0.58 is balanced baseline (0 offset), 1.0 gives -0.05 prob ease, 0.0 adds +0.10 strictness.
+        val sliderOffset = ((0.58f - sensitivityLevel.coerceIn(0f, 1f)) * 0.14f).coerceIn(-0.05f, 0.10f)
 
         val probThreshold = if (isAssistantSpeaking) {
             (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING + strength.speakingProbBoost + sliderOffset)

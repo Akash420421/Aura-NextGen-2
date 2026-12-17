@@ -879,6 +879,16 @@ private fun AgentDialogsOverlay(
         )
     }
 
+    val showVoiceEnrollmentPrompt by com.example.gemini.data.live.AuraLiveVoiceManager.showEnrollmentRequiredDialog.collectAsState()
+    if (showVoiceEnrollmentPrompt) {
+        com.example.gemini.ui.components.VoiceEnrollmentDialog(
+            onDismiss = {
+                val enrolledNow = com.example.gemini.data.live.AuraLiveVoiceManager.isVoiceEnrolled()
+                com.example.gemini.data.live.AuraLiveVoiceManager.onEnrollmentDialogClosed(context, enrolledNow)
+            }
+        )
+    }
+
     // Project checkpoints: go back to before a message (files, chat, or both), with a preview
     overlay.restoreSheetFor?.let { (msg, cp) ->
         val path = com.example.gemini.data.checkpoint.ProjectCheckpoints.pathOf(currentConv?.workspaceUri)

@@ -35,6 +35,7 @@ object AgyVoicePreferences {
 
     /** "auto" = the phone's languages. */
     const val LANGUAGE_AUTO = "auto"
+    const val DEFAULT_LANGUAGE = "hi-IN"
 
     /** Languages offered for calls (BCP 47 tag → name in that language, English name). */
     val languages = listOf(
@@ -115,8 +116,8 @@ object AgyVoicePreferences {
     private val _captions = MutableStateFlow(true)
     val captions: StateFlow<Boolean> = _captions.asStateFlow()
 
-    /** The language calls use ([LANGUAGE_AUTO] or a tag from [languages]). */
-    private val _language = MutableStateFlow(LANGUAGE_AUTO)
+    /** The language calls use (Hinglish `hi-IN` default, [LANGUAGE_AUTO], or a tag from [languages]). */
+    private val _language = MutableStateFlow(DEFAULT_LANGUAGE)
     val language: StateFlow<String> = _language.asStateFlow()
 
     fun setLanguage(tag: String) {
@@ -182,7 +183,7 @@ object AgyVoicePreferences {
         _captions.value = p.getBoolean("captions", true)
         _picked.value = p.getBoolean("picked", false)
         _bubble.value = p.getBoolean("bubble", false)
-        _language.value = p.getString("language", LANGUAGE_AUTO)?.takeIf { t -> t == LANGUAGE_AUTO || languages.any { it.first == t } } ?: LANGUAGE_AUTO
+        _language.value = p.getString("language", DEFAULT_LANGUAGE)?.takeIf { t -> t == LANGUAGE_AUTO || languages.any { it.first == t } } ?: DEFAULT_LANGUAGE
     }
 
     fun voiceOf(name: String): AgyVoice = voices.firstOrNull { it.name == name } ?: voices.first()

@@ -59,11 +59,21 @@ object VoiceSensitivityGate {
         )
     }
 
-    fun geminiStartSensitivity(sensitivityLevel: Float, dynamicMode: Boolean): String {
+    fun geminiStartSensitivity(
+        sensitivityLevel: Float,
+        dynamicMode: Boolean,
+        noiseFilterStrength: VoiceConfig.NoiseFilterStrength = VoiceConfig.NoiseFilterStrength.NORMAL
+    ): String {
         val level = sensitivityLevel.coerceIn(0f, 1f)
+        if (noiseFilterStrength == VoiceConfig.NoiseFilterStrength.STRONG) {
+            return when {
+                level >= 0.72f -> "START_SENSITIVITY_MEDIUM"
+                else -> "START_SENSITIVITY_LOW"
+            }
+        }
         return when {
-            dynamicMode && level >= 0.55f -> "START_SENSITIVITY_HIGH"
-            level >= 0.65f -> "START_SENSITIVITY_HIGH"
+            level >= 0.72f -> "START_SENSITIVITY_HIGH"
+            dynamicMode && level >= 0.45f -> "START_SENSITIVITY_MEDIUM"
             level >= 0.35f -> "START_SENSITIVITY_MEDIUM"
             else -> "START_SENSITIVITY_LOW"
         }

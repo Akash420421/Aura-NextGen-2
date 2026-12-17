@@ -123,7 +123,7 @@ class LocalVadGateTest {
     }
 
     @Test
-    fun `1s speech triggers SpeechStarted with 300ms pre-roll and closes after 900ms silence`() {
+    fun `1s speech triggers SpeechStarted with 320ms pre-roll and closes after 750ms silence`() {
         VoiceDiagnostics.debugEnabled = false
         var now = 10_000L
         val gate = LocalVadGate(clockMs = { now })
@@ -140,8 +140,8 @@ class LocalVadGateTest {
             now += VoiceConfig.FRAME_DURATION_MS
             events.addAll(gate.processFrame(speechFormantFrame(frameIdx = f), isAssistantSpeaking = false).events)
         }
-        // Feed 940ms (47 frames) of silence hangover
-        repeat(47) {
+        // Feed 780ms (39 frames >= 750ms) of silence hangover
+        repeat(39) {
             now += VoiceConfig.FRAME_DURATION_MS
             events.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events)
         }
@@ -165,10 +165,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 13 frames = 260ms (> 250ms NORMAL hold, < 340ms STRONG hold)
+        // 17 frames = 340ms (>= 320ms NORMAL hold, < 410ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(13) { idx ->
+        repeat(17) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true

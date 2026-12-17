@@ -50,9 +50,9 @@ class AudioPlayer(
         // with low first-audio latency and smooth jitter absorption.
         val bufferSize = maxOf(minBufferSize * 4, 48000)
 
-        // USAGE_VOICE_COMMUNICATION lets Android hardware AEC pair playback reference with VOICE_COMMUNICATION mic.
+        // USAGE_ASSISTANT lets assistant speech duck media transiently without locking call audio routing.
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 

@@ -65,7 +65,7 @@ jobs:
           AURA_DEBUG_KEY_PASSWORD: ${{ secrets.AURA_DEBUG_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:assembleStandardDebug
+          ./gradlew :app:testStandardDebugUnitTest :app:assembleStandardDebug
 
       - name: Parse version
         id: version

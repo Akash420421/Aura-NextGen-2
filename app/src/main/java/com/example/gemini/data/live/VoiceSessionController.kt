@@ -76,7 +76,7 @@ class VoiceSessionController(
     private val offerResumeProvider: () -> Boolean = { VoiceConfig.OFFER_RESUME_AFTER_INTERRUPT },
     private val softSpeechBoostProvider: () -> Boolean = { true },
     private val vadSettingsProvider: () -> Pair<Float, VoiceConfig.NoiseFilterStrength> = {
-        0.72f to VoiceConfig.NoiseFilterStrength.NORMAL
+        0.58f to VoiceConfig.NoiseFilterStrength.STRONG
     },
     private val strictOwnerGateProvider: () -> Boolean = { JarvisPreferences.voiceStrictOwnerGate.value }
 ) {
@@ -264,7 +264,7 @@ class VoiceSessionController(
 
     fun wasLastTurnRejectedBySpeakerGate(): Boolean = speakerTurnRejected
     fun isOwnerVerificationPending(): Boolean =
-        (speakerGate.isEnabled && speakerGate.isEnrolled) &&
+        speakerGate.isEnabled &&
             speakerPreStreamState == SpeakerPreStreamState.VERIFYING
 
     fun clearQueuedNotifications() {
@@ -371,6 +371,7 @@ class VoiceSessionController(
             is VoiceEvent.FlushPlaybackForAction -> {
                 if (sessionActive) {
                     audioPlayer?.flush()
+                    headsetRouter?.endAssistantPlayback()
                     bargeInPolicy.reset()
                     localVadGate.resetSpeakingCandidate()
                     streamedFramesDuringAssistantTurn = false
@@ -435,9 +436,6 @@ class VoiceSessionController(
             onAudioFocusChange = { focus -> dispatch(VoiceEvent.AudioFocusChanged(focus)) },
             onRouteChanged = { info -> dispatch(VoiceEvent.AudioRouteChanged(info)) }
         ).apply { start() }
-
-        // Screen off / lock must not silence live voice: re-assert focus + route on keyguard events.
-        registerScreenStateReceiver(event.context)
 
         audioPlayer = AudioPlayer(
             onPlaybackStateChanged = { playing -> dispatch(VoiceEvent.PlaybackStateChanged(playing)) },
@@ -525,40 +523,37 @@ class VoiceSessionController(
             handleStopSession("mic_start_failed")
             return
         }
-        headsetRouter?.reassert("socket_ready", forceFocus = !headsetRouter!!.hasAudioFocus())
-        if (headsetRouter?.hasAudioFocus() == true) {
-            pausedByFocusLoss = false
-            uiCallbacks?.onFocusPausedChanged(false)
-        }
-        audioRecorder?.setMuted(mutedByUser || pausedByFocusLoss)
+        headsetRouter?.reassert("socket_ready", forceFocus = false)
+        pausedByFocusLoss = false
+        uiCallbacks?.onFocusPausedChanged(false)
+        audioRecorder?.setMuted(mutedByUser)
+        resetSpeakerPreStream()
+        ownerVerifiedLeaseExpiresAtMs = 0L
         transitionTo(VoiceState.LISTENING, "websocket_live_ready")
         scheduleNotificationPump()
     }
 
     private fun handleReassertAudio(reason: String) {
         if (!sessionActive) return
-        val router = headsetRouter
-        router?.reassert(reason, forceFocus = true)
-        if (router?.hasAudioFocus() == true) {
-            pausedByFocusLoss = false
-            uiCallbacks?.onFocusPausedChanged(false)
-        }
-        if (!mutedByUser && !pausedByFocusLoss) {
+        headsetRouter?.reassert(reason, forceFocus = false)
+        if (!mutedByUser) {
             val restarted = actorScope?.let { audioRecorder?.ensureCapturing(it) } ?: true
             if (!restarted) {
                 VoiceDiagnostics.logVoice('W', "AudioRecorder restart failed during reassert ($reason)")
             }
         }
-        audioRecorder?.setMuted(mutedByUser || pausedByFocusLoss)
+        audioRecorder?.setMuted(mutedByUser)
         notifyUi()
     }
 
     private fun handleSocketDisconnected(isFatal: Boolean) {
         if (!sessionActive) return
         audioPlayer?.flush()
+        headsetRouter?.endAssistantPlayback()
         localVadGate.forceCloseOpenTurn()
         bargeInPolicy.reset()
         resetSpeakerPreStream()
+        ownerVerifiedLeaseExpiresAtMs = 0L
         currentTurnIsNotificationReadout = false
         spokenSentenceBuf.clear()
         if (isFatal) {
@@ -574,25 +569,23 @@ class VoiceSessionController(
         mutedByUser = muted
         _isMuted.value = muted
         if (!muted) {
-            headsetRouter?.reassert("user_unmuted", forceFocus = true)
-            if (headsetRouter?.hasAudioFocus() == true) {
-                pausedByFocusLoss = false
-                uiCallbacks?.onFocusPausedChanged(false)
-            }
+            headsetRouter?.reassert("user_unmuted", forceFocus = false)
+            pausedByFocusLoss = false
+            uiCallbacks?.onFocusPausedChanged(false)
             actorScope?.let { audioRecorder?.ensureCapturing(it) }
         }
-        audioRecorder?.setMuted(muted || pausedByFocusLoss)
+        audioRecorder?.setMuted(muted)
         if (muted) {
             if (currentState == VoiceState.USER_SPEAKING) {
                 localVadGate.forceCloseOpenTurn()
                 transport?.sendActivityEnd()
             }
             audioPlayer?.flush()
+            headsetRouter?.endAssistantPlayback()
             bargeInPolicy.reset()
             localVadGate.resetSpeakingCandidate()
+            resetSpeakerPreStream()
             ownerVerifiedLeaseExpiresAtMs = 0L
-            continuousSpeechOnsetFrames = 0
-            continuousSpeechDipFrames = 0
             uiCallbacks?.onAmplitudeChanged(0f)
             if (currentState != VoiceState.LISTENING) {
                 transitionTo(VoiceState.LISTENING, "muted_by_user")
@@ -608,51 +601,31 @@ class VoiceSessionController(
     private fun handleAudioFocusChanged(focusState: HeadsetAudioRouter.AudioFocusState) {
         if (!sessionActive) return
         when (focusState) {
-            HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT,
+            HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT -> {
+                if (audioPlayer?.isPlaying() == true) {
+                    audioPlayer?.pausePlayback()
+                }
+            }
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT_CAN_DUCK -> {
-                // Keyguard/notification sounds ask for transient focus on some OEMs. A real
-                // call never mutes its mic or stops mid-sentence for that, so neither do we:
-                // the system ducks the *other* app. Only re-check the route afterwards.
-                pausedByFocusLoss = false
-                uiCallbacks?.onFocusPausedChanged(false)
-                audioRecorder?.setMuted(mutedByUser)
-                scheduleFocusReassert("focus_lost_transient")
+                if (audioPlayer?.isPlaying() == true) {
+                    audioPlayer?.duckForPossibleBargeIn()
+                }
             }
             HeadsetAudioRouter.AudioFocusState.LOST -> {
-                pausedByFocusLoss = true
-                uiCallbacks?.onFocusPausedChanged(true)
-                audioRecorder?.setMuted(true)
                 audioPlayer?.flush()
-                fallbackToListening("audio_focus_lost")
-                scheduleFocusReassert("focus_lost")
+                headsetRouter?.endAssistantPlayback()
+                if (currentState == VoiceState.SPEAKING ||
+                    currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
+                    currentState == VoiceState.NOTIFICATION_READOUT
+                ) {
+                    fallbackToListening("audio_focus_lost")
+                }
             }
             HeadsetAudioRouter.AudioFocusState.GAINED -> {
-                focusRetryJob?.cancel()
-                focusRetryJob = null
                 pausedByFocusLoss = false
                 uiCallbacks?.onFocusPausedChanged(false)
-                if (!mutedByUser) {
-                    actorScope?.let { audioRecorder?.ensureCapturing(it) }
-                }
-                audioRecorder?.setMuted(mutedByUser)
-                audioPlayer?.resumePlayback()
+                audioPlayer?.restoreFullVolume()
                 scheduleNotificationPump()
-            }
-        }
-    }
-
-    private fun scheduleFocusReassert(reason: String) {
-        focusRetryJob?.cancel()
-        focusRetryJob = actorScope?.launch {
-            repeat(6) { attempt ->
-                delay(if (attempt < 2) 1_500L else 3_000L)
-                if (!sessionActive) return@launch
-                val router = headsetRouter ?: return@launch
-                router.reassert("retry_${attempt + 1}_$reason", forceFocus = true)
-                if (router.hasAudioFocus()) {
-                    eventChannel?.trySend(VoiceEvent.ReassertAudio("retry_granted_$reason"))
-                    return@launch
-                }
             }
         }
     }
@@ -711,17 +684,11 @@ class VoiceSessionController(
         val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost)
         val isCough = acoustic?.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT
 
-        // Continuous uplink (auto VAD): the server owns speech detection, so mic frames stream
-        // even while the assistant is talking — a short barge-in ("next reel") must reach Gemini
-        // immediately, not wait for local confirmation. Local VAD only drives UI + fast duck/stop.
-        // Owner-lock buffering still applies until verified/leased (privacy gate, not acoustic gate).
-        val speakerLockActiveEarly = speakerGate.isEnabled && speakerGate.isEnrolled
-        val hasOwnerLease = clockMs() < ownerVerifiedLeaseExpiresAtMs
-        val canStreamAuto = !manualControl &&
-            (!speakerLockActiveEarly || hasOwnerLease || continuousTurnVerified)
+        // Only stream barge-in audio AFTER local speech confirmation AND owner verification.
+        // Streaming raw room/speakerphone audio during assistant playback causes echo self-interrupts.
+        val speakerLockActiveEarly = speakerGate.isEnabled
 
-        // Echo guard for LOCAL barge-in evaluation only (network stream unaffected): ignore
-        // self-echo candidates in the first 90ms after model audio hits a loudspeaker.
+        // Echo guard for LOCAL barge-in evaluation: ignore self-echo candidates right after audio hits speaker.
         var suppressLocalBargeEval = false
         if (assistantTalking && !manualControl) {
             val isHeadset = lastRouteInfo?.isHeadsetConnected == true
@@ -740,12 +707,6 @@ class VoiceSessionController(
 
         if (assistantTalking) {
             val frameForBarge = acoustic?.processedPcm ?: event.pcm16k
-            // Stream first: even a sub-threshold command must reach the server immediately.
-            if (canStreamAuto) {
-                transport?.sendAudioChunk(frameForBarge)
-                streamedFramesDuringAssistantTurn = true
-            }
-            // Coughs never duck/stop playback locally; the server neural VAD decides.
             if (isCough || suppressLocalBargeEval) {
                 return
             }
@@ -772,7 +733,6 @@ class VoiceSessionController(
                     transitionTo(resumeState, "barge_in_rejected_${action.reason}")
                 }
                 is BargeInAction.ConfirmInterrupt -> {
-                    ownerVerifiedLeaseExpiresAtMs = clockMs() + VoiceConfig.OWNER_SESSION_LEASE_MS
                     confirmClassCBargeIn(action)
                 }
                 is BargeInAction.PauseForBackchannel -> {
@@ -783,9 +743,7 @@ class VoiceSessionController(
             return
         }
 
-        // Cough/transient while not talking: stream it (server neural VAD ignores non-speech)
-        // but never let it open a local user turn or contaminate owner verification.
-        // Loud/shouted speech deliberately falls through — it must be heard like normal speech.
+        // Cough/transient while not talking: never stream unconfirmed noise or open a local turn.
         if (isCough) {
             if (speakerPreStreamState == SpeakerPreStreamState.VERIFYING) {
                 pendingSpeakerFrames.clear()
@@ -794,18 +752,13 @@ class VoiceSessionController(
                 ownerStage1Tried = false
                 speakerPreStreamState = SpeakerPreStreamState.IDLE
             }
-            if (canStreamAuto && !continuousTurnRejected &&
-                speakerPreStreamState != SpeakerPreStreamState.REJECTED
-            ) {
-                transport?.sendAudioChunk(event.pcm16k)
-            }
             uiCallbacks?.onAmplitudeChanged(0f)
             return
         }
 
         // Not assistant speaking: LISTENING / USER_SPEAKING / PROCESSING
         val ws = transport ?: return
-        val speakerLockActive = speakerGate.isEnabled && speakerGate.isEnrolled
+        val speakerLockActive = speakerLockActiveEarly
         if (!ws.isManualActivityControl()) {
             handleContinuousMicFrame(
                 ws = ws,
@@ -880,8 +833,10 @@ class VoiceSessionController(
                                 speakerTurnRejected = true
                                 VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", spDecision.reason)
                                 uiCallbacks?.onAmplitudeChanged(0f)
-                                if (strictOwnerGateProvider()) {
-                                    uiCallbacks?.onOwnerVoiceRejected(OWNER_REJECTED_HINT)
+                                if (strictOwnerGateProvider() || spDecision.reason == "not_enrolled_deny") {
+                                    uiCallbacks?.onOwnerVoiceRejected(
+                                        if (spDecision.reason == "not_enrolled_deny") NOT_ENROLLED_HINT else OWNER_REJECTED_HINT
+                                    )
                                 }
                                 transitionTo(VoiceState.LISTENING, "speaker_gate_rejected")
                             } else {
@@ -929,10 +884,12 @@ class VoiceSessionController(
     private fun confirmClassCBargeIn(action: BargeInAction.ConfirmInterrupt) {
         val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
         audioPlayer?.flush()
+        headsetRouter?.endAssistantPlayback()
         pendingSpeechTracker.captureRemainderOnInterrupt(playedMs)
         currentTurnIsNotificationReadout = false
         bargeInTurnAwaitingTranscript = true
         bargeInInterruptTimeMs = clockMs()
+        ownerVerifiedLeaseExpiresAtMs = 0L
 
         VoiceDiagnostics.logBargeIn("confirmed", "CLASS_C", action.reason)
         spokenSentenceBuf.clear()
@@ -941,45 +898,33 @@ class VoiceSessionController(
         uiCallbacks?.onUserTurnStarted()
 
         val seedFrames = localVadGate.promoteBargeInToActiveTurn(action.capturedFrames)
-        // This frame was already streamed during the confirmed barge-in; mark the turn open so
-        // subsequent frames continue the same turn and trailing silence closes it normally.
-        // The idle pre-roll ring from before playback is stale and must never leak into it.
         continuousPreRollRing.clear()
         continuousStreamedAnySpeech = true
+        continuousTurnVerified = true
         continuousSilenceRunFrames = 0
         transitionTo(VoiceState.USER_SPEAKING, "class_c_barge_in_${action.reason}")
         transport?.let { ws ->
             if (ws.isManualActivityControl()) {
                 ws.sendActivityStart()
-                for (frame in seedFrames) {
-                    ws.sendAudioChunk(frame)
-                }
-            } else if (!streamedFramesDuringAssistantTurn) {
-                // Auto mode but frames were held back (owner-lock buffering): flush the
-                // buffered onset now that the local speaker gate has confirmed.
-                for (frame in seedFrames) {
-                    ws.sendAudioChunk(frame)
-                }
-                streamedFramesDuringAssistantTurn = true
             }
-            // Auto mode with live streaming: frames already reached the server — resending
-            // the seed would duplicate the onset and garble the first words.
+            for (frame in seedFrames) {
+                ws.sendAudioChunk(frame)
+            }
         }
     }
 
     private fun handleServerInterrupted() {
-        // Server VAD is the source of truth (mic streams continuously, including during
-        // playback): always honor `interrupted` immediately, even from the unconfirmed
-        // Class B pending state. Playback stops with fade+flush; user audio already
-        // streamed is what the server is answering, so no local confirm is required.
         val wasAssistantTalking = currentState == VoiceState.SPEAKING ||
             currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
             currentState == VoiceState.NOTIFICATION_READOUT
         val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
         audioPlayer?.flush()
+        headsetRouter?.endAssistantPlayback()
         pendingSpeechTracker.captureRemainderOnInterrupt(playedMs)
         bargeInPolicy.reset()
         localVadGate.resetSpeakingCandidate()
+        resetSpeakerPreStream()
+        ownerVerifiedLeaseExpiresAtMs = 0L
         streamedFramesDuringAssistantTurn = false
         spokenSentenceBuf.clear()
         uiCallbacks?.onSpokenSentenceUpdated("")
@@ -1010,11 +955,10 @@ class VoiceSessionController(
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
         ) {
             streamedFramesDuringAssistantTurn = false
-            // Audio captured before this assistant turn began is stale for the next user turn;
-            // during playback the local VAD pre-roll (fresh) feeds barge-in confirmation instead.
             continuousPreRollRing.clear()
             continuousSilenceRunFrames = 0
             player.resetTurnProgress()
+            headsetRouter?.beginAssistantPlayback()
             val isNotif = currentTurnIsNotificationReadout
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
             transitionTo(
@@ -1035,6 +979,8 @@ class VoiceSessionController(
 
     private fun handleModelTurnComplete() {
         if (!sessionActive) return
+        resetSpeakerPreStream()
+        ownerVerifiedLeaseExpiresAtMs = 0L
         audioPlayer?.notifyTurnComplete()
         if (audioPlayer?.isPlaying() != true &&
             (currentState == VoiceState.PROCESSING || currentState == VoiceState.IDLE)
@@ -1045,6 +991,9 @@ class VoiceSessionController(
 
     private fun handlePlaybackStateChanged(isPlaying: Boolean) {
         if (!sessionActive) return
+        if (isPlaying) {
+            headsetRouter?.beginAssistantPlayback()
+        }
         if (isPlaying && currentState != VoiceState.SPEAKING &&
             currentState != VoiceState.NOTIFICATION_READOUT &&
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
@@ -1056,12 +1005,14 @@ class VoiceSessionController(
         } else if (!isPlaying &&
             (currentState == VoiceState.SPEAKING || currentState == VoiceState.NOTIFICATION_READOUT)
         ) {
+            headsetRouter?.endAssistantPlayback()
             uiCallbacks?.onAmplitudeChanged(0f)
         }
     }
 
     private fun handlePlaybackCompleted() {
         if (!sessionActive) return
+        headsetRouter?.endAssistantPlayback()
         finalizeCompletedAssistantTurn()
     }
 
@@ -1070,8 +1021,10 @@ class VoiceSessionController(
             bargeInPolicy.reset()
             audioPlayer?.restoreFullVolume()
         }
+        headsetRouter?.endAssistantPlayback()
         lastTurnEndedAtMs = clockMs()
         ownerVerifiedLeaseExpiresAtMs = 0L
+        resetSpeakerPreStream()
         uiCallbacks?.onAmplitudeChanged(0f)
 
         val finishedNotification = currentTurnIsNotificationReadout
@@ -1155,6 +1108,7 @@ class VoiceSessionController(
     private fun tryDispatchNextQueuedOutput() {
         if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
         if (currentState != VoiceState.LISTENING) return
+        if (speakerPreStreamState == SpeakerPreStreamState.VERIFYING || continuousSpeechOnsetFrames > 0) return
         val now = clockMs()
         if (lastTurnEndedAtMs > 0L && (now - lastTurnEndedAtMs) < VoiceConfig.NOTIF_USER_QUIET_GAP_MS) {
             if (directiveQueue.isNotEmpty() || notificationQueue.isNotEmpty()) {
@@ -1193,10 +1147,10 @@ class VoiceSessionController(
     }
 
     /**
-     * Part 7 continuous neural VAD streaming loop:
-     * - Streams quiet/normal speech without `-48dB` local blocking or `Thinking...` freezes.
-     * - Enforces early `320ms` 128-d x-vector owner check + `20s` single-turn lease when Owner Lock is ON.
-     * - Feeds crisp trailing silence (`~900ms`) so Gemini Server VAD responds fast, then recovers quickly.
+     * Local-confirmed continuous uplink loop (fallback when manual activity signals are disabled):
+     * - Never emits raw idle silence/noise frames to the server.
+     * - Buffers rolling pre-roll (~320ms) and only opens an utterance after >= 320ms local speech onset.
+     * - Verifies owner per utterance (no cross-utterance 20s lease reuse) and stops uplink after ~750ms hangover.
      */
     private fun handleContinuousMicFrame(
         ws: VoiceAudioTransport,
@@ -1221,37 +1175,22 @@ class VoiceSessionController(
             }
             uiCallbacks?.onAmplitudeChanged(0f)
 
-            // Continuous uplink: once a user turn has started, trailing/inter-word silence
-            // streams too so server VAD end-of-speech timing is prompt. Before speech starts,
-            // silence is delivered via the 300ms pre-roll burst below (streaming it live as
-            // well would duplicate the onset). Owner-lock buffering/rejection (privacy gate)
-            // still holds frames back until verification or drops them entirely.
-            val hasLeaseNow = clockMs() < ownerVerifiedLeaseExpiresAtMs
-            val lockBlocksStream = speakerLockActive && !hasLeaseNow && !continuousTurnVerified
-            val shouldStreamIdleSilence = !lockBlocksStream &&
-                !continuousTurnRejected &&
-                !continuousStreamedAnySpeech &&
-                currentState == VoiceState.PROCESSING &&
-                speakerPreStreamState != SpeakerPreStreamState.VERIFYING &&
-                speakerPreStreamState != SpeakerPreStreamState.REJECTED
-            if (shouldStreamIdleSilence) {
-                ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES))
-            }
-
-            // Forward clean digital silence after valid speech so server VAD closes promptly
-            // even in a noisy room (streaming raw fan/ambient hum during PROCESSING stalls VAD).
-            // PROCESSING starts at ~760ms, matching the server's 750ms end-of-speech sensitivity.
-            if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 50) {
+            // Forward brief digital silence ONLY to close an already-open verified speech turn (~750ms hangover).
+            // Never stream raw idle noise/silence when no speech turn is active.
+            if (continuousStreamedAnySpeech && !continuousTurnRejected && continuousSilenceRunFrames <= 38) {
                 ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES))
                 if (continuousSilenceRunFrames == 38 && currentState == VoiceState.USER_SPEAKING) {
                     lastUserSpeechEndedAtMs = clockMs()
                     awaitingFirstAudioAfterSpeech = true
                     transitionTo(VoiceState.PROCESSING, "continuous_turn_pause")
                 }
-            } else if (continuousSilenceRunFrames > 50 && continuousStreamedAnySpeech) {
+            } else if (continuousSilenceRunFrames > 38 && continuousStreamedAnySpeech) {
                 continuousStreamedAnySpeech = false
                 continuousTurnVerified = false
                 continuousTurnRejected = false
+                ownerVerifiedLeaseExpiresAtMs = 0L
+                speakerPreStreamState = SpeakerPreStreamState.IDLE
+                ownerStage1Tried = false
                 if (currentState == VoiceState.USER_SPEAKING) {
                     transitionTo(VoiceState.LISTENING, "continuous_idle_silence")
                 }
@@ -1259,7 +1198,6 @@ class VoiceSessionController(
                 speakerPreStreamState == SpeakerPreStreamState.VERIFYING &&
                 continuousSilenceRunFrames == 10
             ) {
-                // Strict 2-stage retry on short utterance ending between 320ms and 800ms before dropping buffer
                 val bufferedMs = bufferedSpeakerDurationMs()
                 if (bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
                     val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
@@ -1279,7 +1217,6 @@ class VoiceSessionController(
                     }
                 }
             } else if (continuousSilenceRunFrames >= 20) {
-                // Reset unverified/rejected short segment cleanly after 400ms quiet room gap
                 if (speakerPreStreamState != SpeakerPreStreamState.IDLE) {
                     pendingSpeakerFrames.clear()
                     pendingSpeakerFrameCount = 0
@@ -1292,7 +1229,7 @@ class VoiceSessionController(
             return
         }
 
-        // Speech candidate detected (quiet, normal, or loud harmonic voice)
+        // Speech candidate detected
         continuousSilenceRunFrames = 0
         continuousSpeechDipFrames = 0
         if (continuousTurnRejected) {
@@ -1300,15 +1237,11 @@ class VoiceSessionController(
             return
         }
 
-        val now = clockMs()
-        val hasValidLease = now < ownerVerifiedLeaseExpiresAtMs
-        if (!speakerLockActive || hasValidLease || continuousTurnVerified) {
-            // Require >= 4 sustained voiced frames (~80ms) before opening a new unverified turn so
-            // single room creaks/static bumps cannot trigger endless "Thinking..." loops; 300ms pre-roll
-            // still delivers the complete first syllable cleanly once speech holds.
+        if (!speakerLockActive || continuousTurnVerified) {
+            val requiredOnsetFrames = if (localVadGate.noiseFilterStrength == VoiceConfig.NoiseFilterStrength.STRONG) 18 else 16
             if (!continuousStreamedAnySpeech && !speakerLockActive) {
                 continuousSpeechOnsetFrames++
-                if (continuousSpeechOnsetFrames < 4) return
+                if (continuousSpeechOnsetFrames < requiredOnsetFrames) return
             }
             continuousSpeechOnsetFrames = 0
             if (!continuousStreamedAnySpeech) {
@@ -1332,7 +1265,7 @@ class VoiceSessionController(
             return
         }
 
-        // Owner lock enabled and lease not yet verified: buffer frames cleanly across 2-stage verification
+        // Owner lock enabled: buffer frames cleanly across 2-stage per-utterance verification (no cross-utterance lease)
         if (speakerPreStreamState != SpeakerPreStreamState.VERIFYING) {
             speakerPreStreamState = SpeakerPreStreamState.VERIFYING
             pendingSpeakerPreRoll = continuousPreRollRing.toList()
@@ -1346,6 +1279,7 @@ class VoiceSessionController(
         pendingSpeakerFrameCount++
         uiCallbacks?.onAmplitudeChanged(amplitude * 0.45f)
 
+        val now = clockMs()
         val strict = strictOwnerGateProvider()
         val bufferedMs = bufferedSpeakerDurationMs()
         if (!ownerStage1Tried && bufferedMs >= VoiceConfig.OWNER_EARLY_VERIFY_MS) {
@@ -1357,8 +1291,9 @@ class VoiceSessionController(
             )
             if (dec.allowed) {
                 acceptContinuousOwnerTurn(ws, now, amplitude)
+            } else if (dec.reason == "not_enrolled_deny") {
+                rejectContinuousOwnerTurn(dec.reason, notifyHint = true)
             } else if (strict) {
-                // Stage 1 failed under strict gate -> collect up to OWNER_VERIFY_WINDOW_MS (800ms) for Stage 2
                 ownerStage1Tried = true
             } else {
                 rejectContinuousOwnerTurn(dec.reason, notifyHint = false)
@@ -1403,6 +1338,18 @@ class VoiceSessionController(
                 pendingSpeakerPreRoll = emptyList()
                 pendingSpeakerFrames.clear()
                 ownerStage1Tried = false
+            } else if (dec.reason == "not_enrolled_deny") {
+                speakerPreStreamState = SpeakerPreStreamState.REJECTED
+                speakerTurnRejected = true
+                pendingSpeakerPreRoll = emptyList()
+                pendingSpeakerFrames.clear()
+                ownerStage1Tried = false
+                VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_PRE_STREAM", dec.reason)
+                uiCallbacks?.onAmplitudeChanged(0f)
+                uiCallbacks?.onOwnerVoiceRejected(NOT_ENROLLED_HINT)
+                if (currentState != VoiceState.LISTENING) {
+                    transitionTo(VoiceState.LISTENING, "speaker_gate_not_enrolled")
+                }
             } else if (strict) {
                 ownerStage1Tried = true
             } else {
@@ -1452,7 +1399,8 @@ class VoiceSessionController(
     }
 
     private fun acceptContinuousOwnerTurn(ws: VoiceAudioTransport, now: Long, amplitude: Float) {
-        ownerVerifiedLeaseExpiresAtMs = now + VoiceConfig.OWNER_SESSION_LEASE_MS
+        // Per-utterance verification: never carry over a stale multi-turn lease.
+        ownerVerifiedLeaseExpiresAtMs = 0L
         continuousTurnVerified = true
         continuousTurnRejected = false
         speakerTurnRejected = false
@@ -1481,7 +1429,9 @@ class VoiceSessionController(
         VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_CONTINUOUS", reason)
         uiCallbacks?.onAmplitudeChanged(0f)
         if (notifyHint) {
-            uiCallbacks?.onOwnerVoiceRejected(OWNER_REJECTED_HINT)
+            uiCallbacks?.onOwnerVoiceRejected(
+                if (reason == "not_enrolled_deny") NOT_ENROLLED_HINT else OWNER_REJECTED_HINT
+            )
         }
         if (currentState != VoiceState.LISTENING) {
             transitionTo(VoiceState.LISTENING, "continuous_non_owner_rejected")
@@ -1490,6 +1440,7 @@ class VoiceSessionController(
 
     companion object {
         const val OWNER_REJECTED_HINT = "Awaaz pehchani nahi gayi — dobara boliye"
+        const val NOT_ENROLLED_HINT = "Voice Match setup karein (3 phrases) ya Settings me 'Respond only to my voice' band karein"
     }
 
     private fun handleStateTimeout(expectedState: VoiceState, generation: Long) {

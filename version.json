@@ -1,12 +1,13 @@
 {
-  "version_code": 275,
-  "version_name": "2.4.35",
+  "version_code": 276,
+  "version_name": "2.4.36",
   "min_supported_version_code": 1,
   "changelog": [
-    "Rename DeepSeek Harness to Open Aura IDE with updated tagline ('Add your API key and build amazing tools') across switcher, chat, settings, accounts, Jarvis, and bridge messages",
-    "Hide Voice calls from Expert settings, Settings Search, home screen shortcuts/widgets, launcher shortcut, and Quick Settings tile",
-    "Hide Open Aura IDE Browser chip and Browser access settings row from chat controls, accounts, and settings",
-    "Redesign Accessibility and permission popups (both background overlay and in-app dialog) with a clean compact white card, icon badge, concise copy, and single-line action pills"
+    "Voice Mode audio routing: remove global MODE_IN_COMMUNICATION & persistent focus hold so Instagram Reels / media audio keeps playing and restores after ducking",
+    "Voice Mode VAD & gating: enable manual activityStart/activityEnd boundaries with 320ms onset pre-roll, 750ms hangover, server VAD fallback across all tiers, and zero idle audio uplink",
+    "Owner Voice Gate: enable Respond Only to My Voice by default (0.68 balanced threshold, first-run 3-phrase enrollment prompt, per-utterance re-verification, unenrolled fail-closed tool guard)",
+    "Transcripts, prompts & truthfulness: buffer/dedupe user & assistant transcripts, serialize WebSocket sends & status updates, suppress unrelated background chats & foreign ASR noise, and use device-local timezone for time replies",
+    "Accessibility retry queue & defaults migration: auto-retry queued actions (e.g. reel swipe) once Accessibility is granted within 60s, add 8s onUnbind grace, and apply one-time voice defaults migration"
   ],
   "is_critical": false
 }

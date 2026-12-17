@@ -229,19 +229,38 @@ object ChatContextBridge {
         return conv.id
     }
 
+    @Volatile private var lastRecordedVoiceUserConvId: String? = null
+    @Volatile private var lastRecordedVoiceUserText: String = ""
+    @Volatile private var lastRecordedVoiceUserAtMs: Long = 0L
+
     fun endVoiceSessionConversation() {
         // Voice session is permanently retained in VoiceSessionStore and ChatDatabase
         activeVoiceConvId = null
         explicitlySelectedChatId = null
         isNewChatDraft = false
+        lastRecordedVoiceUserConvId = null
+        lastRecordedVoiceUserText = ""
+        lastRecordedVoiceUserAtMs = 0L
     }
 
     fun recordVoiceUserTurn(text: String) {
+        val cleaned = text.trim()
+        if (cleaned.isBlank()) return
         val convId = activeVoiceConvId ?: return
+        val now = System.currentTimeMillis()
+        if (lastRecordedVoiceUserConvId == convId &&
+            lastRecordedVoiceUserText == cleaned &&
+            (now - lastRecordedVoiceUserAtMs) < 4000L
+        ) {
+            return
+        }
+        lastRecordedVoiceUserConvId = convId
+        lastRecordedVoiceUserText = cleaned
+        lastRecordedVoiceUserAtMs = now
         val msg = ChatMessage(
             conversationId = convId,
             role = MessageRole.USER,
-            content = text,
+            content = cleaned,
             viaVoice = true
         )
         VoiceSessionStore.appendMessage(convId, msg)
@@ -277,6 +296,37 @@ object ChatContextBridge {
                 } else {
                     val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
                     if (sanitized.isBlank()) return
+                    val newMsg = ChatMessage(
+                        conversationId = convId,
+                        role = MessageRole.ASSISTANT,
+                        content = sanitized,
+                        viaVoice = true
+                    )
+                    store.messages.value = currentList + newMsg
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    fun finalizeVoiceAssistantTurn(finalText: String) {
+        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(finalText)) return
+        val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(finalText).trim()
+        if (sanitized.isBlank()) return
+        val convId = activeVoiceConvId ?: return
+        VoiceSessionStore.replaceOrAppendAssistantText(convId, sanitized)
+        val vm = viewModel ?: return
+        try {
+            val prop = vm.javaClass.getDeclaredField("store")
+            prop.isAccessible = true
+            val store = prop.get(vm) as? com.example.gemini.data.agent.ChatSessionStore ?: return
+
+            if (store.currentConversation.value?.id == convId) {
+                val currentList = store.messages.value.toMutableList()
+                val lastMsg = currentList.lastOrNull()
+                if (lastMsg != null && lastMsg.role == MessageRole.ASSISTANT && lastMsg.viaVoice) {
+                    currentList[currentList.size - 1] = lastMsg.copy(content = sanitized)
+                    store.messages.value = currentList
+                } else {
                     val newMsg = ChatMessage(
                         conversationId = convId,
                         role = MessageRole.ASSISTANT,
@@ -1464,6 +1514,25 @@ object ChatContextBridge {
     internal fun mergeVoiceTranscriptChunks(prev: String, chunk: String): String {
         if (prev.isBlank()) return chunk
         if (chunk.isBlank()) return prev
+        val prevTrimmed = prev.trim()
+        val chunkTrimmed = chunk.trim()
+        if (prevTrimmed == chunkTrimmed) return prev
+        if (prevTrimmed.length >= 3 && chunk.trimStart().startsWith(prevTrimmed)) {
+            return chunk.trimStart()
+        }
+        if (chunkTrimmed.length >= 4 && prevTrimmed.endsWith(chunkTrimmed)) {
+            return prev
+        }
+        val maxOverlap = minOf(prev.length, chunk.length)
+        for (overlap in maxOverlap downTo 4) {
+            if (prev.endsWith(chunk.substring(0, overlap))) {
+                val prevAtWordBoundary = (overlap == prev.length || prev[prev.length - overlap - 1].isWhitespace())
+                val chunkContainsSpace = chunk.substring(0, overlap).any { it.isWhitespace() }
+                if (prevAtWordBoundary || chunkContainsSpace) {
+                    return prev + chunk.substring(overlap)
+                }
+            }
+        }
         val prevLast = prev.last()
         val chunkFirst = chunk.first()
         val needsSpace = !prevLast.isWhitespace() && !chunkFirst.isWhitespace() &&

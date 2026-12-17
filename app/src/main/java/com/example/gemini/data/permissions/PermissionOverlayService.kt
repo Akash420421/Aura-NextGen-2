@@ -362,11 +362,12 @@ class PermissionOverlayService : Service() {
     }
 
     private fun createForegroundNotification(text: String): Notification {
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, FOREGROUND_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_aura_notification)
             .setContentTitle("Aura AI")
             .setContentText(text)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setSilent(true)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .build()
@@ -381,6 +382,7 @@ class PermissionOverlayService : Service() {
     companion object {
         private const val TAG = "PermissionOverlaySvc"
         private const val CHANNEL_ID = "aura_permission_overlay"
+        private const val FOREGROUND_CHANNEL_ID = "aura_permission_fg"
         private const val FOREGROUND_NOTIF_ID = 8901
         private const val FALLBACK_NOTIF_ID = 8902
         private const val AUTO_DISMISS_TIMEOUT_MS = 30_000L
@@ -406,6 +408,19 @@ class PermissionOverlayService : Service() {
                         NotificationManager.IMPORTANCE_HIGH
                     ).apply {
                         description = "Shows requested permission dialogs when Aura acts in the background"
+                    }
+                )
+            }
+            if (nm.getNotificationChannel(FOREGROUND_CHANNEL_ID) == null) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        FOREGROUND_CHANNEL_ID,
+                        "Aura Permission Overlay Service",
+                        NotificationManager.IMPORTANCE_MIN
+                    ).apply {
+                        description = "Quiet foreground service indicator while displaying permission prompts"
+                        enableVibration(false)
+                        setSound(null, null)
                     }
                 )
             }

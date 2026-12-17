@@ -391,18 +391,32 @@ object DeviceControlHelper {
             "set" -> {
                 val tgt = targetStep ?: 0
                 val diff = abs(afterStep - tgt)
+                val raising = tgt > beforeStep
                 if (diff > 1 && beforeStep == afterStep) {
-                    VolumeOutcome(
-                        verified = false,
-                        streamLabel = streamLabel,
-                        actualPercent = actualPct,
-                        actualStep = afterStep,
-                        maxStep = safeMax,
-                        cappedBySystem = true,
-                        errorReason = "Android/OEM Safe Volume or system policy kept $streamLabel at $actualPct% instead of ${requestedPercent ?: actualPct}%.",
-                        summary = "$streamLabel remained at $actualPct% (capped below requested ${requestedPercent ?: actualPct}%)."
-                    )
-                } else if (diff > 1 && afterStep < tgt) {
+                    if (raising) {
+                        VolumeOutcome(
+                            verified = false,
+                            streamLabel = streamLabel,
+                            actualPercent = actualPct,
+                            actualStep = afterStep,
+                            maxStep = safeMax,
+                            cappedBySystem = true,
+                            errorReason = "Android/OEM Safe Volume or system policy kept $streamLabel at $actualPct% instead of ${requestedPercent ?: actualPct}%.",
+                            summary = "$streamLabel remained at $actualPct% (capped below requested ${requestedPercent ?: actualPct}%)."
+                        )
+                    } else {
+                        VolumeOutcome(
+                            verified = false,
+                            streamLabel = streamLabel,
+                            actualPercent = actualPct,
+                            actualStep = afterStep,
+                            maxStep = safeMax,
+                            cappedBySystem = false,
+                            errorReason = "System audio policy kept $streamLabel at $actualPct% instead of ${requestedPercent ?: actualPct}%.",
+                            summary = "$streamLabel remained at $actualPct% instead of ${requestedPercent ?: actualPct}%."
+                        )
+                    }
+                } else if (diff > 1 && raising && afterStep < tgt) {
                     VolumeOutcome(
                         verified = false,
                         streamLabel = streamLabel,

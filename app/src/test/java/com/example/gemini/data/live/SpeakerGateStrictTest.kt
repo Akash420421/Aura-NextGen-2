@@ -75,7 +75,7 @@ class SpeakerGateStrictTest {
         assertFalse(mismatchDecision.allowed)
         assertEquals("dim_mismatch_deny_needs_reenroll", mismatchDecision.reason)
 
-        // Strict ON + not enrolled -> passthrough allowed=true
+        // Enabled + not enrolled -> fails closed (requires enrollment before passing utterances/actions)
         val notEnrolledGate = DefaultSpeakerGate(
             extractor = nullExtractor,
             enabledProvider = { true },
@@ -84,8 +84,8 @@ class SpeakerGateStrictTest {
             strictModeProvider = { true }
         )
         val notEnrolledDecision = notEnrolledGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
-        assertTrue(notEnrolledDecision.allowed)
-        assertEquals("not_enrolled_passthrough", notEnrolledDecision.reason)
+        assertFalse(notEnrolledDecision.allowed)
+        assertEquals("not_enrolled_deny", notEnrolledDecision.reason)
 
         // Strict OFF -> legacy fallback allowed=true
         val nonStrictGate = DefaultSpeakerGate(

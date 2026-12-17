@@ -211,7 +211,9 @@ class DefaultSpeakerGate(
         val samples = getOrLoadSamples()
         val enrolled = getOrLoadProfile()
         if (samples.isEmpty() && enrolled == null) {
-            return SpeakerDecision(allowed = true, similarity = null, reason = "not_enrolled_passthrough")
+            val dec = SpeakerDecision(allowed = false, similarity = null, reason = "not_enrolled_deny")
+            VoiceDiagnostics.recordGateDecision(dec)
+            return dec
         }
 
         val minSegMs = if (extractor.usesCosineDistanceThreshold) {

@@ -219,11 +219,19 @@ class OwnerVoiceAndFilterTest {
         assertEquals("Continuous server-VAD mode must not call manual activityStart", 0, ws.starts)
         assertEquals("Continuous server-VAD mode must not call manual activityEnd", 0, ws.ends)
 
-        // 4. Within 20s lease (e.g. +10s later), owner whisper resumes instantaneously on frame 1!
-        val chunksBeforeLeaseTurn = ws.chunks.size
-        now += 10_000L
-        controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 99), 0.2f, AudioFrequencyData()))
-        assertTrue("Active 20s owner lease should stream immediately", ws.chunks.size > chunksBeforeLeaseTurn)
+        // 4. After silence gap closes utterance, non-owner speaking immediately must re-verify and be rejected
+        repeat(40) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
+        }
+        val chunksBeforeSecondUtterance = ws.chunks.size
+        currentIsOwner = false
+        repeat(22) { idx ->
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0024f, frameIdx = 80 + idx), 0.25f, AudioFrequencyData()))
+        }
+        assertEquals("Per-utterance verification must reject non-owner on next utterance", chunksBeforeSecondUtterance, ws.chunks.size)
+        assertTrue(controller.wasLastTurnRejectedBySpeakerGate())
     }
 
     @Test

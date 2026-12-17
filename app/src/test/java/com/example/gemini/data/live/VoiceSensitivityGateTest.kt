@@ -63,6 +63,9 @@ class VoiceSensitivityGateTest {
     fun `gemini start sensitivity maps slider and dynamic mode accurately`() {
         assertEquals("START_SENSITIVITY_HIGH", VoiceSensitivityGate.geminiStartSensitivity(0.72f, dynamicMode = true))
         assertEquals("START_SENSITIVITY_HIGH", VoiceSensitivityGate.geminiStartSensitivity(0.80f, dynamicMode = false))
+        assertEquals("START_SENSITIVITY_MEDIUM", VoiceSensitivityGate.geminiStartSensitivity(0.58f, dynamicMode = true))
+        assertEquals("START_SENSITIVITY_LOW", VoiceSensitivityGate.geminiStartSensitivity(0.58f, dynamicMode = true, VoiceConfig.NoiseFilterStrength.STRONG))
+        assertEquals("START_SENSITIVITY_MEDIUM", VoiceSensitivityGate.geminiStartSensitivity(0.75f, dynamicMode = true, VoiceConfig.NoiseFilterStrength.STRONG))
         assertEquals("START_SENSITIVITY_MEDIUM", VoiceSensitivityGate.geminiStartSensitivity(0.45f, dynamicMode = false))
         assertEquals("START_SENSITIVITY_LOW", VoiceSensitivityGate.geminiStartSensitivity(0.20f, dynamicMode = false))
     }

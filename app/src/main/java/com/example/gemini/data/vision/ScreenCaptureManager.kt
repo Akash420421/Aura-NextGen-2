@@ -262,6 +262,15 @@ class ScreenCaptureManager private constructor() {
 
     fun getLatestJpegBytes(): ByteArray? = captureSnapshotJpeg(70)
 
+    /** Defensive copy of the latest frame for on-device OCR (Jiwa label fallback). Caller must recycle. */
+    fun getLatestBitmapCopy(): Bitmap? {
+        synchronized(bitmapLock) {
+            val bmp = latestBitmap ?: return null
+            if (bmp.isRecycled) return null
+            return bmp.copy(bmp.config ?: Bitmap.Config.ARGB_8888, false)
+        }
+    }
+
     private fun compressBitmapToJpeg(bitmap: Bitmap, quality: Int): ByteArray {
         val stream = ByteArrayOutputStream()
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, stream)

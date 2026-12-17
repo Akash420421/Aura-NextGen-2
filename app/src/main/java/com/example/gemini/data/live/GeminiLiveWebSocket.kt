@@ -16,7 +16,11 @@ class GeminiLiveWebSocket(
     private val model: String,
     private val voiceName: String,
     private val systemPrompt: String,
-    private val listener: Listener
+    private val listener: Listener,
+    private val languageCode: String = "hi-IN",
+    private val vadSensitivityProvider: () -> Triple<Float, Boolean, VoiceConfig.NoiseFilterStrength> = {
+        Triple(0.58f, true, VoiceConfig.NoiseFilterStrength.STRONG)
+    }
 ) {
     data class ToolCallItem(
         val id: String,
@@ -68,13 +72,24 @@ class GeminiLiveWebSocket(
     private var reconnectJob: Job? = null
     @Volatile private var setupCompatTier: Int = 0
     @Volatile private var consecutiveReconnects: Int = 0
+    private val hasCompletedInitialSetup = AtomicBoolean(false)
+    private val sendLock = Any()
     var promptProvider: (() -> String)? = null
+    var reconnectContextProvider: (() -> String?)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
-    fun isManualActivityControlActive(): Boolean = false
+    fun isManualActivityControlActive(): Boolean = (setupCompatTier <= 1)
+
+    private fun sendSerialized(payload: String, targetSocket: WebSocket? = webSocket): Boolean {
+        return synchronized(sendLock) {
+            targetSocket?.send(payload) == true
+        }
+    }
 
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
+        hasCompletedInitialSetup.set(false)
+        setupCompatTier = 0
         isManuallyStopped.set(false)
         initiateConnection()
     }
@@ -164,7 +179,7 @@ class GeminiLiveWebSocket(
                             scheduleReconnect()
                             return
                         }
-                        if (setupCompatTier < 2 && !isApiKeyError) {
+                        if (setupCompatTier < 3 && !isApiKeyError) {
                             setupCompatTier++
                             Log.w(TAG, "Setup closed with 1008 ($reason); degrading to setupCompatTier=$setupCompatTier and reconnecting.")
                             listener.onConnectionStateChanged("RECONNECTING...")
@@ -243,6 +258,15 @@ class GeminiLiveWebSocket(
     private fun sendSetupMessage(ws: WebSocket) {
         val effectivePrompt = promptProvider?.invoke() ?: systemPrompt
         val tier = setupCompatTier
+        val effectiveLang = languageCode.trim().takeIf {
+            it.isNotEmpty() && !it.equals("auto", ignoreCase = true)
+        }
+        val (sensLevel, dynMode, filterStrength) = vadSensitivityProvider()
+        val vadStartSensitivity = VoiceSensitivityGate.geminiStartSensitivity(
+            sensitivityLevel = sensLevel,
+            dynamicMode = dynMode,
+            noiseFilterStrength = filterStrength
+        )
         val setup = JSONObject().apply {
             put("setup", JSONObject().apply {
                 put("model", activeModel)
@@ -252,13 +276,16 @@ class GeminiLiveWebSocket(
                 put("generation_config", JSONObject().apply {
                     put("response_modalities", JSONArray().put("AUDIO"))
                     put("speech_config", JSONObject().apply {
+                        if (tier == 0 && effectiveLang != null) {
+                            put("language_code", effectiveLang)
+                        }
                         put("voice_config", JSONObject().apply {
                             put("prebuilt_voice_config", JSONObject().apply {
                                 put("voice_name", voiceName)
                             })
                         })
                     })
-                    put("temperature", 0.55)
+                    put("temperature", 0.40)
                     if (tier == 0 && !activeModel.contains("3.8")) {
                         // Legacy 2.0/3.1 models benefit from zero thinking budget; 3.8 Live rejects thinking_level/budget if unsupported
                         put("thinking_config", JSONObject().apply {
@@ -266,32 +293,26 @@ class GeminiLiveWebSocket(
                         })
                     }
                 })
-                if (tier <= 2) {
-                    put("input_audio_transcription", JSONObject())
-                    put("output_audio_transcription", JSONObject())
-                }
-                if (tier == 0) {
-                    put("realtime_input_config", JSONObject().apply {
-                        put("automatic_activity_detection", JSONObject().apply {
-                            // Part 7 continuous neural VAD: captures soft/gentle speech reliably without Thinking deadlocks
+                // Keep transcription enabled across all setup compatibility tiers
+                put("input_audio_transcription", JSONObject())
+                put("output_audio_transcription", JSONObject())
+                // Tiers 0/1: explicit manual activity boundaries via LocalVadGate (activityStart / activityEnd).
+                // Tier 2: server automatic VAD with conservative thresholds; Tier 3: minimal compatibility fallback.
+                put("realtime_input_config", JSONObject().apply {
+                    put("automatic_activity_detection", JSONObject().apply {
+                        if (tier <= 1) {
+                            put("disabled", true)
+                        } else if (tier == 2) {
                             put("disabled", false)
-                            put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
+                            put("start_of_speech_sensitivity", vadStartSensitivity)
                             put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
                             put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
                             put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
-                        })
-                    })
-                } else if (tier == 1) {
-                    put("realtime_input_config", JSONObject().apply {
-                        put("automatic_activity_detection", JSONObject().apply {
+                        } else {
                             put("disabled", false)
-                            put("start_of_speech_sensitivity", "START_SENSITIVITY_HIGH")
-                            put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
-                            put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
-                            put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
-                        })
+                        }
                     })
-                }
+                })
                 if (tier <= 1) {
                     put("context_window_compression", JSONObject().apply {
                         put("trigger_tokens", 65536)
@@ -306,8 +327,8 @@ class GeminiLiveWebSocket(
             })
         }
         val json = setup.toString()
-        Log.d(TAG, "Sending BidiSetup payload to Gemini Live (compatTier=$tier)")
-        ws.send(json)
+        Log.d(TAG, "Sending BidiSetup payload to Gemini Live (compatTier=$tier, manualVad=${tier <= 1}, lang=${effectiveLang ?: "auto"})")
+        sendSerialized(json, ws)
     }
 
     private fun buildToolDeclarations(): JSONArray {
@@ -1903,6 +1924,79 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 33b. phone_action — Jiwa-style disciplined batch (single tool, <=8 steps, effect-gated)
+            put(JSONObject().apply {
+                put("name", "phone_action")
+                put("description", "Jiwa-style phone control batch: perform 1-8 ordered predictable steps in ONE call, then WAIT for the result and the fresh screen frame before the next batch. Do not narrate before calling. Every step MUST declare 'effect': what this step itself causes — pay (buys/books/orders), delete, send (sends/posts/publishes), move (moves/renames), run (runs a command), agree (accepts terms/grants access), otherwise none. Steps with a non-none effect are BLOCKED unless you first asked the user in one short sentence, they clearly said yes, and you re-call with approved=true. NEVER repeat an identical batch after a skipped/stopped result; look at the fresh screen instead. Coordinates x/y are 0-1000 on each axis; prefer target_name (visible text) for taps so the tap lands on the element center. Use execute_app_workflow instead for long healing/retry flows.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("steps", JSONObject().apply {
+                            put("type", "ARRAY")
+                            put("description", "Ordered steps (max 8). action enum: tap, type, scroll, swipe, open_app, press_key, wait, inspect, search_and_play.")
+                            put("items", JSONObject().apply {
+                                put("type", "OBJECT")
+                                put("properties", JSONObject().apply {
+                                    put("action", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "tap | type | scroll | swipe | open_app | press_key | wait | inspect | search_and_play")
+                                    })
+                                    put("effect", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Required per step: none | pay | delete | send | move | run | agree. Non-none needs user approval (approved=true only after clear spoken yes).")
+                                    })
+                                    put("text", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Literal text to type, or search text for search_and_play.")
+                                    })
+                                    put("target_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Visible text/accessible name of the element to tap, or the input field name for type.")
+                                    })
+                                    put("x", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Tap x in 0-1000 (only when no target_name).")
+                                    })
+                                    put("y", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Tap y in 0-1000.")
+                                    })
+                                    put("direction", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "scroll/swipe direction: up | down | left | right.")
+                                    })
+                                    put("app_name", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "App name for open_app (e.g. youtube, whatsapp, chrome).")
+                                    })
+                                    put("key", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Key for press_key: back | home | recents.")
+                                    })
+                                    put("query", JSONObject().apply {
+                                        put("type", "STRING")
+                                        put("description", "Search query for search_and_play.")
+                                    })
+                                    put("wait_ms", JSONObject().apply {
+                                        put("type", "INTEGER")
+                                        put("description", "Milliseconds to wait for action=wait (200-8000).")
+                                    })
+                                    put("submit", JSONObject().apply {
+                                        put("type", "BOOLEAN")
+                                        put("description", "For type: press Enter/submit after typing (default false).")
+                                    })
+                                })
+                            })
+                        })
+                        put("approved", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True ONLY after the user clearly approved a risky-effect batch in speech. Default false.")
+                        })
+                    })
+                    put("required", JSONArray().put("steps"))
+                })
+            })
+
             // 34. start_local_preview_server (#13)
             put(JSONObject().apply {
                 put("name", "start_local_preview_server")
@@ -2462,18 +2556,32 @@ class GeminiLiveWebSocket(
             if (json.has("setupComplete")) {
                 Log.i(TAG, "Setup completed handshake received (compatTier=$setupCompatTier). Session LIVE!")
                 consecutiveReconnects = 0
+                val isReconnect = hasCompletedInitialSetup.getAndSet(true)
                 if (!isSetupComplete.getAndSet(true)) {
                     listener.onConnectionStateChanged("LIVE")
                     startSessionRenewal()
+                    if (isReconnect) {
+                        val ctx = reconnectContextProvider?.invoke()
+                        if (!ctx.isNullOrBlank()) {
+                            sendExactDirectiveUpdate(ctx, turnComplete = false)
+                        }
+                    }
                 }
                 return
             }
 
             if (!isSetupComplete.get() && (json.has("serverContent") || json.has("toolCall"))) {
                 consecutiveReconnects = 0
+                val isReconnect = hasCompletedInitialSetup.getAndSet(true)
                 isSetupComplete.set(true)
                 listener.onConnectionStateChanged("LIVE")
                 startSessionRenewal()
+                if (isReconnect) {
+                    val ctx = reconnectContextProvider?.invoke()
+                    if (!ctx.isNullOrBlank()) {
+                        sendExactDirectiveUpdate(ctx, turnComplete = false)
+                    }
+                }
             }
 
             val topToolCall = json.optJSONObject("toolCall")
@@ -2636,7 +2744,7 @@ class GeminiLiveWebSocket(
                     put("function_responses", functionResponses)
                 })
             }
-            webSocket?.send(msg.toString())
+            sendSerialized(msg.toString())
             Log.d(TAG, "Sent batched tool_response (${functionResponses.length()} items)")
         } catch (e: Exception) {
             Log.e(TAG, "sendToolResponses failed: ${e.message}", e)
@@ -2662,7 +2770,7 @@ class GeminiLiveWebSocket(
                     put("turn_complete", turnComplete)
                 })
             }
-            webSocket?.send(msg.toString())
+            sendSerialized(msg.toString())
             Log.i(TAG, "Sent proactive status update to Gemini Live: $statusMessage")
         } catch (e: Exception) {
             Log.e(TAG, "sendSystemStatusUpdate failed: ${e.message}", e)
@@ -2687,7 +2795,7 @@ class GeminiLiveWebSocket(
                     put("turn_complete", turnComplete)
                 })
             }
-            webSocket?.send(msg.toString())
+            sendSerialized(msg.toString())
             VoiceDiagnostics.logVoice('I', "ws_send directive turnComplete=$turnComplete len=${directiveText.length}")
         } catch (e: Exception) {
             Log.e(TAG, "sendExactDirectiveUpdate failed: ${e.message}", e)
@@ -2697,7 +2805,7 @@ class GeminiLiveWebSocket(
     fun sendActivityStart() {
         if (!isConnected.get() || !isSetupComplete.get() || !isManualActivityControlActive()) return
         try {
-            webSocket?.send("""{"realtimeInput":{"activityStart":{}}}""")
+            sendSerialized("""{"realtimeInput":{"activityStart":{}}}""")
             VoiceDiagnostics.logVoice('D', "ws_send activityStart")
         } catch (e: Exception) {
             Log.e(TAG, "sendActivityStart failed: ${e.message}")
@@ -2707,7 +2815,7 @@ class GeminiLiveWebSocket(
     fun sendActivityEnd() {
         if (!isConnected.get() || !isSetupComplete.get() || !isManualActivityControlActive()) return
         try {
-            webSocket?.send("""{"realtimeInput":{"activityEnd":{}}}""")
+            sendSerialized("""{"realtimeInput":{"activityEnd":{}}}""")
             VoiceDiagnostics.logVoice('D', "ws_send activityEnd")
         } catch (e: Exception) {
             Log.e(TAG, "sendActivityEnd failed: ${e.message}")
@@ -2720,7 +2828,7 @@ class GeminiLiveWebSocket(
         try {
             val base64Audio = Base64.encodeToString(pcm16k, Base64.NO_WRAP)
             val json = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$base64Audio\"}}}"
-            webSocket?.send(json)
+            sendSerialized(json)
         } catch (e: Exception) {
             Log.e(TAG, "Error sending audio chunk: ${e.message}")
         }
@@ -2742,7 +2850,7 @@ class GeminiLiveWebSocket(
         try {
             val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val json = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$base64Image\"}}}"
-            webSocket?.send(json)
+            sendSerialized(json)
             mediaChunksSent++
             if (mediaChunksSent % 10 == 1) {
                 Log.i(TAG, "Sent video frame #$mediaChunksSent to Gemini Live (${jpegBytes.size / 1024} KB)")

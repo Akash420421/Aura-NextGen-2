@@ -46,19 +46,17 @@ object VoiceConfig {
     const val FRAME_DURATION_MS = 20
     const val SAMPLES_PER_FRAME = 320 // 16kHz * 20ms
     const val FRAME_BYTES = 640 // 320 samples * 2 bytes (PCM16 mono)
-    const val PRE_ROLL_MS = 300
-    const val PRE_ROLL_FRAMES = PRE_ROLL_MS / FRAME_DURATION_MS // 15 frames
+    const val PRE_ROLL_MS = 320
+    const val PRE_ROLL_FRAMES = PRE_ROLL_MS / FRAME_DURATION_MS // 16 frames
     const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
 
     // --- Local VAD & Ambient Noise Gating ---
-    const val SPEECH_PROB_THRESHOLD_IDLE = 0.6f
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.60f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.80f
-    const val MIN_SPEECH_MS_TO_START_TURN = 250L
-    // Local fallback barge-in confirm (server VAD `interrupted` usually arrives first).
-    // Audio is streamed continuously, so even a sub-threshold short command ("next reel")
-    // reaches Gemini; this threshold only gates stopping local playback.
-    const val MIN_SPEECH_MS_TO_BARGE_IN = 240L
-    const val END_OF_SPEECH_SILENCE_MS = 900L
+    const val MIN_SPEECH_MS_TO_START_TURN = 320L
+    // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
+    const val MIN_SPEECH_MS_TO_BARGE_IN = 320L
+    const val END_OF_SPEECH_SILENCE_MS = 750L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 6.0f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
@@ -69,17 +67,17 @@ object VoiceConfig {
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
     const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L
 
-    // --- Server Activity Detection Timing (Part 7 Continuous Neural VAD) ---
-    const val SERVER_VAD_PREFIX_PADDING_MS = 200
-    const val SERVER_VAD_SILENCE_DURATION_MS = 450
+    // --- Server Activity Detection Timing ---
+    const val SERVER_VAD_PREFIX_PADDING_MS = 300
+    const val SERVER_VAD_SILENCE_DURATION_MS = 700
     const val LOUDSPEAKER_AEDP_MS = 90L
 
-    // --- Optional Speaker Verification Gate & Session Lease ---
+    // --- Optional Speaker Verification Gate (Per-Utterance Reset) ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
-    const val SPEAKER_MIN_SEGMENT_MS = 240L
-    const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (Part 7 EARLY_VERIFICATION_FRAMES parity)
+    const val SPEAKER_MIN_SEGMENT_MS = 320L
+    const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (EARLY_VERIFICATION_FRAMES parity)
     const val OWNER_VERIFY_WINDOW_MS = 800L // 2-stage: 320ms -> 800ms
-    const val OWNER_SESSION_LEASE_MS = 20_000L // ek turn ka lease
+    const val OWNER_SESSION_LEASE_MS = 0L // No cross-utterance lease reuse; verify every utterance
     const val SPEAKER_ENROLL_REQUIRED_PHRASES = 3
     const val SPEAKER_PROXIMITY_MARGIN_DB = 9.0f
 

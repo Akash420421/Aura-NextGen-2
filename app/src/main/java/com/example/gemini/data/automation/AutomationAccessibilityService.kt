@@ -50,6 +50,8 @@ class AutomationAccessibilityService : AccessibilityService() {
         private const val KEY_OEM_AUTOSTART_SHOWN = "a11y_oem_autostart_shown"
         private const val KEY_LAST_DEATH_AT_MS = "last_death_at_ms"
         private const val KEY_LAST_DEATH_REASON = "last_death_reason"
+        private const val KEY_LAST_UNBIND_AT_MS = "last_unbind_at_ms"
+        private const val UNBIND_GRACE_MS = 8_000L
         private const val WATCHDOG_CHANNEL_ID = "aura_a11y_watchdog"
         const val WATCHDOG_NOTIF_ID = 8911
         private const val OEM_AUTOSTART_NOTIF_ID = 8912
@@ -192,6 +194,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         private set
     @Volatile var lastTypeVerified: Boolean = false
     @Volatile private var deathHandled: Boolean = false
+    @Volatile private var unbindGraceRunnable: Runnable? = null
 
     /** Per-display tracking for secondary displays (e.g. VScreen). Android exposes event displayId from API 33+. */
     private val lastEventAtOn = java.util.concurrent.ConcurrentHashMap<Int, Long>()
@@ -209,6 +212,8 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         deathHandled = false
+        unbindGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        unbindGraceRunnable = null
         val prev = instance
         if (prev != null && prev !== this) {
             Log.w(TAG, "Stale AutomationAccessibilityService instance detected; cleaning old reference")
@@ -217,6 +222,15 @@ class AutomationAccessibilityService : AccessibilityService() {
         instance = this
         _isConnected.value = true
         cancelWatchdogNotification(applicationContext)
+        runCatching {
+            applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .remove(KEY_LAST_DEATH_AT_MS)
+                .remove(KEY_LAST_DEATH_REASON)
+                .remove(KEY_LAST_UNBIND_AT_MS)
+                .apply()
+        }
+        AuraPermissionGate.onAccessibilityServiceConnected(applicationContext)
         Log.i(TAG, "AutomationAccessibilityService connected")
 
         runCatching {
@@ -335,7 +349,35 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        handleServiceDisconnected("onUnbind")
+        val app = applicationContext
+        releaseServiceResources()
+        runCatching {
+            app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                .edit()
+                .putLong(KEY_LAST_UNBIND_AT_MS, System.currentTimeMillis())
+                .apply()
+        }
+        unbindGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        val graceCheck = Runnable {
+            unbindGraceRunnable = null
+            if (instance == null && AndroidAutomation.isServiceEnabledInSettings(app)) {
+                Log.w(TAG, "Accessibility service still unbound after ${UNBIND_GRACE_MS}ms grace while enabled in Settings")
+                runCatching {
+                    app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+                        .edit()
+                        .putLong(KEY_LAST_DEATH_AT_MS, System.currentTimeMillis())
+                        .putString(KEY_LAST_DEATH_REASON, "onUnbind_timeout")
+                        .apply()
+                }
+                postWatchdogNotification(
+                    context = app,
+                    title = "Aura AI Automation Stopped",
+                    message = "Accessibility Service band ho gayi. Tap karke ON karo."
+                )
+            }
+        }
+        unbindGraceRunnable = graceCheck
+        mainHandler.postDelayed(graceCheck, UNBIND_GRACE_MS)
         return super.onUnbind(intent)
     }
 
@@ -2623,12 +2665,12 @@ class AutomationAccessibilityService : AccessibilityService() {
         if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(eventPkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastReelAdSkipAtMs < 2_200L || now - lastEventReelAdCheckAtMs < 550L) return
+        if (now - lastReelAdSkipAtMs < 2_200L || now - lastEventReelAdCheckAtMs < 1_000L) return
         lastEventReelAdCheckAtMs = now
 
         adSkipScope.launch {
             runCatching {
-                val root = getActiveRootNode(forceRefresh = true) ?: return@runCatching
+                val root = getActiveRootNode(forceRefresh = false) ?: return@runCatching
                 val activePkg = root.packageName?.toString()
                 if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(activePkg)) {
                     return@runCatching

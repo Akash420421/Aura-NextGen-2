@@ -62,7 +62,20 @@ object HindiAsrNormalizer {
         "hallo", "tschüss", "danke", "bitte", "jawohl", "guten tag",
         "não", "nao", "sim", "olá", "obrigado", "obrigada",
         "hồ", "ho", "vâng", "không", "cảm ơn",
-        "abre", "leer", "si", "sí"
+        "abre", "leer", "si", "sí",
+        "salud", "en abril", "ablam", "auschwitz", "nareszcie",
+        "dobrze", "dziękuję", "dziekuje", "proszę", "prosze",
+        "grazie", "bueno", "entonces", "perdón", "perdon", "disculpa",
+        "alors", "voilà", "voila", "c'est", "cest", "bonjour", "salut", "merci"
+    )
+
+    private val EUROPEAN_ASR_HALLUCINATION_PHRASES = listOf(
+        "en abril", "auschwitz", "nareszcie", "dziękuję", "proszę",
+        "salud", "ablam", "c'est la", "bonjour à", "guten tag"
+    )
+
+    private val SHORT_TWO_CHAR_ALLOWLIST = setOf(
+        "tv", "pc", "dj", "gm", "gn", "hr", "cm", "km", "kg", "mb", "gb"
     )
 
     private val FOREIGN_FILLER_PHRASES = listOf(
@@ -289,11 +302,27 @@ object HindiAsrNormalizer {
         val lower = trimmed.lowercase(Locale.ROOT)
         val alphaOnly = lower.replace(Regex("[^\\p{L}\\s]"), " ").replace(Regex("\\s+"), " ").trim()
         if (alphaOnly in MEANINGLESS_NON_CONVERSATIONAL_SOLO) return true
+
+        // Reject unrecognized 2-char consonant gibberish / stray non-ASCII shards while keeping real short words
+        val hasDevanagari = trimmed.any { it in '\u0900'..'\u097F' }
+        val hasDigit = trimmed.any { it.isDigit() }
+        if (!hasDevanagari && !hasDigit && alphaOnly.length in 1..2 && alphaOnly !in SHORT_TWO_CHAR_ALLOWLIST) {
+            val hasAsciiVowel = alphaOnly.any { it in "aeiouy" }
+            val allBasicAscii = alphaOnly.all { it in 'a'..'z' || it == ' ' }
+            if (!allBasicAscii || !hasAsciiVowel) {
+                return true
+            }
+        }
+
         val langLower = activeLanguageTag.trim().lowercase(Locale.ROOT)
         val allowSpanishOrPortuguese = langLower.startsWith("es") || langLower.startsWith("pt")
         val allowItalian = langLower.startsWith("it")
         val allowGermanOrViet = langLower.startsWith("de") || langLower.startsWith("vi")
-        if (!allowSpanishOrPortuguese && !allowGermanOrViet && alphaOnly in GERMAN_OR_VIETNAMESE_SHORT_HALLUCINATIONS) {
+        val allowOtherEuropean = allowSpanishOrPortuguese || allowItalian || allowGermanOrViet ||
+            langLower.startsWith("fr") || langLower.startsWith("pl")
+        if (!allowOtherEuropean && (alphaOnly in GERMAN_OR_VIETNAMESE_SHORT_HALLUCINATIONS ||
+                EUROPEAN_ASR_HALLUCINATION_PHRASES.any { alphaOnly == it || lower.contains(it) })
+        ) {
             return true
         }
 
@@ -311,6 +340,11 @@ object HindiAsrNormalizer {
         if (!allowCyrillic && CYRILLIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
         if (!allowCjk && CJK_KANA_HANGUL_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
         if (!allowArabic && ARABIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
+
+        // Fallback script check for unrecognized non-Latin/non-Devanagari short tokens
+        if (!allowOtherEuropean && !allowCyrillic && !allowCjk && !allowArabic && !hasExpectedLatinOrDev) {
+            return true
+        }
 
         return false
     }

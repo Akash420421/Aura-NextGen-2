@@ -141,9 +141,12 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
         runCatching { com.example.gemini.data.prompt.BundledSkills.installAllAsync(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "BundledSkills.install", it) }
         runCatching {
+            val prefs = getSharedPreferences("aura_a11y_prefs", Context.MODE_PRIVATE)
             val a11yRunning = com.example.gemini.data.automation.AutomationAccessibilityService.instance != null
             val a11yEnabled = com.example.gemini.data.automation.AndroidAutomation.isServiceEnabledInSettings(this)
-            if (!a11yRunning && a11yEnabled) {
+            val lastUnbindAt = prefs.getLong("last_unbind_at_ms", 0L)
+            val withinGrace = lastUnbindAt > 0L && (System.currentTimeMillis() - lastUnbindAt) <= 8_000L
+            if (!a11yRunning && a11yEnabled && !withinGrace) {
                 com.example.gemini.data.automation.AutomationAccessibilityService.postWatchdogNotification(
                     context = this,
                     title = "Aura AI Automation Restart Needed",
@@ -151,7 +154,6 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
                 )
             }
             if (com.example.gemini.data.automation.AndroidAutomation.hasDuplicateEntries(this)) {
-                val prefs = getSharedPreferences("aura_a11y_prefs", Context.MODE_PRIVATE)
                 if (!prefs.getBoolean("duplicate_a11y_toast_shown", false)) {
                     prefs.edit().putBoolean("duplicate_a11y_toast_shown", true).apply()
                     Toast.makeText(

@@ -25,9 +25,9 @@ class OwnerLeaseTest {
     }
 
     @Test
-    fun `lease expires after 20s and also clears on ModelTurnComplete forcing re-verification`() {
+    fun `owner verification resets per utterance and on ModelTurnComplete with zero cross-utterance lease`() {
         VoiceDiagnostics.debugEnabled = false
-        assertEquals(20_000L, VoiceConfig.OWNER_SESSION_LEASE_MS)
+        assertEquals(0L, VoiceConfig.OWNER_SESSION_LEASE_MS)
 
         val owner = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 0) 1f else 0f })
         val stranger = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 6) 1f else 0f })
@@ -80,16 +80,16 @@ class OwnerLeaseTest {
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
 
-        // 2. Advance past 20s lease -> stranger speaking MUST trigger re-verification and get rejected
-        now += 21_000L
+        // 2. Just 1s later after utterance closes -> stranger speaking MUST re-verify and be rejected
+        now += 1_000L
         activeSpeaker = stranger
-        val chunksBeforeExpiredStranger = ws.chunks.size
-        repeat(20) { idx ->
+        val chunksBeforeSecondUtterance = ws.chunks.size
+        repeat(22) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.5f, AudioFrequencyData()))
         }
-        assertEquals("Re-verification must run once 20s lease expires", 2, extractCalls)
-        assertEquals("Stranger after 20s must stream 0 bytes", chunksBeforeExpiredStranger, ws.chunks.size)
+        assertEquals("Re-verification must run for each new utterance without lease reuse", 2, extractCalls)
+        assertEquals("Stranger after silence gap must stream 0 bytes", chunksBeforeSecondUtterance, ws.chunks.size)
         assertTrue(controller.wasLastTurnRejectedBySpeakerGate())
 
         // Silence reset, then owner verifies again and completes assistant turn
@@ -98,13 +98,13 @@ class OwnerLeaseTest {
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
         activeSpeaker = owner
-        repeat(20) { idx ->
+        repeat(22) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.5f, AudioFrequencyData()))
         }
         assertEquals(3, extractCalls)
 
-        // 3. Complete turn clears lease immediately even 1s later -> stranger must be rejected
+        // 3. Complete turn also clears verification state immediately -> stranger must be rejected
         repeat(50) {
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
@@ -113,11 +113,11 @@ class OwnerLeaseTest {
         now += 1_000L
         activeSpeaker = stranger
         val chunksAfterTurnComplete = ws.chunks.size
-        repeat(20) { idx ->
+        repeat(22) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.5f, AudioFrequencyData()))
         }
-        assertEquals("Turn complete must invalidate lease and re-verify on next turn", 4, extractCalls)
+        assertEquals("Turn complete must invalidate verification and re-verify on next turn", 4, extractCalls)
         assertEquals(chunksAfterTurnComplete, ws.chunks.size)
     }
 }

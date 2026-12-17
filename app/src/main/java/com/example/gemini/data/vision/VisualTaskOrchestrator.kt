@@ -15,8 +15,11 @@ import com.example.gemini.data.automation.agent.*
 import com.example.gemini.data.automation.agent.SerializedActionExecutor
 import com.example.gemini.data.live.AuraLiveVoiceManager
 import com.example.gemini.data.permissions.AuraPermissionGate
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
@@ -77,6 +80,7 @@ class VisualTaskOrchestrator(
     }
 
     private val screenCaptureManager = ScreenCaptureManager.getInstance()
+    private val retryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inspectSequence = java.util.concurrent.atomic.AtomicLong(0L)
     private var consecutiveScrollCount = 0
     private var lastScreenSignature = ""
@@ -98,10 +102,20 @@ class VisualTaskOrchestrator(
         )
     }
 
-    private fun requestAccessibilityPopup(actionDescription: String) {
-        AntiGemApplication.appContext?.let { ctx ->
-            AuraPermissionGate.requestAccessibility(ctx, actionDescription)
+    private fun requestAccessibilityPopup(
+        actionDescription: String,
+        onRetry: (suspend () -> Unit)? = null
+    ): Boolean {
+        val ctx = AntiGemApplication.appContext ?: return false
+        val syncRetry: (() -> Unit)? = onRetry?.let { block ->
+            {
+                retryScope.launch {
+                    delay(450L)
+                    runCatching { block() }
+                }
+            }
         }
+        return AuraPermissionGate.requestAccessibility(ctx, actionDescription, onRetry = syncRetry)
     }
 
     private fun realDisplayMetrics(service: AutomationAccessibilityService): DisplayMetrics {
@@ -629,10 +643,25 @@ class VisualTaskOrchestrator(
         resetScrollCount()
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            requestAccessibilityPopup("Screen & Chrome button click")
+            val shown = requestAccessibilityPopup("Tap '$targetName'") {
+                handleClick(
+                    targetName = targetName,
+                    description = description,
+                    isToggle = isToggle,
+                    x = x,
+                    y = y,
+                    allowChromeMenuForSettings = allowChromeMenuForSettings,
+                    forbidAddingInstagramLike = forbidAddingInstagramLike,
+                    taskGoal = taskGoal
+                )
+            }
             return@withContext TaskActionResult(
                 success = false,
-                message = "Accessibility Service is not enabled. An in-app Allow Permission popup has been shown to the user."
+                message = if (shown) {
+                    "Accessibility Service is not enabled yet. Permission popup shown — once you enable Aura AI Automation, the tap will retry automatically."
+                } else {
+                    "Accessibility Service is not running. Please enable Aura AI Automation in Accessibility Settings."
+                }
             )
         }
 
@@ -1095,6 +1124,27 @@ class VisualTaskOrchestrator(
                     message = "Could not find '$targetName' on current screen ('$title' in $pkg). Scrolled search skipped so open menus/toolbars aren't dismissed.",
                     currentStateSummary = groundingEngine.formatElementsSummary(elementsBefore, rootBefore),
                     verified = false
+                )
+            }
+
+            // Jiwa OCR label fallback: the Accessibility tree had no match on this
+            // screen (games/canvas/WebViews). Read on-screen text once and tap the
+            // matching label's center; fall through to bounded scroll search if OCR misses.
+            val ocrCenter = OcrGroundingEngine.findTextCenterOnLatestFrame(targetName)
+            if (ocrCenter != null) {
+                val clicked = mutateUi("ocr-click:$targetName") { service.clickAt(ocrCenter.first, ocrCenter.second) }
+                delay(450)
+                dispatchImmediateScreenFrame()
+                val (ocrPostRoot, _, ocrPostEls) = observeMultiWindow(service)
+                return@withContext TaskActionResult(
+                    success = clicked,
+                    message = if (clicked) {
+                        "Clicked '$targetName' via OCR screen-text grounding (Accessibility tree had no match). Inspect the new screen before the next action."
+                    } else {
+                        "OCR found '$targetName' on screen but the tap did not register. Inspect the screen and choose another way."
+                    },
+                    currentStateSummary = groundingEngine.formatElementsSummary(ocrPostEls, ocrPostRoot),
+                    verified = clicked
                 )
             }
 
@@ -2071,8 +2121,17 @@ class VisualTaskOrchestrator(
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            requestAccessibilityPopup("Short-video swipe")
-            return@withContext TaskActionResult(false, "Accessibility Service not running. Permission popup shown to the user.")
+            val shown = requestAccessibilityPopup("Short-video swipe ($direction)") {
+                handleSwipeReel(direction = direction, repeatCount = repeatCount)
+            }
+            return@withContext TaskActionResult(
+                success = false,
+                message = if (shown) {
+                    "Accessibility Service is not enabled yet. Permission popup/Settings opened — once you enable Aura AI Automation, the reel swipe will auto-retry."
+                } else {
+                    "Accessibility Service is not running. Open Settings → Accessibility → Aura AI Automation to enable."
+                }
+            )
         }
 
         val dirLower = direction.trim().lowercase(Locale.ROOT)
@@ -2214,8 +2273,17 @@ class VisualTaskOrchestrator(
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
         val service = AutomationAccessibilityService.instance
         if (service == null) {
-            requestAccessibilityPopup("Screen scrolling")
-            return@withContext TaskActionResult(false, "Accessibility Service not running. Permission popup shown to the user.")
+            val shown = requestAccessibilityPopup("Screen scrolling ($direction)") {
+                handleScroll(direction = direction, distance = distance, repeatCount = repeatCount)
+            }
+            return@withContext TaskActionResult(
+                success = false,
+                message = if (shown) {
+                    "Accessibility Service is not enabled yet. Permission popup/Settings opened — once you enable Aura AI Automation, scrolling will auto-retry."
+                } else {
+                    "Accessibility Service is not running. Open Settings → Accessibility → Aura AI Automation to enable."
+                }
+            )
         }
 
         val clampedRepeats = repeatCount.coerceIn(1, 10)

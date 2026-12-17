@@ -241,6 +241,51 @@ object VoiceSessionStore {
         }
     }
 
+    /**
+     * Replaces the current turn's voice assistant message with the complete deduplicated final transcript,
+     * preventing partial-chunk truncation or duplicated suffixes/sentences.
+     */
+    fun replaceOrAppendAssistantText(conversationId: String, finalText: String) {
+        val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(finalText).trim()
+        if (clean.isBlank() || HindiAsrNormalizer.isAssistantNoiseLeakChunk(clean)) return
+        val updatedSession: PersistedVoiceSession
+        val targetMessage: ChatMessage
+        synchronized(activeSessions) {
+            val existing = activeSessions[conversationId]
+            if (existing == null) {
+                val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
+                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr")
+                val msg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
+                val session = PersistedVoiceSession(conv, listOf(msg))
+                activeSessions[conversationId] = session
+                updatedSession = session
+                targetMessage = msg
+            } else {
+                val msgs = existing.messages.toMutableList()
+                val last = msgs.lastOrNull()
+                if (last != null && last.role == MessageRole.ASSISTANT && last.viaVoice) {
+                    val updated = last.copy(content = clean)
+                    msgs[msgs.size - 1] = updated
+                    targetMessage = updated
+                } else {
+                    val newMsg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
+                    msgs.add(newMsg)
+                    targetMessage = newMsg
+                }
+                val updatedConv = existing.conversation.copy(updatedAt = System.currentTimeMillis())
+                val session = PersistedVoiceSession(updatedConv, msgs)
+                activeSessions[conversationId] = session
+                updatedSession = session
+            }
+        }
+        _conversations.value = listOf(updatedSession.conversation) + _conversations.value.filter { it.id != conversationId }
+
+        scope.launch {
+            chatDb?.upsertMessage(targetMessage)
+            saveSessionToDisk(updatedSession)
+        }
+    }
+
     fun deleteSession(id: String) {
         synchronized(activeSessions) {
             activeSessions.remove(id)

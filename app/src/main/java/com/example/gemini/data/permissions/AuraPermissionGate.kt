@@ -84,8 +84,67 @@ object AuraPermissionGate {
     @Volatile
     private var activeBackgroundRequest: Request? = null
 
+    @Volatile
+    private var lastSettingsLaunchAtMs: Long = 0L
+
     private val recentlyTriggeredAtMs = java.util.concurrent.ConcurrentHashMap<PermissionType, Long>()
     private const val OVERLAY_COOLDOWN_MS = 12_000L
+    private const val SETTINGS_GRACE_MS = 15_000L
+    const val ACCESSIBILITY_RETRY_TTL_MS = 60_000L
+
+    internal class PendingAccessibilityQueue(
+        private val ttlMs: Long = ACCESSIBILITY_RETRY_TTL_MS,
+        private val clockMs: () -> Long = { System.currentTimeMillis() }
+    ) {
+        data class PendingAction(
+            val description: String,
+            val enqueuedAtMs: Long,
+            val onRetry: () -> Unit
+        )
+
+        @Volatile
+        private var pending: PendingAction? = null
+
+        @Synchronized
+        fun enqueue(description: String, onRetry: () -> Unit) {
+            pending = PendingAction(
+                description = description,
+                enqueuedAtMs = clockMs(),
+                onRetry = onRetry
+            )
+        }
+
+        @Synchronized
+        fun consumeIfValid(): PendingAction? {
+            val cur = pending ?: return null
+            pending = null
+            return if ((clockMs() - cur.enqueuedAtMs) <= ttlMs) cur else null
+        }
+
+        @Synchronized
+        fun clear() {
+            pending = null
+        }
+
+        @Synchronized
+        fun hasPending(): Boolean {
+            val cur = pending ?: return false
+            if ((clockMs() - cur.enqueuedAtMs) > ttlMs) {
+                pending = null
+                return false
+            }
+            return true
+        }
+    }
+
+    internal val accessibilityRetryQueue = PendingAccessibilityQueue()
+
+    fun clearPendingAccessibility() {
+        accessibilityRetryQueue.clear()
+        if (awaitedAfterSettings?.type == PermissionType.ACCESSIBILITY) {
+            awaitedAfterSettings = null
+        }
+    }
 
     fun isBatteryOptimizationIgnored(context: Context): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return true
@@ -109,8 +168,7 @@ object AuraPermissionGate {
                 else runCatching { Settings.System.canWrite(app) }.getOrDefault(false)
             }
             PermissionType.ACCESSIBILITY -> {
-                AutomationAccessibilityService.instance != null ||
-                    AndroidAutomation.isServiceEnabledInSettings(app)
+                AutomationAccessibilityService.instance != null
             }
             PermissionType.OVERLAY -> {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) true
@@ -150,25 +208,27 @@ object AuraPermissionGate {
         message: String,
         allowLabel: String = "Allow",
         onRetry: (() -> Unit)? = null
-    ) {
+    ): Boolean {
         if (isGranted(context, type)) {
             onRetry?.let { scope.launch { runCatching { it() } } }
-            return
+            return true
         }
         val now = System.currentTimeMillis()
         val lastAt = recentlyTriggeredAtMs[type] ?: 0L
         val activeOverlaySameType = activeBackgroundRequest?.type == type || _pendingRequest.value?.type == type
         if (!ChatContextBridge.isMainActivityResumed && (activeOverlaySameType || (now - lastAt) < OVERLAY_COOLDOWN_MS)) {
             Log.i(TAG, "Suppressed duplicate permission overlay for $type (cooldown/active)")
-            return
+            return false
         }
         val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
+        val recentlyLaunchedSettings = !ChatContextBridge.isMainActivityResumed &&
+            lastSettingsLaunchAtMs > 0L && (now - lastSettingsLaunchAtMs) < SETTINGS_GRACE_MS
         if (!ChatContextBridge.isMainActivityResumed &&
-            (fgPkg.contains("settings") || fgPkg.contains("permissioncontroller"))
+            (recentlyLaunchedSettings || fgPkg.contains("settings") || fgPkg.contains("permissioncontroller"))
         ) {
             // Do not overlay on top of Android Settings/PermissionController while user is actively granting permissions!
-            Log.i(TAG, "User already in Settings/PermissionController ($fgPkg); skipping overlay pop for $type")
-            return
+            Log.i(TAG, "User already in Settings/PermissionController (pkg=$fgPkg, recentLaunch=$recentlyLaunchedSettings); skipping overlay pop for $type")
+            return false
         }
         recentlyTriggeredAtMs[type] = now
         val req = Request(
@@ -190,6 +250,7 @@ object AuraPermissionGate {
             PermissionOverlayService.show(context, req)
             Log.i(TAG, "Dispatched background overlay permission prompt: $type ($title)")
         }
+        return true
     }
 
     fun requestDndAccess(context: Context, actionDescription: String = "ringtone and volume levels", onRetry: (() -> Unit)? = null) {
@@ -214,15 +275,47 @@ object AuraPermissionGate {
         )
     }
 
-    fun requestAccessibility(context: Context, actionDescription: String = "screen inspection and control", onRetry: (() -> Unit)? = null) {
-        request(
+    fun requestAccessibility(
+        context: Context,
+        actionDescription: String = "screen inspection and control",
+        onRetry: (() -> Unit)? = null
+    ): Boolean {
+        if (onRetry != null && !isGranted(context, PermissionType.ACCESSIBILITY)) {
+            accessibilityRetryQueue.enqueue(actionDescription, onRetry)
+        }
+        return request(
             context = context,
             type = PermissionType.ACCESSIBILITY,
             title = "Accessibility Access",
-            message = "Enable Aura AI Automation in Accessibility settings for $actionDescription.",
+            message = "Open Accessibility → Aura AI Automation and turn it ON for $actionDescription.",
             allowLabel = "Open Settings",
             onRetry = onRetry
         )
+    }
+
+    /**
+     * Called by AutomationAccessibilityService.onServiceConnected(): clears pending prompts
+     * and auto-retries the queued Accessibility action if it was requested within the 60s TTL.
+     */
+    fun onAccessibilityServiceConnected(context: Context) {
+        if (_pendingRequest.value?.type == PermissionType.ACCESSIBILITY) {
+            _pendingRequest.value = null
+        }
+        if (activeBackgroundRequest?.type == PermissionType.ACCESSIBILITY) {
+            activeBackgroundRequest = null
+        }
+        if (awaitedAfterSettings?.type == PermissionType.ACCESSIBILITY) {
+            awaitedAfterSettings = null
+        }
+        lastSettingsLaunchAtMs = 0L
+        val pendingAction = accessibilityRetryQueue.consumeIfValid()
+        if (pendingAction != null) {
+            Log.i(TAG, "Accessibility connected; auto-retrying pending action: ${pendingAction.description}")
+            scope.launch {
+                runCatching { pendingAction.onRetry() }
+                    .onFailure { Log.e(TAG, "Accessibility pending retry failed: ${it.message}", it) }
+            }
+        }
     }
 
     fun requestMediaImagesPermission(
@@ -324,11 +417,16 @@ object AuraPermissionGate {
     }
 
     fun dismiss(requestId: Long? = null) {
+        val hadA11yPending = _pendingRequest.value?.type == PermissionType.ACCESSIBILITY ||
+            activeBackgroundRequest?.type == PermissionType.ACCESSIBILITY
         if (requestId == null || _pendingRequest.value?.id == requestId) {
             _pendingRequest.value = null
         }
         if (requestId == null || activeBackgroundRequest?.id == requestId) {
             activeBackgroundRequest = null
+        }
+        if (requestId == null || hadA11yPending) {
+            clearPendingAccessibility()
         }
     }
 
@@ -370,6 +468,7 @@ object AuraPermissionGate {
         _pendingRequest.value = null
         activeBackgroundRequest = null
         awaitedAfterSettings = request
+        lastSettingsLaunchAtMs = System.currentTimeMillis()
         val pm = context.packageManager
         val intent = when (request.type) {
             PermissionType.NOTIFICATION_POLICY -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
@@ -421,9 +520,21 @@ object AuraPermissionGate {
         if (awaited != null) {
             if (isGranted(context, awaited.type)) {
                 awaitedAfterSettings = null
+                if (awaited.type == PermissionType.ACCESSIBILITY) {
+                    val queued = accessibilityRetryQueue.consumeIfValid()
+                    if (queued != null) {
+                        scope.launch { runCatching { queued.onRetry() } }
+                        return
+                    }
+                }
                 awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
             }
             return
+        }
+        if (isGranted(context, PermissionType.ACCESSIBILITY)) {
+            accessibilityRetryQueue.consumeIfValid()?.let { queued ->
+                scope.launch { runCatching { queued.onRetry() } }
+            }
         }
 
         if (_pendingRequest.value == null && !isGranted(context, PermissionType.OVERLAY)) {

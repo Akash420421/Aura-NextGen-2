@@ -274,6 +274,10 @@ dependencies {
   implementation("net.java.dev.jna:jna:5.13.0@aar")
   implementation("com.alphacephei:vosk-android:0.3.75@aar")
 
+  // On-device OCR text recognition (Jiwa label-pointing fallback when the
+  // Accessibility tree has no match). Bundled model — works fully offline.
+  implementation("com.google.mlkit:text-recognition:16.0.1")
+
   // Navigation
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)

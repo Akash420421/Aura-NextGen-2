@@ -256,14 +256,7 @@ class VolumeController(context: Context) {
             outcome
         }
 
-        if (normalizedStream == "music" && (outcomes.any { it.verified } || outcomes.any { it.errorReason == null && it.actualStep > 0 })) {
-            syncCommCallVolumeIfActive(
-                action = action,
-                requestedPercent = requestedPercent,
-                stepPercent = stepPercent,
-                steps = steps
-            )
-        }
+        // Never key call-stream volume adjustments off MODE_IN_COMMUNICATION when adjusting media volume.
 
         val movedAtLeastPartially = outcomes.all {
             it.verified || (
@@ -479,55 +472,6 @@ class VolumeController(context: Context) {
             isFixedVolume = false,
             securityError = secErr
         )
-    }
-
-    private fun syncCommCallVolumeIfActive(
-        action: String,
-        requestedPercent: Int?,
-        stepPercent: Int,
-        steps: Int?
-    ) {
-        val hasCommDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            runCatching { audioManager.communicationDevice != null }.getOrDefault(false)
-        } else {
-            false
-        }
-        val inComm = runCatching {
-            @Suppress("DEPRECATION")
-            val scoOn = audioManager.isBluetoothScoOn
-            audioManager.mode == AudioManager.MODE_IN_COMMUNICATION ||
-                audioManager.mode == AudioManager.MODE_IN_CALL ||
-                scoOn ||
-                hasCommDevice
-        }.getOrDefault(false)
-        if (!inComm) return
-
-        try {
-            val callStream = AudioManager.STREAM_VOICE_CALL
-            val maxVol = audioManager.getStreamMaxVolume(callStream).coerceAtLeast(1)
-            val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                runCatching { audioManager.getStreamMinVolume(callStream) }.getOrDefault(1).coerceIn(0, maxVol)
-            } else {
-                1.coerceAtMost(maxVol)
-            }
-            val cur = audioManager.getStreamVolume(callStream).coerceIn(minVol, maxVol)
-            val delta = max(steps ?: 1, (maxVol * (stepPercent.coerceIn(5, 50) / 100.0)).roundToInt())
-            val tgt = when (action) {
-                "set" -> (((requestedPercent ?: 50).coerceIn(0, 100) / 100.0) * maxVol).roundToInt().coerceIn(minVol, maxVol)
-                "increase" -> (cur + delta).coerceIn(minVol, maxVol)
-                "decrease" -> (cur - delta).coerceIn(minVol, maxVol)
-                "mute" -> minVol
-                "unmute" -> max(minVol + 1, (maxVol * 0.5).roundToInt()).coerceIn(minVol, maxVol)
-                else -> return
-            }
-            audioManager.setStreamVolume(callStream, tgt, 0)
-            val actualCall = audioManager.getStreamVolume(callStream).coerceIn(minVol, maxVol)
-            Log.d(TAG, "Synced STREAM_VOICE_CALL (hasCommDevice=$hasCommDevice): req=$tgt actual=$actualCall/$maxVol")
-        } catch (se: SecurityException) {
-            Log.w(TAG, "SecurityException syncing STREAM_VOICE_CALL: ${se.message}")
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed syncing STREAM_VOICE_CALL: ${e.message}")
-        }
     }
 
     private fun AudioManager.isVolumeFixedSafe(): Boolean =
