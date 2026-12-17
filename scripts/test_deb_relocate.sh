@@ -52,7 +52,7 @@ HOST_ARCH="$(dpkg --print-architecture)"
 REAL_DPKG="$(command -v dpkg.distrib || command -v dpkg)"
 cat > "$PREFIX/bin/dpkg.distrib" <<EOF
 #!$SH_BIN
-exec "$REAL_DPKG" --root="$SANDBOX" --admindir="$ADMINDIR" --force-architecture --force-depends --force-script-chrootless "\$@"
+PATH="\$PATH:/usr/sbin:/sbin" "$REAL_DPKG" --root="$SANDBOX" --admindir="$ADMINDIR" --force-architecture --force-depends --force-not-root --force-script-chrootless "\$@"
 EOF
 chmod 0755 "$PREFIX/bin/dpkg.distrib"
 
