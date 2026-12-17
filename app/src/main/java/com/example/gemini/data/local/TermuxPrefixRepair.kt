@@ -897,7 +897,7 @@ object TermuxPrefixRepair {
     }
 
     /**
-     * Rewrites foreign `/data/data/com.termux|ai.antigem` paths in `info/*.list`, `info/*.conffiles`,
+     * Rewrites foreign `/data/data/com.termux|ai.antigem` paths in `info/<pkg>.list`, `info/<pkg>.conffiles`,
      * `var/lib/dpkg/diversions`, and `Conffiles:` lines inside `var/lib/dpkg/status`.
      * Prevents EACCES (`Permission denied`) when upgrading/removing packages from upstream bootstrap archives.
      */
