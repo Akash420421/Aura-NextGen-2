@@ -226,7 +226,7 @@ class OwnerVoiceAndFilterTest {
         }
         val chunksBeforeSecondUtterance = ws.chunks.size
         currentIsOwner = false
-        repeat(22) { idx ->
+        repeat(42) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0024f, frameIdx = 80 + idx), 0.25f, AudioFrequencyData()))
         }

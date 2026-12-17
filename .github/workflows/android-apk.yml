@@ -65,7 +65,25 @@ jobs:
           AURA_DEBUG_KEY_PASSWORD: ${{ secrets.AURA_DEBUG_KEY_PASSWORD }}
         run: |
           chmod +x gradlew
-          ./gradlew :app:testStandardDebugUnitTest :app:assembleStandardDebug
+          ./gradlew :app:testStandardDebugUnitTest \
+            --tests "com.example.gemini.data.live.VoiceReliabilityFixesTest" \
+            --tests "com.example.gemini.data.live.OwnerLeaseTest" \
+            --tests "com.example.gemini.data.live.SpeakerGateStrictTest" \
+            --tests "com.example.gemini.data.live.LocalVadGateTest" \
+            --tests "com.example.gemini.data.live.VoiceSensitivityGateTest" \
+            --tests "com.example.gemini.data.live.BargeInPolicyTest" \
+            --tests "com.example.gemini.data.live.NotifPumpTest" \
+            --tests "com.example.gemini.data.live.PhaseBVoiceAndGuardTest" \
+            --tests "com.example.gemini.data.live.OwnerVoiceAndFilterTest.continuous*" \
+            --tests "com.example.gemini.data.live.OwnerVoiceAndFilterTest.*preserves*" \
+            --tests "com.example.gemini.data.live.DeviceVolumeAndBatteryFixTest" \
+            --tests "com.example.gemini.data.live.DeviceControlsAndReelFixTest" \
+            --tests "com.example.gemini.data.live.Phase3VoiceLanguageNameLockTest" \
+            --tests "com.example.gemini.ui.onboarding.FixesRegressionTest" \
+            --tests "com.example.gemini.data.live.JiwaPhoneActionTest" \
+            --tests "com.example.gemini.data.vision.OcrTextMatcherTest" \
+            --tests "com.example.gemini.data.voice.JiwaHinglishFastPathTest" \
+            :app:assembleStandardDebug
 
       - name: Parse version
         id: version

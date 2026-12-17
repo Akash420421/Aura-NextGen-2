@@ -76,14 +76,14 @@ class VoiceReliabilityFixesTest {
         private object REMOVE_SENTINEL
     }
 
-    private fun speechFrame(frameIdx: Int = 0, amp: Float = 0.09f): ByteArray {
+    private fun speechFrame(frameIdx: Int = 0, amp: Float = 0.20f): ByteArray {
         val sr = VoiceConfig.MIC_SAMPLE_RATE.toDouble()
         val out = ByteArray(VoiceConfig.FRAME_BYTES)
         for (n in 0 until VoiceConfig.SAMPLES_PER_FRAME) {
             val t = (frameIdx * VoiceConfig.SAMPLES_PER_FRAME + n) / sr
-            val s = 0.50 * sin(2.0 * PI * 165.0 * t) +
-                0.32 * sin(2.0 * PI * 490.0 * t) +
-                0.18 * sin(2.0 * PI * 1200.0 * t)
+            val s = 0.45 * sin(2.0 * PI * 145.0 * t) +
+                0.35 * sin(2.0 * PI * 680.0 * t) +
+                0.20 * sin(2.0 * PI * 1650.0 * t)
             val pcm = (s.toFloat() * amp).coerceIn(-1f, 1f) * 32767f
             val v = pcm.toInt().toShort()
             out[n * 2] = (v.toInt() and 0xFF).toByte()

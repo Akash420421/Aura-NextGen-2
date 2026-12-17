@@ -602,6 +602,8 @@ class VoiceSessionController(
         if (!sessionActive) return
         when (focusState) {
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT -> {
+                pausedByFocusLoss = true
+                uiCallbacks?.onFocusPausedChanged(true)
                 if (audioPlayer?.isPlaying() == true) {
                     audioPlayer?.pausePlayback()
                 }
@@ -612,6 +614,8 @@ class VoiceSessionController(
                 }
             }
             HeadsetAudioRouter.AudioFocusState.LOST -> {
+                pausedByFocusLoss = true
+                uiCallbacks?.onFocusPausedChanged(true)
                 audioPlayer?.flush()
                 headsetRouter?.endAssistantPlayback()
                 if (currentState == VoiceState.SPEAKING ||
