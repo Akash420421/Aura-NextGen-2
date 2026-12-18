@@ -128,6 +128,10 @@ object DeterministicVoiceCommand {
 
     private fun mapDevanagariControlPhrases(input: String): String {
         return input
+            .replace(Regex("""(?iu)\bmute\s+(?:हो\s*जाओ|हो\s*जा|कर\s*दो|कर\s*दे|करो|कर)(?![\u0900-\u097F])"""), "mute")
+            .replace(Regex("""(?iu)\b(?:mic|mike)\s+म्यूट(?:\s*(?:कर\s*दो|करो|कर))?(?![\u0900-\u097F])"""), "mic mute")
+            .replace(Regex("""(?iu)\b(?:call\s+|phone\s+)?(?:cut|kat)\s*(?:कर\s*के|करके|कर\s*दे|कर\s*दो|करो|कर|काट\s*दो)(?![\u0900-\u097F])"""), "cut karke")
+            .replace(Regex("""(?iu)\b(?:voice(?:\s*mode)?|session)\s*(?:बंद|ऑफ)\s*(?:कर\s*दो|कर\s*दे|करो)?(?![\u0900-\u097F])"""), "voice mode band karo")
             .replace(Regex("""(?<![\u0900-\u097F])(?:म्यूट\s*हो\s*जाओ|म्यूट\s*हो\s*जा|म्यूट\s*कर\s*दो|म्यूट\s*करो|माइक\s*म्यूट\s*करो|माइक\s*म्यूट|म्यूट)(?![\u0900-\u097F])"""), "mute")
             .replace(Regex("""(?<![\u0900-\u097F])(?:कट\s*कर\s*के|कट\s*करके|कट\s*कर\s*दे|कट\s*कर\s*दो|कट\s*करो|कट\s*कर|कॉल\s*कट\s*करो|कॉल\s*काट\s*दो|फोन\s*काट\s*दो|काट\s*दो)(?![\u0900-\u097F])"""), "cut karke")
             .replace(Regex("""(?<![\u0900-\u097F])(?:बोलना\s*बंद\s*करो|बंद\s*करो\s*बोलना|शांत\s*हो\s*जा|रुक\s*जाओ|रुक\s*जा|रुको|बस\s*करो|रोक\s*दो|स्टॉप)(?![\u0900-\u097F])"""), "stop")

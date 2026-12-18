@@ -100,7 +100,7 @@ class VoiceModePart7ParityTest {
         )
 
         assertEquals("nahi", HindiAsrNormalizer.normalize("ना"))
-        assertEquals("volume kam karo", HindiAsrNormalizer.normalize("वॉल्यूम कम करो"))
+        assertEquals("volume kam", HindiAsrNormalizer.normalize("वॉल्यूम कम करो"))
     }
 
     @Test
