@@ -158,10 +158,11 @@ class WebRtcStyleVadEngine : LocalVadEngine {
         val score =
             3.2f * (maxPitchCorr - 0.34f) +
                 2.6f * (speechRatio - 0.42f) -
-                2.2f * max(0f, speechFlatness - 0.55f) -
+                2.2f * max(0f, 0.28f - maxPitchCorr) -
+                3.2f * max(0f, speechFlatness - 0.48f) -
                 2.8f * max(0f, rumbleRatio - 0.40f) -
-                2.4f * max(0f, highRatio - 0.38f) -
-                1.8f * max(0f, zcr - 0.32f) -
+                3.2f * max(0f, highRatio - 0.30f) -
+                2.2f * max(0f, zcr - 0.28f) -
                 1.5f * max(0f, crestFactor - 5.2f) +
                 0.15f
 

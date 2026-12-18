@@ -767,7 +767,8 @@ class VoiceSessionController(
                 rawFrame = event.pcm16k,
                 amplitude = event.amplitude,
                 acoustic = acoustic ?: acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost),
-                speakerLockActive = speakerLockActive
+                speakerLockActive = speakerLockActive,
+                effectiveRmsDb = vadDecision.rmsDb
             )
             return
         }
@@ -1159,7 +1160,8 @@ class VoiceSessionController(
         rawFrame: ByteArray,
         amplitude: Float,
         acoustic: NonSpeechAcousticFilter.FrameAnalysis,
-        speakerLockActive: Boolean
+        speakerLockActive: Boolean,
+        effectiveRmsDb: Float = acoustic.rmsDb
     ) {
         if (continuousPreRollRing.size >= VoiceConfig.PRE_ROLL_FRAMES) {
             continuousPreRollRing.removeFirst()
@@ -1277,7 +1279,7 @@ class VoiceSessionController(
             ownerStage1Tried = false
         }
         pendingSpeakerFrames.add(acoustic.processedPcm.copyOf())
-        pendingSpeakerRmsSumDb += acoustic.rmsDb.toDouble()
+        pendingSpeakerRmsSumDb += maxOf(acoustic.rmsDb, effectiveRmsDb).toDouble()
         pendingSpeakerFrameCount++
         uiCallbacks?.onAmplitudeChanged(amplitude * 0.45f)
 
@@ -1428,6 +1430,7 @@ class VoiceSessionController(
         ownerStage1Tried = false
         pendingSpeakerPreRoll = emptyList()
         pendingSpeakerFrames.clear()
+        localVadGate.reset()
         VoiceDiagnostics.logBargeIn("rejected", "SPEAKER_GATE_CONTINUOUS", reason)
         uiCallbacks?.onAmplitudeChanged(0f)
         if (notifyHint) {

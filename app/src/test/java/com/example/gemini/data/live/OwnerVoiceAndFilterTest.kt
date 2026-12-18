@@ -356,10 +356,10 @@ class OwnerVoiceAndFilterTest {
         assertTrue(controller.isMuted.value)
         assertTrue(lastMutedUi)
 
-        // Unmute + focus loss then regain updates focusPaused cleanly
+        // Unmute + focus loss (e.g. Reels/media) keeps mic unpaused and focus gain keeps it active
         controller.driveEventForTest(VoiceSessionController.VoiceEvent.SetMuted(false))
         controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.LOST))
-        assertTrue(focusPaused)
+        assertFalse(focusPaused)
         controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.GAINED))
         assertFalse(focusPaused)
     }
