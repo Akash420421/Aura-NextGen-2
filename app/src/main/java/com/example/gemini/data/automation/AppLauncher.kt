@@ -136,6 +136,10 @@ object AppLauncher {
     )
 
     fun findMatchingApps(context: Context, spokenName: String): List<InstalledApp> {
+        return resolveMatchingApps(getLaunchableApps(context), spokenName)
+    }
+
+    internal fun resolveMatchingApps(allApps: List<InstalledApp>, spokenName: String): List<InstalledApp> {
         val rawQuery = spokenName.trim().lowercase()
         if (rawQuery.isEmpty()) return emptyList()
 
@@ -146,13 +150,15 @@ object AppLauncher {
 
         val isPhoneQuery = cleanQuery in listOf("phone", "dialer", "calling app", "phone dialer", "call app", "call", "calling")
 
-        val allApps = getLaunchableApps(context)
         val apps = if (isPhoneQuery) {
             // Strictly exclude PhonePe when the user specifically requests Phone / Calling / Dialer
             allApps.filter { !it.label.lowercase().startsWith("phonepe") && !it.packageName.lowercase().contains("phonepe") }
         } else {
             allApps
         }
+
+        val exactMatches = apps.filter { it.label.lowercase() == cleanQuery }
+        if (exactMatches.isNotEmpty()) return exactMatches
 
         SPOKEN_ALIASES[cleanQuery]?.let { candidates ->
             for (candidate in candidates) {
@@ -164,9 +170,6 @@ object AppLauncher {
                 if (hit.isNotEmpty()) return hit
             }
         }
-
-        val exactMatches = apps.filter { it.label.lowercase() == cleanQuery }
-        if (exactMatches.isNotEmpty()) return exactMatches
 
         val startsWithMatches = apps.filter { it.label.lowercase().startsWith(cleanQuery) }
         if (startsWithMatches.isNotEmpty()) return startsWithMatches
@@ -186,6 +189,50 @@ object AppLauncher {
         }
 
         return emptyList()
+    }
+
+    internal sealed class LaunchDecision {
+        data class Launch(val app: InstalledApp, val appNumber: Int) : LaunchDecision()
+        data class Ambiguous(val candidates: List<InstalledApp>) : LaunchDecision()
+        object Empty : LaunchDecision()
+    }
+
+    internal fun planOpenAppDecision(
+        matches: List<InstalledApp>,
+        spokenName: String,
+        appNumber: Int? = null,
+        isDualProfileOnFirst: Boolean = false
+    ): LaunchDecision {
+        if (matches.isEmpty()) return LaunchDecision.Empty
+
+        var targetIndex: Int? = appNumber?.let { it - 1 }
+        if (targetIndex == null) {
+            val rawLower = spokenName.lowercase()
+            if (rawLower.contains(Regex("\\b(2|2nd|second|dual)\\b"))) {
+                targetIndex = 1
+            } else if (rawLower.contains(Regex("\\b(1|1st|first)\\b"))) {
+                targetIndex = 0
+            }
+        }
+
+        val isDual = matches.size >= 2 || isDualProfileOnFirst
+        if (!isDual) {
+            return LaunchDecision.Launch(matches[0], 1)
+        }
+
+        if (targetIndex != null && targetIndex in matches.indices) {
+            return LaunchDecision.Launch(matches[targetIndex], targetIndex + 1)
+        }
+
+        if (targetIndex != null && matches.size == 1) {
+            return LaunchDecision.Launch(matches[0], targetIndex + 1)
+        }
+
+        val displayMatches = if (matches.size >= 2) matches else listOf(
+            matches[0],
+            matches[0].copy(label = "${matches[0].label} 2", isDualOrWorkProfile = true)
+        )
+        return LaunchDecision.Ambiguous(displayMatches)
     }
 
     fun isDualAppEnabled(context: Context, packageName: String): Boolean {
@@ -300,49 +347,23 @@ object AppLauncher {
             return OpenAppResult.NotFound(spokenName)
         }
 
-        var targetIndex: Int? = appNumber?.let { it - 1 }
-        if (targetIndex == null) {
-            val rawLower = spokenName.lowercase()
-            if (rawLower.contains(Regex("\\b(2|2nd|second|dual)\\b"))) {
-                targetIndex = 1
-            } else if (rawLower.contains(Regex("\\b(1|1st|first)\\b"))) {
-                targetIndex = 0
+        return when (val decision = planOpenAppDecision(
+            matches = matches,
+            spokenName = spokenName,
+            appNumber = appNumber,
+            isDualProfileOnFirst = isDualAppEnabled(context, matches[0].packageName)
+        )) {
+            is LaunchDecision.Launch -> {
+                val success = launchInstalledApp(context, decision.app, decision.appNumber)
+                if (success) OpenAppResult.Success(decision.app) else OpenAppResult.Failure
             }
+            is LaunchDecision.Ambiguous -> OpenAppResult.MultipleFound(spokenName, decision.candidates)
+            LaunchDecision.Empty -> OpenAppResult.NotFound(spokenName)
         }
-
-        val isDual = matches.size >= 2 || isDualAppEnabled(context, matches[0].packageName)
-
-        if (!isDual) {
-            val success = launchInstalledApp(context, matches[0], 1)
-            return if (success) OpenAppResult.Success(matches[0]) else OpenAppResult.Failure
-        }
-
-        if (targetIndex != null && targetIndex in matches.indices) {
-            val targetNum = targetIndex + 1
-            val selectedApp = matches[targetIndex]
-            val success = launchInstalledApp(context, selectedApp, targetNum)
-            return if (success) OpenAppResult.Success(selectedApp) else OpenAppResult.Failure
-        }
-
-        if (targetIndex != null && matches.size == 1) {
-            val targetNum = targetIndex + 1
-            val success = launchInstalledApp(context, matches[0], targetNum)
-            return if (success) OpenAppResult.Success(matches[0]) else OpenAppResult.Failure
-        }
-
-        val displayMatches = if (matches.size >= 2) matches else listOf(
-            matches[0],
-            matches[0].copy(label = "${matches[0].label} 2", isDualOrWorkProfile = true)
-        )
-        return OpenAppResult.MultipleFound(spokenName, displayMatches)
     }
 
     fun launchApp(context: Context, appName: String, appNumber: Int? = null): Boolean {
-        return when (openAppResult(context, appName, appNumber)) {
-            is OpenAppResult.Success -> true
-            is OpenAppResult.MultipleFound -> true
-            else -> false
-        }
+        return openAppResult(context, appName, appNumber) is OpenAppResult.Success
     }
 
     fun launchInstalledApp(context: Context, app: InstalledApp, appNumber: Int = 1): Boolean {

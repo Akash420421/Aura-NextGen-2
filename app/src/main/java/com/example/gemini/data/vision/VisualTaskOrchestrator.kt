@@ -2436,7 +2436,7 @@ class VisualTaskOrchestrator(
         val service = AutomationAccessibilityService.instance
         if (service == null) {
             requestAccessibilityPopup("Screen inspection")
-            return@withContext "Screen context unavailable: Accessibility Service is not active. Permission popup shown to the user."
+            return@withContext "Screen context unavailable: Accessibility service is not enabled/unavailable. Permission popup shown to the user."
         }
 
         // If a UI tap/scroll just happened very recently, briefly settle for WebView DOM / window transition
@@ -2488,15 +2488,21 @@ class VisualTaskOrchestrator(
         val snapTime = java.text.SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(java.util.Date())
         val pkgName = root?.packageName?.toString() ?: service.foregroundPackage ?: "unknown"
         val otpNotice = buildRelevantOtpNotice(elements)
+        val isGenericSettings = com.example.gemini.data.live.DeviceControlHelper.isGenericSettingsDashboard(root)
         val freshStamp = "[LIVE SCREEN SNAPSHOT #$seq @ $snapTime | APP=$pkgName — Treat THIS snapshot as the ONLY current ground truth; ignore any older screen memory!]\n"
+        val settingsBanner = if (isGenericSettings) {
+            "[SCREEN CHECK: Generic Android Settings dashboard is open, NOT Accessibility or a specific Settings sub-page.]\n"
+        } else {
+            ""
+        }
         val screenSource = if (screenCaptureManager.hasRecentFrame()) {
-            "$freshStamp[Screen share active: visual frame + refreshed multi-window accessibility tree.]\n"
+            "$freshStamp$settingsBanner[Screen share active: visual frame + refreshed multi-window accessibility tree.]\n"
         } else {
             val flowDetected = groundingEngine.isGoogleFlowSurface(elements)
             if (flowDetected) {
-                "$freshStamp[Google Flow detected. Labeled accessibility controls are available. Screen coordinates require Screen Share.]\n"
+                "$freshStamp$settingsBanner[Google Flow detected. Labeled accessibility controls are available. Screen coordinates require Screen Share.]\n"
             } else {
-                "$freshStamp[Refreshed multi-window accessibility tree (including Chrome WebView & popup menus). Target by element_id, exact label, or icon synonym.]\n"
+                "$freshStamp$settingsBanner[Refreshed multi-window accessibility tree (including Chrome WebView & popup menus). Target by element_id, exact label, or icon synonym.]\n"
             }
         }
         val summary = screenSource + groundingEngine.formatElementsSummary(elements, root) + otpNotice

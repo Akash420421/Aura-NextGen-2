@@ -559,26 +559,45 @@ fun ChatScreen(
         if (result.resultCode == android.app.Activity.RESULT_OK && result.data != null) {
             val projectionManager = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as? android.media.projection.MediaProjectionManager
             if (projectionManager != null) {
-                try {
-                    val projection = projectionManager.getMediaProjection(result.resultCode, result.data!!)
-                    if (projection != null) {
-                        val metrics = context.resources.displayMetrics
+                val resultData = result.data!!
+                scope.launch {
+                    try {
                         if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
                             com.example.gemini.data.live.AuraLiveVoiceManager.startSession(context)
+                            if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+                                Toast.makeText(context, "Enable Accessibility & permissions to start Voice Mode before screen sharing.", Toast.LENGTH_SHORT).show()
+                                return@launch
+                            }
                         }
-                        val started = com.example.gemini.data.vision.ScreenCaptureManager.getInstance().startCapture(projection, metrics) { jpeg ->
-                            com.example.gemini.data.live.AuraLiveVoiceManager.sendScreenFrame(jpeg)
+                        repeat(12) {
+                            if (com.example.gemini.data.live.AuraLiveVoiceService.isRunning()) return@repeat
+                            delay(50L)
                         }
-                        if (started) {
-                            Toast.makeText(context, "Screen sharing live. Jarvis is viewing your screen.", Toast.LENGTH_SHORT).show()
+                        com.example.gemini.data.live.AuraLiveVoiceService.elevateToMediaProjection()
+                        val projection = projectionManager.getMediaProjection(result.resultCode, resultData)
+                        if (projection != null) {
+                            val metrics = context.resources.displayMetrics
+                            val captureMgr = com.example.gemini.data.vision.ScreenCaptureManager.getInstance()
+                            captureMgr.onStoppedListener = {
+                                com.example.gemini.data.live.AuraLiveVoiceService.demoteFromMediaProjection()
+                            }
+                            val started = captureMgr.startCapture(projection, metrics) { jpeg ->
+                                com.example.gemini.data.live.AuraLiveVoiceManager.sendScreenFrame(jpeg)
+                            }
+                            if (started) {
+                                Toast.makeText(context, "Screen sharing live. Aura is viewing your screen.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                com.example.gemini.data.live.AuraLiveVoiceService.demoteFromMediaProjection()
+                                Toast.makeText(context, "Could not start screen sharing", Toast.LENGTH_SHORT).show()
+                            }
                         } else {
-                            Toast.makeText(context, "Could not start screen sharing", Toast.LENGTH_SHORT).show()
+                            com.example.gemini.data.live.AuraLiveVoiceService.demoteFromMediaProjection()
+                            Toast.makeText(context, "Could not obtain screen projection", Toast.LENGTH_SHORT).show()
                         }
-                    } else {
-                        Toast.makeText(context, "Could not obtain screen projection", Toast.LENGTH_SHORT).show()
+                    } catch (e: Exception) {
+                        com.example.gemini.data.live.AuraLiveVoiceService.demoteFromMediaProjection()
+                        Toast.makeText(context, "Screen share error: ${e.message}", Toast.LENGTH_SHORT).show()
                     }
-                } catch (e: Exception) {
-                    Toast.makeText(context, "Screen share error: ${e.message}", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -3796,6 +3815,7 @@ fun ChatScreen(
                                 val scm = com.example.gemini.data.vision.ScreenCaptureManager.getInstance()
                                 if (scm.isSharing.value) {
                                     scm.stopCapture()
+                                    com.example.gemini.data.live.AuraLiveVoiceService.demoteFromMediaProjection()
                                     Toast.makeText(context, "Screen sharing stopped", Toast.LENGTH_SHORT).show()
                                 } else {
                                     val projectionManager = context.getSystemService(android.content.Context.MEDIA_PROJECTION_SERVICE) as? android.media.projection.MediaProjectionManager

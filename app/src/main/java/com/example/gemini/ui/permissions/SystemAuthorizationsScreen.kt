@@ -309,12 +309,12 @@ fun SystemAuthorizationsScreen(
                     onClick = {
                         val missing = mutableListOf<String>()
                         if (!hasMic) missing.add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotif) {
+                            missing.add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
                         if (!hasLoc) {
                             missing.add(Manifest.permission.ACCESS_FINE_LOCATION)
                             missing.add(Manifest.permission.ACCESS_COARSE_LOCATION)
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotif) {
-                            missing.add(Manifest.permission.POST_NOTIFICATIONS)
                         }
                         if (!hasContacts) missing.add(Manifest.permission.READ_CONTACTS)
                         if (!hasPhone) missing.add(Manifest.permission.CALL_PHONE)
@@ -325,10 +325,10 @@ fun SystemAuthorizationsScreen(
 
                         if (missing.isNotEmpty()) {
                             allLauncher.launch(missing.toTypedArray())
-                        } else if (!hasOverlay) {
-                            requestOverlay(context)
                         } else if (!hasA11y) {
                             openA11ySettings(context)
+                        } else if (!hasOverlay) {
+                            requestOverlay(context)
                         } else if (!hasBattery) {
                             requestIgnoreBattery(context)
                         } else {
@@ -510,10 +510,7 @@ private fun requestOverlay(context: Context) {
 }
 
 private fun openA11ySettings(context: Context) {
-    try {
-        val intent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-        context.startActivity(intent)
-    } catch (_: Exception) {}
+    com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
 }
 
 private fun requestIgnoreBattery(context: Context) {

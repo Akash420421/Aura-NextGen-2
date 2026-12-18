@@ -217,11 +217,15 @@ class AutomationAccessibilityService : AccessibilityService() {
         val prev = instance
         if (prev != null && prev !== this) {
             Log.w(TAG, "Stale AutomationAccessibilityService instance detected; cleaning old reference")
-            runCatching { prev.releaseServiceResources() }
+            runCatching { prev.releaseServiceResources(clearInstance = true) }
         }
         instance = this
         _isConnected.value = true
         cancelWatchdogNotification(applicationContext)
+        val nowMs = System.currentTimeMillis()
+        val enabledInSettings = runCatching { AndroidAutomation.isServiceEnabledInSettings(applicationContext) }.getOrDefault(true)
+        val voiceActive = runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.isLive() }.getOrDefault(false)
+        Log.i(TAG, "onServiceConnected ts=$nowMs enabled=$enabledInSettings connected=true voiceActive=$voiceActive")
         runCatching {
             applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                 .edit()
@@ -231,30 +235,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 .apply()
         }
         AuraPermissionGate.onAccessibilityServiceConnected(applicationContext)
-        Log.i(TAG, "AutomationAccessibilityService connected")
-
-        runCatching {
-            AndroidAutomation.hasDuplicateEntries(this)
-            val prefs = applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-            if (!prefs.getBoolean(KEY_BATTERY_OPT_SHOWN, false)) {
-                prefs.edit().putBoolean(KEY_BATTERY_OPT_SHOWN, true).apply()
-                if (!AuraPermissionGate.isBatteryOptimizationIgnored(applicationContext)) {
-                    AuraPermissionGate.requestBatteryOptimization(applicationContext)
-                }
-            }
-            if (!prefs.getBoolean(KEY_OEM_AUTOSTART_SHOWN, false) && AuraPermissionGate.isOemAutoStartDevice()) {
-                prefs.edit().putBoolean(KEY_OEM_AUTOSTART_SHOWN, true).apply()
-                postWatchdogNotification(
-                    context = applicationContext,
-                    title = "Keep Aura AI Automation Active",
-                    message = "Background auto-start enable karein taaki ${Build.MANUFACTURER} battery saver service band na kare.",
-                    targetIntent = AuraPermissionGate.buildOemAutoStartIntent(applicationContext),
-                    notifId = OEM_AUTOSTART_NOTIF_ID
-                )
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "Post-connect resilience setup failed", err)
-        }
+        runCatching { AndroidAutomation.hasDuplicateEntries(this) }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -310,74 +291,41 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    private fun releaseServiceResources() {
+    private fun releaseServiceResources(clearInstance: Boolean = false) {
         stopContinuousScroll("service_disconnected")
         adSkipWatcherJob?.cancel()
         adSkipWatcherJob = null
         mainHandler.removeCallbacksAndMessages(null)
-        if (instance === this) {
+        if (clearInstance && instance === this) {
             instance = null
             _isConnected.value = false
             _activePackage.value = null
         }
     }
 
-    private fun handleServiceDisconnected(reason: String) {
-        releaseServiceResources()
-        if (deathHandled) return
+    private fun handleServiceDisconnected(reason: String, clearInstance: Boolean) {
+        val wasFirst = !deathHandled
         deathHandled = true
-        runCatching {
-            applicationContext.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putLong(KEY_LAST_DEATH_AT_MS, System.currentTimeMillis())
-                .putString(KEY_LAST_DEATH_REASON, reason)
-                .apply()
-            if (AndroidAutomation.isServiceEnabledInSettings(this)) {
-                Log.w(TAG, "Accessibility service disconnected ($reason) while still enabled in Settings")
-                postWatchdogNotification(
-                    context = this,
-                    title = "Aura AI Automation Stopped",
-                    message = "Accessibility Service band ho gayi. Tap karke ON karo."
-                )
+        val app = applicationContext
+        val nowMs = System.currentTimeMillis()
+        val enabledInSettings = runCatching { AndroidAutomation.isServiceEnabledInSettings(app) }.getOrDefault(false)
+        val voiceActive = runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.isLive() }.getOrDefault(false)
+        Log.w(TAG, "$reason ts=$nowMs enabled=$enabledInSettings connected=${!clearInstance && instance === this} voiceActive=$voiceActive")
+        releaseServiceResources(clearInstance = clearInstance)
+        if (wasFirst && voiceActive) {
+            runCatching {
+                com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceDropped(app, reason)
             }
         }
     }
 
     override fun onDestroy() {
-        handleServiceDisconnected("onDestroy")
+        handleServiceDisconnected("onDestroy", clearInstance = true)
         super.onDestroy()
     }
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
-        val app = applicationContext
-        releaseServiceResources()
-        runCatching {
-            app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                .edit()
-                .putLong(KEY_LAST_UNBIND_AT_MS, System.currentTimeMillis())
-                .apply()
-        }
-        unbindGraceRunnable?.let { mainHandler.removeCallbacks(it) }
-        val graceCheck = Runnable {
-            unbindGraceRunnable = null
-            if (instance == null && AndroidAutomation.isServiceEnabledInSettings(app)) {
-                Log.w(TAG, "Accessibility service still unbound after ${UNBIND_GRACE_MS}ms grace while enabled in Settings")
-                runCatching {
-                    app.getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
-                        .edit()
-                        .putLong(KEY_LAST_DEATH_AT_MS, System.currentTimeMillis())
-                        .putString(KEY_LAST_DEATH_REASON, "onUnbind_timeout")
-                        .apply()
-                }
-                postWatchdogNotification(
-                    context = app,
-                    title = "Aura AI Automation Stopped",
-                    message = "Accessibility Service band ho gayi. Tap karke ON karo."
-                )
-            }
-        }
-        unbindGraceRunnable = graceCheck
-        mainHandler.postDelayed(graceCheck, UNBIND_GRACE_MS)
+        handleServiceDisconnected("onUnbind", clearInstance = false)
         return super.onUnbind(intent)
     }
 

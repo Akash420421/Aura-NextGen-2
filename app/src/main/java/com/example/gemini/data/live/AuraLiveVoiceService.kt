@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.gemini.MainActivity
 import com.example.gemini.R
+import com.example.gemini.data.vision.ScreenCaptureManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -35,9 +36,27 @@ class AuraLiveVoiceService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    data class VoiceNotificationSpec(
+        val channelId: String,
+        val channelName: String,
+        val channelImportance: Int,
+        val category: String,
+        val title: String,
+        val text: String,
+        val actionLabel: String,
+        val ongoing: Boolean,
+        val lockscreenVisibility: Int
+    )
+
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        activeInstance = this
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        activeInstance = this
         ensureChannel()
 
         if (intent?.action == ACTION_STOP) {
@@ -46,17 +65,10 @@ class AuraLiveVoiceService : Service() {
             return START_NOT_STICKY
         }
 
-        val started = runCatching {
-            val n = buildNotification("Connecting to Gemini Live...")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
-            } else {
-                startForeground(NOTIF_ID, n)
-            }
-        }
+        val started = ensureForegroundService("Voice Mode active")
 
-        if (started.isFailure) {
-            android.util.Log.w(TAG, "Live Voice Service could not go foreground: ${started.exceptionOrNull()}")
+        if (!started) {
+            android.util.Log.w(TAG, "Live Voice Service could not go foreground")
             stopSelf()
             return START_NOT_STICKY
         }
@@ -105,12 +117,12 @@ class AuraLiveVoiceService : Service() {
 
                 val status = when (phase) {
                     AuraLiveVoiceManager.Phase.CONNECTING -> "Connecting to Gemini Live..."
-                    AuraLiveVoiceManager.Phase.IDLE_READY -> "Speak to ask"
-                    AuraLiveVoiceManager.Phase.LISTENING -> "Jarvis listening..."
-                    AuraLiveVoiceManager.Phase.THINKING -> "Jarvis thinking..."
-                    AuraLiveVoiceManager.Phase.WORKING -> "Jarvis working..."
-                    AuraLiveVoiceManager.Phase.SPEAKING -> "Jarvis speaking..."
-                    AuraLiveVoiceManager.Phase.MUTED -> "Jarvis muted"
+                    AuraLiveVoiceManager.Phase.IDLE_READY -> "Voice Mode active"
+                    AuraLiveVoiceManager.Phase.LISTENING -> "Listening..."
+                    AuraLiveVoiceManager.Phase.THINKING -> "Thinking..."
+                    AuraLiveVoiceManager.Phase.WORKING -> "Working..."
+                    AuraLiveVoiceManager.Phase.SPEAKING -> "Speaking..."
+                    AuraLiveVoiceManager.Phase.MUTED -> "Muted"
                     AuraLiveVoiceManager.Phase.IDLE -> "Idle"
                 }
 
@@ -124,13 +136,90 @@ class AuraLiveVoiceService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun computeForegroundServiceTypes(includeMediaProjection: Boolean): Int {
+        var types = 0
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (includeMediaProjection || ScreenCaptureManager.getInstance().isSharing.value) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+            if (includeMediaProjection || ScreenCaptureManager.getInstance().isSharing.value) {
+                types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            }
+        }
+        return types
+    }
+
+    private fun ensureForegroundService(status: String, includeMediaProjection: Boolean = false): Boolean {
+        ensureChannel()
+        val combinedTypes = computeForegroundServiceTypes(includeMediaProjection = includeMediaProjection)
+        val n = buildNotification(status)
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIF_ID, n, combinedTypes)
+            } else {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIF_ID, n)
+            }
+            true
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "startForeground(types=$combinedTypes) failed: ${e.message}")
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
+                } else {
+                    @Suppress("DEPRECATION")
+                    startForeground(NOTIF_ID, n)
+                }
+                true
+            } catch (fallbackEx: Exception) {
+                android.util.Log.w(TAG, "startForeground MICROPHONE fallback failed: ${fallbackEx.message}")
+                runCatching {
+                    @Suppress("DEPRECATION")
+                    startForeground(NOTIF_ID, n)
+                }.isSuccess
+            }
+        }
+    }
+
+    fun elevateToMediaProjection(): Boolean {
+        return try {
+            val status = if (AuraLiveVoiceManager.phase.value == AuraLiveVoiceManager.Phase.SPEAKING) {
+                "Voice Mode · Screen sharing"
+            } else {
+                "Voice Mode active · Screen sharing"
+            }
+            val ok = ensureForegroundService(status, includeMediaProjection = true)
+            if (ok) {
+                android.util.Log.i(TAG, "Foreground service elevated to include MEDIA_PROJECTION")
+            }
+            ok
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Failed to elevate to MEDIA_PROJECTION: ${e.message}")
+            false
+        }
+    }
+
+    fun demoteFromMediaProjection() {
+        try {
+            ensureForegroundService("Voice Mode active", includeMediaProjection = false)
+            android.util.Log.i(TAG, "Foreground service demoted from MEDIA_PROJECTION")
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "Failed to demote from MEDIA_PROJECTION: ${e.message}")
+        }
+    }
+
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val nm = getSystemService(NotificationManager::class.java)
         if (nm.getNotificationChannel(CHANNEL_ID) == null) {
             nm.createNotificationChannel(
-                NotificationChannel(CHANNEL_ID, "Jarvis Live Voice Mode", NotificationManager.IMPORTANCE_LOW).apply {
-                    description = "Active while speaking live with Jarvis / Gemini Live"
+                NotificationChannel(CHANNEL_ID, CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW).apply {
+                    description = "Active while Aura Voice Mode is listening"
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                     setShowBadge(false)
                 }
             )
@@ -138,6 +227,7 @@ class AuraLiveVoiceService : Service() {
     }
 
     private fun buildNotification(statusText: String): Notification {
+        val spec = buildNotificationSpec(statusText)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val openIntent = PendingIntent.getActivity(
             this, 0,
@@ -150,20 +240,23 @@ class AuraLiveVoiceService : Service() {
             flags
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        return NotificationCompat.Builder(this, spec.channelId)
             .setSmallIcon(R.drawable.ic_aura_notification)
-            .setContentTitle("Aura AI · Live Voice")
-            .setContentText(statusText)
-            .setOngoing(true)
+            .setContentTitle(spec.title)
+            .setContentText(spec.text)
+            .setOngoing(spec.ongoing)
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(spec.category)
+            .setVisibility(spec.lockscreenVisibility)
             .setContentIntent(openIntent)
-            .addAction(0, "End Voice Call", stopIntent)
+            .addAction(0, spec.actionLabel, stopIntent)
             .build()
     }
 
     override fun onDestroy() {
+        if (activeInstance === this) {
+            activeInstance = null
+        }
         statusJob?.cancel()
         scope.cancel()
         runCatching {
@@ -179,10 +272,35 @@ class AuraLiveVoiceService : Service() {
 
     companion object {
         private const val TAG = "AuraLiveVoiceService"
-        private const val CHANNEL_ID = "aura_live_voice"
+        const val CHANNEL_ID = "aura_voice_mode"
+        const val CHANNEL_NAME = "Voice Mode"
         private const val NOTIF_ID = 8842
         private const val WAKELOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L // 6 hours; re-acquired per phase
         const val ACTION_STOP = "com.example.gemini.live.STOP"
+
+        @Volatile
+        private var activeInstance: AuraLiveVoiceService? = null
+
+        internal fun buildNotificationSpec(statusText: String = "Voice Mode active"): VoiceNotificationSpec =
+            VoiceNotificationSpec(
+                channelId = CHANNEL_ID,
+                channelName = CHANNEL_NAME,
+                channelImportance = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) NotificationManager.IMPORTANCE_LOW else 2,
+                category = NotificationCompat.CATEGORY_SERVICE,
+                title = "Aura AI",
+                text = statusText.ifBlank { "Voice Mode active" },
+                actionLabel = "Stop",
+                ongoing = true,
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+            )
+
+        fun isRunning(): Boolean = activeInstance != null
+
+        fun elevateToMediaProjection(): Boolean = activeInstance?.elevateToMediaProjection() == true
+
+        fun demoteFromMediaProjection() {
+            activeInstance?.demoteFromMediaProjection()
+        }
 
         fun start(context: Context) {
             val granted = ContextCompat.checkSelfPermission(context, android.Manifest.permission.RECORD_AUDIO) ==

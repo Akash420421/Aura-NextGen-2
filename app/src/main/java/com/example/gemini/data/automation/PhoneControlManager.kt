@@ -1026,7 +1026,11 @@ class PhoneControlManager(private val context: Context) {
             "date_time" -> Triple("Date & Time Settings", Intent(Settings.ACTION_DATE_SETTINGS), emptyList<String>() to emptyList())
             "display" -> Triple("Display Settings", Intent(Settings.ACTION_DISPLAY_SETTINGS), emptyList<String>() to emptyList())
             "storage" -> Triple("Storage Settings", Intent(Settings.ACTION_INTERNAL_STORAGE_SETTINGS), emptyList<String>() to emptyList())
-            "accessibility" -> Triple("Accessibility Settings", Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS), emptyList<String>() to emptyList())
+            "accessibility" -> Triple(
+                "Aura AI Accessibility Settings",
+                com.example.gemini.data.permissions.AuraPermissionGate.buildAccessibilitySettingsIntents(context).first(),
+                emptyList<String>() to emptyList()
+            )
             else -> Triple("Settings ($canonical)", Intent(Settings.ACTION_SETTINGS), emptyList<String>() to emptyList())
         }
     }
@@ -1167,6 +1171,37 @@ class PhoneControlManager(private val context: Context) {
             }
         }
 
+        if (canonical == "accessibility") {
+            if (targetDesired == true && AutomationAccessibilityService.instance != null) {
+                return DeviceControlResult(
+                    success = true,
+                    verified = true,
+                    setting = "accessibility",
+                    state = "ON",
+                    message = "Aura AI Accessibility Service is already active (verified)."
+                )
+            }
+            val opened = com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
+            return DeviceControlResult(
+                success = opened,
+                verified = false,
+                setting = "accessibility",
+                state = if (AutomationAccessibilityService.instance != null) "ON" else "OFF",
+                permissionRequired = AutomationAccessibilityService.instance == null,
+                message = if (opened) {
+                    "Opened Aura AI Accessibility settings (Voice Mode stopped so Android allows toggling). Please turn ON/verify Aura AI Automation."
+                } else {
+                    "Could not open Android Accessibility settings."
+                }
+            )
+        }
+
+        val knownSpecificPanels = setOf(
+            "wifi", "bluetooth", "location", "mobile_data", "airplane", "hotspot",
+            "battery_saver", "dark_mode", "nfc", "volume_panel", "wifi_panel",
+            "bluetooth_panel", "location_settings", "eye_comfort", "night_light",
+            "night_display", "date_time", "display", "storage"
+        )
         val (title, intent, labelPair) = resolvePanelSpec(canonical)
         val launched = ActivityLauncherHelper.startActivitySafely(
             context,
@@ -1183,17 +1218,48 @@ class PhoneControlManager(private val context: Context) {
             )
         }
 
+        if (canonical !in knownSpecificPanels) {
+            return DeviceControlResult(
+                success = false,
+                verified = false,
+                setting = canonical,
+                message = "Setting '$canonical' has no direct OS toggle; opened general Android Settings only (unverified)."
+            )
+        }
+
         val (rowLabels, subLabels) = labelPair
         val svc = AutomationAccessibilityService.instance
         if (svc == null || rowLabels.isEmpty()) {
             val passive = rowLabels.isEmpty()
+            var fgPkg = svc?.foregroundPackage.orEmpty()
+            var mismatchNote: String? = null
+            if (passive && svc != null) {
+                delay(280)
+                val rootNow = svc.getActiveRootNode(forceRefresh = true)
+                fgPkg = rootNow?.packageName?.toString() ?: svc.foregroundPackage.orEmpty()
+                if (DeviceControlHelper.isGenericSettingsDashboard(rootNow, canonical)) {
+                    mismatchNote = "Opened Settings, but foreground screen appears to be the generic Settings home instead of '$title'."
+                }
+            }
+            if (mismatchNote != null) {
+                return DeviceControlResult(
+                    success = false,
+                    verified = false,
+                    setting = canonical,
+                    message = mismatchNote
+                )
+            }
             return DeviceControlResult(
                 success = passive,
-                verified = passive,
+                verified = passive && svc != null,
                 setting = canonical,
                 permissionRequired = !passive && svc == null,
-                message = if (passive) "Opened $title."
-                else "Opened $title. Enable Accessibility Service or tap the toggle directly."
+                message = if (passive) {
+                    if (svc != null) "Opened $title (screen=${fgPkg.ifBlank { "settings" }})."
+                    else "Opened $title intent (Accessibility unavailable to verify screen)."
+                } else {
+                    "Opened $title. Enable Accessibility Service or tap the toggle directly."
+                }
             )
         }
 
@@ -1237,6 +1303,14 @@ class PhoneControlManager(private val context: Context) {
 
     fun openDevicePanel(setting: String): String {
         val canonical = DeviceControlHelper.parseDeviceSettingArgs(setting).canonicalSetting
+        if (canonical == "accessibility") {
+            val ok = com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
+            return if (ok) {
+                "Opened Aura AI Accessibility settings (Voice Mode stopped so Android allows toggling)."
+            } else {
+                "Failed to open Accessibility settings."
+            }
+        }
         val (title, intent, _) = resolvePanelSpec(canonical)
         val ok = ActivityLauncherHelper.startActivitySafely(
             context,

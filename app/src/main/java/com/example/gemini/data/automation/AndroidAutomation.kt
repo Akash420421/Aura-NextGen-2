@@ -121,7 +121,7 @@ object AndroidAutomation {
     }
 
     fun openAccessibilitySettings(context: Context) {
-        runCatching { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
     }
 
     /** Turns the accessibility service on as the shell user or root (the picked ADB / Shizuku / root access), which also works when Android blocks it as a restricted setting. */

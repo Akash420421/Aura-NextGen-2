@@ -714,7 +714,7 @@ object DeviceControlHelper {
             norm in setOf("volume_panel", "volume", "sound") -> "volume_panel"
             norm in setOf("display", "brightness") -> "display"
             norm in setOf("storage") -> "storage"
-            norm in setOf("accessibility") -> "accessibility"
+            norm in setOf("accessibility") || norm.contains("accessibility") || norm.contains("a11y") || norm.contains("aura_automation") -> "accessibility"
             else -> norm
         }
         val enabled = parseBooleanAny(rawEnabled) ?: parseBooleanAny(rawValue)
@@ -882,5 +882,58 @@ object DeviceControlHelper {
         is Number -> raw.toInt()
         is String -> raw.trim().replace(Regex("[^0-9-]+"), "").toIntOrNull()
         else -> null
+    }
+
+    fun isGenericSettingsDashboard(
+        root: android.view.accessibility.AccessibilityNodeInfo?,
+        targetCanonical: String = ""
+    ): Boolean {
+        if (root == null) return false
+        val pkg = root.packageName?.toString().orEmpty()
+        val texts = ArrayList<String>(24)
+        fun collect(node: android.view.accessibility.AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 8 || texts.size >= 40) return
+            node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts += it }
+            node.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { texts += it }
+            for (i in 0 until node.childCount) {
+                collect(node.getChild(i), depth + 1)
+            }
+        }
+        collect(root, 0)
+        return isGenericSettingsDashboardText(pkg, texts, targetCanonical)
+    }
+
+    fun isGenericSettingsDashboardText(
+        pkgName: String,
+        visibleTexts: List<String>,
+        targetCanonical: String = ""
+    ): Boolean {
+        val pkgLower = pkgName.lowercase(Locale.ROOT)
+        if (!pkgLower.contains("settings")) return false
+        val target = targetCanonical.lowercase(Locale.ROOT).trim()
+        if (target == "settings" || target == "general_settings") return false
+
+        val joined = visibleTexts.joinToString(" | ").lowercase(Locale.ROOT)
+        val topTitle = visibleTexts.firstOrNull { it.isNotBlank() }?.lowercase(Locale.ROOT).orEmpty()
+        val targetMatchesHeader = when (target) {
+            "accessibility" -> topTitle.contains("accessibility") || topTitle.contains("aura")
+            "display" -> topTitle.contains("display") || topTitle.contains("brightness")
+            "storage" -> topTitle.contains("storage")
+            "date_time" -> topTitle.contains("date") && topTitle.contains("time")
+            "wifi", "wifi_panel" -> topTitle.contains("wi-fi") || topTitle.contains("wifi") || topTitle.contains("internet")
+            "bluetooth", "bluetooth_panel" -> topTitle.contains("bluetooth")
+            "location_settings", "location" -> topTitle.contains("location")
+            "" -> false
+            else -> target.split('_').any { part -> part.length >= 4 && topTitle.contains(part) }
+        }
+        if (targetMatchesHeader) return false
+
+        val dashboardSignals = listOf(
+            "network & internet", "connected devices", "apps", "notifications",
+            "battery", "sound & vibration", "display & brightness", "search settings",
+            "connections", "shortcuts & accessibility"
+        ).count { joined.contains(it) }
+        val looksLikeMainSettings = topTitle == "settings" || topTitle == "search settings"
+        return dashboardSignals >= 3 || (looksLikeMainSettings && dashboardSignals >= 2)
     }
 }

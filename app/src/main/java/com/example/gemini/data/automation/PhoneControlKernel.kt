@@ -419,8 +419,11 @@ object PhoneControlKernel {
                 "volume_panel" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) Settings.Panel.ACTION_VOLUME else Settings.ACTION_SOUND_SETTINGS
                 else -> return false to "Unknown settings intent '$key'"
             }
-            val intent = Intent(action)
-            val ok = launchSafely(context, intent)
+            val ok = if (key.equals("accessibility", ignoreCase = true)) {
+                com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
+            } else {
+                launchSafely(context, Intent(action))
+            }
             return if (ok) true to "Opened Android settings ($key)." else false to "Could not open Android settings for $key."
         }
 

@@ -137,10 +137,63 @@ object AuraPermissionGate {
         }
     }
 
+    private var onAccessibilityDismissedOrNotGranted: ((Context) -> Unit)? = null
+
+    fun setAccessibilityNotGrantedHandler(handler: ((Context) -> Unit)?) {
+        onAccessibilityDismissedOrNotGranted = handler
+    }
+
+    /**
+     * Part 7 parity: Opening Accessibility Settings while Live Voice is active triggers vivo ECM
+     * ("Unable to complete action during call") unless Voice Mode stops cleanly first.
+     */
+    fun buildAccessibilitySettingsIntents(context: Context): List<Intent> {
+        val app = context.applicationContext
+        val component = android.content.ComponentName(
+            app,
+            com.example.gemini.data.automation.AutomationAccessibilityService::class.java
+        )
+        val detailsIntent = Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS").apply {
+            putExtra(Intent.EXTRA_COMPONENT_NAME, component.flattenToString())
+            data = Uri.parse("package:${app.packageName}")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val listIntent = Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return listOf(detailsIntent, listIntent)
+    }
+
+    fun openAccessibilitySettingsSafely(context: Context, preservePending: Boolean = true): Boolean {
+        val app = context.applicationContext
+        if (com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+            Log.i(TAG, "Stopping active Live Voice before opening Accessibility Settings (preservePending=$preservePending)")
+            com.example.gemini.data.live.AuraLiveVoiceManager.stopSession(preservePendingAccessibility = preservePending)
+        }
+        val pm = app.packageManager
+        for (candidate in buildAccessibilitySettingsIntents(app)) {
+            val canResolve = runCatching { candidate.resolveActivity(pm) != null }.getOrDefault(true)
+            if (!canResolve) continue
+            val started = runCatching {
+                app.startActivity(candidate)
+                true
+            }.getOrDefault(false)
+            if (started) return true
+        }
+        return false
+    }
+
+    fun isAccessibilityEnabledInSettingsOrConnected(context: Context): Boolean {
+        val app = context.applicationContext
+        return com.example.gemini.data.automation.AutomationAccessibilityService.instance != null ||
+            com.example.gemini.data.automation.AndroidAutomation.isServiceEnabledInSettings(app)
+    }
+
     internal val accessibilityRetryQueue = PendingAccessibilityQueue()
 
     fun clearPendingAccessibility() {
         accessibilityRetryQueue.clear()
+        onAccessibilityDismissedOrNotGranted = null
         if (awaitedAfterSettings?.type == PermissionType.ACCESSIBILITY) {
             awaitedAfterSettings = null
         }
@@ -207,6 +260,7 @@ object AuraPermissionGate {
         title: String,
         message: String,
         allowLabel: String = "Allow",
+        bypassCooldown: Boolean = false,
         onRetry: (() -> Unit)? = null
     ): Boolean {
         if (isGranted(context, type)) {
@@ -216,14 +270,14 @@ object AuraPermissionGate {
         val now = System.currentTimeMillis()
         val lastAt = recentlyTriggeredAtMs[type] ?: 0L
         val activeOverlaySameType = activeBackgroundRequest?.type == type || _pendingRequest.value?.type == type
-        if (!ChatContextBridge.isMainActivityResumed && (activeOverlaySameType || (now - lastAt) < OVERLAY_COOLDOWN_MS)) {
+        if (!bypassCooldown && !ChatContextBridge.isMainActivityResumed && (activeOverlaySameType || (now - lastAt) < OVERLAY_COOLDOWN_MS)) {
             Log.i(TAG, "Suppressed duplicate permission overlay for $type (cooldown/active)")
             return false
         }
         val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
         val recentlyLaunchedSettings = !ChatContextBridge.isMainActivityResumed &&
             lastSettingsLaunchAtMs > 0L && (now - lastSettingsLaunchAtMs) < SETTINGS_GRACE_MS
-        if (!ChatContextBridge.isMainActivityResumed &&
+        if (!bypassCooldown && !ChatContextBridge.isMainActivityResumed &&
             (recentlyLaunchedSettings || fgPkg.contains("settings") || fgPkg.contains("permissioncontroller"))
         ) {
             // Do not overlay on top of Android Settings/PermissionController while user is actively granting permissions!
@@ -244,7 +298,7 @@ object AuraPermissionGate {
             Log.i(TAG, "Queued foreground permission prompt: $type ($title)")
         } else {
             activeBackgroundRequest = req
-            if (!isGranted(context, PermissionType.OVERLAY)) {
+            if (!isGranted(context, PermissionType.OVERLAY) || type == PermissionType.ACCESSIBILITY) {
                 _pendingRequest.value = req
             }
             PermissionOverlayService.show(context, req)
@@ -278,6 +332,9 @@ object AuraPermissionGate {
     fun requestAccessibility(
         context: Context,
         actionDescription: String = "screen inspection and control",
+        titleOverride: String? = null,
+        messageOverride: String? = null,
+        allowLabelOverride: String? = null,
         onRetry: (() -> Unit)? = null
     ): Boolean {
         if (onRetry != null && !isGranted(context, PermissionType.ACCESSIBILITY)) {
@@ -286,9 +343,11 @@ object AuraPermissionGate {
         return request(
             context = context,
             type = PermissionType.ACCESSIBILITY,
-            title = "Accessibility Access",
-            message = "Open Accessibility → Aura AI Automation and turn it ON for $actionDescription.",
-            allowLabel = "Open Settings",
+            title = titleOverride ?: "Accessibility Access",
+            message = messageOverride
+                ?: "Turn ON Aura AI Automation in Accessibility settings for $actionDescription.",
+            allowLabel = allowLabelOverride ?: "Open Accessibility",
+            bypassCooldown = titleOverride != null,
             onRetry = onRetry
         )
     }
@@ -426,7 +485,11 @@ object AuraPermissionGate {
             activeBackgroundRequest = null
         }
         if (requestId == null || hadA11yPending) {
+            val cb = onAccessibilityDismissedOrNotGranted
             clearPendingAccessibility()
+            if (cb != null) {
+                com.example.gemini.AntiGemApplication.appContext?.let { cb(it) }
+            }
         }
     }
 
@@ -469,6 +532,10 @@ object AuraPermissionGate {
         activeBackgroundRequest = null
         awaitedAfterSettings = request
         lastSettingsLaunchAtMs = System.currentTimeMillis()
+        if (request.type == PermissionType.ACCESSIBILITY) {
+            openAccessibilitySettingsSafely(context, preservePending = true)
+            return
+        }
         val pm = context.packageManager
         val intent = when (request.type) {
             PermissionType.NOTIFICATION_POLICY -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
@@ -520,14 +587,23 @@ object AuraPermissionGate {
         if (awaited != null) {
             if (isGranted(context, awaited.type)) {
                 awaitedAfterSettings = null
+                onAccessibilityDismissedOrNotGranted = null
                 if (awaited.type == PermissionType.ACCESSIBILITY) {
                     val queued = accessibilityRetryQueue.consumeIfValid()
                     if (queued != null) {
                         scope.launch { runCatching { queued.onRetry() } }
-                        return
+                    } else {
+                        awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
                     }
+                } else {
+                    awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
                 }
-                awaited.onRetry?.let { retry -> scope.launch { runCatching { retry() } } }
+            } else if (awaited.type == PermissionType.ACCESSIBILITY) {
+                awaitedAfterSettings = null
+                val cb = onAccessibilityDismissedOrNotGranted
+                accessibilityRetryQueue.clear()
+                onAccessibilityDismissedOrNotGranted = null
+                cb?.invoke(context.applicationContext)
             }
             return
         }

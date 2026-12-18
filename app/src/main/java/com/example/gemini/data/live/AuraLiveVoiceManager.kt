@@ -1,14 +1,18 @@
 package com.example.gemini.data.live
 
+import android.Manifest
 import android.accessibilityservice.AccessibilityService
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import com.example.gemini.data.actions.scroll.ScrollAction
 import com.example.gemini.data.actions.volume.VolumeAction
 import com.example.gemini.data.actions.whatsapp.WhatsAppImageAction
@@ -84,6 +88,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     @Volatile
     private var pendingStartAfterEnrollment: Boolean = false
+    @Volatile
+    private var pendingStartAfterAccessibility: Boolean = false
+    @Volatile
+    private var notifPermissionPromptedThisAttempt: Boolean = false
     @Volatile
     private var delegatedChatActiveInSession: Boolean = false
     @Volatile
@@ -582,9 +590,234 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
     }
 
+    internal enum class VoiceStartBlocker { MISSING_MIC, MISSING_NOTIFICATION, MISSING_ACCESSIBILITY }
+
+    internal fun evaluateStartGate(
+        hasMic: Boolean,
+        hasNotification: Boolean,
+        notificationRequired: Boolean,
+        hasAccessibilityConnected: Boolean
+    ): VoiceStartBlocker? = when {
+        !hasMic -> VoiceStartBlocker.MISSING_MIC
+        notificationRequired && !hasNotification -> VoiceStartBlocker.MISSING_NOTIFICATION
+        !hasAccessibilityConnected -> VoiceStartBlocker.MISSING_ACCESSIBILITY
+        else -> null
+    }
+
+    internal data class InspectScreenOutcome(
+        val status: String,
+        val verified: Boolean,
+        val foregroundApp: String,
+        val isShortVideoFeed: Boolean,
+        val screenSummary: String?,
+        val reason: String?,
+        val screenSharingActive: Boolean
+    ) {
+        fun toJson(): JSONObject = JSONObject().apply {
+            put("status", status)
+            put("verified", verified)
+            put("foreground_app", foregroundApp)
+            put("is_short_video_feed", isShortVideoFeed)
+            screenSummary?.let { put("screen_summary", it) }
+            reason?.let {
+                put("reason", it)
+                put("message", it)
+            }
+            put("screen_sharing_active", screenSharingActive)
+        }
+    }
+
+    internal fun evaluateInspectScreenOutcome(
+        pkg: String,
+        inspection: String,
+        isShortFeed: Boolean,
+        screenSharingActive: Boolean,
+        a11yConnected: Boolean
+    ): InspectScreenOutcome {
+        val unavailable = !a11yConnected ||
+            inspection.isBlank() ||
+            inspection.startsWith("Screen context unavailable", ignoreCase = true) ||
+            inspection.contains("Accessibility service is not", ignoreCase = true)
+        if (unavailable) {
+            val reason = inspection.ifBlank { "Accessibility service is not enabled/unavailable." }
+            return InspectScreenOutcome(
+                status = "error",
+                verified = false,
+                foregroundApp = pkg,
+                isShortVideoFeed = false,
+                screenSummary = null,
+                reason = reason,
+                screenSharingActive = screenSharingActive
+            )
+        }
+        val finalSummary = if (isShortFeed) {
+            "[ACTIVE MODE: SHORT VIDEO FEED (Reels/Shorts) — vertical scroll/swipe_reel advances next/prev video; left/right ONLY for explicit horizontal card swipes]\n$inspection"
+        } else {
+            inspection
+        }
+        return InspectScreenOutcome(
+            status = "success",
+            verified = true,
+            foregroundApp = pkg,
+            isShortVideoFeed = isShortFeed,
+            screenSummary = finalSummary,
+            reason = null,
+            screenSharingActive = screenSharingActive
+        )
+    }
+
+    internal fun buildInspectScreenResult(
+        pkg: String,
+        inspection: String,
+        isShortFeed: Boolean,
+        screenSharingActive: Boolean,
+        a11yConnected: Boolean
+    ): JSONObject = evaluateInspectScreenOutcome(
+        pkg = pkg,
+        inspection = inspection,
+        isShortFeed = isShortFeed,
+        screenSharingActive = screenSharingActive,
+        a11yConnected = a11yConnected
+    ).toJson()
+
+    internal fun onAccessibilityGateNotGranted(context: Context) {
+        val wasPending = pendingStartAfterAccessibility
+        pendingStartAfterAccessibility = false
+        if (!isLive() && wasPending) {
+            _phase.value = Phase.IDLE
+            _statusText.value = "Accessibility is still OFF — Voice Mode stayed stopped"
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(
+                    context.applicationContext,
+                    "Accessibility is still OFF. Voice Mode stayed stopped.",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    fun onAccessibilityServiceDropped(context: Context, reason: String = "disconnected") {
+        val app = context.applicationContext
+        appContext = app
+        if (!isLive() && !keepSessionAliveByUser) return
+        Log.w(TAG, "[A11yDrop] ts=${System.currentTimeMillis()} reason=$reason voiceActive=true -> stopping Voice Mode")
+        stopSession(preservePendingAccessibility = true)
+        pendingStartAfterAccessibility = true
+        _statusText.value = "Accessibility disconnected — Fix & Resume"
+        com.example.gemini.data.permissions.AuraPermissionGate.setAccessibilityNotGrantedHandler { ctx ->
+            onAccessibilityGateNotGranted(ctx)
+        }
+        com.example.gemini.data.permissions.AuraPermissionGate.requestAccessibility(
+            context = app,
+            actionDescription = "resuming Voice Mode",
+            titleOverride = "Accessibility Disconnected",
+            messageOverride = "Aura AI Automation stopped ($reason). Tap Fix & Resume to turn it back ON — Voice Mode will auto-resume when connected.",
+            allowLabelOverride = "Fix & Resume"
+        ) {
+            if (pendingStartAfterAccessibility) {
+                pendingStartAfterAccessibility = false
+                startSession(app, skipEnrollmentCheck = true)
+            }
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Toast.makeText(
+                app,
+                "Accessibility turned off — Voice Mode stopped. Tap Fix & Resume.",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
     fun startSession(context: Context, skipEnrollmentCheck: Boolean = false) {
         if (isLive()) return
-        appContext = context.applicationContext
+        val app = context.applicationContext
+        appContext = app
+        val hasMic = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        val notifRequired = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        val hasNotif = !notifRequired || ContextCompat.checkSelfPermission(
+            app,
+            Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasA11yConnected = AutomationAccessibilityService.instance != null
+
+        when (evaluateStartGate(
+            hasMic = hasMic,
+            hasNotification = hasNotif,
+            notificationRequired = notifRequired && !notifPermissionPromptedThisAttempt,
+            hasAccessibilityConnected = hasA11yConnected
+        )) {
+            VoiceStartBlocker.MISSING_MIC -> {
+                keepSessionAliveByUser = false
+                _phase.value = Phase.IDLE
+                _statusText.value = "Microphone permission required"
+                com.example.gemini.data.permissions.AuraPermissionGate.request(
+                    context = app,
+                    type = com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.RECORD_AUDIO,
+                    title = "Microphone Access",
+                    message = "Allow microphone access to start Aura Voice Mode.",
+                    allowLabel = "Allow"
+                ) {
+                    startSession(app, skipEnrollmentCheck)
+                }
+                return
+            }
+            VoiceStartBlocker.MISSING_NOTIFICATION -> {
+                notifPermissionPromptedThisAttempt = true
+                keepSessionAliveByUser = false
+                _phase.value = Phase.IDLE
+                _statusText.value = "Notification permission required"
+                com.example.gemini.data.permissions.AuraPermissionGate.request(
+                    context = app,
+                    type = com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.POST_NOTIFICATIONS,
+                    title = "Notification Access",
+                    message = "Allow notifications so Aura Voice Mode runs reliably.",
+                    allowLabel = "Allow"
+                ) {
+                    startSession(app, skipEnrollmentCheck)
+                }
+                return
+            }
+            VoiceStartBlocker.MISSING_ACCESSIBILITY -> {
+                pendingStartAfterAccessibility = true
+                keepSessionAliveByUser = false
+                _phase.value = Phase.IDLE
+                _statusText.value = "Enable Accessibility to start Voice Mode"
+                com.example.gemini.data.permissions.AuraPermissionGate.setAccessibilityNotGrantedHandler { ctx ->
+                    onAccessibilityGateNotGranted(ctx)
+                }
+                com.example.gemini.data.permissions.AuraPermissionGate.requestAccessibility(
+                    context = app,
+                    actionDescription = "Voice Mode automation",
+                    titleOverride = "Enable Accessibility",
+                    messageOverride = "Turn ON Aura AI Automation in Accessibility settings to start Voice Mode.",
+                    allowLabelOverride = "Open Accessibility"
+                ) {
+                    if (pendingStartAfterAccessibility) {
+                        pendingStartAfterAccessibility = false
+                        startSession(app, skipEnrollmentCheck = true)
+                    }
+                }
+                return
+            }
+            null -> {
+                pendingStartAfterAccessibility = false
+                notifPermissionPromptedThisAttempt = false
+            }
+        }
+
+        // Part 7 parity battery check: prompt at most once if battery optimization is active, non-blocking after prompt.
+        val gatePrefs = app.getSharedPreferences("aura_voice_gate_prefs", Context.MODE_PRIVATE)
+        if (!com.example.gemini.data.permissions.AuraPermissionGate.isBatteryOptimizationIgnored(app) &&
+            !gatePrefs.getBoolean("battery_prompt_shown", false)
+        ) {
+            gatePrefs.edit().putBoolean("battery_prompt_shown", true).apply()
+            com.example.gemini.data.permissions.AuraPermissionGate.requestBatteryOptimization(app) {
+                startSession(app, skipEnrollmentCheck = true)
+            }
+            return
+        }
+
         // Part 7 parity: never gate Voice Mode startup on 3-phrase voiceprint enrollment.
         pendingStartAfterEnrollment = false
         _showEnrollmentRequiredDialog.value = false
@@ -746,11 +979,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         ws.connect(scope)
     }
 
-    fun stopSession() {
-        Log.i(TAG, "Stopping live voice session...")
+    fun stopSession(preservePendingAccessibility: Boolean = false) {
+        Log.i(TAG, "Stopping live voice session (preservePendingAccessibility=$preservePendingAccessibility)...")
         keepSessionAliveByUser = false
         isPausedByFocusLoss = false
         pendingStartAfterEnrollment = false
+        notifPermissionPromptedThisAttempt = false
+        if (!preservePendingAccessibility) {
+            pendingStartAfterAccessibility = false
+        }
         _showEnrollmentRequiredDialog.value = false
         delegatedChatActiveInSession = false
         val remainingUser = commitPendingUserTurnIfReady()
@@ -772,12 +1009,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         eventBusMonitorJob?.cancel()
         eventBusMonitorJob = null
 
-        appContext?.let { AuraLiveVoiceService.stop(it) }
+        appContext?.let {
+            if (ScreenCaptureManager.getInstance().isSharing.value) {
+                ScreenCaptureManager.getInstance().stopCapture()
+            }
+            AuraLiveVoiceService.stop(it)
+        }
 
         sessionController.stopSession("stopSession_called")
         notificationPipeline.clearAll()
         actionExecutor.requestCancel("stopSession_called")
-        com.example.gemini.data.permissions.AuraPermissionGate.clearPendingAccessibility()
+        if (!preservePendingAccessibility) {
+            com.example.gemini.data.permissions.AuraPermissionGate.clearPendingAccessibility()
+        }
 
         webSocket?.disconnect()
         webSocket = null
@@ -1312,6 +1556,60 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val ranAnyTool = anyToolCalledInCurrentTurn
         volumeToolCalledInCurrentTurn = false
         anyToolCalledInCurrentTurn = false
+        if (completedUserTurn.isNotBlank() && !sessionController.wasLastTurnRejectedBySpeakerGate()) {
+            when (DeterministicVoiceCommand.classify(completedUserTurn)) {
+                VoiceCommandAction.END_VOICE_SESSION -> {
+                    Log.i(TAG, "[DeterministicCommand] Ending voice session for '$completedUserTurn'")
+                    appContext?.let { ctx ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(ctx, "Voice Mode ended", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    stopSession()
+                    return
+                }
+                VoiceCommandAction.MUTE_MIC -> {
+                    Log.i(TAG, "[DeterministicCommand] Muting microphone only for '$completedUserTurn'")
+                    mute()
+                    sessionController.flushPlaybackForAction("deterministic_mute_mic")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    _spokenSentence.value = "Mic muted"
+                    webSocket?.sendExactDirectiveUpdate(
+                        "[SYSTEM_ACTION_CONFIRMED] User asked to mute mic. Mic is now MUTED. Stay silent.",
+                        turnComplete = false
+                    )
+                    appContext?.let { ctx ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(ctx, "Mic muted", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
+                VoiceCommandAction.STOP_PLAYBACK -> {
+                    Log.i(TAG, "[DeterministicCommand] Stopping active playback/action for '$completedUserTurn'")
+                    actionExecutor.requestCancel("deterministic_voice_stop")
+                    com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("deterministic_voice_stop")
+                    AutomationAccessibilityService.instance?.stopContinuousScroll("deterministic_voice_stop")
+                    sessionController.flushPlaybackForAction("deterministic_voice_stop")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    _spokenSentence.value = "Stopped"
+                    _statusText.value = "Stopped — Speak to ask"
+                    appContext?.let { ctx ->
+                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                            Toast.makeText(ctx, "Stopped", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
+                null -> Unit
+            }
+        }
         if (!ranVolumeTool && !ranAnyTool && completedUserTurn.isNotBlank() &&
             !sessionController.wasLastTurnRejectedBySpeakerGate()
         ) {
@@ -2034,21 +2332,60 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                     .put("message", "YouTube app is not installed; opened YouTube inside Aura In-Built Browser.")
                             }
                         }
+                    } else if (lowerApp.contains("accessibility")) {
+                        val opened = com.example.gemini.data.permissions.AuraPermissionGate.openAccessibilitySettingsSafely(context)
+                        JSONObject().apply {
+                            put("status", if (opened) "success" else "error")
+                            put("verified", AutomationAccessibilityService.instance != null)
+                            put(
+                                "message",
+                                if (opened) "Opened Aura AI Accessibility settings (Voice Mode stopped so Android allows toggling)."
+                                else "Could not open Accessibility settings."
+                            )
+                        }
                     } else {
-                        val launched = AppLauncher.launchApp(context, appName, appNumber)
-                        if (launched) {
-                            val (fgPkg, screenSummary) = VisualTaskOrchestrator.getInstance().waitForAppInForeground(appName, timeoutMs = 3500L)
-                            JSONObject().put("status", "success")
-                                .put("message", "Opened $appName app and verified it is on screen.")
-                                .put("foreground_app", fgPkg)
-                                .put("current_state", screenSummary)
-                        } else {
-                            val directWebUrl = phoneControl.parseTargetUrl(appName)
-                            if (directWebUrl != null) {
-                                phoneControl.openUrlsInChromeTabs(listOf(directWebUrl))
-                                JSONObject().put("status", "success").put("message", "Opened $directWebUrl in Chrome")
-                            } else {
-                                JSONObject().put("status", "error").put("message", "Could not find $appName.")
+                        when (val openRes = AppLauncher.openAppResult(context, appName, appNumber)) {
+                            is AppLauncher.OpenAppResult.Success -> {
+                                val launchedApp = openRes.app
+                                val (fgPkg, screenSummary) = VisualTaskOrchestrator.getInstance()
+                                    .waitForAppInForeground(launchedApp.label, timeoutMs = 3500L)
+                                val fgVerified = fgPkg.equals(launchedApp.packageName, ignoreCase = true) ||
+                                    fgPkg.contains(launchedApp.packageName.substringAfterLast('.'), ignoreCase = true) ||
+                                    !fgPkg.equals("unknown", ignoreCase = true) && !isAuraPackage(fgPkg, context.packageName)
+                                JSONObject().apply {
+                                    put("status", "success")
+                                    put("verified", fgVerified)
+                                    put("launched_app", launchedApp.label)
+                                    put("package_name", launchedApp.packageName)
+                                    put(
+                                        "message",
+                                        if (fgVerified) "Opened ${launchedApp.label} app and verified foreground ($fgPkg)."
+                                        else "Launched ${launchedApp.label} (${launchedApp.packageName}), but foreground is currently $fgPkg."
+                                    )
+                                    put("foreground_app", fgPkg)
+                                    put("current_state", screenSummary)
+                                }
+                            }
+                            is AppLauncher.OpenAppResult.MultipleFound -> {
+                                val names = openRes.matches.map { it.label }
+                                JSONObject().apply {
+                                    put("status", "clarification_required")
+                                    put("verified", false)
+                                    put("candidates", JSONArray(names))
+                                    put(
+                                        "message",
+                                        "Multiple matching apps found for '$appName': ${names.joinToString(", ")}. Ask the user which specific app to open — do NOT guess."
+                                    )
+                                }
+                            }
+                            is AppLauncher.OpenAppResult.NotFound, AppLauncher.OpenAppResult.Failure -> {
+                                val directWebUrl = phoneControl.parseTargetUrl(appName)
+                                if (directWebUrl != null) {
+                                    phoneControl.openUrlsInChromeTabs(listOf(directWebUrl))
+                                    JSONObject().put("status", "success").put("verified", false).put("message", "Opened $directWebUrl in Chrome")
+                                } else {
+                                    JSONObject().put("status", "error").put("verified", false).put("message", "Could not find $appName on this device.")
+                                }
                             }
                         }
                     }
@@ -4043,13 +4380,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             JSONObject().put("filter", "interactive").put("max_chars", 12_000)
                         )
                         val combined = "$appState\n\n--- ACTIVE IN-BUILT BROWSER PAGE ---\n${if (ok) domTree else "Could not read page: $domTree"}"
-                        JSONObject().put("status", "success")
+                        JSONObject().put("status", if (ok) "success" else "error")
+                            .put("verified", ok)
                             .put("foreground_app", "Aura In-Built Browser")
                             .put("screen_summary", combined)
                             .put("screen_sharing_active", ScreenCaptureManager.getInstance().isSharing.value)
                     } else if (isAuraPackage(pkg, context.packageName) && !ChatContextBridge.isSettingsOrModalActive()) {
                         val appState = ChatContextBridge.inspectAppState()
                         JSONObject().put("status", "success")
+                            .put("verified", true)
                             .put("foreground_app", pkg)
                             .put("screen_summary", appState)
                             .put("screen_sharing_active", ScreenCaptureManager.getInstance().isSharing.value)
@@ -4057,18 +4396,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         val orchestrator = VisualTaskOrchestrator.getInstance()
                         val inspection = orchestrator.inspectScreen(waitForContent = true)
                         val isShortFeed = a11y?.isCurrentlyShortVideoFeed() == true
-                        JSONObject().put("status", "success")
-                            .put("foreground_app", pkg)
-                            .put("is_short_video_feed", isShortFeed)
-                            .put(
-                                "screen_summary",
-                                if (isShortFeed) {
-                                    "[ACTIVE MODE: SHORT VIDEO FEED (Reels/Shorts) — vertical scroll/swipe_reel advances next/prev video; left/right ONLY for explicit horizontal card swipes]\n$inspection"
-                                } else {
-                                    inspection
-                                }
-                            )
-                            .put("screen_sharing_active", ScreenCaptureManager.getInstance().isSharing.value)
+                        buildInspectScreenResult(
+                            pkg = pkg,
+                            inspection = inspection,
+                            isShortFeed = isShortFeed,
+                            screenSharingActive = ScreenCaptureManager.getInstance().isSharing.value,
+                            a11yConnected = a11y != null
+                        )
                     }
                 }
 

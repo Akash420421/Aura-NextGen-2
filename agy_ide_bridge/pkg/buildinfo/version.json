@@ -1,13 +1,12 @@
 {
-  "version_code": 278,
-  "version_name": "2.4.38",
+  "version_code": 279,
+  "version_name": "2.4.39",
   "min_supported_version_code": 1,
   "changelog": [
-    "Part 7 Voice responsiveness & noise handling: faster ~120ms onset with gradual consonant dip decay, -10% quieter pickup threshold (72% default), and dynamic room noise calibration so soft speech like Hello never drops",
-    "Media, Reels & Gboard Google Mic coexistence: never freeze Aura mic on audio focus loss, use 24kHz USAGE_MEDIA output without aggressive transient focus stealing, and yield cleanly while Gboard keyboard mic is active",
-    "Dynamic voice switching: removed Permanent Male Voice Lock and added live switch_voice tool so Aura switches female/male voices in real time while preserving context",
-    "Clean Voice settings & Auto language default: removed bloated Voice Match/Vosk/Ad-skip/Private-notif toggles, defaulted bottom Voice Language button to Auto Detect",
-    "UI & action reliability: fixed ChatScreen scroll-to-bottom button for tall messages, eliminated Voice welcome text/bar overlap, and guarded YouTube auto-play against casual chatter"
+    "Part 7 Voice Foreground & Notification parity: switched AuraLiveVoiceService to CATEGORY_SERVICE low-importance 'Voice Mode' channel ('aura_voice_mode') with 'Stop' action (no CATEGORY_CALL/call-state lock on Android 16), plus microphone|mediaPlayback FGS and dynamic MEDIA_PROJECTION elevation while screen sharing",
+    "Permission & Accessibility Gate parity: gated all Voice Mode start paths (tap, toggle, ShakeWake, screen share) on Mic, Notification & connected Accessibility with direct ACTION_ACCESSIBILITY_DETAILS_SETTINGS targeting and auto-resume when enabled",
+    "Part 7 Accessibility lifecycle simplification: removed background watchdog/unbind notification churn; opening Accessibility settings while Voice is active cleanly stops Voice Mode first, and Accessibility drop during Voice pauses cleanly with 'Fix & Resume'",
+    "7:36 PM Voice defects fixed: preserved Devanagari word syllables (नाम/इतना/कमेंट/मोड), added deterministic mute/stop/hangup voice commands, enforced exact-match/Multi-candidate clarification on open_app, honest verified=false/screen-mismatch reporting on inspect_screen & Settings, and eliminated fixed-persona deflections"
   ],
   "is_critical": false
 }
