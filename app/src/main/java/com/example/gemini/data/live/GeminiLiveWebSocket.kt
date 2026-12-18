@@ -14,12 +14,12 @@ import java.util.concurrent.atomic.AtomicLong
 class GeminiLiveWebSocket(
     private val apiKey: String,
     private val model: String,
-    private val voiceName: String,
+    @Volatile var voiceName: String,
     private val systemPrompt: String,
     private val listener: Listener,
-    private val languageCode: String = "hi-IN",
+    private val languageCode: String = "auto",
     private val vadSensitivityProvider: () -> Triple<Float, Boolean, VoiceConfig.NoiseFilterStrength> = {
-        Triple(0.58f, true, VoiceConfig.NoiseFilterStrength.STRONG)
+        Triple(0.72f, true, VoiceConfig.NoiseFilterStrength.NORMAL)
     }
 ) {
     data class ToolCallItem(
@@ -73,12 +73,34 @@ class GeminiLiveWebSocket(
     @Volatile private var setupCompatTier: Int = 0
     @Volatile private var consecutiveReconnects: Int = 0
     private val hasCompletedInitialSetup = AtomicBoolean(false)
+    @Volatile private var pendingVoiceSwitchDirective: String? = null
     private val sendLock = Any()
     var promptProvider: (() -> String)? = null
     var reconnectContextProvider: (() -> String?)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
     fun isManualActivityControlActive(): Boolean = (setupCompatTier <= 1)
+
+    fun switchVoiceAndReconnect(newVoice: String, postSwitchDirective: String? = null) {
+        val cleaned = newVoice.trim()
+        if (cleaned.isBlank()) return
+        voiceName = cleaned
+        if (!postSwitchDirective.isNullOrBlank()) {
+            pendingVoiceSwitchDirective = postSwitchDirective
+        }
+        reconnectJob?.cancel()
+        reconnectJob = null
+        consecutiveReconnects = 0
+        isConnected.set(false)
+        isSetupComplete.set(false)
+        val oldSocket = webSocket
+        webSocket = null
+        runCatching { oldSocket?.close(1000, "Voice switch to $cleaned") }
+        Log.i(TAG, "Dynamic voice switch initiated -> voice=$cleaned (preserving active session)")
+        if (!isManuallyStopped.get()) {
+            initiateConnection()
+        }
+    }
 
     private fun sendSerialized(payload: String, targetSocket: WebSocket? = webSocket): Boolean {
         return synchronized(sendLock) {
@@ -122,7 +144,8 @@ class GeminiLiveWebSocket(
 
             webSocket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
-                    Log.d(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup...")
+                    if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
+                    Log.d(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup (voice=$voiceName)...")
                     isConnected.set(true)
                     isSetupComplete.set(false)
                     listener.onConnectionStateChanged("CONFIGURING...")
@@ -130,10 +153,12 @@ class GeminiLiveWebSocket(
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
+                    if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     handleIncomingMessage(text)
                 }
 
                 override fun onMessage(webSocket: WebSocket, bytes: ByteString) {
+                    if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     handleIncomingMessage(bytes.utf8())
                 }
 
@@ -143,6 +168,7 @@ class GeminiLiveWebSocket(
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+                    if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     Log.d(TAG, "WebSocket closed: $code / $reason")
                     isConnected.set(false)
                     isSetupComplete.set(false)
@@ -202,6 +228,7 @@ class GeminiLiveWebSocket(
                 }
 
                 override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     val code = response?.code ?: 0
                     val responseBody = try { response?.body?.string() } catch (_: Exception) { null }
                     val errorMsg = t.message ?: "WebSocket connection failure"
@@ -2368,6 +2395,25 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 43j. switch_voice (Dynamic live voice switcher)
+            put(JSONObject().apply {
+                put("name", "switch_voice")
+                put("description", "Dynamically switches Aura's live voice and persona right now without restarting the conversation. Call immediately whenever user says 'female voice me baat karo', 'ladki ki awaaz lagao', 'male voice me bolo', or asks for a specific voice (Charon, Orus, Fenrir, Puck, Aoede, Kore, Leda, Zephyr).")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("voice_name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional specific Gemini voice: Male ('Charon', 'Orus', 'Fenrir', 'Puck') or Female ('Aoede', 'Kore', 'Leda', 'Zephyr').")
+                        })
+                        put("gender", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "'female' or 'male' when user requests by gender.")
+                        })
+                    })
+                })
+            })
+
             // 44. recall_memory
             put(JSONObject().apply {
                 put("name", "recall_memory")
@@ -2566,6 +2612,11 @@ class GeminiLiveWebSocket(
                             sendExactDirectiveUpdate(ctx, turnComplete = false)
                         }
                     }
+                    val postSwitch = pendingVoiceSwitchDirective
+                    pendingVoiceSwitchDirective = null
+                    if (!postSwitch.isNullOrBlank()) {
+                        sendExactDirectiveUpdate(postSwitch, turnComplete = true)
+                    }
                 }
                 return
             }
@@ -2581,6 +2632,11 @@ class GeminiLiveWebSocket(
                     if (!ctx.isNullOrBlank()) {
                         sendExactDirectiveUpdate(ctx, turnComplete = false)
                     }
+                }
+                val postSwitch = pendingVoiceSwitchDirective
+                pendingVoiceSwitchDirective = null
+                if (!postSwitch.isNullOrBlank()) {
+                    sendExactDirectiveUpdate(postSwitch, turnComplete = true)
                 }
             }
 

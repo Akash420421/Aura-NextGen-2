@@ -26,10 +26,10 @@ object VoiceConfig {
         STRONG(
             id = "strong",
             displayName = "Strong",
-            idleProbBoost = 0.12f,
-            speakingProbBoost = 0.07f,
-            rmsMarginBonusDb = 4.0f,
-            startHoldBonusMs = 90L
+            idleProbBoost = 0.08f,
+            speakingProbBoost = 0.05f,
+            rmsMarginBonusDb = 2.5f,
+            startHoldBonusMs = 60L
         );
 
         companion object {
@@ -41,28 +41,28 @@ object VoiceConfig {
     // --- Audio Capture & Playback Geometry ---
     const val MIC_SAMPLE_RATE = 16_000
     const val PLAYBACK_SAMPLE_RATE = 24_000
-    /** Hardware AEC (voip_rx) on Qualcomm/OEM HALs requires 48 kHz on speakerphone playback. */
-    const val PLAYBACK_OUTPUT_SAMPLE_RATE = 48_000
+    /** Native 24 kHz media playback rate avoids triggering HAL voip_rx ducking on external apps like Reels. */
+    const val PLAYBACK_OUTPUT_SAMPLE_RATE = 24_000
     const val FRAME_DURATION_MS = 20
     const val SAMPLES_PER_FRAME = 320 // 16kHz * 20ms
     const val FRAME_BYTES = 640 // 320 samples * 2 bytes (PCM16 mono)
-    const val PRE_ROLL_MS = 320
-    const val PRE_ROLL_FRAMES = PRE_ROLL_MS / FRAME_DURATION_MS // 16 frames
+    const val PRE_ROLL_MS = 200
+    const val PRE_ROLL_FRAMES = PRE_ROLL_MS / FRAME_DURATION_MS // 10 frames (Part 7 parity)
     const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
 
     // --- Local VAD & Ambient Noise Gating ---
-    const val SPEECH_PROB_THRESHOLD_IDLE = 0.60f
-    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.80f
-    const val MIN_SPEECH_MS_TO_START_TURN = 320L
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
+    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.78f
+    const val MIN_SPEECH_MS_TO_START_TURN = 120L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 320L
     const val END_OF_SPEECH_SILENCE_MS = 750L
-    const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 6.0f
+    const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 4.5f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
     const val MAX_NOISE_FLOOR_DB = -22.0f
     const val NOISE_FLOOR_EMA_ALPHA = 0.04f
-    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -48.0f
+    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -55.0f
     const val SOFT_SPEECH_ABS_FLOOR_DB = -62.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
     const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L

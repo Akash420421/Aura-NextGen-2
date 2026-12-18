@@ -258,12 +258,16 @@ class VoiceReliabilityFixesTest {
     }
 
     @Test
-    fun `JarvisPreferences voice defaults migration runs once and preserves later user changes`() {
+    fun `JarvisPreferences voice defaults migration v2 runs once and preserves later user changes`() {
         val prefs = InMemorySharedPreferences().apply {
             edit()
-                .putBoolean("respond_only_to_my_voice", false)
-                .putFloat("mic_sensitivity_level", 0.72f)
-                .putString("noise_filter_strength", "normal")
+                .putInt(JarvisPreferences.KEY_VOICE_DEFAULTS_MIGRATION_VERSION, 1)
+                .putBoolean("respond_only_to_my_voice", true)
+                .putBoolean("permanent_male_voice", true)
+                .putBoolean("voice_strict_owner_gate_v2", true)
+                .putFloat("mic_sensitivity_level", 0.58f)
+                .putString("noise_filter_strength", "strong")
+                .putBoolean("offer_resume_after_interrupt", true)
                 .putBoolean("show_voice_debug_overlay", true)
                 .apply()
         }
@@ -272,25 +276,89 @@ class VoiceReliabilityFixesTest {
             JarvisPreferences.resetForTest()
             JarvisPreferences.initForTest(prefs)
 
-            assertEquals(1, prefs.getInt(JarvisPreferences.KEY_VOICE_DEFAULTS_MIGRATION_VERSION, 0))
-            assertTrue(JarvisPreferences.respondOnlyToMyVoice.value)
-            assertTrue(JarvisPreferences.voiceStrictOwnerGate.value)
-            assertEquals(0.58f, JarvisPreferences.micSensitivityLevel.value, 0.001f)
-            assertEquals("strong", JarvisPreferences.noiseFilterStrength.value)
+            assertEquals(2, prefs.getInt(JarvisPreferences.KEY_VOICE_DEFAULTS_MIGRATION_VERSION, 0))
+            assertFalse(JarvisPreferences.respondOnlyToMyVoice.value)
+            assertFalse(JarvisPreferences.voiceStrictOwnerGate.value)
+            assertFalse(JarvisPreferences.permanentMaleVoice.value)
+            assertEquals(0.72f, JarvisPreferences.micSensitivityLevel.value, 0.001f)
+            assertEquals("normal", JarvisPreferences.noiseFilterStrength.value)
+            assertFalse(JarvisPreferences.offerResumeAfterInterrupt.value)
             assertFalse(JarvisPreferences.showVoiceDebugOverlay.value)
 
             // Simulate user manually customizing preferences after migration
-            JarvisPreferences.respondOnlyToMyVoice.set(false)
-            JarvisPreferences.micSensitivityLevel.set(0.42f)
+            JarvisPreferences.micSensitivityLevel.set(0.85f)
+            JarvisPreferences.liveVoice.set("Aoede")
 
             // Second init must NOT overwrite manual choices
             JarvisPreferences.resetForTest()
             JarvisPreferences.initForTest(prefs)
-            assertFalse(JarvisPreferences.respondOnlyToMyVoice.value)
-            assertEquals(0.42f, JarvisPreferences.micSensitivityLevel.value, 0.001f)
+            assertEquals(0.85f, JarvisPreferences.micSensitivityLevel.value, 0.001f)
+            assertEquals("Aoede", JarvisPreferences.liveVoice.value)
         } finally {
             JarvisPreferences.resetForTest()
         }
+    }
+
+    @Test
+    fun `AudioFocus loss during Reels or external media never freezes Aura mic capture`() {
+        VoiceDiagnostics.debugEnabled = false
+        var now = 3_000L
+        var focusPauseCallbacks = mutableListOf<Boolean>()
+        val openGate = DefaultSpeakerGate(enabledProvider = { false })
+        val controller = VoiceSessionController(
+            speakerGate = openGate,
+            clockMs = { now }
+        )
+        val ws = object : VoiceAudioTransport {
+            val chunks = mutableListOf<ByteArray>()
+            override fun isSessionReady(): Boolean = true
+            override fun isManualActivityControl(): Boolean = true
+            override fun sendActivityStart() {}
+            override fun sendActivityEnd() {}
+            override fun sendAudioChunk(pcm16k: ByteArray) { chunks.add(pcm16k) }
+            override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
+        }
+        val callbacks = VoiceUiCallbacks(
+            onStateVisualChanged = { _, _, _ -> },
+            onAmplitudeChanged = {},
+            onSpokenSentenceUpdated = {},
+            onUserTurnStarted = {},
+            onBargeInConfirmed = {},
+            onMicPermissionOrHardwareError = {},
+            onFocusPausedChanged = { focusPauseCallbacks.add(it) }
+        )
+        controller.startSessionForTest(ws, callbacks)
+
+        // Simulate Instagram Reels / YouTube acquiring audio focus
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT))
+        controller.driveEventForTest(VoiceSessionController.VoiceEvent.AudioFocusChanged(HeadsetAudioRouter.AudioFocusState.LOST))
+        assertTrue("Mic must never pause on focus loss", focusPauseCallbacks.none { it })
+
+        // Sustained user speech while Reels runs -> must still trigger activity and stream!
+        repeat(12) { idx ->
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.45f, AudioFrequencyData()))
+        }
+        assertTrue("Mic frames must continue streaming during focus loss", ws.chunks.isNotEmpty())
+    }
+
+    @Test
+    fun `Dynamic voice target and YouTube casual-chatter guard behave deterministically`() {
+        assertEquals("Aoede" to "female", GeminiConstants.resolveDynamicVoiceTarget(null, "female", "Charon"))
+        assertEquals("Kore" to "female", GeminiConstants.resolveDynamicVoiceTarget("", "ladki", "Aoede"))
+        assertEquals("Charon" to "male", GeminiConstants.resolveDynamicVoiceTarget("", "male", "Aoede"))
+        assertEquals("Orus" to "male", GeminiConstants.resolveDynamicVoiceTarget("", "male", "Charon"))
+        assertEquals("Leda" to "female", GeminiConstants.resolveDynamicVoiceTarget("leda", null, "Charon"))
+
+        assertFalse(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("dekh raha hoon", "graph"))
+        assertFalse(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("haan theek hai", "random"))
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("YouTube par Kesariya chalao", "Kesariya"))
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("play arijit singh song", "arijit singh"))
+
+        assertEquals(
+            com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO,
+            com.example.gemini.data.voice.AgyVoicePreferences.DEFAULT_LANGUAGE
+        )
     }
 
     @Test

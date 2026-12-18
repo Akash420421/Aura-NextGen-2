@@ -77,25 +77,25 @@ object JarvisPreferences {
     val liveApiKey = pref("live_api_key", "")
     val liveModel = pref("live_model", "models/gemini-3.8-live")
     val liveVoice = pref("live_voice", "Charon")
-    val permanentMaleVoice = pref("permanent_male_voice", true)
+    val permanentMaleVoice = pref("permanent_male_voice", false)
     /** Dynamic auto-sensitivity adjusts voice pickup threshold from room ambient noise floor. */
     val micDynamicSensitivity = pref("mic_dynamic_sensitivity", true)
-    /** User-adjustable mic sensitivity scale: 0f = strict (noisy crowd), 0.58f = balanced default, 1f = max sensitive. */
-    val micSensitivityLevel = pref("mic_sensitivity_level", 0.58f)
+    /** User-adjustable mic sensitivity scale: 0f = strict (noisy crowd), 0.72f = Part 7 responsive default, 1f = max sensitive. */
+    val micSensitivityLevel = pref("mic_sensitivity_level", 0.72f)
     /** Custom user-editable Voice Agent system prompt merged cleanly into AuraVoicePromptProfile. */
     val customVoicePrompt = pref("custom_voice_prompt", "")
     /** Runtime Chrome Exam / Quiz Read-Only Lock ('click mat kar'): blocks all option/Next clicks while true. */
     val quizReadOnlyMode = pref("quiz_read_only_mode", false)
-    /** Local VAD noise gating preset: "normal" or "strong". */
-    val noiseFilterStrength = pref("noise_filter_strength", "strong")
-    /** Speaker verification gate ("Respond only to my voice", default ON for owner safety). */
-    val respondOnlyToMyVoice = pref("respond_only_to_my_voice", true)
+    /** Local VAD noise gating preset: "normal" (Part 7 responsive default) or "strong". */
+    val noiseFilterStrength = pref("noise_filter_strength", "normal")
+    /** Speaker verification gate (disabled by default for frictionless natural voice pickup). */
+    val respondOnlyToMyVoice = pref("respond_only_to_my_voice", false)
     /** Serialized normalized voiceprint embedding vector enrolled by user. */
     val enrolledVoiceEmbedding = pref("enrolled_voice_embedding", "")
     /** Lock-screen notification privacy toggle (default OFF: hides sensitive body/OTP while locked). */
     val readPrivateNotifications = pref("read_private_notifications", false)
     /** Offer "Pichhli baat poori karun?" after interrupting an informational/notification turn. */
-    val offerResumeAfterInterrupt = pref("offer_resume_after_interrupt", true)
+    val offerResumeAfterInterrupt = pref("offer_resume_after_interrupt", false)
     /** Comma-separated package names excluded from notification readout. */
     val excludedNotificationApps = pref("excluded_notification_apps", "")
     /** Optional Reels accessibility helper: auto-swipe Sponsored / Ad reels. */
@@ -280,13 +280,13 @@ object JarvisPreferences {
     val softSpeechBoostEnabled = pref("soft_speech_boost_enabled", true)
     /** Uses offline Vosk SpeechService + SpeakerModel for wake phrase standby when enabled. */
     val voskWakeWordEnabled = pref("vosk_wake_word_enabled", false)
-    /** Fail-closed owner verification gate flag (default ON so strangers/short bursts never fail-open). */
-    val voiceStrictOwnerGate = pref("voice_strict_owner_gate_v2", true)
+    /** Strict owner voice gate flag (default OFF to avoid false owner rejections on soft/short utterances). */
+    val voiceStrictOwnerGate = pref("voice_strict_owner_gate_v2", false)
     /** Enables gate/barge-in/notification/latency counters in VoiceDiagnostics. */
     val voiceDebugMetrics = pref("voice_debug_metrics", false)
 
     const val KEY_VOICE_DEFAULTS_MIGRATION_VERSION = "voice_defaults_migration_version"
-    const val VOICE_DEFAULTS_MIGRATION_VERSION = 1
+    const val VOICE_DEFAULTS_MIGRATION_VERSION = 2
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
@@ -381,28 +381,32 @@ object JarvisPreferences {
         if (currentVersion >= VOICE_DEFAULTS_MIGRATION_VERSION) return false
 
         liveModel.set("models/gemini-3.8-live")
-        liveVoice.set("Charon")
-        permanentMaleVoice.set(true)
-        respondOnlyToMyVoice.set(true)
-        voiceStrictOwnerGate.set(true)
+        if (liveVoice.value.isBlank()) {
+            liveVoice.set("Charon")
+        }
+        permanentMaleVoice.set(false)
+        respondOnlyToMyVoice.set(false)
+        voiceStrictOwnerGate.set(false)
         ownerVoiceThreshold.set(0.68f)
         ownerVoiceSensitivityPreset.set("balanced")
         micDynamicSensitivity.set(true)
-        micSensitivityLevel.set(0.58f)
-        noiseFilterStrength.set("strong")
+        micSensitivityLevel.set(0.72f)
+        noiseFilterStrength.set("normal")
         softSpeechBoostEnabled.set(true)
-        offerResumeAfterInterrupt.set(true)
+        voskWakeWordEnabled.set(false)
+        offerResumeAfterInterrupt.set(false)
         showVoiceDebugOverlay.set(false)
         voiceDebugMetrics.set(false)
         autoSkipAdReels.set(false)
         readPrivateNotifications.set(false)
+        excludedNotificationApps.set("")
 
         if (context != null) {
             runCatching {
                 com.example.gemini.data.voice.AgyVoicePreferences.init(context)
                 val voiceSp = context.applicationContext.getSharedPreferences("agy_voice_call", Context.MODE_PRIVATE)
                 val savedLang = voiceSp.getString("language", null)
-                if (savedLang.isNullOrBlank() || savedLang == com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO) {
+                if (savedLang.isNullOrBlank() || savedLang == "hi-IN") {
                     com.example.gemini.data.voice.AgyVoicePreferences.setLanguage(
                         com.example.gemini.data.voice.AgyVoicePreferences.DEFAULT_LANGUAGE
                     )

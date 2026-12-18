@@ -15,6 +15,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -87,6 +88,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import com.example.gemini.ui.components.ActiveContextSummaryCard
 import com.example.gemini.ui.components.AttachmentSelectorBottomSheet
 import com.example.gemini.ui.components.ChatInputBar
+import com.example.gemini.ui.components.hiddenWhileOffscreen
 import com.example.gemini.ui.components.ChatTelemetryDialog
 import com.example.gemini.ui.components.LiveSummarizingCard
 import com.example.gemini.ui.components.MessageBubble
@@ -1121,17 +1123,20 @@ fun ChatScreen(
             }
     }
 
-    // Determine whether user is scrolled near the bottom (within the last item)
+    // Determine whether user is scrolled to the true bottom end (including tall last items)
     val isAtBottomState = remember(listState) {
         derivedStateOf {
             val layoutInfo = listState.layoutInfo
             val totalItems = layoutInfo.totalItemsCount
-            if (totalItems <= 1) true
+            if (totalItems == 0) true
             else {
-                val lastVisibleItem = layoutInfo.visibleItemsInfo.lastOrNull()
-                if (lastVisibleItem == null) false
+                val lastVisibleItem = layoutInfo.visibleItemsInfo.lastOrNull() ?: return@derivedStateOf false
+                val lastIndex = totalItems - 1
+                if (lastVisibleItem.index < lastIndex) false
                 else {
-                    lastVisibleItem.index >= totalItems - 2
+                    val viewportBottom = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+                    val itemBottom = lastVisibleItem.offset + lastVisibleItem.size
+                    itemBottom <= viewportBottom + 48
                 }
             }
         }
@@ -2395,6 +2400,7 @@ fun ChatScreen(
                                     alpha = if (isVisible) 1f else 0f
                                     translationX = if (isVisible) 0f else 20000f
                                 }
+                                .hiddenWhileOffscreen(auraHomeVoice)
                         ) {
                             com.example.gemini.ui.home.AuraVoiceWelcome(
                                 userName = voiceGreetingName,
@@ -2404,7 +2410,7 @@ fun ChatScreen(
                                 modifier = Modifier
                                     .statusBarsPadding()
                                     .navigationBarsPadding()
-                                    .padding(top = 56.dp, bottom = 96.dp)
+                                    .padding(top = 64.dp, bottom = 114.dp)
                             )
                         }
                     }
@@ -2418,7 +2424,7 @@ fun ChatScreen(
                                         val isVisible = !auraHomeVoice
                                         alpha = if (isVisible) 1f else 0f
                                         translationX = if (isVisible) 0f else -20000f
-                                    }
+                                    }.hiddenWhileOffscreen(!auraHomeVoice)
                                 } else Modifier
                             )
                     ) {
@@ -3037,7 +3043,18 @@ fun ChatScreen(
                             scope.launch {
                                 try {
                                     if (feedItems.isNotEmpty()) {
-                                        listState.animateScrollToItem(maxOf(0, feedItems.size - 1))
+                                        val layoutInfo = listState.layoutInfo
+                                        val targetIdx = maxOf(0, layoutInfo.totalItemsCount - 1)
+                                        listState.animateScrollToItem(targetIdx)
+                                        val updatedInfo = listState.layoutInfo
+                                        val lastItem = updatedInfo.visibleItemsInfo.lastOrNull()
+                                        if (lastItem != null) {
+                                            val viewportBottom = updatedInfo.viewportEndOffset - updatedInfo.afterContentPadding
+                                            val remaining = (lastItem.offset + lastItem.size - viewportBottom).toFloat()
+                                            if (remaining > 0f) {
+                                                listState.animateScrollBy(remaining)
+                                            }
+                                        }
                                     }
                                 } catch (e: Exception) {
                                     Log.w("ChatScreen", "Scroll to bottom failed: ${e.message}")

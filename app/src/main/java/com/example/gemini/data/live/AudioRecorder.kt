@@ -43,7 +43,8 @@ data class AudioEffectsReport(
 
 class AudioRecorder(
     private val onAudioChunk: (chunk: ByteArray, amplitude: Float, frequencyData: AudioFrequencyData) -> Unit,
-    private val onEffectsReported: (AudioEffectsReport) -> Unit = {}
+    private val onEffectsReported: (AudioEffectsReport) -> Unit = {},
+    private val shouldYieldToExternalMic: () -> Boolean = { false }
 ) {
     companion object {
         private const val TAG = "AudioRecorder"
@@ -64,7 +65,10 @@ class AudioRecorder(
     private val isRecording = AtomicBoolean(false)
     private val lastEffectsReport = AtomicReference<AudioEffectsReport?>(null)
     private val lastFrameReceivedAtMs = AtomicLong(0L)
+    private val yieldedToExternalMic = AtomicBoolean(false)
     val isMuted = AtomicBoolean(false)
+
+    fun isYieldedForExternalMic(): Boolean = yieldedToExternalMic.get()
 
     fun setMuted(muted: Boolean) {
         isMuted.set(muted)
@@ -84,6 +88,11 @@ class AudioRecorder(
      * AudioRecord cleanly if another app pre-empted the mic stream or read loop stalled.
      */
     fun ensureCapturing(scope: CoroutineScope): Boolean {
+        if (shouldYieldToExternalMic()) {
+            yieldedToExternalMic.set(true)
+            return true
+        }
+        yieldedToExternalMic.set(false)
         val activeRec = audioRecord
         val ageMs = System.currentTimeMillis() - lastFrameReceivedAtMs.get()
         val healthy = isRecording.get() &&
@@ -190,11 +199,26 @@ class AudioRecorder(
                         }
                     }
 
-                    // Auto-recovery on AudioRecord failure
+                    // Auto-recovery on AudioRecord failure (coexist cleanly with Gboard Google Mic)
                     if (isActive && isRecording.get()) {
-                        delay(400)
                         releaseEffects()
+                        try { currentRecord?.stop() } catch (_: Exception) {}
                         try { currentRecord?.release() } catch (_: Exception) {}
+                        currentRecord = null
+                        audioRecord = null
+                        if (shouldYieldToExternalMic()) {
+                            yieldedToExternalMic.set(true)
+                            Log.i(TAG, "Yielding microphone while keyboard/IME is active so Gboard Google Mic works uninterrupted")
+                            while (isActive && isRecording.get() && shouldYieldToExternalMic()) {
+                                delay(250)
+                            }
+                            if (isActive && isRecording.get()) {
+                                delay(350)
+                            }
+                        }
+                        yieldedToExternalMic.set(false)
+                        if (!isActive || !isRecording.get()) break
+                        delay(400)
                         try {
                             val newRecord = AudioRecord(
                                 MediaRecorder.AudioSource.VOICE_COMMUNICATION,

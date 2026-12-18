@@ -87,7 +87,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
@@ -227,69 +229,66 @@ private fun AutoFitVoiceLineText(
     val textMeasurer = rememberTextMeasurer()
     val baseStyle = LocalTextStyle.current
     val density = LocalDensity.current
+    var availableWidthPx by remember { mutableIntStateOf(0) }
 
-    BoxWithConstraints(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
+    val (fittedSizeSp, fitsOnSingleLine) = remember(
+        text,
+        availableWidthPx,
+        maxFontSizeSp,
+        minFontSizeSp,
+        fontWeight,
+        baseStyle.fontFamily,
+        density.density,
+        density.fontScale
     ) {
-        val maxWidthPx = constraints.maxWidth
-        val (fittedSizeSp, fitsOnSingleLine) = remember(
-            text,
-            maxWidthPx,
-            maxFontSizeSp,
-            minFontSizeSp,
-            fontWeight,
-            baseStyle.fontFamily,
-            density.density,
-            density.fontScale
-        ) {
-            if (maxWidthPx <= 0) {
-                maxFontSizeSp to true
+        if (availableWidthPx <= 0) {
+            maxFontSizeSp to true
+        } else {
+            var low = minFontSizeSp
+            var high = maxFontSizeSp
+
+            fun fits(sizeSp: Float): Boolean {
+                val result = textMeasurer.measure(
+                    text = text,
+                    style = baseStyle.copy(
+                        fontSize = sizeSp.sp,
+                        fontWeight = fontWeight
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                return result.size.width <= availableWidthPx && !result.hasVisualOverflow
+            }
+
+            if (fits(high)) {
+                high to true
+            } else if (!fits(low)) {
+                low to false
             } else {
-                var low = minFontSizeSp
-                var high = maxFontSizeSp
-
-                fun fits(sizeSp: Float): Boolean {
-                    val result = textMeasurer.measure(
-                        text = text,
-                        style = baseStyle.copy(
-                            fontSize = sizeSp.sp,
-                            fontWeight = fontWeight
-                        ),
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                    return result.size.width <= maxWidthPx && !result.hasVisualOverflow
+                repeat(10) {
+                    val mid = (low + high) / 2f
+                    if (fits(mid)) low = mid else high = mid
                 }
-
-                if (fits(high)) {
-                    high to true
-                } else if (!fits(low)) {
-                    low to false
-                } else {
-                    repeat(10) {
-                        val mid = (low + high) / 2f
-                        if (fits(mid)) low = mid else high = mid
-                    }
-                    low to true
-                }
+                low to true
             }
         }
-
-        Text(
-            text = text,
-            style = baseStyle.copy(
-                color = color,
-                fontSize = fittedSizeSp.sp,
-                lineHeight = (fittedSizeSp * 1.18f).sp,
-                fontWeight = fontWeight,
-                textAlign = TextAlign.Center
-            ),
-            maxLines = if (fitsOnSingleLine) 1 else Int.MAX_VALUE,
-            softWrap = !fitsOnSingleLine,
-            modifier = Modifier.fillMaxWidth()
-        )
     }
+
+    Text(
+        text = text,
+        style = baseStyle.copy(
+            color = color,
+            fontSize = fittedSizeSp.sp,
+            lineHeight = (fittedSizeSp * 1.18f).sp,
+            fontWeight = fontWeight,
+            textAlign = TextAlign.Center
+        ),
+        maxLines = if (fitsOnSingleLine) 1 else Int.MAX_VALUE,
+        softWrap = !fitsOnSingleLine,
+        modifier = modifier
+            .fillMaxWidth()
+            .onSizeChanged { availableWidthPx = it.width }
+    )
 }
 
 @Composable
@@ -323,11 +322,11 @@ fun AuraVoiceWelcome(
             .padding(horizontal = 24.dp)
     ) {
         val orbSize = if (maxHeight < 430.dp) {
-            (maxHeight - 156.dp).coerceIn(160.dp, 270.dp)
+            (maxHeight - 168.dp).coerceIn(150.dp, 260.dp)
         } else {
-            270.dp
+            264.dp
         }
-        val topOffset = if (maxHeight < 430.dp) 18.dp else 48.dp
+        val topOffset = if (maxHeight < 430.dp) 14.dp else 44.dp
 
         Column(
             modifier = Modifier.fillMaxSize(),

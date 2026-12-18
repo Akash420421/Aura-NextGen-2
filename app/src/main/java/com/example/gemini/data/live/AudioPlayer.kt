@@ -46,13 +46,11 @@ class AudioPlayer(
 
     private fun initAudioTrack() {
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        // ~500ms of 48kHz 16-bit mono PCM headroom (upsampled from 24kHz) keeps hardware voip_rx AEC active
-        // with low first-audio latency and smooth jitter absorption.
-        val bufferSize = maxOf(minBufferSize * 4, 48000)
+        val bufferSize = maxOf(minBufferSize * 4, if (SAMPLE_RATE >= 48_000) 48000 else 24000)
 
-        // USAGE_ASSISTANT lets assistant speech duck media transiently without locking call audio routing.
+        // USAGE_MEDIA maps to STREAM_MUSIC so playback coexists smoothly with external apps like Reels.
         val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
             .build()
 
@@ -84,8 +82,8 @@ class AudioPlayer(
     }
 
     fun getTurnPlaybackDurationMs(): Long {
-        // 48000 samples/s * 2 bytes/sample = 96 bytes per ms
-        return bytesPlayedInTurn.get() / 96L
+        val bytesPerMs = ((SAMPLE_RATE * 2L) / 1000L).coerceAtLeast(1L)
+        return bytesPlayedInTurn.get() / bytesPerMs
     }
 
     fun setDuckGain(gain: Float, smoothMs: Int = VoiceConfig.PLAYBACK_DUCK_RAMP_MS.toInt()) {
@@ -279,11 +277,16 @@ class AudioPlayer(
 
     fun enqueueAudio(pcmData: ByteArray) {
         if (pcmData.size >= 16) {
-            val (upsampled, nextLast) = AudioUtils.upsample24kTo48k(pcmData, lastVoiceSample)
-            lastVoiceSample = nextLast
-            if (upsampled.isNotEmpty()) {
-                normalizeChunkInPlace(upsampled)
-                audioQueue.offer(upsampled)
+            val formatted = if (SAMPLE_RATE == 48_000) {
+                val (upsampled, nextLast) = AudioUtils.upsample24kTo48k(pcmData, lastVoiceSample)
+                lastVoiceSample = nextLast
+                upsampled
+            } else {
+                pcmData.copyOf()
+            }
+            if (formatted.isNotEmpty()) {
+                normalizeChunkInPlace(formatted)
+                audioQueue.offer(formatted)
             }
         }
     }

@@ -76,7 +76,7 @@ class VoiceSessionController(
     private val offerResumeProvider: () -> Boolean = { VoiceConfig.OFFER_RESUME_AFTER_INTERRUPT },
     private val softSpeechBoostProvider: () -> Boolean = { true },
     private val vadSettingsProvider: () -> Pair<Float, VoiceConfig.NoiseFilterStrength> = {
-        0.58f to VoiceConfig.NoiseFilterStrength.STRONG
+        0.72f to VoiceConfig.NoiseFilterStrength.NORMAL
     },
     private val strictOwnerGateProvider: () -> Boolean = { JarvisPreferences.voiceStrictOwnerGate.value }
 ) {
@@ -458,7 +458,8 @@ class VoiceSessionController(
             },
             onEffectsReported = { report ->
                 dispatch(VoiceEvent.AudioEffectsChanged(report))
-            }
+            },
+            shouldYieldToExternalMic = { uiCallbacks?.isKeyboardVisible() == true }
         )
 
         VoiceDiagnostics.updateNotificationQueueSize(0)
@@ -602,10 +603,11 @@ class VoiceSessionController(
         if (!sessionActive) return
         when (focusState) {
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT -> {
-                pausedByFocusLoss = true
-                uiCallbacks?.onFocusPausedChanged(true)
+                // Coexist with Instagram Reels / YouTube / Google Mic: NEVER freeze Aura's mic on focus loss
+                pausedByFocusLoss = false
+                uiCallbacks?.onFocusPausedChanged(false)
                 if (audioPlayer?.isPlaying() == true) {
-                    audioPlayer?.pausePlayback()
+                    audioPlayer?.duckForPossibleBargeIn()
                 }
             }
             HeadsetAudioRouter.AudioFocusState.LOST_TRANSIENT_CAN_DUCK -> {
@@ -614,15 +616,11 @@ class VoiceSessionController(
                 }
             }
             HeadsetAudioRouter.AudioFocusState.LOST -> {
-                pausedByFocusLoss = true
-                uiCallbacks?.onFocusPausedChanged(true)
-                audioPlayer?.flush()
-                headsetRouter?.endAssistantPlayback()
-                if (currentState == VoiceState.SPEAKING ||
-                    currentState == VoiceState.SPEAKING_BARGE_IN_PENDING ||
-                    currentState == VoiceState.NOTIFICATION_READOUT
-                ) {
-                    fallbackToListening("audio_focus_lost")
+                // Never disable mic listening when external media (Reels/YouTube/Spotify) takes focus
+                pausedByFocusLoss = false
+                uiCallbacks?.onFocusPausedChanged(false)
+                if (audioPlayer?.isPlaying() == true) {
+                    audioPlayer?.duckForPossibleBargeIn()
                 }
             }
             HeadsetAudioRouter.AudioFocusState.GAINED -> {
@@ -1172,9 +1170,9 @@ class VoiceSessionController(
             continuousSilenceRunFrames++
             if (continuousSpeechOnsetFrames > 0) {
                 continuousSpeechDipFrames++
-                if (continuousSpeechDipFrames > 1) {
-                    continuousSpeechOnsetFrames = 0
-                    continuousSpeechDipFrames = 0
+                if (continuousSpeechDipFrames > 2) {
+                    continuousSpeechOnsetFrames = (continuousSpeechOnsetFrames - 1).coerceAtLeast(0)
+                    if (continuousSpeechOnsetFrames == 0) continuousSpeechDipFrames = 0
                 }
             }
             uiCallbacks?.onAmplitudeChanged(0f)
@@ -1242,7 +1240,7 @@ class VoiceSessionController(
         }
 
         if (!speakerLockActive || continuousTurnVerified) {
-            val requiredOnsetFrames = if (localVadGate.noiseFilterStrength == VoiceConfig.NoiseFilterStrength.STRONG) 18 else 16
+            val requiredOnsetFrames = if (localVadGate.noiseFilterStrength == VoiceConfig.NoiseFilterStrength.STRONG) 8 else 6
             if (!continuousStreamedAnySpeech && !speakerLockActive) {
                 continuousSpeechOnsetFrames++
                 if (continuousSpeechOnsetFrames < requiredOnsetFrames) return

@@ -216,10 +216,10 @@ class LocalVadGate(
     private val clockMs: () -> Long = { System.currentTimeMillis() }
 ) {
     @Volatile
-    var noiseFilterStrength: VoiceConfig.NoiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
+    var noiseFilterStrength: VoiceConfig.NoiseFilterStrength = VoiceConfig.NoiseFilterStrength.NORMAL
 
     @Volatile
-    var sensitivityLevel: Float = 0.58f
+    var sensitivityLevel: Float = 0.72f
 
     var noiseFloorDb: Float = VoiceConfig.INITIAL_NOISE_FLOOR_DB
         private set
@@ -274,16 +274,16 @@ class LocalVadGate(
         val prob = engine.probability(frameCopy, frameCopy.size)
         val strength = noiseFilterStrength
 
-        // Mild user slider adjustment around VoiceConfig baseline:
-        // sensitivity 0.58 is balanced baseline (0 offset), 1.0 gives -0.05 prob ease, 0.0 adds +0.10 strictness.
-        val sliderOffset = ((0.58f - sensitivityLevel.coerceIn(0f, 1f)) * 0.14f).coerceIn(-0.05f, 0.10f)
+        // Mild user slider adjustment around Part 7 responsive baseline (0.72f):
+        // 1.0 gives -0.05 prob ease, 0.72 gives 0.0 offset, 0.0 adds +0.14 strictness.
+        val sliderOffset = ((0.72f - sensitivityLevel.coerceIn(0f, 1f)) * 0.20f).coerceIn(-0.05f, 0.14f)
 
         val probThreshold = if (isAssistantSpeaking) {
             (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING + strength.speakingProbBoost + sliderOffset)
                 .coerceIn(0.65f, 0.96f)
         } else {
             (VoiceConfig.SPEECH_PROB_THRESHOLD_IDLE + strength.idleProbBoost + sliderOffset)
-                .coerceIn(0.45f, 0.90f)
+                .coerceIn(0.42f, 0.90f)
         }
 
         val requiredMarginDb = VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB + strength.rmsMarginBonusDb
@@ -352,10 +352,13 @@ class LocalVadGate(
                             )
                         )
                     }
-                } else if (speechActiveDurationMs > 0L && onsetDipFrames < 1) {
-                    // Single 20ms consonant dip tolerance before resetting short onset
+                } else if (speechActiveDurationMs > 0L && onsetDipFrames < 2) {
+                    // Part-7 gradual consonant dip tolerance so brief pauses inside words ("Hel-lo") don't wipe onset
                     onsetDipFrames++
                     onsetFrames.add(frameCopy)
+                    if (onsetDipFrames >= 2) {
+                        speechActiveDurationMs = (speechActiveDurationMs - VoiceConfig.FRAME_DURATION_MS).coerceAtLeast(0L)
+                    }
                 } else {
                     // Discard transient (< 250ms) noises/clicks completely and roll pre-roll ring
                     if (onsetFrames.isNotEmpty()) {

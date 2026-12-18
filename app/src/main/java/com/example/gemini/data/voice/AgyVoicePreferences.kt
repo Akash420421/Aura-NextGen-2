@@ -35,7 +35,7 @@ object AgyVoicePreferences {
 
     /** "auto" = the phone's languages. */
     const val LANGUAGE_AUTO = "auto"
-    const val DEFAULT_LANGUAGE = "hi-IN"
+    const val DEFAULT_LANGUAGE = LANGUAGE_AUTO
 
     /** Languages offered for calls (BCP 47 tag → name in that language, English name). */
     val languages = listOf(

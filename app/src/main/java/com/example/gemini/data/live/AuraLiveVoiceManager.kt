@@ -585,17 +585,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     fun startSession(context: Context, skipEnrollmentCheck: Boolean = false) {
         if (isLive()) return
         appContext = context.applicationContext
-        if (!skipEnrollmentCheck &&
-            JarvisPreferences.respondOnlyToMyVoice.value &&
-            !isVoiceEnrolled()
-        ) {
-            Log.i(TAG, "Owner voice gate ON without enrollment; opening 3-phrase enrollment dialog first.")
-            pendingStartAfterEnrollment = true
-            _showEnrollmentRequiredDialog.value = true
-            _statusText.value = "Enroll your voice first"
-            Toast.makeText(context, "Quick 3-phrase voice setup required before Voice Mode starts.", Toast.LENGTH_SHORT).show()
-            return
-        }
+        // Part 7 parity: never gate Voice Mode startup on 3-phrase voiceprint enrollment.
+        pendingStartAfterEnrollment = false
+        _showEnrollmentRequiredDialog.value = false
         keepSessionAliveByUser = true
         isPausedByFocusLoss = false
         delegatedChatActiveInSession = false
@@ -844,8 +836,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private fun buildSystemPrompt(): String {
         val sb = StringBuilder()
         val personaRaw = JarvisPreferences.persona.value.trim().lowercase(Locale.ROOT)
+        val activeVoice = GeminiConstants.resolveLiveVoice(
+            configured = JarvisPreferences.liveVoice.value,
+            enforcePermanentMale = JarvisPreferences.permanentMaleVoice.value
+        )
         val resolvedPersona = when {
             JarvisPreferences.permanentMaleVoice.value -> "male"
+            activeVoice in GeminiConstants.FEMALE_VOICES -> "female"
             personaRaw in setOf("male", "female", "neutral") -> personaRaw
             else -> "male"
         }
@@ -1348,7 +1345,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "media_playback_control", "close_in_app_browser",
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
         "save_voice_contact", "get_voice_contacts",
-        "save_memory", "forget_memory", "recall_memory", "list_memories"
+        "save_memory", "forget_memory", "recall_memory", "list_memories",
+        "switch_voice"
     )
 
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
@@ -2567,11 +2565,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "search_and_play_youtube" -> {
                     val query = args.optString("query", "").trim()
-                    sessionController.flushPlaybackForAction("youtube_play")
-                    val playResult = YouTubeController.searchAndPlay(context, query)
-                    JSONObject().put("status", if (playResult.success) "SUCCESS" else "FAILED")
-                        .put("title", playResult.title.orEmpty())
-                        .put("message", playResult.message ?: "Opened YouTube.")
+                    if (!hasExplicitYouTubePlayIntent(lastUserUtterance, query)) {
+                        VoiceDiagnostics.logActionEvent("precheck", "search_and_play_youtube", "BLOCKED casual utterance='$lastUserUtterance' query='$query'")
+                        JSONObject().put("status", "error")
+                            .put("verified", false)
+                            .put("message", "No explicit YouTube/song play command detected in user utterance ('$lastUserUtterance'). Answer naturally instead of opening YouTube.")
+                    } else {
+                        sessionController.flushPlaybackForAction("youtube_play")
+                        val playResult = YouTubeController.searchAndPlay(context, query)
+                        JSONObject().put("status", if (playResult.success) "SUCCESS" else "FAILED")
+                            .put("title", playResult.title.orEmpty())
+                            .put("message", playResult.message ?: "Opened YouTube.")
+                    }
                 }
 
                 "search_youtube" -> {
@@ -5053,8 +5058,48 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     .put("message", "Noted for future ('${saved.contextKey}'): ${saved.avoidRule}")
             }
 
+            "switch_voice" -> {
+                val reqVoice = args.optString("voice_name", "")
+                val reqGender = args.optString("gender", "")
+                val (targetVoice, targetPersona) = GeminiConstants.resolveDynamicVoiceTarget(
+                    requestedVoice = reqVoice,
+                    requestedGender = reqGender,
+                    currentVoice = JarvisPreferences.liveVoice.value
+                )
+                JarvisPreferences.permanentMaleVoice.set(false)
+                JarvisPreferences.liveVoice.set(targetVoice)
+                JarvisPreferences.ttsVoice.set(targetVoice)
+                JarvisPreferences.persona.set(targetPersona)
+                withContext(Dispatchers.Main) {
+                    _statusText.value = "Voice switched: $targetVoice"
+                }
+                sessionController.flushPlaybackForAction("switch_voice")
+                webSocket?.switchVoiceAndReconnect(
+                    newVoice = targetVoice,
+                    postSwitchDirective = "[VOICE_SWITCHED_CONFIRMATION] Live voice is now $targetVoice ($targetPersona persona). Confirm in one short natural Hinglish sentence using matching $targetPersona grammar without re-greeting."
+                )
+                JSONObject().put("status", "success")
+                    .put("verified", true)
+                    .put("voice_name", targetVoice)
+                    .put("persona", targetPersona)
+                    .put("message", "Switched live voice to $targetVoice ($targetPersona) dynamically while preserving conversation context.")
+            }
+
             else -> null
         }
+    }
+
+    internal fun hasExplicitYouTubePlayIntent(utterance: String, query: String): Boolean {
+        if (query.isBlank()) return false
+        val clean = utterance.trim().lowercase(Locale.ROOT)
+        if (clean.isBlank()) return true
+        val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val explicitMediaVerb = Regex(
+            """\b(play|chalao|chala|bajao|baja|laga|lagao|sunao|suna|youtube|yt|song|gaana|gana|music|video|bhajan|rap|reel|short|open|kholo)\b"""
+        )
+        if (explicitMediaVerb.containsMatchIn(clean)) return true
+        // Reject short conversational chatter ("dekh raha hoon", "haan", "theek hai") from hijacking Reels/screen
+        return words.size >= 5
     }
 
     private fun isAuraPackage(pkg: String, ownPkg: String): Boolean {

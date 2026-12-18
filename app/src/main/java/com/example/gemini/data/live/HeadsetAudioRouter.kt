@@ -216,15 +216,23 @@ class HeadsetAudioRouter(
 
     fun currentRouteInfo(): AudioRouteInfo = cachedRouteInfo
 
+    /** Part 7 media coexistence: never snatch transient audio focus from Reels/YouTube unless explicitly enabled. */
+    @Volatile
+    var requestTransientFocusDuringPlayback: Boolean = false
+
     fun beginAssistantPlayback() {
         runCatching {
             routeToOptimalAudio()
-            focusPolicy.beginAssistantPlayback()
+            if (requestTransientFocusDuringPlayback) {
+                focusPolicy.beginAssistantPlayback()
+            }
         }
     }
 
     fun endAssistantPlayback() {
-        runCatching { focusPolicy.endAssistantPlayback() }
+        if (requestTransientFocusDuringPlayback) {
+            runCatching { focusPolicy.endAssistantPlayback() }
+        }
     }
 
     @Suppress("DEPRECATION")

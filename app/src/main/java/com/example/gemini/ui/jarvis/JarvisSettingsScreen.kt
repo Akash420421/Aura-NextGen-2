@@ -182,15 +182,21 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     Text("Aura speaks as", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(listOf("" to "Not set", "female" to "Female", "male" to "Male", "neutral" to "Neutral"), persona) { chosen ->
                         P.persona.set(chosen)
+                        P.permanentMaleVoice.set(false)
                         when (chosen) {
                             "male" -> {
-                                P.permanentMaleVoice.set(true)
-                                val male = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(P.liveVoice.value, enforcePermanentMale = true)
-                                P.liveVoice.set(male)
-                                P.ttsVoice.set(male)
+                                val current = P.liveVoice.value
+                                if (current.isBlank() || current in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES) {
+                                    P.liveVoice.set(com.example.gemini.data.live.GeminiConstants.DEFAULT_VOICE)
+                                    P.ttsVoice.set(com.example.gemini.data.live.GeminiConstants.DEFAULT_VOICE)
+                                }
                             }
-                            "female", "neutral" -> {
-                                P.permanentMaleVoice.set(false)
+                            "female" -> {
+                                val current = P.liveVoice.value
+                                if (current.isBlank() || current !in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES) {
+                                    P.liveVoice.set("Aoede")
+                                    P.ttsVoice.set("Aoede")
+                                }
                             }
                         }
                     }
@@ -384,15 +390,9 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     if (hotword == "phrase") {
                         val phrase by P.wakePhrase.state.collectAsState()
                         JField("Wake phrase(s), comma separated", phrase) { P.wakePhrase.set(it.lowercase()) }
-                        val voskWake by P.voskWakeWordEnabled.state.collectAsState()
-                        JSwitch(
-                            "Offline Vosk Owner Wake Standby",
-                            "Uses bundled offline Vosk + 128-d Owner Voice Match so only your voice activates Aura.",
-                            voskWake
-                        ) { P.voskWakeWordEnabled.set(it) }
                         val match by P.wakeMatch.state.collectAsState()
                         JChips(listOf("phrase" to "Whole phrase", "name" to "The name alone"), match) { P.wakeMatch.set(it) }
-                        JHint("“Hey Aura, open my project” or “Hey Jarvis” starts right away. Train your voice in Settings -> Voice & Mic for owner-only wakeup.")
+                        JHint("“Hey Aura, open my project” or “Hey Jarvis” starts right away.")
                     }
                     val hands by P.handsFree.state.collectAsState()
                     JSwitch(
@@ -647,13 +647,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                 "Puck" to "Puck",
                                 "Aoede" to "Aoede (Female)",
                                 "Kore" to "Kore (Female)",
-                                "Leda" to "Leda (Female)"
+                                "Leda" to "Leda (Female)",
+                                "Zephyr" to "Zephyr (Female)"
                             ),
                             voice.ifBlank { "Charon" }
                         ) { chosen ->
-                            if (chosen !in com.example.gemini.data.live.GeminiConstants.DEEP_MALE_VOICES) {
-                                P.permanentMaleVoice.set(false)
-                            }
+                            P.permanentMaleVoice.set(false)
+                            P.persona.set(if (chosen in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES) "female" else "male")
                             P.ttsVoice.set(chosen)
                             P.liveVoice.set(chosen)
                         }
@@ -825,7 +825,6 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val apiKey by P.liveApiKey.state.collectAsState()
                     val model by P.liveModel.state.collectAsState()
                     val voice by P.liveVoice.state.collectAsState()
-                    val permanentMale by P.permanentMaleVoice.state.collectAsState()
 
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
@@ -860,7 +859,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     ) { P.liveModel.set(it) }
 
                     Spacer(Modifier.height(8.dp))
-                    Text("Voice", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Voice (can also switch live by voice command)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     JChips(
                         listOf(
                             "Charon" to "Charon (Male)",
@@ -869,30 +868,17 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             "Puck" to "Puck",
                             "Aoede" to "Aoede (Female)",
                             "Kore" to "Kore (Female)",
-                            "Leda" to "Leda (Female)"
+                            "Leda" to "Leda (Female)",
+                            "Zephyr" to "Zephyr (Female)"
                         ),
                         voice.ifBlank { "Charon" }
                     ) { chosen ->
-                        if (chosen !in com.example.gemini.data.live.GeminiConstants.DEEP_MALE_VOICES) {
-                            P.permanentMaleVoice.set(false)
-                        }
+                        P.permanentMaleVoice.set(false)
+                        P.persona.set(if (chosen in com.example.gemini.data.live.GeminiConstants.FEMALE_VOICES) "female" else "male")
                         P.liveVoice.set(chosen)
                         P.ttsVoice.set(chosen)
                     }
-                    Spacer(Modifier.height(6.dp))
-                    JSwitch(
-                        "Permanent Male Voice Lock",
-                        "Always keep a deep male voice (Charon/Orus/Fenrir) and masculine Hindi grammar.",
-                        permanentMale
-                    ) { enabled ->
-                        P.permanentMaleVoice.set(enabled)
-                        if (enabled) {
-                            val male = com.example.gemini.data.live.GeminiConstants.resolveLiveVoice(voice, enforcePermanentMale = true)
-                            P.liveVoice.set(male)
-                            P.ttsVoice.set(male)
-                            P.persona.set("male")
-                        }
-                    }
+                    JHint("Tip: Say 'female voice mein baat karo' or 'male voice lagao' anytime in Voice Mode to switch live without restarting.")
                     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                     com.example.gemini.ui.components.MicSensitivityControls()
                 }

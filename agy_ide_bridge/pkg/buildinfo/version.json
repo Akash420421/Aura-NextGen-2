@@ -1,13 +1,13 @@
 {
-  "version_code": 277,
-  "version_name": "2.4.37",
+  "version_code": 278,
+  "version_name": "2.4.38",
   "min_supported_version_code": 1,
   "changelog": [
-    "Chat vs Voice classification: use authoritative ChatDatabase session_type instead of title matching so normal chats mentioning voice never misroute to blank/voice welcome screen, and conservatively repair legacy rows",
-    "Slash commands & restream guard: skip AGY slash-command calls and restreams on voice/non-AGY chats, key ChatScreen restream on active conversation ID, and pass only known daemon cascade IDs",
-    "Title protection & durable rename: durably persist custom titles across reloads, stop empty-message sends or hub/cloud summary syncs from overwriting custom titles, and rollback cleanly on rename RPC failure",
-    "Heavy AGY trajectory loading: always open existing chats with a bounded tail page, wait briefly for step_count instead of full-trajectory downloads, and retry bounded on total mismatch without full rehydration",
-    "OCR grounding accuracy: return normalized 0..1 coordinates from OcrGroundingEngine and scale to physical display pixels in VisualTaskOrchestrator"
+    "Part 7 Voice responsiveness & noise handling: faster ~120ms onset with gradual consonant dip decay, -10% quieter pickup threshold (72% default), and dynamic room noise calibration so soft speech like Hello never drops",
+    "Media, Reels & Gboard Google Mic coexistence: never freeze Aura mic on audio focus loss, use 24kHz USAGE_MEDIA output without aggressive transient focus stealing, and yield cleanly while Gboard keyboard mic is active",
+    "Dynamic voice switching: removed Permanent Male Voice Lock and added live switch_voice tool so Aura switches female/male voices in real time while preserving context",
+    "Clean Voice settings & Auto language default: removed bloated Voice Match/Vosk/Ad-skip/Private-notif toggles, defaulted bottom Voice Language button to Auto Detect",
+    "UI & action reliability: fixed ChatScreen scroll-to-bottom button for tall messages, eliminated Voice welcome text/bar overlap, and guarded YouTube auto-play against casual chatter"
   ],
   "is_critical": false
 }

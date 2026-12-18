@@ -165,10 +165,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 17 frames = 340ms (>= 320ms NORMAL hold, < 410ms STRONG hold)
+        // 7 frames = 140ms (>= 120ms NORMAL hold, < 180ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(17) { idx ->
+        repeat(7) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true
@@ -179,6 +179,25 @@ class LocalVadGateTest {
         }
         assertTrue(normalStarted)
         assertFalse(strongStarted)
+    }
+
+    @Test
+    fun `soft speech with brief inter-syllable dip triggers SpeechStarted cleanly`() {
+        VoiceDiagnostics.debugEnabled = false
+        val gate = LocalVadGate(clockMs = { 1000L }).apply {
+            noiseFilterStrength = VoiceConfig.NoiseFilterStrength.NORMAL
+            sensitivityLevel = 0.72f
+        }
+        val started = mutableListOf<VadGateEvent.SpeechStarted>()
+        // 3 speech frames -> 1 brief dip -> 4 speech frames (Hello / two-syllable word)
+        repeat(3) { idx ->
+            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        }
+        started.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        repeat(4) { idx ->
+            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 4 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        }
+        assertEquals(1, started.size)
     }
 
     @Test
