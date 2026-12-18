@@ -86,6 +86,21 @@ jobs:
             --tests "com.example.gemini.data.agent.agy.ChatClassificationAndAgyFixesTest" \
             :app:assembleStandardDebug
 
+      - name: Summarize executed unit tests
+        if: always()
+        run: |
+          python3 - <<'EOF'
+          import glob, xml.etree.ElementTree as ET
+          files = sorted(glob.glob('app/build/test-results/testStandardDebugUnitTest/TEST-*.xml'))
+          print(f'Found {len(files)} JUnit XML report files')
+          for f in files:
+              root = ET.parse(f).getroot()
+              print(f"{root.attrib.get('name')}: tests={root.attrib.get('tests')} failures={root.attrib.get('failures')} errors={root.attrib.get('errors')} skipped={root.attrib.get('skipped')}")
+              for tc in root.findall('testcase'):
+                  status = 'FAILED' if (tc.find('failure') is not None or tc.find('error') is not None) else ('SKIPPED' if tc.find('skipped') is not None else 'PASSED')
+                  print(f"  [{status}] {tc.attrib.get('name')}")
+          EOF
+
       - name: Parse version
         id: version
         run: |
