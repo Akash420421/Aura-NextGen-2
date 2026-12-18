@@ -462,10 +462,12 @@ object ChatContextBridge {
         val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
         val all = vm.allConversations.value
         val prev = all.filter {
-            it.id != activeVoiceConvId && (
-                it.title.startsWith("Voice Session", ignoreCase = true) ||
-                it.title.contains("Voice", ignoreCase = true)
-            )
+            it.id != activeVoiceConvId &&
+                com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                    conv = it,
+                    knownVoiceSessionIds = VoiceSessionStore.sessionIds(),
+                    activeVoiceConvId = activeVoiceConvId
+                )
         }.sortedByDescending { it.updatedAt }.firstOrNull()
             ?: return ChatSwitchResult(false, "No previous voice conversations found.")
 
@@ -821,7 +823,7 @@ object ChatContextBridge {
         val isGenericTitle = conv.title.isBlank() ||
             conv.title == "New Chat" ||
             conv.title == "Antigravity Chat" ||
-            conv.title.startsWith("Voice Session", true)
+            (conv.isVoiceSession && conv.title.startsWith("Voice Session", true))
         val cleanFallback = com.example.gemini.ui.components.ImageGenUiHelper.stripUiRatioTag(fallbackSummary).trim()
         val hasStoredSummary = !conv.summary.isNullOrBlank()
         val isImageRequest = com.example.gemini.ui.components.ImageGenUiHelper.isLikelyImagePrompt(cleanFallback) ||
@@ -875,12 +877,24 @@ object ChatContextBridge {
 
     fun persistConversationMetadata(conv: Conversation, fallbackSummary: String = "") {
         val wsPath = conv.workspaceUri.removePrefix("file://").trim()
+        val isVoice = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+            conv = conv,
+            knownVoiceSessionIds = VoiceSessionStore.sessionIds(),
+            activeVoiceConvId = activeVoiceConvId
+        )
+        val sessionType = if (isVoice) {
+            com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+        } else {
+            com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
+        }
         val inferredName = wsPath.trimEnd('/').substringAfterLast('/').ifBlank {
-            if (conv.title != "New Chat" && !conv.title.startsWith("Voice Session", true)) conv.title else ""
+            if (conv.title != "New Chat" && (!isVoice || !conv.title.startsWith("Voice Session", true))) conv.title else ""
         }
         persistConversationMetadata(
             sessionId = conv.id,
             title = conv.title,
+            sessionType = sessionType,
+            hasCustomTitle = conv.hasCustomTitle,
             projectName = inferredName.takeIf { it.isNotBlank() },
             projectPath = wsPath.takeIf { it.isNotBlank() },
             summary = (conv.summary?.takeIf { it.isNotBlank() } ?: fallbackSummary.take(200)).takeIf { it.isNotBlank() }
@@ -893,13 +907,22 @@ object ChatContextBridge {
     fun persistConversationMetadata(
         sessionId: String,
         title: String,
+        sessionType: String? = null,
+        hasCustomTitle: Boolean = false,
         projectName: String? = null,
         projectType: String? = null,
         projectPath: String? = null,
         summary: String? = null
     ) {
         val ctx = viewModel?.getApplication<android.app.Application>() ?: return
-        val key = "$sessionId|$title|${projectName.orEmpty()}|${projectType.orEmpty()}|${projectPath.orEmpty()}|${summary.orEmpty()}"
+        val resolvedType = sessionType ?: if (
+            VoiceSessionStore.hasSession(sessionId) || sessionId == activeVoiceConvId
+        ) {
+            com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+        } else {
+            com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
+        }
+        val key = "$sessionId|$title|$resolvedType|$hasCustomTitle|${projectName.orEmpty()}|${projectType.orEmpty()}|${projectPath.orEmpty()}|${summary.orEmpty()}"
         if (key == lastPersistedMetaKey) return
         lastPersistedMetaKey = key
         bridgeDbScope.launch {
@@ -907,11 +930,12 @@ object ChatContextBridge {
                 com.example.gemini.data.database.ChatDatabase.getInstance(ctx).updateSessionMetadata(
                     sessionId = sessionId,
                     title = title,
-                    sessionType = "CHAT",
+                    sessionType = resolvedType,
                     projectName = projectName,
                     projectType = projectType,
                     projectPath = projectPath,
-                    summary = summary
+                    summary = summary,
+                    customTitle = if (hasCustomTitle) true else null
                 )
             }
         }
@@ -1838,7 +1862,8 @@ object ChatContextBridge {
             val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
             val conv = Conversation(
                 id = UUID.randomUUID().toString(),
-                title = "Voice Session • $timeStr"
+                title = "Voice Session • $timeStr",
+                sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
             )
             try {
                 val prop = vm.javaClass.getDeclaredField("store")

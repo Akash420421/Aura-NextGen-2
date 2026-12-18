@@ -213,6 +213,11 @@ class AgyChatBackend(
     val bridgeStatusMessage: StateFlow<String?> = _bridgeStatusMessage.asStateFlow()
 
     private val knownDaemonCascadeIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+    private val customTitleBacking: CustomTitleBacking by lazy { SharedPrefsCustomTitleBacking(application) }
+    private val chatDb by lazy { com.example.gemini.data.database.ChatDatabase.getInstance(application) }
+    private val pendingRenames = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val lastTitleReconcileAtMs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val lastKnownStepCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile
     private var isPromptInFlight = false
     @Volatile
@@ -258,12 +263,17 @@ class AgyChatBackend(
     init {
         // the "/" menu is read for the chat on screen: the hub's own list for a chat it has, else for the model
         com.example.gemini.data.remote.SlashCommandsCache.requestProvider = {
-            val conv = _currentConversation.value?.takeIf { it.agent == AgentKind.AGY }
-            val known = conv != null && (knownDaemonCascadeIds.contains(conv.id) || _conversations.value.any { it.id == conv.id })
-            com.example.gemini.data.remote.SlashCommandsCache.Request(
-                cascadeId = if (known) conv!!.id else "",
-                workspaceUri = conv?.workspaceUri.orEmpty(),
-                modelEnum = com.example.gemini.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
+            val conv = _currentConversation.value
+            val voiceIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds()
+            val activeVoiceId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+            val isKnownVoice = conv != null && (conv.id in voiceIds || conv.id == activeVoiceId)
+            val modelEnum = com.example.gemini.data.remote.AgyHubClient.resolveModelEnum(_selectedModelId.value)
+            AgySlashCommandPolicy.buildRequest(
+                currentConversation = conv,
+                knownDaemonCascadeIds = knownDaemonCascadeIds,
+                modelEnum = modelEnum,
+                activeVoiceConvId = activeVoiceId,
+                isKnownVoiceSession = isKnownVoice
             )
         }
     }
@@ -1193,16 +1203,30 @@ class AgyChatBackend(
                 val activeId = _currentConversation.value?.id ?: return@collect
                 val activeInList = convList.find { it.id == activeId } ?: return@collect
                 val curr = _currentConversation.value ?: return@collect
-                val newTitle = if (activeInList.title.isNotBlank() &&
-                    activeInList.title != "Conversation" &&
-                    activeInList.title != "New Chat") {
-                    activeInList.title
+                val titleDecision = AgyTitlePolicy.resolveSyncedTitle(
+                    incomingHubTitle = activeInList.title,
+                    localTitle = curr.title,
+                    storedCustomTitle = customTitleBacking.getCustomTitle(activeId),
+                    pendingRenameTitle = pendingRenames[activeId]
+                )
+                val newTitle = if (titleDecision.title.isNotBlank() &&
+                    titleDecision.title != "Conversation" &&
+                    titleDecision.title != "New Chat") {
+                    titleDecision.title
                 } else {
                     curr.title
                 }
-                if (newTitle != curr.title) {
+                val preservedStepCount = AgyTrajectoryPagePlanner.resolveStepCount(
+                    lastKnownNonZero = maxOf(lastKnownStepCounts[activeId] ?: 0, curr.stepCount),
+                    incomingCount = activeInList.stepCount
+                )
+                if (newTitle != curr.title ||
+                    curr.hasCustomTitle != titleDecision.hasCustomTitle ||
+                    preservedStepCount != curr.stepCount) {
                     _currentConversation.value = curr.copy(
                         title = newTitle,
+                        hasCustomTitle = titleDecision.hasCustomTitle,
+                        stepCount = preservedStepCount,
                         summary = activeInList.summary ?: curr.summary
                     )
                 }
@@ -1302,7 +1326,7 @@ class AgyChatBackend(
                                 }
                             }
                             for (c in update.updated) {
-                                map[c.id] = c
+                                map[c.id] = applySummaryConversation(c, map[c.id])
                                 knownDaemonCascadeIds.add(c.id)
                             }
                             _conversations.value = map.values.sortedByDescending { it.updatedAt }
@@ -1312,10 +1336,21 @@ class AgyChatBackend(
                         val curr = _currentConversation.value
                         val fresh = activeId?.let { byId[it] }
                         if (curr != null && fresh != null && fresh.isCloud && curr.id == fresh.id) {
-                            val title = fresh.title.takeIf { it.isNotBlank() && it != "Conversation" && it != "New Chat" } ?: curr.title
-                            if (title != curr.title || curr.isRunning != fresh.isRunning || curr.notFullyIdle != fresh.notFullyIdle) {
+                            val titleDecision = AgyTitlePolicy.resolveSyncedTitle(
+                                incomingHubTitle = fresh.title,
+                                localTitle = curr.title,
+                                storedCustomTitle = customTitleBacking.getCustomTitle(curr.id),
+                                pendingRenameTitle = pendingRenames[curr.id]
+                            )
+                            val title = titleDecision.title.takeIf { it.isNotBlank() && it != "Conversation" && it != "New Chat" } ?: curr.title
+                            val resolvedSteps = AgyTrajectoryPagePlanner.resolveStepCount(curr.stepCount, fresh.stepCount)
+                            if (title != curr.title || curr.hasCustomTitle != titleDecision.hasCustomTitle ||
+                                curr.isRunning != fresh.isRunning || curr.notFullyIdle != fresh.notFullyIdle ||
+                                resolvedSteps != curr.stepCount) {
                                 _currentConversation.value = curr.copy(
-                                    title = title, isRunning = fresh.isRunning, notFullyIdle = fresh.notFullyIdle,
+                                    title = title, hasCustomTitle = titleDecision.hasCustomTitle,
+                                    stepCount = resolvedSteps,
+                                    isRunning = fresh.isRunning, notFullyIdle = fresh.notFullyIdle,
                                     hasActivity = fresh.hasActivity, cloudProjectId = curr.cloudProjectId ?: fresh.cloudProjectId
                                 )
                             }
@@ -1368,7 +1403,7 @@ class AgyChatBackend(
                             for (conv in update.updated) {
                                 // a cloud chat the hub lists itself, while cloud agents are off in Settings
                                 if (conv.isCloud && !AgyCloud.enabled.value && conv.id != activeId) continue
-                                currentMap[conv.id] = conv
+                                currentMap[conv.id] = applySummaryConversation(conv, currentMap[conv.id])
                                 knownDaemonCascadeIds.add(conv.id)
                             }
 
@@ -1384,25 +1419,43 @@ class AgyChatBackend(
                             val activeInMap = currentMap[activeId]
                             val curr = _currentConversation.value
                             if (activeInMap != null && curr != null && curr.id == activeId) {
-                                val newTitle = if (activeInMap.title.isNotBlank() &&
-                                    activeInMap.title != "Conversation" &&
-                                    activeInMap.title != "New Chat") {
-                                    activeInMap.title
+                                val titleDecision = AgyTitlePolicy.resolveSyncedTitle(
+                                    incomingHubTitle = activeInMap.title,
+                                    localTitle = curr.title,
+                                    storedCustomTitle = customTitleBacking.getCustomTitle(activeId),
+                                    pendingRenameTitle = pendingRenames[activeId]
+                                )
+                                if (titleDecision.needsHubReconcile && titleDecision.title.isNotBlank()) {
+                                    scheduleTitleReconcile(activeId, titleDecision.title)
+                                }
+                                val newTitle = if (titleDecision.title.isNotBlank() &&
+                                    titleDecision.title != "Conversation" &&
+                                    titleDecision.title != "New Chat") {
+                                    titleDecision.title
                                 } else {
                                     curr.title
                                 }
+                                val preservedStepCount = AgyTrajectoryPagePlanner.resolveStepCount(
+                                    lastKnownNonZero = maxOf(lastKnownStepCounts[activeId] ?: 0, curr.stepCount),
+                                    incomingCount = activeInMap.stepCount
+                                )
+                                if (preservedStepCount > 0) {
+                                    lastKnownStepCounts[activeId] = preservedStepCount
+                                }
                                 val newWorkspaceUri = curr.workspaceUri.ifBlank { activeInMap.workspaceUri }
                                 if (newTitle != curr.title ||
+                                    curr.hasCustomTitle != titleDecision.hasCustomTitle ||
                                     newWorkspaceUri != curr.workspaceUri ||
                                     curr.isRunning != activeInMap.isRunning ||
                                     curr.notFullyIdle != activeInMap.notFullyIdle ||
                                     curr.hasActivity != activeInMap.hasActivity ||
-                                    (activeInMap.stepCount > curr.stepCount)) {
+                                    (preservedStepCount != curr.stepCount)) {
                                     _currentConversation.value = curr.copy(
                                         title = newTitle,
+                                        hasCustomTitle = titleDecision.hasCustomTitle,
                                         summary = activeInMap.summary ?: curr.summary,
                                         workspaceUri = newWorkspaceUri,
-                                        stepCount = if (activeInMap.stepCount > 0) activeInMap.stepCount else curr.stepCount,
+                                        stepCount = preservedStepCount,
                                         isRunning = activeInMap.isRunning,
                                         notFullyIdle = activeInMap.notFullyIdle,
                                         hasActivity = activeInMap.hasActivity
@@ -1649,8 +1702,18 @@ class AgyChatBackend(
         backendScope.launch {
             _conversationError.value = null
 
-            val conv = _conversations.value.find { it.id == id }
+            val baseConv = _conversations.value.find { it.id == id }
                 ?: Conversation(id = id, title = "Antigravity Chat", sessionId = id)
+            val customTitle = pendingRenames[id] ?: customTitleBacking.getCustomTitle(id)
+            val restoredStepCount = AgyTrajectoryPagePlanner.resolveStepCount(
+                lastKnownNonZero = lastKnownStepCounts[id] ?: 0,
+                incomingCount = baseConv.stepCount
+            )
+            val conv = baseConv.copy(
+                title = customTitle ?: baseConv.title,
+                hasCustomTitle = customTitle != null || baseConv.hasCustomTitle,
+                stepCount = restoredStepCount
+            )
             Log.d("CHAT_OPEN_DEBUG", "👉 [ChatViewModel.selectConversation] Launching stream for conv: title='${conv.title}', id=${conv.id}")
             _currentConversation.value = conv
             com.example.gemini.data.live.ChatContextBridge.syncActiveProjectFromConversation(conv)
@@ -1773,12 +1836,48 @@ class AgyChatBackend(
 
             Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel.startPersistentStream] Starting loop for $conversationId on $hubUrl")
             com.example.gemini.ui.chat.ChatPerf.mark("request", "hub stream", conversationId)
-            val stepCount = _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
             val tail = com.example.gemini.ui.chat.ChatPerf.probe("agy_tail")?.toIntOrNull() ?: (stepsWanted[conversationId] ?: OPEN_STEPS)
-            var stepsPage = if (stepCount > tail + MIN_OLDER_STEPS) {
-                exa.language_server_pb.Slice(start_index = stepCount - tail, end_index_exclusive = stepCount + PAGE_END_SLACK)
-            } else null
+            val savedConvInitial = _conversations.value.find { it.id == conversationId }
+            val curConvInitial = _currentConversation.value?.takeIf { it.id == conversationId }
+            val isExistingChat = savedConvInitial != null ||
+                knownDaemonCascadeIds.contains(conversationId) ||
+                (curConvInitial != null && !AgyTitlePolicy.isGenericTitle(curConvInitial.title))
+
+            var stepCount = AgyTrajectoryPagePlanner.resolveStepCount(
+                lastKnownNonZero = lastKnownStepCounts[conversationId] ?: 0,
+                incomingCount = maxOf(savedConvInitial?.stepCount ?: 0, curConvInitial?.stepCount ?: 0)
+            )
+            if (isExistingChat && stepCount <= 0) {
+                // Wait briefly for summary CascadeTrajectorySummary.step_count before sending an initial bounded page.
+                val syncedCount = withTimeoutOrNull(1_500L) {
+                    _conversations
+                        .map { list -> list.find { it.id == conversationId }?.stepCount ?: 0 }
+                        .filter { it > 0 }
+                        .firstOrNull()
+                } ?: 0
+                stepCount = AgyTrajectoryPagePlanner.resolveStepCount(
+                    lastKnownNonZero = lastKnownStepCounts[conversationId] ?: 0,
+                    incomingCount = syncedCount
+                )
+            }
+            if (stepCount > 0) {
+                lastKnownStepCounts[conversationId] = stepCount
+            }
+
+            fun toProtoSlice(bounds: AgyTrajectoryPagePlanner.PageBounds?): exa.language_server_pb.Slice? =
+                bounds?.let { exa.language_server_pb.Slice(start_index = it.startIndex, end_index_exclusive = it.endIndexExclusive) }
+
+            var stepsPage = toProtoSlice(
+                AgyTrajectoryPagePlanner.planInitialPage(
+                    totalSteps = stepCount,
+                    tail = tail,
+                    minOlderSteps = MIN_OLDER_STEPS,
+                    pageEndSlack = PAGE_END_SLACK,
+                    isExistingChat = isExistingChat
+                )
+            )
             loadedFrom[conversationId] = stepsPage?.start_index ?: 0
+            var mismatchRetried = false
             val probeNoRehydrate = com.example.gemini.ui.chat.ChatPerf.probe("agy_norehydrate") == "1"
             if (stepsPage != null || probeNoRehydrate) {
                 com.example.gemini.ui.chat.ChatPerf.note("agy page $conversationId: stepCount=$stepCount page=${stepsPage?.start_index}..${stepsPage?.end_index_exclusive} disable_rehydration=$probeNoRehydrate")
@@ -1805,15 +1904,35 @@ class AgyChatBackend(
                                     Log.d("CHAT_OPEN_DEBUG", "📥 [ChatViewModel Stream Frame] convId=$conversationId, isFirstChunk=$isFirstChunk, status=$statusStr, stepsCount=$stepsCount")
                                     val historyChunk = isFirstChunk
                                     isFirstChunk = false
+                                    val suFirst = update?.main_trajectory_update?.steps_update
+                                    val total = suFirst?.total_length ?: 0
+                                    if (total > 0) {
+                                        lastKnownStepCounts[conversationId] = AgyTrajectoryPagePlanner.resolveStepCount(
+                                            lastKnownNonZero = lastKnownStepCounts[conversationId] ?: 0,
+                                            incomingCount = total
+                                        )
+                                    }
                                     if (historyChunk && stepsPage != null) {
-                                        val su = update?.main_trajectory_update?.steps_update
-                                        val total = su?.total_length ?: 0
-                                        if (su == null || total == 0 || (su.indices.lastOrNull() ?: -1) < total - 1) {
-                                            Log.w("CHAT_OPEN_DEBUG", "agy page for $conversationId did not reach the last step (total=$total): loading all")
-                                            stepsPage = null
-                                            loadedFrom[conversationId] = 0
-                                            rehydrateRequested = true
-                                            throw kotlinx.coroutines.CancellationException("page fallback")
+                                        val lastIdx = suFirst?.indices?.lastOrNull()
+                                        if (total > 0 && AgyTrajectoryPagePlanner.isPageMissingTail(total, lastIdx)) {
+                                            if (!mismatchRetried) {
+                                                mismatchRetried = true
+                                                val corrected = AgyTrajectoryPagePlanner.recomputeOnMismatch(
+                                                    serverTotal = total,
+                                                    tail = tail,
+                                                    pageEndSlack = PAGE_END_SLACK
+                                                )
+                                                Log.w("CHAT_OPEN_DEBUG", "agy page for $conversationId missed tail (lastIdx=$lastIdx, total=$total): retrying bounded ${corrected.startIndex}..${corrected.endIndexExclusive}")
+                                                stepsPage = toProtoSlice(corrected)
+                                                loadedFrom[conversationId] = corrected.startIndex
+                                                rehydrateRequested = true
+                                                throw kotlinx.coroutines.CancellationException("bounded page retry")
+                                            } else {
+                                                Log.w("CHAT_OPEN_DEBUG", "agy page for $conversationId missed tail after retry (total=$total): keeping bounded page")
+                                                suFirst?.indices?.firstOrNull()?.let { loadedFrom[conversationId] = it }
+                                            }
+                                        } else {
+                                            suFirst?.indices?.firstOrNull()?.let { loadedFrom[conversationId] = it }
                                         }
                                     }
                                     if (com.example.gemini.ui.chat.ChatPerf.on) {
@@ -1959,6 +2078,19 @@ class AgyChatBackend(
                                     if (now - mismatchSinceMs >= 4_000L && now - lastRehydrateAtMs >= 10_000L) {
                                         Log.w("CHAT_OPEN_DEBUG", "🔄 [ChatViewModel Stream Watchdog] Stream RUNNING while summary IDLE and silent for ${silentMs}ms (convId=$conversationId); rehydrating")
                                         lastRehydrateAtMs = now
+                                        val latestKnownTotal = maxOf(
+                                            lastKnownStepCounts[conversationId] ?: 0,
+                                            _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
+                                        )
+                                        if (latestKnownTotal > 0 || stepsPage != null) {
+                                            val bounded = AgyTrajectoryPagePlanner.recomputeOnMismatch(
+                                                serverTotal = latestKnownTotal,
+                                                tail = tail,
+                                                pageEndSlack = PAGE_END_SLACK
+                                            )
+                                            stepsPage = toProtoSlice(bounded)
+                                            loadedFrom[conversationId] = bounded.startIndex
+                                        }
                                         rehydrateRequested = true
                                         collectJob.cancel()
                                         break
@@ -2112,6 +2244,9 @@ class AgyChatBackend(
         backendScope.launch {
             _conversations.value = _conversations.value.filter { it.id != id }
             knownDaemonCascadeIds.remove(id)
+            customTitleBacking.clearCustomTitle(id)
+            pendingRenames.remove(id)
+            lastKnownStepCounts.remove(id)
             val hubUrl = AuthPreferences.currentHubUrl
             agyHubClient.deleteCascadeTrajectory(id, hubUrl)
             if (_currentConversation.value?.id == id) {
@@ -2125,22 +2260,84 @@ class AgyChatBackend(
         }
     }
 
-    /** Renames a chat: the daemon stores the title in its annotations and the summaries stream pushes it back. */
+    private fun applySummaryConversation(incoming: Conversation, prev: Conversation?): Conversation {
+        val preservedSteps = AgyTrajectoryPagePlanner.resolveStepCount(
+            lastKnownNonZero = maxOf(lastKnownStepCounts[incoming.id] ?: 0, prev?.stepCount ?: 0),
+            incomingCount = incoming.stepCount
+        )
+        if (preservedSteps > 0) {
+            lastKnownStepCounts[incoming.id] = preservedSteps
+        }
+        val titleDecision = AgyTitlePolicy.resolveSyncedTitle(
+            incomingHubTitle = incoming.title,
+            localTitle = prev?.title,
+            storedCustomTitle = customTitleBacking.getCustomTitle(incoming.id),
+            pendingRenameTitle = pendingRenames[incoming.id]
+        )
+        if (titleDecision.needsHubReconcile && titleDecision.title.isNotBlank()) {
+            scheduleTitleReconcile(incoming.id, titleDecision.title)
+        }
+        return incoming.copy(
+            title = titleDecision.title.ifBlank { incoming.title },
+            stepCount = preservedSteps,
+            hasCustomTitle = titleDecision.hasCustomTitle
+        )
+    }
+
+    private fun scheduleTitleReconcile(id: String, customTitle: String) {
+        val now = System.currentTimeMillis()
+        val prevAt = lastTitleReconcileAtMs[id] ?: 0L
+        if (now - prevAt < 15_000L) return
+        lastTitleReconcileAtMs[id] = now
+        backendScope.launch {
+            agyHubClient.updateConversationTitle(id, customTitle, AuthPreferences.currentHubUrl)
+                .onFailure { e -> Log.w("AgyChatBackend", "custom title reconcile failed for $id: ${e.message}") }
+        }
+    }
+
+    /** Renames a chat: durably saves the custom title locally first, then syncs the hub annotation. */
     fun renameConversation(id: String, title: String) {
         val clean = title.trim().ifBlank { return }
-        val oldTitle = _conversations.value.find { it.id == id }?.title
-        _conversations.value = _conversations.value.map { if (it.id == id) it.copy(title = clean) else it }
-        _currentConversation.value?.let { if (it.id == id) _currentConversation.value = it.copy(title = clean) }
+        val existingConv = _conversations.value.find { it.id == id }
+            ?: _currentConversation.value?.takeIf { it.id == id }
+        val oldTitle = existingConv?.title
+        val oldCustomTitle = customTitleBacking.getCustomTitle(id)
+        val hadCustomFlag = existingConv?.hasCustomTitle == true || oldCustomTitle != null
+        val sessionType = existingConv?.sessionType ?: com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
+
+        pendingRenames[id] = clean
+        customTitleBacking.setCustomTitle(id, clean)
+        _conversations.value = _conversations.value.map {
+            if (it.id == id) it.copy(title = clean, hasCustomTitle = true) else it
+        }
+        _currentConversation.value?.let {
+            if (it.id == id) _currentConversation.value = it.copy(title = clean, hasCustomTitle = true)
+        }
         backendScope.launch {
-            agyHubClient.updateConversationTitle(id, clean, AuthPreferences.currentHubUrl).onFailure { e ->
+            runCatching { chatDb.saveCustomTitle(id, clean, sessionType) }
+            agyHubClient.updateConversationTitle(id, clean, AuthPreferences.currentHubUrl).onSuccess {
+                pendingRenames.remove(id, clean)
+            }.onFailure { e ->
                 Log.w("AgyChatBackend", "rename failed: ${e.message}")
-                if (oldTitle != null) {
-                    _conversations.value = _conversations.value.map { if (it.id == id && it.title == clean) it.copy(title = oldTitle) else it }
-                    _currentConversation.value?.let { if (it.id == id && it.title == clean) _currentConversation.value = it.copy(title = oldTitle) }
+                if (pendingRenames.remove(id, clean)) {
+                    if (oldCustomTitle != null) {
+                        customTitleBacking.setCustomTitle(id, oldCustomTitle)
+                    } else {
+                        customTitleBacking.clearCustomTitle(id)
+                    }
+                    runCatching { chatDb.revertCustomTitle(id, oldTitle, hadCustomFlag, sessionType) }
+                    if (oldTitle != null) {
+                        _conversations.value = _conversations.value.map {
+                            if (it.id == id && it.title == clean) it.copy(title = oldTitle, hasCustomTitle = hadCustomFlag) else it
+                        }
+                        _currentConversation.value?.let {
+                            if (it.id == id && it.title == clean) _currentConversation.value = it.copy(title = oldTitle, hasCustomTitle = hadCustomFlag)
+                        }
+                    }
+                    com.example.gemini.ui.components.AppToastHelper.showToast(
+                        "Could not rename: ${e.message}", com.example.gemini.ui.components.ChatToastType.ERROR
+                    )
                 }
-                com.example.gemini.ui.components.AppToastHelper.showToast(
-                    "Could not rename: ${e.message}", com.example.gemini.ui.components.ChatToastType.ERROR
-                )
             }
         }
     }
@@ -2262,10 +2459,27 @@ class AgyChatBackend(
             attachments = currentAtts
         )
 
-        var updatedConv = conv
-        val isFirstUserMsg = _messages.value.none { it.role == MessageRole.USER }
-        val isGenericTitle = updatedConv.title == "New Chat" || updatedConv.title == "Antigravity Chat" || updatedConv.title.isBlank()
-        if (isGenericTitle || isFirstUserMsg) {
+        var updatedConv = customTitleBacking.getCustomTitle(conv.id)?.let { custom ->
+            conv.copy(title = custom, hasCustomTitle = true)
+        } ?: conv
+        val hasLoadedMessages = _messages.value.isNotEmpty()
+        val isKnownDaemon = knownDaemonCascadeIds.contains(conv.id)
+        val savedConv = _conversations.value.find { it.id == conv.id }
+        val knownSteps = maxOf(
+            conv.stepCount,
+            savedConv?.stepCount ?: 0,
+            lastKnownStepCounts[conv.id] ?: 0
+        )
+        val shouldAutoTitle = AgyTitlePolicy.shouldAutoTitleOnSend(
+            currentTitle = updatedConv.title,
+            isKnownDaemonCascade = isKnownDaemon,
+            existsInSavedConversations = savedConv != null,
+            knownStepCount = knownSteps,
+            hasCustomTitleMarker = customTitleBacking.hasCustomTitle(conv.id) || pendingRenames.containsKey(conv.id),
+            conversationHasCustomFlag = updatedConv.hasCustomTitle || savedConv?.hasCustomTitle == true,
+            hasLoadedMessages = hasLoadedMessages
+        )
+        if (shouldAutoTitle) {
             val firstLine = com.example.gemini.data.remote.PromptExpansion.collapse(finalPrompt).trim().lines().firstOrNull { it.isNotBlank() } ?: "Chat"
             val cleanTitle = firstLine.take(40) + if (firstLine.length > 40) "..." else ""
             updatedConv = updatedConv.copy(title = cleanTitle)
@@ -2934,13 +3148,19 @@ class AgyChatBackend(
             return
         }
         lastStreamUpdateTime = now
-        // Auto-extract chat title if present
+        // Auto-extract chat title if present (never overwrite a custom/renamed title)
         if (content.contains("<chat_title>", ignoreCase = true)) {
             val titleMatch = Regex("<chat_title>([\\s\\S]*?)</chat_title>", RegexOption.IGNORE_CASE).find(content)
             if (titleMatch != null) {
                 val extractedTitle = titleMatch.groupValues[1].trim().replace("\"", "").replace("'", "")
                 val conv = _currentConversation.value
-                if (conv != null && extractedTitle.isNotBlank() && conv.title != extractedTitle) {
+                val isProtectedCustom = conv != null && (
+                    conv.hasCustomTitle ||
+                    customTitleBacking.hasCustomTitle(conv.id) ||
+                    pendingRenames.containsKey(conv.id)
+                )
+                if (conv != null && !isProtectedCustom && AgyTitlePolicy.isGenericTitle(conv.title) &&
+                    extractedTitle.isNotBlank() && conv.title != extractedTitle) {
                     val updated = conv.copy(title = extractedTitle)
                     _currentConversation.value = updated
                     _conversations.value = _conversations.value.map { if (it.id == updated.id) updated else it }

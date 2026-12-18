@@ -68,16 +68,20 @@ object OcrGroundingEngine {
 
     private const val TAG = "OcrGrounding"
 
-    /** Center point (in bitmap pixels) of the OCR box matching [query], or null. */
+    /**
+     * Center of the OCR box matching [query] as fractions (0..1) of the bitmap —
+     * callers must scale by real display size because the capture frame is
+     * downscaled to 768px while taps use physical pixels.
+     */
     suspend fun findCenter(query: String, bitmap: Bitmap): Pair<Float, Float>? {
         if (query.isBlank() || bitmap.isRecycled) return null
         val boxes = recognizeBoxes(bitmap)
         val match = OcrTextMatcher.bestMatch(boxes, query) ?: return null
-        Log.i(TAG, "OCR matched '$query' -> '${match.text}' at (${match.centerX}, ${match.centerY})")
-        return match.centerX to match.centerY
+        Log.i(TAG, "OCR matched '$query' -> '${match.text}' at (${match.centerX}, ${match.centerY}) of ${bitmap.width}x${bitmap.height}")
+        return (match.centerX / bitmap.width.coerceAtLeast(1)) to (match.centerY / bitmap.height.coerceAtLeast(1))
     }
 
-    /** Latest MediaProjection frame -> OCR center. Null when screen share is off. */
+    /** Latest MediaProjection frame -> OCR center fractions (0..1). Null when screen share is off. */
     suspend fun findTextCenterOnLatestFrame(query: String): Pair<Float, Float>? {
         val bitmap = ScreenCaptureManager.getInstance().getLatestBitmapCopy() ?: return null
         return try {

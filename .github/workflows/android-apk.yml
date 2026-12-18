@@ -83,6 +83,7 @@ jobs:
             --tests "com.example.gemini.data.live.JiwaPhoneActionTest" \
             --tests "com.example.gemini.data.vision.OcrTextMatcherTest" \
             --tests "com.example.gemini.data.voice.JiwaHinglishFastPathTest" \
+            --tests "com.example.gemini.data.agent.agy.ChatClassificationAndAgyFixesTest" \
             :app:assembleStandardDebug
 
       - name: Parse version

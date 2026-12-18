@@ -580,11 +580,20 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     /** [agent]: the chat's agent when the caller knows it (a home-screen link: the chat list may not be loaded yet). */
     fun selectConversation(id: String, agent: AgentKind = agentOf(id)) {
-        val targetAgent = if (com.example.gemini.data.live.VoiceSessionStore.hasSession(id)) "VOICE" else agent.name
+        val selectedConv = allConversations.value.find { it.id == id }
+            ?: store.currentConversation.value?.takeIf { it.id == id }
+        val isVoice = selectedConv?.let {
+            com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                conv = it,
+                knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+            )
+        } ?: com.example.gemini.data.live.VoiceSessionStore.hasSession(id)
+        val targetAgent = if (isVoice) "VOICE" else agent.name
         ChatPerf.tap(id, targetAgent)
         flushMemoryWait()
         com.example.gemini.data.live.AuraAgentEventBus.clearActiveProjectIfDifferentSession(id)
-        if (com.example.gemini.data.live.VoiceSessionStore.hasSession(id)) {
+        if (isVoice) {
             com.example.gemini.data.live.AuraAgentEventBus.clearActiveProject()
             agyBackend.detach()
             claudeBackend.detach()
@@ -1312,7 +1321,11 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     val screenFeed: StateFlow<ScreenFeed> =
         combine(store.currentConversation, agentMessages, agentLoading, ChatTails.version) { conv, msgs, loading, _ ->
-            val isVoice = conv?.id?.let { com.example.gemini.data.live.VoiceSessionStore.hasSession(it) } == true
+            val isVoice = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                conv = conv,
+                knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+            )
             if (isVoice) {
                 ScreenFeed(msgs, loading)
             } else {
@@ -2166,7 +2179,15 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                         claudeConfig.loadSettings()
                     }
                     AgentKind.CODEX -> codexBackend.refreshSkills()
-                    AgentKind.AGY -> com.example.gemini.data.remote.SlashCommandsCache.refresh()
+                    AgentKind.AGY -> {
+                        val active = store.currentConversation.value
+                        val isVoice = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                            conv = active,
+                            knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                            activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+                        )
+                        if (!isVoice) com.example.gemini.data.remote.SlashCommandsCache.refresh()
+                    }
                     AgentKind.OPENCODE -> openCodeBackend.refreshSlashCommands()
                     AgentKind.API_KEY -> {}
                     AgentKind.DSH -> dshBackend.refreshSkills()

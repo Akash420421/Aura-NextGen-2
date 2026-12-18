@@ -1,13 +1,13 @@
 {
-  "version_code": 276,
-  "version_name": "2.4.36",
+  "version_code": 277,
+  "version_name": "2.4.37",
   "min_supported_version_code": 1,
   "changelog": [
-    "Voice Mode audio routing: remove global MODE_IN_COMMUNICATION & persistent focus hold so Instagram Reels / media audio keeps playing and restores after ducking",
-    "Voice Mode VAD & gating: enable manual activityStart/activityEnd boundaries with 320ms onset pre-roll, 750ms hangover, server VAD fallback across all tiers, and zero idle audio uplink",
-    "Owner Voice Gate: enable Respond Only to My Voice by default (0.68 balanced threshold, first-run 3-phrase enrollment prompt, per-utterance re-verification, unenrolled fail-closed tool guard)",
-    "Transcripts, prompts & truthfulness: buffer/dedupe user & assistant transcripts, serialize WebSocket sends & status updates, suppress unrelated background chats & foreign ASR noise, and use device-local timezone for time replies",
-    "Accessibility retry queue & defaults migration: auto-retry queued actions (e.g. reel swipe) once Accessibility is granted within 60s, add 8s onUnbind grace, and apply one-time voice defaults migration"
+    "Chat vs Voice classification: use authoritative ChatDatabase session_type instead of title matching so normal chats mentioning voice never misroute to blank/voice welcome screen, and conservatively repair legacy rows",
+    "Slash commands & restream guard: skip AGY slash-command calls and restreams on voice/non-AGY chats, key ChatScreen restream on active conversation ID, and pass only known daemon cascade IDs",
+    "Title protection & durable rename: durably persist custom titles across reloads, stop empty-message sends or hub/cloud summary syncs from overwriting custom titles, and rollback cleanly on rename RPC failure",
+    "Heavy AGY trajectory loading: always open existing chats with a bounded tail page, wait briefly for step_count instead of full-trajectory downloads, and retry bounded on total mismatch without full rehydration",
+    "OCR grounding accuracy: return normalized 0..1 coordinates from OcrGroundingEngine and scale to physical display pixels in VisualTaskOrchestrator"
   ],
   "is_critical": false
 }

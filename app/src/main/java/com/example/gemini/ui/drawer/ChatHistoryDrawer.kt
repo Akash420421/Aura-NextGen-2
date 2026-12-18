@@ -297,8 +297,11 @@ fun ChatHistoryDrawer(
             }
             DrawerTabFilter.VOICE -> baseChats.filter {
                 it.id !in archivedIds && !it.archived && (
-                    it.title.startsWith("Voice Session", ignoreCase = true) ||
-                    it.title.contains("Voice", ignoreCase = true)
+                    com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                        conv = it,
+                        knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                        activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+                    )
                 )
             }
             DrawerTabFilter.ARCHIVE -> baseChats.filter { it.id in archivedIds || it.archived }

@@ -1132,7 +1132,12 @@ class VisualTaskOrchestrator(
             // matching label's center; fall through to bounded scroll search if OCR misses.
             val ocrCenter = OcrGroundingEngine.findTextCenterOnLatestFrame(targetName)
             if (ocrCenter != null) {
-                val clicked = mutateUi("ocr-click:$targetName") { service.clickAt(ocrCenter.first, ocrCenter.second) }
+                // OCR fractions are relative to the downscaled (768px) capture
+                // frame; taps need physical display pixels.
+                val dm = realDisplayMetrics(service)
+                val ocrX = ocrCenter.first.coerceIn(0f, 1f) * dm.widthPixels
+                val ocrY = ocrCenter.second.coerceIn(0f, 1f) * dm.heightPixels
+                val clicked = mutateUi("ocr-click:$targetName") { service.clickAt(ocrX, ocrY) }
                 delay(450)
                 dispatchImmediateScreenFrame()
                 val (ocrPostRoot, _, ocrPostEls) = observeMultiWindow(service)

@@ -59,10 +59,7 @@ object VoiceSessionStore {
         // Observe reactive database sessions
         scope.launch {
             db.sessions.collectLatest { dbList ->
-                val voiceOnly = dbList.filter {
-                    it.title.startsWith("Voice Session", ignoreCase = true) ||
-                    it.title.contains("Voice", ignoreCase = true)
-                }
+                val voiceOnly = dbList.filter { it.isVoiceSession }
                 _conversations.value = voiceOnly.sortedByDescending { it.updatedAt }
             }
         }
@@ -79,18 +76,28 @@ object VoiceSessionStore {
             try {
                 val content = file.readText()
                 val session = json.decodeFromString<PersistedVoiceSession>(content)
-                val conv = session.conversation
+                val conv = session.conversation.copy(
+                    sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+                )
+                val normalizedSession = session.copy(conversation = conv)
                 synchronized(activeSessions) {
                     if (!activeSessions.containsKey(conv.id)) {
-                        activeSessions[conv.id] = session
+                        activeSessions[conv.id] = normalizedSession
                     }
                 }
-                if (!db.hasSession(conv.id)) {
-                    db.upsertSession(conv, "VOICE")
-                    for (msg in session.messages) {
+                val existingMeta = db.getSessionMetadata(conv.id)
+                if (existingMeta == null) {
+                    db.upsertSession(conv, com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE)
+                    for (msg in normalizedSession.messages) {
                         db.upsertMessage(msg)
                     }
                     Log.i(TAG, "Migrated voice session ${conv.id} to SQLite ChatDatabase.")
+                } else if (!com.example.gemini.domain.model.SessionClassification.isVoiceSessionType(existingMeta.sessionType)) {
+                    // Explicit voice_sessions/ file proves this legacy row is a genuine voice session.
+                    db.updateSessionMetadata(
+                        sessionId = conv.id,
+                        sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+                    )
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed migration for ${file.name}: ${e.message}")
@@ -111,7 +118,8 @@ object VoiceSessionStore {
             id = convId,
             title = title ?: "Voice Session • $timeStr",
             createdAt = System.currentTimeMillis(),
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
         )
         val session = PersistedVoiceSession(conversation = conv, messages = emptyList())
         synchronized(activeSessions) {
@@ -120,10 +128,15 @@ object VoiceSessionStore {
         _conversations.value = listOf(conv) + _conversations.value.filter { it.id != convId }
 
         scope.launch {
-            chatDb?.upsertSession(conv, "VOICE")
+            chatDb?.upsertSession(conv, com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE)
             saveSessionToDisk(session)
         }
         return conv
+    }
+
+    fun sessionIds(): Set<String> {
+        val mem = synchronized(activeSessions) { activeSessions.keys.toSet() }
+        return mem + _conversations.value.map { it.id }
     }
 
     fun hasSession(id: String): Boolean {
@@ -142,7 +155,7 @@ object VoiceSessionStore {
         return try {
             val conv = kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 db.getSession(id)
-            } ?: return null
+            }?.takeIf { it.isVoiceSession } ?: return null
             val msgs = kotlinx.coroutines.runBlocking(Dispatchers.IO) {
                 db.getMessages(id)
             }
@@ -163,7 +176,7 @@ object VoiceSessionStore {
             val existing = activeSessions[conversationId]
             if (existing == null) {
                 val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr")
+                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr", sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE)
                 val session = PersistedVoiceSession(conv, listOf(message))
                 activeSessions[conversationId] = session
                 updatedSession = session
@@ -194,7 +207,7 @@ object VoiceSessionStore {
                 val clean = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
                 if (clean.isBlank()) return
                 val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr")
+                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr", sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE)
                 val msg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
                 val session = PersistedVoiceSession(conv, listOf(msg))
                 activeSessions[conversationId] = session
@@ -254,7 +267,7 @@ object VoiceSessionStore {
             val existing = activeSessions[conversationId]
             if (existing == null) {
                 val timeStr = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date())
-                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr")
+                val conv = Conversation(id = conversationId, title = "Voice Session • $timeStr", sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE)
                 val msg = ChatMessage(conversationId = conversationId, role = MessageRole.ASSISTANT, content = clean, viaVoice = true)
                 val session = PersistedVoiceSession(conv, listOf(msg))
                 activeSessions[conversationId] = session

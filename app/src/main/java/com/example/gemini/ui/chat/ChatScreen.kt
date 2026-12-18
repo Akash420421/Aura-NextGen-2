@@ -875,15 +875,19 @@ fun ChatScreen(
     val dshSlashCommands by dshBackend.slashCommands.collectAsState()
     val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
 
-    LaunchedEffect(currentConv?.id, selectedModelId, agyHubUrl, systemConnectionState.isHubOnline) {
-        if (isAgyChat && systemConnectionState.isHubOnline) {
+    val isVoiceChat = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+        conv = currentConv,
+        knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+        activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+    )
+    LaunchedEffect(currentConv?.id, selectedModelId, agyHubUrl, systemConnectionState.isHubOnline, isAgyChat, isVoiceChat) {
+        if (isAgyChat && !isVoiceChat && systemConnectionState.isHubOnline) {
             com.example.gemini.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
         }
     }
 
-    LaunchedEffect(agyHubUrl, systemConnectionState) {
-        if (systemConnectionState.isHubOnline) {
-            com.example.gemini.data.remote.SlashCommandsCache.getCommands(agyHubUrl)
+    LaunchedEffect(currentConv?.id, agyHubUrl, systemConnectionState, isAgyChat, isVoiceChat) {
+        if (isAgyChat && !isVoiceChat && systemConnectionState.isHubOnline) {
             val curId = currentConv?.id
             val isExisting = currentConv != null && currentConv?.title != "New Chat" && conversations.any { it.id == currentConv?.id }
             if (!curId.isNullOrBlank() && curId != "new" && isExisting && messages.isEmpty()) {
@@ -2679,9 +2683,11 @@ fun ChatScreen(
                                         com.example.gemini.ui.jarvis.JarvisChatWelcome { example ->
                                             inputState.setTextAndPlaceCursorAtEnd(example)
                                         }
-                                    } else if (currentConv?.title?.startsWith("Voice Session", ignoreCase = true) == true ||
-                                        currentConv?.id == com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId ||
-                                        com.example.gemini.data.live.VoiceSessionStore.hasSession(currentConv?.id ?: "")) {
+                                    } else if (com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                                            conv = currentConv,
+                                            knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                                            activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+                                        )) {
                                         Icon(
                                             imageVector = Icons.Outlined.Mic,
                                             contentDescription = null,
@@ -3093,7 +3099,11 @@ fun ChatScreen(
                         when {
                             isCodexChat -> codexBackend.refreshSkills()
                             com.example.gemini.ui.dsh.dshChatOnScreenNow() -> viewModel.dshBackend.refreshSkills()
-                            isAgyChat && systemConnectionState.isHubOnline -> com.example.gemini.data.remote.SlashCommandsCache.refresh(agyHubUrl)
+                            isAgyChat && !com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+                                conv = currentConv,
+                                knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+                                activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+                            ) && systemConnectionState.isHubOnline -> com.example.gemini.data.remote.SlashCommandsCache.refresh(agyHubUrl)
                         }
                     }
 

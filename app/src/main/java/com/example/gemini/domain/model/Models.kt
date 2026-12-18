@@ -196,9 +196,14 @@ data class Conversation(
     /** An Antigravity cloud chat (Remote Agents): the cloud project it runs in; null = runs on the hub's machine. */
     val cloudProjectId: String? = null,
     /** Can only be read: no sending, fork or rewind (a Claude Code subagent's transcript). */
-    val readOnly: Boolean = false
+    val readOnly: Boolean = false,
+    /** Authoritative session kind: "CHAT" or "VOICE". Never infer from title. */
+    val sessionType: String = SessionClassification.SESSION_TYPE_CHAT,
+    /** Durable marker indicating user explicitly set/renamed the conversation title. */
+    val hasCustomTitle: Boolean = false
 ) {
     val isCloud: Boolean get() = cloudProjectId != null
+    val isVoiceSession: Boolean get() = SessionClassification.isVoiceSessionType(sessionType)
 }
 
 /** A message sent while the agent was working, waiting to be delivered (shown in the queued-messages card). */

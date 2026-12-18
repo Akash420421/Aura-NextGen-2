@@ -68,7 +68,7 @@ object SlashCommandsCache {
         hubUrl: String = AuthPreferences.currentHubUrl,
         forceRefresh: Boolean = false
     ): List<SlashCommandItem> {
-        val request = requestProvider?.invoke()
+        val request = requestProvider?.invoke() ?: return _commands.value
         if (!forceRefresh && loaded && request == loadedFor) return _commands.value
         return mutex.withLock {
             if (!forceRefresh && loaded && request == loadedFor) return@withLock _commands.value

@@ -27,12 +27,13 @@ class ChatDatabase private constructor(context: Context) :
     companion object {
         private const val TAG = "ChatDatabase"
         private const val DATABASE_NAME = "aura_chat.db"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         private const val TABLE_SESSIONS = "sessions"
         private const val COL_SESSION_ID = "id"
         private const val COL_SESSION_TITLE = "title"
         private const val COL_SESSION_TYPE = "session_type"
+        private const val COL_CUSTOM_TITLE = "custom_title"
         private const val COL_SESSION_CREATED_AT = "created_at"
         private const val COL_SESSION_UPDATED_AT = "updated_at"
         private const val COL_SESSION_ARCHIVED = "archived"
@@ -64,7 +65,7 @@ class ChatDatabase private constructor(context: Context) :
     data class SessionMetadata(
         val id: String,
         val title: String,
-        val sessionType: String = "VOICE",
+        val sessionType: String = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT,
         val projectName: String = "",
         val projectType: String = "",
         val projectPath: String = "",
@@ -72,7 +73,8 @@ class ChatDatabase private constructor(context: Context) :
         val createdAt: Long = System.currentTimeMillis(),
         val updatedAt: Long = System.currentTimeMillis(),
         val lastActiveAt: Long = updatedAt,
-        val archived: Boolean = false
+        val archived: Boolean = false,
+        val hasCustomTitle: Boolean = false
     ) {
         fun toConversation(): Conversation = Conversation(
             id = id,
@@ -81,7 +83,9 @@ class ChatDatabase private constructor(context: Context) :
             updatedAt = updatedAt,
             archived = archived,
             summary = summary.ifBlank { null },
-            workspaceUri = projectPath
+            workspaceUri = projectPath,
+            sessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(sessionType),
+            hasCustomTitle = hasCustomTitle
         )
     }
 
@@ -99,7 +103,7 @@ class ChatDatabase private constructor(context: Context) :
             CREATE TABLE IF NOT EXISTS $TABLE_SESSIONS (
                 $COL_SESSION_ID TEXT PRIMARY KEY,
                 $COL_SESSION_TITLE TEXT NOT NULL,
-                $COL_SESSION_TYPE TEXT NOT NULL DEFAULT 'VOICE',
+                $COL_SESSION_TYPE TEXT NOT NULL DEFAULT 'CHAT',
                 $COL_SESSION_CREATED_AT INTEGER NOT NULL,
                 $COL_SESSION_UPDATED_AT INTEGER NOT NULL,
                 $COL_SESSION_ARCHIVED INTEGER NOT NULL DEFAULT 0,
@@ -107,7 +111,8 @@ class ChatDatabase private constructor(context: Context) :
                 $COL_SESSION_PROJECT_TYPE TEXT NOT NULL DEFAULT '',
                 $COL_SESSION_PROJECT_PATH TEXT NOT NULL DEFAULT '',
                 $COL_SESSION_SUMMARY TEXT NOT NULL DEFAULT '',
-                $COL_SESSION_LAST_ACTIVE_AT INTEGER NOT NULL DEFAULT 0
+                $COL_SESSION_LAST_ACTIVE_AT INTEGER NOT NULL DEFAULT 0,
+                $COL_CUSTOM_TITLE INTEGER NOT NULL DEFAULT 0
             );
             """.trimIndent()
         )
@@ -147,6 +152,30 @@ class ChatDatabase private constructor(context: Context) :
                     Log.w(TAG, "Migration step skipped/already applied ($sql): ${e.message}")
                 }
             }
+            Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v2.")
+        }
+        if (oldVersion < 3) {
+            val v3Migrations = listOf(
+                "ALTER TABLE $TABLE_SESSIONS ADD COLUMN $COL_CUSTOM_TITLE INTEGER NOT NULL DEFAULT 0",
+                // Conservatively repair legacy v2 rows misclassified as VOICE due to old default:
+                // keep VOICE only when via_voice=1 history or legacy "Voice Session..." prefix exists.
+                """
+                UPDATE $TABLE_SESSIONS
+                SET $COL_SESSION_TYPE = 'CHAT'
+                WHERE UPPER($COL_SESSION_TYPE) = 'VOICE'
+                  AND NOT EXISTS (
+                      SELECT 1 FROM $TABLE_MESSAGES m
+                      WHERE m.$COL_MSG_CONV_ID = $TABLE_SESSIONS.$COL_SESSION_ID
+                        AND m.$COL_MSG_VIA_VOICE = 1
+                  )
+                  AND $COL_SESSION_TITLE NOT LIKE 'Voice Session%'
+                """.trimIndent()
+            )
+            for (sql in v3Migrations) {
+                runCatching { db.execSQL(sql) }.onFailure { e ->
+                    Log.w(TAG, "v3 migration step skipped/already applied: ${e.message}")
+                }
+            }
             Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v$newVersion.")
         }
     }
@@ -180,7 +209,7 @@ class ChatDatabase private constructor(context: Context) :
         return SessionMetadata(
             id = safeString(COL_SESSION_ID),
             title = safeString(COL_SESSION_TITLE).ifBlank { "Untitled Chat" },
-            sessionType = safeString(COL_SESSION_TYPE).ifBlank { "VOICE" },
+            sessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(safeString(COL_SESSION_TYPE)),
             projectName = safeString(COL_SESSION_PROJECT_NAME),
             projectType = safeString(COL_SESSION_PROJECT_TYPE),
             projectPath = safeString(COL_SESSION_PROJECT_PATH),
@@ -188,7 +217,8 @@ class ChatDatabase private constructor(context: Context) :
             createdAt = safeLong(COL_SESSION_CREATED_AT, updatedAt),
             updatedAt = updatedAt,
             lastActiveAt = lastActiveAt,
-            archived = safeInt(COL_SESSION_ARCHIVED, 0) == 1
+            archived = safeInt(COL_SESSION_ARCHIVED, 0) == 1,
+            hasCustomTitle = safeInt(COL_CUSTOM_TITLE, 0) == 1
         )
     }
 
@@ -320,9 +350,18 @@ class ChatDatabase private constructor(context: Context) :
 
     suspend fun getSession(id: String): Conversation? = getSessionMetadata(id)?.toConversation()
 
-    suspend fun upsertSession(conv: Conversation, sessionType: String = "VOICE") = withContext(Dispatchers.IO) {
+    suspend fun upsertSession(conv: Conversation, sessionType: String? = null) = withContext(Dispatchers.IO) {
         val existing = getSessionMetadata(conv.id)
         val db = writableDatabase
+        val resolvedSessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(
+            sessionType ?: conv.sessionType.takeIf { it.isNotBlank() } ?: existing?.sessionType
+        )
+        val resolvedCustomTitle = conv.hasCustomTitle || (existing?.hasCustomTitle == true)
+        val resolvedTitle = when {
+            existing?.hasCustomTitle == true && !conv.hasCustomTitle -> existing.title
+            conv.title.isNotBlank() -> conv.title
+            else -> existing?.title ?: "Untitled Chat"
+        }
         val inferredPath = conv.workspaceUri.ifBlank { existing?.projectPath.orEmpty() }
         val inferredProjectName = existing?.projectName?.takeIf { it.isNotBlank() }
             ?: inferredPath.removePrefix("file://").trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
@@ -330,8 +369,8 @@ class ChatDatabase private constructor(context: Context) :
         val now = System.currentTimeMillis()
         val values = ContentValues().apply {
             put(COL_SESSION_ID, conv.id)
-            put(COL_SESSION_TITLE, conv.title)
-            put(COL_SESSION_TYPE, existing?.sessionType ?: sessionType)
+            put(COL_SESSION_TITLE, resolvedTitle)
+            put(COL_SESSION_TYPE, resolvedSessionType)
             put(COL_SESSION_CREATED_AT, conv.createdAt)
             put(COL_SESSION_UPDATED_AT, conv.updatedAt)
             put(COL_SESSION_ARCHIVED, if (conv.archived) 1 else 0)
@@ -340,6 +379,7 @@ class ChatDatabase private constructor(context: Context) :
             put(COL_SESSION_PROJECT_PATH, inferredPath)
             put(COL_SESSION_SUMMARY, conv.summary?.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty())
             put(COL_SESSION_LAST_ACTIVE_AT, maxOf(conv.updatedAt, existing?.lastActiveAt ?: 0L, now))
+            put(COL_CUSTOM_TITLE, if (resolvedCustomTitle) 1 else 0)
         }
         db.insertWithOnConflict(TABLE_SESSIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
         reloadSessions()
@@ -348,17 +388,25 @@ class ChatDatabase private constructor(context: Context) :
     suspend fun updateSessionMetadata(
         sessionId: String,
         title: String? = null,
-        sessionType: String = "CHAT",
+        sessionType: String? = null,
         projectName: String? = null,
         projectType: String? = null,
         projectPath: String? = null,
         summary: String? = null,
-        lastActiveAt: Long = System.currentTimeMillis()
+        lastActiveAt: Long = System.currentTimeMillis(),
+        customTitle: Boolean? = null
     ) = withContext(Dispatchers.IO) {
         if (sessionId.isBlank()) return@withContext
         val existing = getSessionMetadata(sessionId)
         val db = writableDatabase
-        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: existing?.title ?: "Untitled Chat"
+        val resolvedCustomTitle = customTitle ?: (existing?.hasCustomTitle == true)
+        val resolvedTitle = when {
+            existing?.hasCustomTitle == true && customTitle != true && customTitle != false -> existing.title
+            else -> title?.takeIf { it.isNotBlank() } ?: existing?.title ?: "Untitled Chat"
+        }
+        val resolvedSessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(
+            sessionType ?: existing?.sessionType
+        )
         val resolvedPath = projectPath?.takeIf { it.isNotBlank() } ?: existing?.projectPath.orEmpty()
         val resolvedProjectName = projectName?.takeIf { it.isNotBlank() }
             ?: existing?.projectName?.takeIf { it.isNotBlank() }
@@ -367,7 +415,7 @@ class ChatDatabase private constructor(context: Context) :
         val values = ContentValues().apply {
             put(COL_SESSION_ID, sessionId)
             put(COL_SESSION_TITLE, resolvedTitle)
-            put(COL_SESSION_TYPE, existing?.sessionType ?: sessionType)
+            put(COL_SESSION_TYPE, resolvedSessionType)
             put(COL_SESSION_CREATED_AT, existing?.createdAt ?: lastActiveAt)
             put(COL_SESSION_UPDATED_AT, maxOf(existing?.updatedAt ?: 0L, lastActiveAt))
             put(COL_SESSION_ARCHIVED, if (existing?.archived == true) 1 else 0)
@@ -376,9 +424,39 @@ class ChatDatabase private constructor(context: Context) :
             put(COL_SESSION_PROJECT_PATH, resolvedPath)
             put(COL_SESSION_SUMMARY, summary?.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty())
             put(COL_SESSION_LAST_ACTIVE_AT, lastActiveAt)
+            put(COL_CUSTOM_TITLE, if (resolvedCustomTitle) 1 else 0)
         }
         db.insertWithOnConflict(TABLE_SESSIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
         reloadSessions()
+    }
+
+    suspend fun saveCustomTitle(
+        sessionId: String,
+        title: String,
+        sessionType: String = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
+    ) {
+        updateSessionMetadata(
+            sessionId = sessionId,
+            title = title,
+            sessionType = sessionType,
+            customTitle = true
+        )
+    }
+
+    suspend fun revertCustomTitle(
+        sessionId: String,
+        title: String?,
+        hadCustomTitle: Boolean,
+        sessionType: String = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
+    ) = withContext(Dispatchers.IO) {
+        if (sessionId.isBlank()) return@withContext
+        val existing = getSessionMetadata(sessionId) ?: return@withContext
+        updateSessionMetadata(
+            sessionId = sessionId,
+            title = title?.takeIf { it.isNotBlank() } ?: existing.title,
+            sessionType = sessionType,
+            customTitle = hadCustomTitle
+        )
     }
 
     suspend fun updateSessionTimestamp(sessionId: String, timestamp: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
