@@ -120,9 +120,55 @@ func (a *AgentSkills) skillsDir(agent string) (string, error) {
 		}
 		return filepath.Join(a.home, ".dsh", "skills"), nil
 	case "zcode":
+		if d := os.Getenv("ZCODE_DATA_BASE_DIR"); d != "" {
+			return filepath.Join(d, ".zcode", "skills"), nil
+		}
 		return filepath.Join(a.home, ".zcode", "skills"), nil
 	}
 	return "", fmt.Errorf("Unknown agent %q", agent)
+}
+
+// zcodeSharedSkillsDir returns ZCode's secondary user skills root (`~/.agents/skills`), matching zcode.cjs.
+func (a *AgentSkills) zcodeSharedSkillsDir() string {
+	base := a.home
+	if d := os.Getenv("ZCODE_DATA_BASE_DIR"); d != "" {
+		base = d
+	}
+	return filepath.Join(base, ".agents", "skills")
+}
+
+func (a *AgentSkills) listMergedForAgent(agent, dir string) []agentSkill {
+	skills := a.list(agent, dir)
+	if agent != "zcode" {
+		return skills
+	}
+	shared := a.zcodeSharedSkillsDir()
+	if cleanSkillPath(shared) == cleanSkillPath(dir) {
+		return skills
+	}
+	seen := make(map[string]bool, len(skills))
+	for _, s := range skills {
+		seen[s.ID] = true
+	}
+	for _, s := range a.list(agent, shared) {
+		if !seen[s.ID] && !a.skillOff(agent, s.ID) {
+			seen[s.ID] = true
+			skills = append(skills, s)
+		}
+	}
+	sort.Slice(skills, func(i, j int) bool { return strings.ToLower(skills[i].Name) < strings.ToLower(skills[j].Name) })
+	return skills
+}
+
+func (a *AgentSkills) isZcodeSharedOnly(dir, id string) bool {
+	if _, err := os.Lstat(filepath.Join(dir, id)); err == nil {
+		return false
+	}
+	if _, err := os.Lstat(filepath.Join(a.offDir("zcode"), id)); err == nil {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(a.zcodeSharedSkillsDir(), id))
+	return err == nil
 }
 
 func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -134,7 +180,7 @@ func (a *AgentSkills) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			replyErr(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "dir": dir, "skills": a.withState(r.Context(), agent, a.list(agent, dir))})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "dir": dir, "skills": a.withState(r.Context(), agent, a.listMergedForAgent(agent, dir))})
 		return
 	}
 	if r.Method == http.MethodGet && route == "/agy-plugins" {
@@ -307,6 +353,9 @@ func (a *AgentSkills) remove(ctx context.Context, agent, id string) error {
 	if movesSkillsAside(agent) && a.skillOff(agent, id) {
 		target = filepath.Join(a.offDir(agent), id) // a turned-off skill waits outside the skills folder
 	}
+	if agent == "zcode" && a.isZcodeSharedOnly(dir, id) {
+		return fmt.Errorf("%s is loaded from shared ~/.agents/skills; manage it there so other agents keep working", id)
+	}
 	a.mu.Lock()
 	fi, err := os.Lstat(target)
 	if err != nil {
@@ -353,6 +402,9 @@ func (a *AgentSkills) update(agent, id string) (err error) {
 				err = err2
 			}
 		}()
+	}
+	if agent == "zcode" && a.isZcodeSharedOnly(dir, id) {
+		return fmt.Errorf("%s is loaded from shared ~/.agents/skills; update it from its owner folder", id)
 	}
 	src := readSkillSource(filepath.Join(dir, id))
 	if src == nil {
@@ -465,6 +517,9 @@ func (a *AgentSkills) setEnabled(ctx context.Context, agent, id string, enabled 
 		}
 		return a.Toggles.OpenCodeSet(ctx, id, enabled)
 	case "agy", "dsh", "zcode":
+		if agent == "zcode" && a.isZcodeSharedOnly(dir, id) {
+			return fmt.Errorf("%s is loaded from shared ~/.agents/skills; toggle it from its owner folder", id)
+		}
 		return a.moveSkillAside(agent, id, enabled)
 	}
 	return fmt.Errorf("Unknown agent %q", agent)
@@ -624,7 +679,7 @@ func (a *AgentSkills) offDir(agent string) string {
 }
 
 // movesSkillsAside: the agent has no skill switch of its own (a turned-off skill is moved out of its folder).
-func movesSkillsAside(agent string) bool { return agent == "agy" || agent == "dsh" }
+func movesSkillsAside(agent string) bool { return agent == "agy" || agent == "dsh" || agent == "zcode" }
 
 func (a *AgentSkills) skillOff(agent, id string) bool {
 	_, err := os.Lstat(filepath.Join(a.offDir(agent), id))

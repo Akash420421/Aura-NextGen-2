@@ -407,3 +407,70 @@ func TestToggleClaudeAndAgySkills(t *testing.T) {
 		t.Fatalf("agy plugin: %v", got)
 	}
 }
+
+func TestZcodeSkillsDiscoveryAndSharedSafety(t *testing.T) {
+	a, home := newTestSkills(t, nil)
+	t.Setenv("ZCODE_DATA_BASE_DIR", "")
+	ctx := context.Background()
+	write := func(p, text string) {
+		_ = os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !movesSkillsAside("zcode") {
+		t.Fatal("expected movesSkillsAside(zcode) to be true")
+	}
+	zcodeDir := filepath.Join(home, ".zcode", "skills")
+	sharedDir := filepath.Join(home, ".agents", "skills")
+	write(filepath.Join(zcodeDir, "own-skill", skillFile), skillMD("own-skill", "Primary"))
+	write(filepath.Join(sharedDir, "own-skill", skillFile), skillMD("own-skill", "Shadowed"))
+	write(filepath.Join(sharedDir, "shared-skill", skillFile), skillMD("shared-skill", "Shared"))
+
+	list := a.withState(ctx, "zcode", a.listMergedForAgent("zcode", zcodeDir))
+	if len(list) != 2 {
+		t.Fatalf("expected 2 merged zcode skills, got %+v", list)
+	}
+	byID := map[string]agentSkill{}
+	for _, s := range list {
+		byID[s.ID] = s
+	}
+	if byID["own-skill"].Description != "Primary" {
+		t.Fatalf("expected primary ~/.zcode/skills copy to win, got %+v", byID["own-skill"])
+	}
+	if byID["shared-skill"].Description != "Shared" {
+		t.Fatalf("expected shared ~/.agents/skills copy listed, got %+v", byID["shared-skill"])
+	}
+
+	// Primary skill can be toggled off/on and removed cleanly.
+	if err := a.setEnabled(ctx, "zcode", "own-skill", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(zcodeDir, "own-skill")); err == nil {
+		t.Fatal("disabled zcode skill should move out of ~/.zcode/skills")
+	}
+	afterOff := a.withState(ctx, "zcode", a.listMergedForAgent("zcode", zcodeDir))
+	foundDisabled := false
+	for _, s := range afterOff {
+		if s.ID == "own-skill" && !s.Enabled {
+			foundDisabled = true
+		}
+	}
+	if !foundDisabled {
+		t.Fatalf("expected disabled own-skill to remain visible as off, got %+v", afterOff)
+	}
+	if err := a.remove(ctx, "zcode", "own-skill"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Shared-only ~/.agents/skills entry must be protected from accidental delete/toggle.
+	if err := a.remove(ctx, "zcode", "shared-skill"); err == nil {
+		t.Fatal("expected removing shared ~/.agents/skills skill via zcode to refuse safely")
+	}
+	if err := a.setEnabled(ctx, "zcode", "shared-skill", false); err == nil {
+		t.Fatal("expected toggling shared ~/.agents/skills skill via zcode to refuse safely")
+	}
+	if _, err := os.Stat(filepath.Join(sharedDir, "shared-skill")); err != nil {
+		t.Fatal("shared ~/.agents/skills skill must stay intact")
+	}
+}

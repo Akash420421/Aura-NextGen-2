@@ -133,7 +133,9 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
             )
             Spacer(Modifier.height(12.dp))
 
-            val isSignedIn = status?.signed_in == true || authState.status == "ready"
+            val hasCreds = status?.signed_in == true || authState.signed_in || authState.status == "ready"
+            val loginFailed = loginFlow?.status == "error" && !loginFlow?.error.isNullOrBlank()
+            val isSignedIn = hasCreds && (authState.verified || !loginFailed)
             if (isSignedIn) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -143,7 +145,8 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         Text(
-                            text = "Connected (${status?.active_provider ?: authState.provider})",
+                            text = if (authState.verified) "Connected (${status?.active_provider ?: authState.provider})"
+                            else "Saved CLI credentials (${status?.active_provider ?: authState.provider})",
                             fontWeight = FontWeight.SemiBold,
                             color = ZcodeAccent,
                             fontSize = 13.5.sp
@@ -154,6 +157,12 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                         ).joinToString(" · ")
                         if (label.isNotBlank()) {
                             Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        } else if (!authState.verified) {
+                            Text(
+                                "Sign in again if models do not load.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }
@@ -222,7 +231,7 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                             }
                         }
                     }
-                } else if (flow.status == "error" && !flow.error.isNullOrBlank()) {
+                } else if (loginFailed && !(isSignedIn && authState.verified)) {
                     Spacer(Modifier.height(8.dp))
                     Text("Login error: ${flow.error}", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }

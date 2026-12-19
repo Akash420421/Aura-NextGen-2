@@ -149,10 +149,12 @@ type Manager struct {
 	jobMu sync.Mutex
 	job   *installJob
 
-	authMu    sync.Mutex
-	loginJob  *authLoginJob
-	secretMu  sync.Mutex
-	secretHex string
+	authMu     sync.Mutex
+	loginJob   *authLoginJob
+	secretMu   sync.Mutex
+	secretHex  string
+	oauthMu    sync.Mutex
+	oauthCache *oauthHeaderCache
 
 	reaperOnce sync.Once
 }
@@ -730,6 +732,7 @@ func (m *Manager) start() (*process, error) {
 	m.mu.Lock()
 	m.initInfo = info
 	m.mu.Unlock()
+	m.syncAccountConfigBestEffort(p)
 	return p, nil
 }
 
@@ -983,6 +986,10 @@ func defaultInternalReverseReply(method string) (interface{}, bool) {
 }
 
 func (m *Manager) onServerRequest(p *process, msg wireMessage, line []byte) {
+	if msg.Method == "interaction/requestProviderRuntimeHeaders" {
+		go m.handleProviderRuntimeHeaders(p, msg)
+		return
+	}
 	if reply, handled := defaultInternalReverseReply(msg.Method); handled {
 		_ = m.write(p, map[string]interface{}{"id": msg.ID, "result": reply})
 		return

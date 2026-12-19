@@ -13,6 +13,7 @@ import com.example.gemini.domain.model.ToolCall
 import com.example.gemini.domain.model.ToolType
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /**
  * In-memory transcript state for one ZCode session, built from `session/read`
@@ -165,7 +166,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                                 else -> "SUCCESS"
                             }
                             val cmd = extractToolCommand(toolName, inpObj)
-                            val outStr = stObj?.str("output") ?: stObj?.str("error").orEmpty()
+                            val outStr = stObj?.str("output") ?: extractErrorText(stObj, "error").orEmpty()
                             turn.tools[callId] = ToolState(
                                 id = callId,
                                 name = toolName,
@@ -257,7 +258,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                         val res = payload.o("result")
                         val ok = res?.bool("success") != false
                         tool.status = if (ok) "SUCCESS" else "FAILED"
-                        tool.output = res?.str("content") ?: res?.str("error").orEmpty()
+                        tool.output = res?.str("content") ?: extractErrorText(res, "error").orEmpty()
                         return true
                     }
                     else -> return false
@@ -294,7 +295,7 @@ class ZcodeTranscript(var sessionId: String = "") {
             }
             "turn.failed" -> {
                 val t = turns.getOrPut(turnId) { TurnState(id = turnId).apply { createdAt = ts } }
-                t.error = payload.str("error") ?: payload.str("message") ?: "Turn failed"
+                t.error = extractErrorText(payload, "error") ?: payload.str("message") ?: "Turn failed"
                 t.status = "failed"
                 t.tools.values.forEach { if (it.status == "RUNNING") it.status = "FAILED" }
                 isStreaming = false
@@ -385,6 +386,27 @@ class ZcodeTranscript(var sessionId: String = "") {
     }
 
     companion object {
+        internal fun extractErrorText(obj: JsonObject?, key: String = "error"): String? {
+            if (obj == null) return null
+            val el = obj[key] ?: return null
+            if (el is JsonPrimitive && el.isString) {
+                return el.content.trim().takeIf { it.isNotEmpty() }
+            }
+            val errObj = el as? JsonObject ?: return el.toString().trim().takeIf { it.isNotEmpty() && it != "null" }
+            val primary = errObj.str("message")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: errObj.str("underlyingErrorMessage")?.trim()?.takeIf { it.isNotEmpty() }
+                ?: errObj.str("detail")?.trim()?.takeIf { it.isNotEmpty() }
+            val detail = errObj.str("detail")?.trim()?.takeIf { it.isNotEmpty() && it != primary }
+            val code = errObj.str("code")?.trim()?.takeIf { it.isNotEmpty() }
+            return when {
+                primary != null && detail != null -> "$primary ($detail)"
+                primary != null -> primary
+                code != null -> code
+                else -> extractErrorText(errObj, "error")
+                    ?: errObj.str("type")?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }
+
         fun mapToolType(name: String): ToolType = when (name.lowercase()) {
             "bash", "shell", "run_command" -> ToolType.BASH
             "read", "view_file" -> ToolType.VIEW_FILE

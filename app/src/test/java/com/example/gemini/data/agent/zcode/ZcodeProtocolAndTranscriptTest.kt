@@ -160,4 +160,54 @@ class ZcodeProtocolAndTranscriptTest {
         assertEquals("SUCCESS", msgs[1].toolCalls[0].status)
         assertEquals("./gradlew test", msgs[1].toolCalls[0].command)
     }
+
+    @Test
+    fun `turn failed extracts real message from structured error object`() {
+        val transcript = ZcodeTranscript("sess-err")
+        transcript.addOptimisticUserPrompt("hi")
+
+        assertTrue(transcript.applyEvent(buildJsonObject {
+            put("type", "turn.failed")
+            put("turnId", "t-err")
+            put("timestamp", 3000L)
+            put("payload", buildJsonObject {
+                put("turnPhase", "model_creation")
+                put("error", buildJsonObject {
+                    put("type", "unknown_error")
+                    put("code", "CONFIGURATION_ERROR")
+                    put("message", "Select a model before continuing")
+                    put("detail", "Model creation failed")
+                    put("underlyingErrorMessage", "Select a model before continuing")
+                })
+            })
+        }))
+
+        assertFalse(transcript.isStreaming)
+        val msgs = transcript.toChatMessages("sess-err")
+        assertTrue(msgs.any { it.content.contains("Select a model before continuing (Model creation failed)") })
+    }
+
+    @Test
+    fun `tool updated extracts structured error object`() {
+        val transcript = ZcodeTranscript("sess-tool-err")
+        assertTrue(transcript.applyEvent(buildJsonObject {
+            put("type", "tool.updated")
+            put("turnId", "t1")
+            put("payload", buildJsonObject {
+                put("kind", "result")
+                put("toolCallId", "c1")
+                put("toolName", "bash")
+                put("result", buildJsonObject {
+                    put("success", false)
+                    put("error", buildJsonObject {
+                        put("code", "EACCES")
+                        put("message", "Permission denied")
+                    })
+                })
+            })
+        }))
+        val msgs = transcript.toChatMessages("sess-tool-err")
+        assertEquals("FAILED", msgs.single().toolCalls.single().status)
+        assertEquals("Permission denied", msgs.single().toolCalls.single().output)
+    }
 }

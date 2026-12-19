@@ -151,6 +151,7 @@ class ZcodeChatBackend(
 
     private val transcript = ZcodeTranscript()
     private val modelReasoningMap = mutableMapOf<String, List<String>>()
+    private var hasLiveSessionModels = false
 
     fun setWorkspaceOfNewChat(path: String) {
         workspaceDir = path.trim()
@@ -210,8 +211,14 @@ class ZcodeChatBackend(
             _status.value = st
             val auth = runCatching { client.authStatus() }.getOrDefault(ZcodeAuthLoginState())
             _authState.value = auth
+            if (auth.verified && st.signed_in && _loginFlow.value?.status == "error") {
+                _loginFlow.value = null
+            }
             val provs = runCatching { client.providers() }.getOrDefault(ZcodeProvidersResponse())
             _providersResp.value = provs
+            if (!st.signed_in && provs.providers.none { it.enabled && it.models.isNotEmpty() }) {
+                hasLiveSessionModels = false
+            }
             rebuildCatalogFromProviders(provs)
 
             _state.value = when {
@@ -268,6 +275,9 @@ class ZcodeChatBackend(
                         val st = client.pollOAuthLogin()
                         _loginFlow.value = st
                         if (st.status == "ready" || st.status == "error" || st.status == "idle") {
+                            if (st.status == "ready") {
+                                _loginFlow.value = null
+                            }
                             refreshStatus(showProgress = false)
                             break
                         }
@@ -291,6 +301,8 @@ class ZcodeChatBackend(
     fun logout() {
         backendScope.launch(Dispatchers.IO) {
             runCatching { client.logout() }
+            hasLiveSessionModels = false
+            _loginFlow.value = null
             refreshStatus(showProgress = false)
         }
     }
@@ -321,6 +333,7 @@ class ZcodeChatBackend(
                     put("set_default", setDefault)
                 }
                 client.saveProvider(payload)
+                hasLiveSessionModels = false
                 refreshStatus(showProgress = false)
             }
             onDone(res)
@@ -331,6 +344,7 @@ class ZcodeChatBackend(
         backendScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 client.deleteProvider(providerId)
+                hasLiveSessionModels = false
                 refreshStatus(showProgress = false)
             }
             onDone(res)
@@ -436,7 +450,16 @@ class ZcodeChatBackend(
             applySettingsFromResult(created)
             val selectedRef = ZcodePreferences.splitModelRef(_selectedModelId.value)
             if (selectedRef != null) {
-                sendSetModelRpc(realSid, selectedRef.first, selectedRef.second, _thoughtLevel.value)
+                val setRes = sendSetModelRpc(realSid, selectedRef.first, selectedRef.second, _thoughtLevel.value)
+                if (setRes.isFailure) {
+                    val availModels = created.o("settings")?.o("model")?.a("available").orEmpty()
+                    val msg = if (availModels.isEmpty()) {
+                        "No ZCode model is available for this session. Sign in again under ZCode → Account or add an API key provider under ZCode → Providers."
+                    } else {
+                        setRes.exceptionOrNull()?.message ?: "Failed to select ZCode model"
+                    }
+                    throw ZcodeRpcException(msg)
+                }
             }
             transcript.sessionId = realSid
             val newConv = cur.copy(id = realSid, sessionId = realSid, title = "ZCode Chat")
@@ -460,10 +483,8 @@ class ZcodeChatBackend(
     suspend fun switchModelOf(sessionId: String, modelId: String, effort: String? = null): Result<Unit> {
         val ref = ZcodePreferences.splitModelRef(modelId)
             ?: return Result.failure(IllegalArgumentException("Pick a model as provider/model"))
-        return runCatching {
-            withContext(Dispatchers.IO) {
-                sendSetModelRpc(sessionId, ref.first, ref.second, effort ?: _thoughtLevel.value)
-            }
+        return withContext(Dispatchers.IO) {
+            sendSetModelRpc(sessionId, ref.first, ref.second, effort ?: _thoughtLevel.value)
         }
     }
 
@@ -587,7 +608,18 @@ class ZcodeChatBackend(
 
                     val selectedRef = ZcodePreferences.splitModelRef(_selectedModelId.value)
                     if (selectedRef != null) {
-                        sendSetModelRpc(realSid, selectedRef.first, selectedRef.second, _thoughtLevel.value)
+                        val setRes = sendSetModelRpc(realSid, selectedRef.first, selectedRef.second, _thoughtLevel.value)
+                        if (setRes.isFailure) {
+                            val availModels = created.o("settings")?.o("model")?.a("available").orEmpty()
+                            val msg = if (availModels.isEmpty()) {
+                                "No ZCode model is available for this session. Sign in again under ZCode → Account or add an API key provider under ZCode → Providers."
+                            } else {
+                                setRes.exceptionOrNull()?.message ?: "Failed to select ZCode model"
+                            }
+                            transcript.reset(cur.id)
+                            _messages.value = emptyList()
+                            throw ZcodeRpcException(msg)
+                        }
                     }
 
                     transcript.sessionId = realSid
@@ -707,7 +739,10 @@ class ZcodeChatBackend(
         val sid = store.currentConversation.value?.id?.takeIf { !it.startsWith("zcode_draft_") } ?: return
         val ref = ZcodePreferences.splitModelRef(clean) ?: return
         backendScope.launch(Dispatchers.IO) {
-            sendSetModelRpc(sid, ref.first, ref.second, _thoughtLevel.value)
+            val res = sendSetModelRpc(sid, ref.first, ref.second, _thoughtLevel.value)
+            if (res.isFailure) {
+                _conversationError.value = res.exceptionOrNull()?.message ?: "Failed to switch ZCode model"
+            }
         }
     }
 
@@ -773,7 +808,7 @@ class ZcodeChatBackend(
         }
     }
 
-    private suspend fun sendSetModelRpc(sid: String, providerId: String, modelId: String, reasoningLevel: String) {
+    private suspend fun sendSetModelRpc(sid: String, providerId: String, modelId: String, reasoningLevel: String): Result<Unit> {
         val refId = "$providerId/$modelId"
         val supported = modelReasoningMap[refId]
         val chosenReasoning = when {
@@ -792,21 +827,22 @@ class ZcodeChatBackend(
             })
         }
         val r = runCatching { client.rpc("session/setModel", params) }
-        if (r.isFailure) {
-            // Retry without options for models that declare zero reasoning levels
-            runCatching {
-                client.rpc(
-                    "session/setModel",
-                    buildJsonObject {
-                        put("sessionId", sid)
-                        put("model", buildJsonObject {
-                            put("providerId", providerId)
-                            put("modelId", modelId)
-                        })
-                    }
-                )
-            }
+        if (r.isSuccess) return Result.success(Unit)
+        // Retry without options for models that declare zero reasoning levels
+        val retry = runCatching {
+            client.rpc(
+                "session/setModel",
+                buildJsonObject {
+                    put("sessionId", sid)
+                    put("model", buildJsonObject {
+                        put("providerId", providerId)
+                        put("modelId", modelId)
+                    })
+                }
+            )
         }
+        return if (retry.isSuccess) Result.success(Unit)
+        else Result.failure(retry.exceptionOrNull() ?: r.exceptionOrNull() ?: ZcodeRpcException("Failed to select model"))
     }
 
     private fun startSocketLoop() {
@@ -947,6 +983,7 @@ class ZcodeChatBackend(
                 )
             }
             if (models.isNotEmpty()) {
+                hasLiveSessionModels = true
                 _availableModels.value = models
                 if (_selectedModelId.value.isBlank() || models.none { it.id == _selectedModelId.value }) {
                     val curObj = settings.o("model")?.o("current")
@@ -969,10 +1006,13 @@ class ZcodeChatBackend(
     }
 
     private fun rebuildCatalogFromProviders(provs: ZcodeProvidersResponse) {
+        if (hasLiveSessionModels) {
+            return
+        }
         val list = mutableListOf<AiModel>()
         val auth = _authState.value
         val activeProv = _status.value?.active_provider?.takeIf { it.isNotBlank() } ?: auth.provider
-        val isSignedIn = _status.value?.signed_in == true || auth.status == "ready" || auth.success
+        val isSignedIn = _status.value?.signed_in == true || auth.signed_in || auth.status == "ready"
         if (isSignedIn) {
             val pid = if (activeProv == "bigmodel") "account:bigmodel-individual-coding-plan"
             else "account:zai-individual-coding-plan"

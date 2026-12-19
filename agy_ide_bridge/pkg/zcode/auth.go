@@ -22,9 +22,43 @@ type AuthUser struct {
 
 type AuthState struct {
 	SignedIn bool      `json:"signed_in"`
+	Verified bool      `json:"verified"`
 	Provider string    `json:"provider,omitempty"`
 	Model    string    `json:"model,omitempty"`
 	User     *AuthUser `json:"user,omitempty"`
+}
+
+type loginJSONResult struct {
+	Status   string    `json:"status"`
+	Provider string    `json:"provider"`
+	Model    string    `json:"model"`
+	User     *AuthUser `json:"user"`
+	Error    string    `json:"error"`
+}
+
+// parseLoginStdout parses `zcode login --no-browser --json` output whether pretty-printed across
+// multiple lines (zcode.cjs formatJson) or preceded/followed by extra text lines.
+func parseLoginStdout(rawOut string) loginJSONResult {
+	trimmed := strings.TrimSpace(rawOut)
+	if trimmed == "" {
+		return loginJSONResult{}
+	}
+	var whole loginJSONResult
+	if json.Unmarshal([]byte(trimmed), &whole) == nil && (whole.Status != "" || whole.Error != "") {
+		return whole
+	}
+	var last loginJSONResult
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != '{' {
+			continue
+		}
+		dec := json.NewDecoder(strings.NewReader(trimmed[i:]))
+		var cand loginJSONResult
+		if dec.Decode(&cand) == nil && (cand.Status != "" || cand.Error != "") {
+			last = cand
+		}
+	}
+	return last
 }
 
 type authLoginJob struct {
@@ -80,22 +114,24 @@ func (m *Manager) credentialsPath() string {
 }
 
 func (m *Manager) readAuthState() AuthState {
-	hasCredFile := false
-	if fi, err := os.Stat(m.credentialsPath()); err == nil && fi.Size() > 2 {
-		hasCredFile = true
+	hasCreds := m.hasOAuthCredentials()
+	if !hasCreds {
+		return AuthState{SignedIn: false, Verified: false}
 	}
 	raw, err := os.ReadFile(m.authMetaPath())
 	if err == nil {
 		var st AuthState
-		if json.Unmarshal(raw, &st) == nil && st.SignedIn && hasCredFile {
+		if json.Unmarshal(raw, &st) == nil && st.SignedIn {
+			st.Verified = true
 			return st
 		}
 	}
-	if hasCredFile {
-		// Credentials exist (e.g. logged in from CLI directly): reflect signed_in even without Aura metadata
-		return AuthState{SignedIn: true, Provider: m.inferActiveOAuthProviderFromConfig()}
+	// OAuth credentials exist (e.g. logged in from CLI directly) without Aura login metadata.
+	return AuthState{
+		SignedIn: true,
+		Verified: false,
+		Provider: m.inferActiveOAuthProviderFromCredentials(),
 	}
-	return AuthState{SignedIn: false}
 }
 
 func (m *Manager) inferActiveOAuthProviderFromConfig() string {
@@ -126,6 +162,7 @@ func (m *Manager) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]interface{}{
 		"success":          true,
 		"signed_in":        st.SignedIn,
+		"verified":         st.Verified,
 		"provider":         st.Provider,
 		"model":            st.Model,
 		"user":             st.User,
@@ -191,13 +228,19 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	urlReady := make(chan string, 1)
+	stderrDone := make(chan struct{})
+	var stderrMu sync.Mutex
+	var stderrErrLine string
+	var lastStderrLine string
 	go func() {
+		defer close(stderrDone)
 		sc := bufio.NewScanner(stderr)
 		sc.Buffer(make([]byte, 16<<10), 256<<10)
 		sentURL := false
 		for sc.Scan() {
 			line := sc.Text()
 			m.addLog("[login] " + line)
+			trimmed := strings.TrimSpace(line)
 			if !sentURL {
 				if u := extractAuthorizeURL(line); u != "" {
 					job.mu.Lock()
@@ -208,7 +251,16 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 					default:
 					}
 					sentURL = true
+					continue
 				}
+			}
+			if trimmed != "" {
+				stderrMu.Lock()
+				lastStderrLine = trimmed
+				if strings.HasPrefix(strings.ToLower(trimmed), "error:") {
+					stderrErrLine = strings.TrimSpace(trimmed[len("error:"):])
+				}
+				stderrMu.Unlock()
 			}
 		}
 		if !sentURL {
@@ -225,29 +277,18 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			outLines = append(outLines, sc.Text())
 		}
 		werr := cmd.Wait()
+		<-stderrDone
 		rawOut := strings.TrimSpace(strings.Join(outLines, "\n"))
-		var parsed struct {
-			Status   string    `json:"status"`
-			Provider string    `json:"provider"`
-			Model    string    `json:"model"`
-			User     *AuthUser `json:"user"`
-			Error    string    `json:"error"`
-		}
-		if rawOut != "" {
-			// Take last JSON object emitted on stdout
-			for i := len(outLines) - 1; i >= 0; i-- {
-				if json.Unmarshal([]byte(strings.TrimSpace(outLines[i])), &parsed) == nil && parsed.Status != "" {
-					break
-				}
-			}
-		}
+		parsed := parseLoginStdout(rawOut)
 		if werr == nil && parsed.Status == "ready" {
 			provName := parsed.Provider
 			if provName == "" {
 				provName = provider
 			}
+			m.clearOAuthTokenCache()
 			m.writeAuthMeta(AuthState{
 				SignedIn: true,
+				Verified: true,
 				Provider: provName,
 				Model:    parsed.Model,
 				User:     parsed.User,
@@ -263,7 +304,16 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 			}
 			return
 		}
-		errMsg := parsed.Error
+		errMsg := strings.TrimSpace(parsed.Error)
+		if errMsg == "" {
+			stderrMu.Lock()
+			if stderrErrLine != "" {
+				errMsg = stderrErrLine
+			} else if lastStderrLine != "" && extractAuthorizeURL(lastStderrLine) == "" {
+				errMsg = lastStderrLine
+			}
+			stderrMu.Unlock()
+		}
 		if errMsg == "" && werr != nil {
 			errMsg = werr.Error()
 		}
@@ -317,6 +367,7 @@ func (m *Manager) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 		_ = cmd.Run()
 	}
 	_ = os.Remove(m.authMetaPath())
+	m.clearOAuthTokenCache()
 	if m.Running() {
 		m.Stop()
 	}

@@ -2,6 +2,10 @@ package zcode
 
 import (
 	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -125,5 +129,126 @@ func TestExtractAuthorizeURLAndReverseDefaults(t *testing.T) {
 	}
 	if _, ok := defaultInternalReverseReply("interaction/requestPermission"); ok {
 		t.Fatalf("interaction/requestPermission must go to client, not internal default")
+	}
+	if _, ok := defaultInternalReverseReply("interaction/requestProviderRuntimeHeaders"); ok {
+		t.Fatalf("interaction/requestProviderRuntimeHeaders must be handled asynchronously, not generic default")
+	}
+}
+
+func encryptTestV2Env(t *testing.T, plain, secret string) string {
+	t.Helper()
+	key := zcodeSecretKey(secret)
+	block, err := aes.NewCipher(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
+		t.Fatal(err)
+	}
+	iv := make([]byte, 12)
+	if _, err := rand.Read(iv); err != nil {
+		t.Fatal(err)
+	}
+	sealed := aead.Seal(nil, iv, []byte(plain), nil)
+	ct := sealed[:len(sealed)-16]
+	tag := sealed[len(sealed)-16:]
+	return zcodeEnvEncPrefix + zcodeKeyFingerprint(key) + ":" +
+		base64.RawURLEncoding.EncodeToString(iv) + "." +
+		base64.RawURLEncoding.EncodeToString(tag) + "." +
+		base64.RawURLEncoding.EncodeToString(ct)
+}
+
+func TestParseLoginStdoutPrettyPrintedJSON(t *testing.T) {
+	pretty := "{\n  \"status\": \"ready\",\n  \"provider\": \"zai\",\n  \"model\": \"GLM-5.4\",\n  \"user\": {\n    \"user_id\": \"u1\",\n    \"name\": \"Akash\"\n  }\n}\n"
+	got := parseLoginStdout(pretty)
+	if got.Status != "ready" || got.Provider != "zai" || got.Model != "GLM-5.4" || got.User == nil || got.User.Name != "Akash" {
+		t.Fatalf("unexpected parsed pretty login output: %+v", got)
+	}
+
+	noisy := "warning: debug\n" + pretty + "\n"
+	got2 := parseLoginStdout(noisy)
+	if got2.Status != "ready" || got2.Provider != "zai" {
+		t.Fatalf("expected noisy prefix + pretty JSON to parse, got %+v", got2)
+	}
+
+	errOut := "{\n  \"error\": \"OAuth cancelled\"\n}\n"
+	got3 := parseLoginStdout(errOut)
+	if got3.Error != "OAuth cancelled" {
+		t.Fatalf("expected error field parsed, got %+v", got3)
+	}
+}
+
+func TestReadAuthStateIgnoresSessionRevisionOnly(t *testing.T) {
+	home := t.TempDir()
+	m := NewManager(home, t.TempDir(), "")
+	secret, err := m.ensureCredentialSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(m.stateRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// Only session_revision present (e.g. after sign-out): must NOT report signed_in.
+	revOnly, _ := json.Marshal(map[string]string{
+		"oauth:session_revision": encryptTestV2Env(t, "rev-1", secret),
+	})
+	if err := os.WriteFile(m.credentialsPath(), revOnly, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if st := m.readAuthState(); st.SignedIn {
+		t.Fatalf("expected signed_in=false when only oauth:session_revision exists, got %+v", st)
+	}
+	// Real OAuth token without Aura metadata: signed_in=true, verified=false.
+	withTok, _ := json.Marshal(map[string]string{
+		"oauth:zai:access_token": encryptTestV2Env(t, "tok-abc", secret),
+		"oauth:active_provider":  encryptTestV2Env(t, "zai", secret),
+	})
+	if err := os.WriteFile(m.credentialsPath(), withTok, 0600); err != nil {
+		t.Fatal(err)
+	}
+	st := m.readAuthState()
+	if !st.SignedIn || st.Verified || st.Provider != "zai" {
+		t.Fatalf("expected unverified zai state, got %+v", st)
+	}
+	// With Aura login metadata: signed_in=true, verified=true.
+	m.writeAuthMeta(AuthState{SignedIn: true, Verified: true, Provider: "zai", Model: "GLM-5.4"})
+	st2 := m.readAuthState()
+	if !st2.SignedIn || !st2.Verified || st2.Model != "GLM-5.4" {
+		t.Fatalf("expected verified zai state, got %+v", st2)
+	}
+}
+
+func TestDecryptAndBuildAccountProviderPayload(t *testing.T) {
+	secret := strings.Repeat("a", 64)
+	enc := encryptTestV2Env(t, "hello-token", secret)
+	dec, err := decryptCredentialValue(enc, secret)
+	if err != nil || dec != "hello-token" {
+		t.Fatalf("decrypt round-trip failed: %q err=%v", dec, err)
+	}
+	if _, err := decryptCredentialValue(enc, strings.Repeat("b", 64)); err == nil {
+		t.Fatalf("expected wrong secret to fail decryption")
+	}
+	rules := []builtinAccountProviderRule{
+		{ProviderID: "account:zai-individual-coding-plan", AccountType: "zai", Mode: "individual-coding-plan", ModelIDs: []string{"GLM-5.4"}},
+		{ProviderID: "account:bigmodel-individual-coding-plan", AccountType: "bigmodel", Mode: "individual-coding-plan", ModelIDs: []string{"GLM-5.4"}},
+	}
+	creds := map[string]string{
+		accountIdentityKey("account:zai-individual-coding-plan"): encryptTestV2Env(t, "user-123", secret),
+		accountAuthSourceKey("account:zai-individual-coding-plan"): encryptTestV2Env(t, "oauth", secret),
+		oauthAccessTokenKey("zai"): encryptTestV2Env(t, "oauth-tok", secret),
+	}
+	payload, entitled := buildAccountProviderConfigPayload("zcode-builtin:53:deadbeef", rules, creds, secret)
+	if entitled != 1 {
+		t.Fatalf("expected 1 entitled provider, got %d", entitled)
+	}
+	states := payload["states"].(map[string]interface{})
+	zaiState := states["account:zai-individual-coding-plan"].(map[string]interface{})
+	if zaiState["entitled"] != true || zaiState["current"] != true || zaiState["availability"] != "available" {
+		t.Fatalf("unexpected zai state: %+v", zaiState)
+	}
+	bmState := states["account:bigmodel-individual-coding-plan"].(map[string]interface{})
+	if bmState["entitled"] != false || bmState["availability"] != "unavailable" {
+		t.Fatalf("unexpected bigmodel state: %+v", bmState)
 	}
 }

@@ -74,6 +74,8 @@ data class ZcodeCliJob(
 @Serializable
 data class ZcodeAuthLoginState(
     val success: Boolean = false,
+    val signed_in: Boolean = false,
+    val verified: Boolean = false,
     val flow_id: String = "",
     val provider: String = "",
     val status: String = "idle", // "idle" | "pending" | "ready" | "error"

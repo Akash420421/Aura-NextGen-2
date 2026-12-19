@@ -1,8 +1,9 @@
 {
-  "version_code": 280,
-  "version_name": "2.4.40",
+  "version_code": 281,
+  "version_name": "2.4.41",
   "min_supported_version_code": 1,
   "changelog": [
+    "ZCode OAuth, error reporting & skills fix: parse multi-line JSON from `zcode login --json` and surface real stderr errors instead of false incomplete-login errors; stop showing stale login errors alongside unverified Connected state; sync Z.ai/BigModel OAuth account entitlements (`provider/updateAccountConfig`) and handle `interaction/requestProviderRuntimeHeaders` in the Go bridge so signed-in Coding Plan models load; extract real error messages from JSON error objects in `turn.failed` and tool errors; surface `session/setModel` errors clearly; include shared `~/.agents/skills` in ZCode skill discovery and add `zcode` to disabled-skills tracking",
     "Aura Free (OpenCode): added toggle to disconnect built-in Free Zen models so disconnected providers show 0 models, restart OpenCode server cleanly on disconnect/switch, auto-switch off exhausted Free Zen models onto newly connected providers, and surface clear quota guidance with 1-tap Open Providers",
     "In-Built Browser P0 & PC-Desktop UI: fixed multi-tab soft-keyboard lock leaks via reference-counted window baseline tracking, 250ms DOM unlock retries, and 3-minute automation lock TTL; added desktop top tab strip, Omnibox bookmark star, Find-in-page bar, Bookmarks/History/Downloads sheets, Downloads Manager, file upload chooser, text zoom controls, and link long-press dialog",
     "ZCode Agent integration: bundled ZCode 0.18.4 runtime with Go bridge /api/zcode/ server, Z.ai & BigModel OAuth sign-in, custom API keys & providers, model/reasoning/mode controls, approval prompts, and full Jarvis & Chat integration"
