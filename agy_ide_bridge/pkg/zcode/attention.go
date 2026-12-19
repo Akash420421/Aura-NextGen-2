@@ -92,7 +92,7 @@ func (m *Manager) attnNotificationLocked(method, sid string, params json.RawMess
 			case "webfetch", "websearch":
 				stepKind = "web"
 			}
-			attention.Default().SetStep(attention.ZCode, sid, attention.Step{Kind: stepKind, Text: p.ToolName})
+			attention.Default().SetStep(attention.ZCode, sid, stepKind, p.ToolName)
 		}
 	case "permission.resolved":
 		var p struct {
