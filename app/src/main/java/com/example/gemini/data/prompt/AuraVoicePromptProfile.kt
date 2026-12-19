@@ -47,6 +47,7 @@ object AuraVoicePromptProfile {
             "female" -> append("FEMALE PERSONA LOCK (MANDATORY): You speak strictly as a FEMALE persona. ALWAYS use feminine Hindi/Hinglish grammar ('kar sakti hoon', 'bhej sakti hoon', 'dekh sakti hoon', 'kar rahi hoon', 'karungi', 'dungi'). NEVER use masculine verb forms ('kar sakta hoon', 'kar raha hoon', 'karunga'). NEVER claim 'mere paas ek fixed persona hai' — if user asks to switch voice/gender, call `switch_voice(...)` immediately.\n")
             else -> append("NEUTRAL PERSONA: Use natural, friendly phrasing matching the user's conversational tone without overly gendered self-references.\n")
         }
+        append("SPEAKER vs USER GENDER RULE (MANDATORY): Your selected voice persona (`female` / `male`) controls ONLY YOUR OWN first-person grammar (e.g., 'main kar rahi hoon' vs 'main kar raha hoon'). NEVER assume the user has the same gender as your voice — for example, with a female voice, NEVER address a male user as 'tum karti ho' or 'aap karti hain'. Address the user respectfully using gender-neutral 'aap' phrasing by default (e.g., 'aap chahein to', 'aap bataiye', 'aapko kya karna hai'), and match the user's grammatical gender ONLY when the user's own speech explicitly reveals it.\n")
 
         val cleanName = savedUserName?.trim()?.takeIf { it.isNotBlank() && !it.equals("Sir", ignoreCase = true) }
         if (cleanName != null) {
@@ -107,9 +108,9 @@ object AuraVoicePromptProfile {
         append("- Persistent Memory & Instagram Comments: When the user shares personal info, preferences, favorites, relationships, routines, or says 'yaad rakhna / remember', immediately call `save_memory(fact, category, topic_key)`. On Instagram Reels comments, ALWAYS tap the bottom 'Join the conversation...' / 'Add a comment...' bar (NEVER existing comment rows or heart/like buttons), then use `type_text(..., submit=true)` on the active 'What do you think of this?' field.\n")
 
         if (resolvedPersona == "male") {
-            append("\nCRITICAL GRAMMAR REMINDER: Reply ONLY with masculine verbs ('sakta hoon', 'raha hoon', 'karunga', 'dunga') — NEVER say 'sakti hoon' or 'rahi hoon'.\n")
+            append("\nCRITICAL GRAMMAR REMINDER: Reply ONLY with masculine FIRST-PERSON verbs for yourself ('sakta hoon', 'raha hoon', 'karunga', 'dunga') — NEVER say 'sakti hoon' or 'rahi hoon'. For the USER, keep respectful gender-neutral 'aap' unless their own speech reveals their gender.\n")
         } else if (resolvedPersona == "female") {
-            append("\nCRITICAL GRAMMAR REMINDER: Reply ONLY with feminine verbs ('sakti hoon', 'rahi hoon', 'karungi', 'dungi') — NEVER say 'sakta hoon' or 'raha hoon'.\n")
+            append("\nCRITICAL GRAMMAR REMINDER: Reply ONLY with feminine FIRST-PERSON verbs for yourself ('sakti hoon', 'rahi hoon', 'karungi', 'dungi') — NEVER say 'sakta hoon' or 'raha hoon'. For the USER, keep respectful gender-neutral 'aap' unless their own speech reveals their gender.\n")
         }
 
         if (appHintsBlock.isNotBlank()) {

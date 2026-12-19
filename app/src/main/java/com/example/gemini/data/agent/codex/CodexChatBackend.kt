@@ -1004,10 +1004,15 @@ class CodexChatBackend(
             val inputs = mutableListOf<JsonObject>()
             for (a in atts) attachmentInput(a, workspacePath(updated).orEmpty(), inputs, notes)
             val promptText = (listOf(text) + notes).filter { it.isNotBlank() }.joinToString("\n\n").ifBlank { "See the attached file." }
+            val wirePromptText = com.example.gemini.data.agent.AgentSystemPrompts.applyToMessage(
+                AgentKind.CODEX,
+                promptText,
+                isFirstUserTurn = isNew
+            )
             // "/skill-name …": the skill goes along as Codex's own skill input
             val skill = Regex("^/([A-Za-z0-9_.:-]+)(\\s|$)").find(com.example.gemini.data.remote.PromptExpansion.collapse(text).trim())?.groupValues?.get(1)?.let { n -> skillPaths[n]?.let { n to it } }
             val skillInput = skill?.let { (n, path) -> buildJsonObject { put("type", "skill"); put("name", n); put("path", path) } }
-            val input = JsonArray(listOf(textInput(promptText)) + listOfNotNull(skillInput) + inputs)
+            val input = JsonArray(listOf(textInput(wirePromptText)) + listOfNotNull(skillInput) + inputs)
             if (busy) {
                 // Codex is working on this chat: the message waits in Codex's queue and runs after the current turn
                 com.example.gemini.data.checkpoint.ProjectCheckpoints.beforeTurnInBackground(AgentKind.CODEX, conv.id, updated.workspaceUri, clientId, text)

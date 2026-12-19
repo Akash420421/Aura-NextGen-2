@@ -308,6 +308,10 @@ object JarvisPreferences {
     val waAutoReplyAiDraft = pref("wa_auto_reply_ai_draft", true)
     /** Default fallback reply template used when offline or API key is missing. */
     val waAutoReplyTemplate = pref("wa_auto_reply_template", "Abhi busy hoon, thodi der mein baat karta hoon.")
+    /** When true, Aura only handles WhatsApp messages whose sender or group matches [waAllowedContacts]. */
+    val waOnlyAllowedContacts = pref("wa_only_allowed_contacts", false)
+    /** Newline- or comma-separated allowlist of contact names, phone numbers, or group names. */
+    val waAllowedContacts = pref("wa_allowed_contacts", "")
 
     private val _chatIds = MutableStateFlow<Set<String>>(emptySet())
     /** Ids of every chat Jarvis ever opened (they are listed under the Jarvis filter, not in the normal lists). */

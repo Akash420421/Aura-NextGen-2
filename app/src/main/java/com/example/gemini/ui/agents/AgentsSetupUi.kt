@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -39,25 +40,31 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
-import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.WorkspacePremium
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -90,9 +97,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.gemini.R
 import com.example.gemini.domain.model.AgentKind
-import com.example.gemini.ui.components.AuraBackdrop
 import com.example.gemini.ui.components.accent
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import com.example.gemini.ui.components.label
+import com.example.gemini.ui.settings.SettingsRowGroup
+import com.example.gemini.ui.settings.SettingsRowItem
+import com.example.gemini.ui.settings.SettingsSection
 
 /**
  * Single source of truth for constants, fixed colors, animations, and legacy gating
@@ -158,7 +168,7 @@ private val VISIBLE_AGENT_OPTIONS = listOf(
         agent = AgentKind.AGY,
         nameRes = R.string.pick_agent_expert_name,
         descRes = R.string.pick_agent_expert_desc,
-        icon = Icons.Outlined.RocketLaunch
+        icon = Icons.Outlined.WorkspacePremium
     ),
     AgentCardOption(
         agent = AgentKind.CODEX,
@@ -170,7 +180,7 @@ private val VISIBLE_AGENT_OPTIONS = listOf(
         agent = AgentKind.OPENCODE,
         nameRes = R.string.pick_agent_free_name,
         descRes = R.string.pick_agent_free_desc,
-        icon = Icons.Outlined.Code
+        icon = Icons.Outlined.CloudQueue
     ),
     AgentCardOption(
         agent = AgentKind.API_KEY,
@@ -199,8 +209,18 @@ private val LEGACY_AGENT_OPTIONS = listOf(
         agent = AgentKind.CLAUDE,
         nameRes = R.string.pick_agent_expert_name,
         descRes = R.string.pick_agent_expert_desc,
-        icon = Icons.Outlined.Code
+        icon = Icons.Outlined.AutoAwesome
     )
+)
+
+data class AgentConfigRow(
+    val agent: AgentKind,
+    val section: SettingsSection,
+    val title: String,
+    val icon: ImageVector,
+    val tint: Color,
+    val value: String? = null,
+    val valueColor: Color? = null
 )
 
 /**
@@ -281,8 +301,7 @@ fun AgentSelector(
 
 /**
  * Final onboarding screen ("Pick your agents"):
- * Edge-to-edge layout on fixed light palette (#F5F5FA, opaque #FFFFFF cards/button, #111111 ink),
- * 2x2 agent grid with pure black shadows, AuraBackdrop, and zero steps after it.
+ * Clean flat light layout on #F5F5FA with soft elevated cards and zero steps after it.
  */
 @Composable
 fun PickAgentsScreen(
@@ -321,13 +340,6 @@ fun PickAgentsScreen(
         val titleBottomGap = if (isCompact) 9.dp else 12.dp
         val gridTopGap = if (isCompact) 24.dp else 32.dp
         val buttonTopGap = if (isCompact) 18.dp else PickAgentsSpec.ContinueTopGap
-
-        if (showBackdrop) {
-            AuraBackdrop(
-                isDark = false,
-                colorful = true
-            )
-        }
 
         Column(
             modifier = Modifier
@@ -493,16 +505,25 @@ private fun PickAgentCard(
         if (isSelected) R.string.pick_agents_state_selected else R.string.pick_agents_state_unselected
     )
 
+    val selectedAccent = Color(0xFF2F6FED)
+    val selectedCardBg = Color(0xFFF1F5FF)
+    val unselectedBorder = Color(0x14000000)
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
 
+    val cardBgColor by animateColorAsState(
+        targetValue = if (isSelected) selectedCardBg else PickAgentsSpec.CardColor,
+        animationSpec = tween(PickAgentsSpec.CARD_ANIM_MS),
+        label = "cardBgColor"
+    )
     val borderColor by animateColorAsState(
-        targetValue = if (isSelected) PickAgentsSpec.InkColor else PickAgentsSpec.BorderColor,
+        targetValue = if (isSelected) selectedAccent.copy(alpha = 0.45f) else unselectedBorder,
         animationSpec = tween(PickAgentsSpec.CARD_ANIM_MS),
         label = "cardBorderColor"
     )
     val shadowElevation by animateDpAsState(
-        targetValue = if (isSelected) PickAgentsSpec.CardShadowSelected else PickAgentsSpec.CardShadowUnselected,
+        targetValue = if (isSelected) 2.dp else 1.dp,
         animationSpec = tween(PickAgentsSpec.CARD_ANIM_MS),
         label = "cardShadowElevation"
     )
@@ -546,12 +567,12 @@ private fun PickAgentCard(
                 elevation = shadowElevation,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black,
-                spotColor = Color.Black
+                ambientColor = Color.Black.copy(alpha = 0.08f),
+                spotColor = if (isSelected) selectedAccent.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
             )
             .clip(shape)
-            .background(PickAgentsSpec.CardColor)
-            .border(PickAgentsSpec.CardBorderWidth, borderColor, shape)
+            .background(cardBgColor)
+            .border(1.dp, borderColor, shape)
             .semantics(mergeDescendants = true) {
                 role = Role.Checkbox
                 stateDescription = selectedStateLabel
@@ -573,11 +594,11 @@ private fun PickAgentCard(
                 Icon(
                     imageVector = option.icon,
                     contentDescription = null,
-                    tint = PickAgentsSpec.TextPrimaryColor,
+                    tint = if (isSelected) selectedAccent else PickAgentsSpec.TextPrimaryColor,
                     modifier = Modifier.size(iconSize)
                 )
 
-                // Check circle: transparent with 1.5dp borderStrong when unselected; solid #111111 + check when selected
+                // Check circle: light outline when unselected; #2F6FED circle + rounded check when selected
                 Box(
                     modifier = Modifier
                         .size(PickAgentsSpec.CheckIndicatorSize)
@@ -588,7 +609,7 @@ private fun PickAgentCard(
                             } else {
                                 Modifier.border(
                                     PickAgentsSpec.CheckBorderWidth,
-                                    PickAgentsSpec.BorderStrongColor,
+                                    Color(0x26000000),
                                     CircleShape
                                 )
                             }
@@ -605,11 +626,11 @@ private fun PickAgentCard(
                                     scaleY = checkScale
                                 }
                                 .clip(CircleShape)
-                                .background(PickAgentsSpec.InkColor),
+                                .background(selectedAccent),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Check,
+                                imageVector = Icons.Rounded.Check,
                                 contentDescription = null,
                                 tint = PickAgentsSpec.OnInkColor,
                                 modifier = Modifier.size(PickAgentsSpec.CheckIconSize)
@@ -650,6 +671,7 @@ private fun PickAgentsContinueButton(
     enabled: Boolean,
     onClick: () -> Unit
 ) {
+    val accent = Color(0xFF2F6FED)
     val labelText = stringResource(
         if (enabled) R.string.pick_agents_continue_enabled else R.string.pick_agents_continue_disabled
     )
@@ -657,17 +679,22 @@ private fun PickAgentsContinueButton(
     val isPressed by interactionSource.collectIsPressedAsState()
 
     val labelColor by animateColorAsState(
-        targetValue = if (enabled) PickAgentsSpec.InkColor else PickAgentsSpec.TextMutedColor,
+        targetValue = if (enabled) accent else PickAgentsSpec.TextMutedColor,
         animationSpec = tween(PickAgentsSpec.BUTTON_ANIM_MS),
         label = "continueLabelColor"
     )
     val borderColor by animateColorAsState(
-        targetValue = if (enabled) PickAgentsSpec.InkColor else PickAgentsSpec.BorderColor,
+        targetValue = if (enabled) accent.copy(alpha = 0.45f) else Color(0x14000000),
         animationSpec = tween(PickAgentsSpec.BUTTON_ANIM_MS),
         label = "continueBorderColor"
     )
+    val bgColor by animateColorAsState(
+        targetValue = if (enabled) Color(0xFFF1F5FF) else PickAgentsSpec.ContinueButtonColor,
+        animationSpec = tween(PickAgentsSpec.BUTTON_ANIM_MS),
+        label = "continueBgColor"
+    )
     val shadowElevation by animateDpAsState(
-        targetValue = if (enabled) PickAgentsSpec.ContinueShadowEnabled else PickAgentsSpec.ContinueShadowDisabled,
+        targetValue = if (enabled) 2.dp else 0.dp,
         animationSpec = tween(PickAgentsSpec.BUTTON_ANIM_MS),
         label = "continueShadowElevation"
     )
@@ -689,12 +716,12 @@ private fun PickAgentsContinueButton(
                 elevation = shadowElevation,
                 shape = shape,
                 clip = false,
-                ambientColor = Color.Black,
-                spotColor = Color.Black
+                ambientColor = Color.Black.copy(alpha = 0.08f),
+                spotColor = accent.copy(alpha = 0.14f)
             )
             .clip(shape)
-            .background(PickAgentsSpec.ContinueButtonColor)
-            .border(PickAgentsSpec.CardBorderWidth, borderColor, shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
             .semantics {
                 role = Role.Button
                 contentDescription = labelText
@@ -727,8 +754,14 @@ fun AgentsSettingsPage(
     onApply: (Set<AgentKind>) -> Unit,
     modifier: Modifier = Modifier,
     onOpenGlobalContext: (() -> Unit)? = null,
-    onOpenAgentMemory: (() -> Unit)? = null
+    onOpenAgentMemory: (() -> Unit)? = null,
+    onNavigate: (SettingsSection) -> Unit = {},
+    agentStatuses: List<AgentConfigRow> = emptyList()
 ) {
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        com.example.gemini.data.agent.AgentSystemPrompts.init(context)
+    }
     var selected by remember(enabled) {
         mutableStateOf(
             if (PickAgentsSpec.SHOW_LEGACY_AGENTS) enabled else (enabled - AgentKind.CLAUDE)
@@ -762,6 +795,31 @@ fun AgentsSettingsPage(
                 Text(if (selected == baselineForDiff) "No changes" else "Apply and restart app", fontWeight = FontWeight.SemiBold)
             }
         }
+        if (agentStatuses.isNotEmpty()) {
+            Spacer(Modifier.height(24.dp))
+            Text(
+                "Configure agents",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+            )
+            SettingsRowGroup(
+                items = agentStatuses.map { row ->
+                    SettingsRowItem(
+                        icon = row.icon,
+                        tint = row.tint,
+                        title = row.title,
+                        value = row.value,
+                        valueColor = row.valueColor,
+                        onClick = { onNavigate(row.section) }
+                    )
+                },
+                cardBg = com.example.gemini.theme.AppColors.card
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+        AgentSystemPromptEditorCard()
         if (onOpenGlobalContext != null) {
             Spacer(Modifier.height(24.dp))
             com.example.gemini.ui.settings.GlobalContextEntryRow(onClick = onOpenGlobalContext)
@@ -812,6 +870,126 @@ fun AgentsSettingsPage(
             },
             dismissButton = { TextButton(onClick = { confirm = false }) { Text("Cancel") } }
         )
+    }
+}
+
+/** Per-agent custom system prompt editor stored in [AgentSystemPrompts]. */
+@Composable
+private fun AgentSystemPromptEditorCard() {
+    val savedPrompts by com.example.gemini.data.agent.AgentSystemPrompts.prompts.collectAsState()
+    var selectedAgent by rememberSaveable { mutableStateOf(AgentKind.AGY) }
+    val savedText = savedPrompts[selectedAgent].orEmpty()
+    var draftText by remember(selectedAgent, savedText) { mutableStateOf(savedText) }
+    val isDirty = draftText.trim() != savedText.trim()
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Custom system prompt",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = "Added to the first message of each new chat for the selected agent.",
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val supportedAgents = remember {
+                    AgentKind.entries.filter {
+                        it != AgentKind.API_KEY && (PickAgentsSpec.SHOW_LEGACY_AGENTS || it != AgentKind.CLAUDE)
+                    }
+                }
+                supportedAgents.forEach { kind ->
+                    val isChipSelected = kind == selectedAgent
+                    val hasSaved = !savedPrompts[kind].isNullOrBlank()
+                    val chipAccent = kind.accent()
+                    FilterChip(
+                        selected = isChipSelected,
+                        onClick = { selectedAgent = kind },
+                        label = {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                if (hasSaved) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .clip(CircleShape)
+                                            .background(chipAccent)
+                                    )
+                                }
+                                Text(kind.label(), fontSize = 12.5.sp, maxLines = 1)
+                            }
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = chipAccent.copy(alpha = 0.14f),
+                            selectedLabelColor = chipAccent
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isChipSelected,
+                            selectedBorderColor = chipAccent.copy(alpha = 0.45f)
+                        )
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = draftText,
+                onValueChange = { draftText = it },
+                placeholder = {
+                    Text(
+                        "Optional instructions for ${selectedAgent.label()} (e.g. tone, coding style, language)…",
+                        fontSize = 13.sp
+                    )
+                },
+                minLines = 3,
+                maxLines = 8,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        com.example.gemini.data.agent.AgentSystemPrompts.clear(selectedAgent)
+                        draftText = ""
+                    },
+                    enabled = draftText.isNotEmpty() || savedText.isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Clear")
+                }
+                Button(
+                    onClick = {
+                        com.example.gemini.data.agent.AgentSystemPrompts.set(selectedAgent, draftText)
+                    },
+                    enabled = isDirty,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("Save")
+                }
+            }
+        }
     }
 }
 

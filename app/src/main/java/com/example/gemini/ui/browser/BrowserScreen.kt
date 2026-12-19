@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -390,18 +391,21 @@ fun BrowserScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                 ) {
-                    BrowserDesktopTabStrip(
-                        tabs = tabs,
-                        activeTabId = activeTabId,
-                        onSelectTab = { tabId ->
-                            activeTabId = tabId
-                            sessionManager.switchTab(tabId)
-                            isAddressFocused = false
-                            focusManager.clearFocus()
-                        },
-                        onCloseTab = { tabId -> closeTab(tabId) },
-                        onNewTab = { addNewTab() }
-                    )
+                    val isWideScreen = LocalConfiguration.current.screenWidthDp >= 600
+                    if (isWideScreen) {
+                        BrowserDesktopTabStrip(
+                            tabs = tabs,
+                            activeTabId = activeTabId,
+                            onSelectTab = { tabId ->
+                                activeTabId = tabId
+                                sessionManager.switchTab(tabId)
+                                isAddressFocused = false
+                                focusManager.clearFocus()
+                            },
+                            onCloseTab = { tabId -> closeTab(tabId) },
+                            onNewTab = { addNewTab() }
+                        )
+                    }
 
                     val isHttps = activeTab?.url?.startsWith("https://", ignoreCase = true) == true
                     val isLocal = activeTab?.url?.contains("localhost") == true || activeTab?.url?.contains("127.0.0.1") == true
@@ -582,29 +586,6 @@ fun BrowserScreen(
                                         )
                                     }
                                 } else if (hasActivePage) {
-                                    val isCurrentBookmarked = sessionManager.isBookmarked(activeTab?.url)
-                                    if (BrowserFeatureHelpers.shouldRecordVisitedUrl(activeTab?.url)) {
-                                        BrowserBarIconButton(
-                                            icon = if (isCurrentBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
-                                            contentDescription = if (isCurrentBookmarked) "Remove bookmark" else "Bookmark page",
-                                            onClick = {
-                                                val targetUrl = activeTab?.url.orEmpty()
-                                                val added = sessionManager.toggleBookmark(
-                                                    url = targetUrl,
-                                                    title = activeTab?.title.orEmpty(),
-                                                    context = context
-                                                )
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    if (added) "Bookmarked" else "Bookmark removed",
-                                                    android.widget.Toast.LENGTH_SHORT
-                                                ).show()
-                                            },
-                                            size = 32.dp,
-                                            iconSize = 18.dp,
-                                            tint = if (isCurrentBookmarked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
                                     val loading = activeTab?.isLoading == true
                                     BrowserBarIconButton(
                                         icon = if (loading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -996,7 +977,6 @@ fun BrowserScreen(
             activeTab = activeTab,
             hasActivePage = hasActivePage,
             isBookmarked = currentBookmarked,
-            textZoomPercent = activeTab?.textZoomPercent ?: BrowserFeatureHelpers.DEFAULT_TEXT_ZOOM,
             downloadsCount = sessionManager.downloads.size,
             onDismiss = { showMoreMenu = false },
             onNewTab = { addNewTab() },
@@ -1034,10 +1014,9 @@ fun BrowserScreen(
             onOpenBookmarks = { showBookmarksSheet = true },
             onOpenHistory = { showHistorySheet = true },
             onOpenDownloads = { showDownloadsSheet = true },
-            onChangeZoom = { newZoom ->
-                if (activeTab != null) {
-                    sessionManager.setTextZoom(activeTab, newZoom)
-                }
+            onSwitchToWindow = {
+                FloatingBrowserState.openFloating(tabId = activeTab?.id)
+                onClose()
             },
             onClearTabCache = {
                 activeTab?.webView?.clearCache(true)
@@ -1230,7 +1209,6 @@ private fun BrowserMenuSheet(
     activeTab: BrowserTab?,
     hasActivePage: Boolean,
     isBookmarked: Boolean,
-    textZoomPercent: Int,
     downloadsCount: Int,
     onDismiss: () -> Unit,
     onNewTab: () -> Unit,
@@ -1242,7 +1220,7 @@ private fun BrowserMenuSheet(
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onChangeZoom: (Int) -> Unit,
+    onSwitchToWindow: () -> Unit,
     onClearTabCache: () -> Unit,
     onAutomationEndpoint: () -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -1414,80 +1392,12 @@ private fun BrowserMenuSheet(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.ZoomIn,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Page zoom",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.background,
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = hasActivePage) {
-                                        onChangeZoom(BrowserFeatureHelpers.stepTextZoom(textZoomPercent, -1))
-                                    }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.background,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = hasActivePage) {
-                                        onChangeZoom(BrowserFeatureHelpers.DEFAULT_TEXT_ZOOM)
-                                    }
-                            ) {
-                                Text(
-                                    text = "$textZoomPercent%",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.background,
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .clickable(enabled = hasActivePage) {
-                                        onChangeZoom(BrowserFeatureHelpers.stepTextZoom(textZoomPercent, 1))
-                                    }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
+                    BrowserMenuRow(
+                        icon = Icons.Rounded.PictureInPictureAlt,
+                        title = "Switch to Window",
+                        subtitle = "Open this tab in a resizable floating window",
+                        onClick = { closeThen(onSwitchToWindow) }
+                    )
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 60.dp),
                         thickness = 0.5.dp,

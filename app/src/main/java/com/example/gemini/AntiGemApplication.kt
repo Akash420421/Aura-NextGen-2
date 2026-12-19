@@ -154,6 +154,7 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
             }
         }.onFailure { CrashLogger.recordNonFatal(this, "AccessibilityCheck.check", it) }
         // the cloud project new Antigravity chats start in (Remote Agents), before the first chat is created
+        runCatching { com.example.gemini.data.agent.AgentSystemPrompts.init(this) }
         runCatching { com.example.gemini.data.agent.agy.AgyCloud.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AgyCloud.init", it) }
         // ADB / Shizuku / root: what Android Automation uses, and Shizuku's binder listeners

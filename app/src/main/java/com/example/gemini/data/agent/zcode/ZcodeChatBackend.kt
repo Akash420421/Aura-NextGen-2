@@ -3,6 +3,7 @@ package com.example.gemini.data.agent.zcode
 import android.app.Application
 import android.util.Log
 import com.example.gemini.data.agent.AgentChatBackend
+import com.example.gemini.data.agent.AgentSystemPrompts
 import com.example.gemini.data.agent.ChatSessionStore
 import com.example.gemini.data.agent.opencode.a
 import com.example.gemini.data.agent.opencode.bool
@@ -141,10 +142,17 @@ class ZcodeChatBackend(
     private val _installJob = MutableStateFlow<ZcodeCliJob?>(null)
     val installJob: StateFlow<ZcodeCliJob?> = _installJob.asStateFlow()
 
+    private val _isSigningOut = MutableStateFlow(false)
+    val isSigningOut: StateFlow<Boolean> = _isSigningOut.asStateFlow()
+
+    private val _isRefreshingAuth = MutableStateFlow(false)
+    val isRefreshingAuth: StateFlow<Boolean> = _isRefreshingAuth.asStateFlow()
+
     private var workspaceDir: String = ""
     private var started = false
     private var wsJob: Job? = null
     private var statusJob: Job? = null
+    private var refreshAuthJob: Job? = null
     private var loginPollJob: Job? = null
     private var installPollJob: Job? = null
     private var lastSeq: Long = -1L
@@ -168,6 +176,7 @@ class ZcodeChatBackend(
         started = false
         wsJob?.cancel()
         statusJob?.cancel()
+        refreshAuthJob?.cancel()
         loginPollJob?.cancel()
         installPollJob?.cancel()
     }
@@ -299,11 +308,63 @@ class ZcodeChatBackend(
     }
 
     fun logout() {
+        if (_isSigningOut.value) return
+        statusJob?.cancel()
+        refreshAuthJob?.cancel()
+        _isRefreshingAuth.value = false
+        loginPollJob?.cancel()
+        _isSigningOut.value = true
+        // Optimistic clear so UI never flickers back to "Connected" while logout runs
+        _status.value = _status.value?.copy(signed_in = false, user = null)
+        _authState.value = ZcodeAuthLoginState(signed_in = false, verified = false)
+        _loginFlow.value = null
+        hasLiveSessionModels = false
         backendScope.launch(Dispatchers.IO) {
-            runCatching { client.logout() }
-            hasLiveSessionModels = false
-            _loginFlow.value = null
-            refreshStatus(showProgress = false)
+            try {
+                runCatching { client.logout() }
+            } finally {
+                _isSigningOut.value = false
+                refreshStatus(showProgress = false)
+            }
+        }
+    }
+
+    fun refreshAccountStatus() {
+        if (_isRefreshingAuth.value || _isSigningOut.value) return
+        _isRefreshingAuth.value = true
+        refreshAuthJob?.cancel()
+        refreshAuthJob = backendScope.launch(Dispatchers.IO) {
+            try {
+                val st = runCatching { client.status() }.getOrNull()
+                if (_isSigningOut.value) return@launch
+                if (st != null) _status.value = st
+                val auth = runCatching { client.authStatus(refresh = true) }.getOrNull()
+                if (_isSigningOut.value) return@launch
+                if (auth != null) {
+                    _authState.value = auth
+                    if (auth.verified && auth.signed_in && _loginFlow.value?.status == "error") {
+                        _loginFlow.value = null
+                    }
+                }
+                val provs = runCatching { client.providers() }.getOrNull()
+                if (_isSigningOut.value) return@launch
+                if (provs != null) {
+                    _providersResp.value = provs
+                    rebuildCatalogFromProviders(provs)
+                }
+                val effSt = _status.value
+                val effProvs = _providersResp.value
+                if (effSt != null) {
+                    _state.value = when {
+                        effSt.node_missing -> ZcodeState.NODE_MISSING
+                        !effSt.installed -> ZcodeState.NOT_INSTALLED
+                        !effSt.signed_in && effProvs.providers.none { it.enabled && it.models.isNotEmpty() } -> ZcodeState.SIGNED_OUT
+                        else -> ZcodeState.READY
+                    }
+                }
+            } finally {
+                _isRefreshingAuth.value = false
+            }
         }
     }
 
@@ -569,9 +630,14 @@ class ZcodeChatBackend(
             store.currentConversation.value!!
         }
         _conversationError.value = null
+        val isFirstUserTurn = !trimmed.startsWith("/") && (
+            cur.id.startsWith("zcode_draft_") ||
+                _messages.value.count { it.role == com.example.gemini.domain.model.MessageRole.USER } == 0
+            )
         transcript.addOptimisticUserPrompt(trimmed)
         _messages.value = transcript.toChatMessages(cur.id)
         _isStreaming.value = true
+        val wireContent = AgentSystemPrompts.applyToMessage(AgentKind.ZCODE, trimmed, isFirstUserTurn)
 
         backendScope.launch(Dispatchers.IO) {
             try {
@@ -636,7 +702,7 @@ class ZcodeChatBackend(
                     "session/send",
                     buildJsonObject {
                         put("sessionId", realSid)
-                        put("content", trimmed)
+                        put("content", wireContent)
                     },
                     timeoutMs = 180_000
                 )
@@ -983,16 +1049,22 @@ class ZcodeChatBackend(
                 )
             }
             if (models.isNotEmpty()) {
+                val sortedModels = models.sortedBy { if (it.id.contains("-start-plan/")) 0 else 1 }
                 hasLiveSessionModels = true
-                _availableModels.value = models
-                if (_selectedModelId.value.isBlank() || models.none { it.id == _selectedModelId.value }) {
+                _availableModels.value = sortedModels
+                if (_selectedModelId.value.isBlank() || sortedModels.none { it.id == _selectedModelId.value }) {
                     val curObj = settings.o("model")?.o("current")
                     val curRef = if (curObj != null) {
                         val p = curObj.str("providerId")
                         val m = curObj.str("modelId")
                         if (!p.isNullOrBlank() && !m.isNullOrBlank()) "$p/$m" else null
                     } else null
-                    val nextId = curRef ?: models.first().id
+                    val startFirst = sortedModels.firstOrNull { it.id.contains("-start-plan/") }?.id
+                    val nextId = if (startFirst != null && _authState.value.start_plan_active && (curRef == null || curRef.contains("-individual-coding-plan/"))) {
+                        startFirst
+                    } else {
+                        curRef ?: sortedModels.first().id
+                    }
                     _selectedModelId.value = nextId
                     if (rememberChoices) prefs.setModel(nextId)
                 }
@@ -1014,9 +1086,27 @@ class ZcodeChatBackend(
         val activeProv = _status.value?.active_provider?.takeIf { it.isNotBlank() } ?: auth.provider
         val isSignedIn = _status.value?.signed_in == true || auth.signed_in || auth.status == "ready"
         if (isSignedIn) {
+            // Free Start Plan takes first priority ahead of paid Coding Plan.
+            val startPid = if (activeProv == "bigmodel") "account:bigmodel-start-plan"
+            else "account:zai-start-plan"
+            val startLabel = if (activeProv == "bigmodel") "BigModel Start Plan (Free)" else "Z.ai Start Plan (Free)"
+            listOf("GLM-5.4", "GLM-5.3-Flash", "GLM-5.2", "GLM-5-Turbo").forEach { mid ->
+                val cid = "$startPid/$mid"
+                modelReasoningMap[cid] = listOf("disabled", "enabled")
+                list.add(
+                    AiModel(
+                        id = cid,
+                        displayName = mid,
+                        family = ModelFamily.OTHER,
+                        supportsThinking = true,
+                        description = startLabel,
+                        key = cid
+                    )
+                )
+            }
             val pid = if (activeProv == "bigmodel") "account:bigmodel-individual-coding-plan"
             else "account:zai-individual-coding-plan"
-            val pLabel = if (activeProv == "bigmodel") "BigModel Plan" else "Z.ai Coding Plan"
+            val pLabel = if (activeProv == "bigmodel") "BigModel Coding Plan" else "Z.ai Coding Plan"
             listOf("GLM-5.4", "GLM-5.3", "GLM-5.3-Flash").forEach { mid ->
                 val cid = "$pid/$mid"
                 modelReasoningMap[cid] = listOf("disabled", "enabled")
@@ -1052,7 +1142,10 @@ class ZcodeChatBackend(
             _availableModels.value = list
             val def = provs.default_selection
             val defComposite = if (def != null && def.providerId.isNotBlank() && def.modelId.isNotBlank()) {
-                "${def.providerId}/${def.modelId}"
+                // Prioritize Free Start Plan ahead of paid Coding Plan defaults when Start Plan is active.
+                val candidate = "${def.providerId}/${def.modelId}"
+                val startFirst = list.firstOrNull { it.id.contains("-start-plan/") }?.id
+                if (startFirst != null && auth.start_plan_active && candidate.contains("-individual-coding-plan/")) startFirst else candidate
             } else list.first().id
             if (_selectedModelId.value.isBlank() || list.none { it.id == _selectedModelId.value }) {
                 _selectedModelId.value = defComposite
@@ -1077,20 +1170,28 @@ class ZcodeChatBackend(
 
         fun defaultFallbackCatalog(): List<AiModel> = listOf(
             AiModel(
+                id = "account:zai-start-plan/GLM-5.4",
+                displayName = "GLM-5.4",
+                family = ModelFamily.OTHER,
+                supportsThinking = true,
+                description = "Z.ai Start Plan (Free)",
+                key = "account:zai-start-plan/GLM-5.4"
+            ),
+            AiModel(
+                id = "account:zai-start-plan/GLM-5.3-Flash",
+                displayName = "GLM-5.3-Flash",
+                family = ModelFamily.OTHER,
+                supportsThinking = true,
+                description = "Z.ai Start Plan (Free)",
+                key = "account:zai-start-plan/GLM-5.3-Flash"
+            ),
+            AiModel(
                 id = "account:zai-individual-coding-plan/GLM-5.4",
                 displayName = "GLM-5.4",
                 family = ModelFamily.OTHER,
                 supportsThinking = true,
                 description = "Z.ai Coding Plan",
                 key = "account:zai-individual-coding-plan/GLM-5.4"
-            ),
-            AiModel(
-                id = "account:zai-individual-coding-plan/GLM-5.3",
-                displayName = "GLM-5.3",
-                family = ModelFamily.OTHER,
-                supportsThinking = true,
-                description = "Z.ai Coding Plan",
-                key = "account:zai-individual-coding-plan/GLM-5.3"
             )
         )
     }

@@ -28,6 +28,7 @@ const (
 	zcodeEnvEncPrefix      = "enc:v2:env:"
 	defaultZaiAPIBase      = "https://api.z.ai"
 	defaultBigModelAPIBase = "https://bigmodel.cn"
+	defaultZCodePlanOrigin = "https://zcode.z.ai"
 	codingPlanUsageScene   = 1
 	projectTokenClientVer  = "0.18.4"
 	defaultOrgNameCN       = "默认机构"
@@ -193,7 +194,7 @@ func (m *Manager) hasOAuthCredentials() bool {
 		if strings.TrimSpace(v) == "" {
 			continue
 		}
-		if k == "oauth:zai:access_token" || k == "oauth:bigmodel:access_token" || k == "oauth:zai_cn:access_token" {
+		if k == "oauth:zai:access_token" || k == "oauth:bigmodel:access_token" || k == "oauth:zai_cn:access_token" || k == "zcodejwttoken" {
 			return true
 		}
 		if strings.HasPrefix(k, "account-provider:") && strings.HasSuffix(k, ":identity") {
@@ -221,7 +222,86 @@ func (m *Manager) inferActiveOAuthProviderFromCredentials() string {
 	if strings.TrimSpace(creds["oauth:zai:access_token"]) != "" {
 		return "zai"
 	}
+	if strings.TrimSpace(creds["zcodejwttoken"]) != "" {
+		return "zai"
+	}
 	return m.inferActiveOAuthProviderFromConfig()
+}
+
+// clearLocalOAuthCredentials removes OAuth/JWT/account-provider keys from credentials.json
+// so Sign out never flickers back to Connected if `zcode logout` exits late or leaves stale keys.
+func (m *Manager) clearLocalOAuthCredentials() {
+	p := m.credentialsPath()
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return
+	}
+	var generic map[string]interface{}
+	if json.Unmarshal(raw, &generic) != nil || generic == nil {
+		return
+	}
+	changed := false
+	for k := range generic {
+		if strings.HasPrefix(k, "oauth:") || k == "zcodejwttoken" || strings.HasPrefix(k, "account-provider:") {
+			delete(generic, k)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if len(generic) == 0 {
+		_ = os.Remove(p)
+		return
+	}
+	if b, err := json.MarshalIndent(generic, "", "  "); err == nil {
+		_ = os.WriteFile(p, append(b, '\n'), 0600)
+	}
+}
+
+// checkStartPlanStatus queries ZCode's billing/current endpoint to report active free/promo plans.
+func (m *Manager) checkStartPlanStatus() (bool, string) {
+	creds := m.loadRawCredentialMap()
+	jwt, err := m.decryptCredentialKey(creds, "zcodejwttoken")
+	jwt = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(jwt, "Bearer "), "bearer "))
+	if err != nil || jwt == "" {
+		return false, ""
+	}
+	origin := strings.TrimRight(strings.TrimSpace(os.Getenv("ZCODE_ENDPOINT_ORIGIN")), "/")
+	if origin == "" {
+		origin = defaultZCodePlanOrigin
+	}
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			Plans []struct {
+				Name     string `json:"name"`
+				PlanName string `json:"plan_name"`
+				Title    string `json:"title"`
+			} `json:"plans"`
+		} `json:"data"`
+	}
+	client := &http.Client{Timeout: 5 * time.Second}
+	if _, err := doJSONRequest(client, http.MethodGet, origin+"/api/v1/zcode-plan/billing/current", map[string]string{
+		"Authorization": "Bearer " + jwt,
+	}, nil, &resp); err != nil {
+		return false, ""
+	}
+	if resp.Code != 0 || len(resp.Data.Plans) == 0 {
+		return false, ""
+	}
+	first := resp.Data.Plans[0]
+	label := strings.TrimSpace(first.Name)
+	if label == "" {
+		label = strings.TrimSpace(first.PlanName)
+	}
+	if label == "" {
+		label = strings.TrimSpace(first.Title)
+	}
+	if label == "" {
+		label = "Start Plan"
+	}
+	return true, label
 }
 
 func (m *Manager) decryptCredentialKey(creds map[string]string, key string) (string, error) {
@@ -353,10 +433,41 @@ func computeAccountScope(providerID, family, identity, oauth string) string {
 func buildAccountProviderConfigPayload(builtinRev string, rules []builtinAccountProviderRule, creds map[string]string, secret string) (map[string]interface{}, int) {
 	providers := make(map[string]interface{}, len(rules))
 	states := make(map[string]interface{}, len(rules))
+	entitledMap := make(map[string]bool, len(rules))
 	entitledCount := 0
+	hasStartPlanEntitled := false
+
+	activeFamily := ""
+	if encActive := creds["oauth:active_provider"]; encActive != "" {
+		if dec, err := decryptCredentialValue(encActive, secret); err == nil {
+			f := strings.TrimSpace(strings.ToLower(dec))
+			if f == "zai" || f == "bigmodel" {
+				activeFamily = f
+			}
+		}
+	}
+	hasJWT := false
+	if encJWT := creds["zcodejwttoken"]; encJWT != "" {
+		if dec, err := decryptCredentialValue(encJWT, secret); err == nil && strings.TrimSpace(dec) != "" {
+			hasJWT = true
+		}
+	}
+	if activeFamily == "" && hasJWT {
+		if strings.TrimSpace(creds["oauth:bigmodel:access_token"]) != "" && strings.TrimSpace(creds["oauth:zai:access_token"]) == "" {
+			activeFamily = "bigmodel"
+		} else {
+			activeFamily = "zai"
+		}
+	}
+
 	for _, r := range rules {
 		entitled := false
-		if r.Mode == "individual-coding-plan" && r.AccountType != "" && len(r.ModelIDs) > 0 {
+		if r.Mode == "start-plan" && r.AccountType != "" && len(r.ModelIDs) > 0 && hasJWT {
+			if activeFamily == r.AccountType {
+				entitled = true
+				hasStartPlanEntitled = true
+			}
+		} else if r.Mode == "individual-coding-plan" && r.AccountType != "" && len(r.ModelIDs) > 0 {
 			identity := ""
 			if encID := creds[accountIdentityKey(r.ProviderID)]; encID != "" {
 				if dec, err := decryptCredentialValue(encID, secret); err == nil {
@@ -381,18 +492,35 @@ func buildAccountProviderConfigPayload(builtinRev string, rules []builtinAccount
 				}
 			}
 		}
+		entitledMap[r.ProviderID] = entitled
 		providers[r.ProviderID] = map[string]interface{}{
 			"access": map[string]interface{}{
 				"type":     "zhipu-account",
 				"entitled": entitled,
 			},
 		}
+	}
+
+	// Free Start Plan gets first priority as `current: true` when entitled.
+	currentAssigned := false
+	for _, r := range rules {
+		entitled := entitledMap[r.ProviderID]
 		if entitled {
 			entitledCount++
+			isCurrent := false
+			if hasStartPlanEntitled {
+				if r.Mode == "start-plan" && !currentAssigned {
+					isCurrent = true
+					currentAssigned = true
+				}
+			} else if !currentAssigned {
+				isCurrent = true
+				currentAssigned = true
+			}
 			states[r.ProviderID] = map[string]interface{}{
 				"availability": "available",
 				"entitled":     true,
-				"current":      true,
+				"current":      isCurrent,
 			}
 		} else {
 			states[r.ProviderID] = map[string]interface{}{
@@ -465,7 +593,7 @@ func (m *Manager) handleProviderRuntimeHeaders(p *process, msg wireMessage) {
 		return
 	}
 	providerID := strings.TrimSpace(params.ProviderID)
-	if params.AccountAccess == nil || params.AccountAccess.Mode != "individual-coding-plan" {
+	if params.AccountAccess == nil || (params.AccountAccess.Mode != "individual-coding-plan" && params.AccountAccess.Mode != "start-plan") {
 		m.replyHeadersError(p, msg.ID, "unsupported account provider mode for "+providerID)
 		return
 	}
@@ -475,6 +603,24 @@ func (m *Manager) handleProviderRuntimeHeaders(p *process, msg wireMessage) {
 		return
 	}
 	creds := m.loadRawCredentialMap()
+	if params.AccountAccess.Mode == "start-plan" {
+		jwt, jerr := m.decryptCredentialKey(creds, "zcodejwttoken")
+		jwt = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(jwt, "Bearer "), "bearer "))
+		if jerr != nil || jwt == "" {
+			m.replyHeadersError(p, msg.ID, "ZCode Start Plan token is missing; sign in again")
+			return
+		}
+		_ = m.write(p, map[string]interface{}{
+			"id": msg.ID,
+			"result": map[string]interface{}{
+				"headersApplied": true,
+				"requestAuth": map[string]interface{}{
+					"apiKey": jwt,
+				},
+			},
+		})
+		return
+	}
 	identity, err := m.decryptCredentialKey(creds, accountIdentityKey(providerID))
 	identity = strings.TrimSpace(identity)
 	if err != nil || identity == "" {

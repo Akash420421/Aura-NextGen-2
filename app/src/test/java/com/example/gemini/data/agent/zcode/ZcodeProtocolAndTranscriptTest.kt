@@ -30,9 +30,13 @@ class ZcodeProtocolAndTranscriptTest {
     }
 
     @Test
-    fun `defaultFallbackCatalog models have valid composite refs`() {
+    fun `defaultFallbackCatalog models have valid composite refs and prioritize start plan`() {
         val models = ZcodeChatBackend.defaultFallbackCatalog()
         assertTrue(models.isNotEmpty())
+        assertTrue(
+            "Expected Free Start Plan model first, got ${models.first().id}",
+            models.first().id.startsWith("account:zai-start-plan/")
+        )
         models.forEach { m ->
             assertNotNull("Expected valid composite id for ${m.id}", ZcodePreferences.splitModelRef(m.id))
         }

@@ -42,7 +42,9 @@ object WhatsAppAutoReplyHelper {
         val enabled: Boolean = true,
         val directAutoReplyForSavedContacts: Boolean = false,
         val cooldownMs: Long = DEFAULT_COOLDOWN_MS,
-        val requireRemoteInputForDirect: Boolean = true
+        val requireRemoteInputForDirect: Boolean = true,
+        val onlyAllowedContacts: Boolean = false,
+        val allowedContacts: Set<String> = emptySet()
     )
 
     data class AutoReplyDecision(
@@ -124,6 +126,83 @@ object WhatsAppAutoReplyHelper {
             .replace(Regex("[^\\p{L}\\p{N}\\s+]"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
+    }
+
+    /** Parses a newline- or comma-separated allowlist into trimmed, non-blank, case-insensitively deduplicated entries. */
+    fun parseAllowedContacts(raw: String?): List<String> {
+        if (raw.isNullOrBlank()) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val result = ArrayList<String>()
+        for (part in raw.split('\n', ',')) {
+            val cleaned = sanitizeText(part)
+            if (cleaned.isBlank()) continue
+            val key = normalizeSenderKey(cleaned).ifBlank { cleaned.lowercase(Locale.ROOT) }
+            if (seen.add(key)) {
+                result.add(cleaned)
+            }
+        }
+        return result
+    }
+
+    /**
+     * Strict allowlist matcher.
+     * - For group chats, checks ONLY the group name so allowlisting a 1:1 contact does not
+     *   auto-reply inside unlisted groups where that person posts.
+     * - For 1:1 chats, checks sender name and clean display name.
+     * - Uses exact or word-boundary matching for names (preventing short entries like "om" from
+     *   matching "Mom") and digits-normalized matching for phone numbers.
+     * Blank entries are ignored; an empty effective allowlist always returns `false`.
+     */
+    fun matchesAllowedContacts(
+        message: IncomingWhatsAppMessage,
+        allowedContacts: Set<String>
+    ): Boolean {
+        val entries = allowedContacts.map { sanitizeText(it) }.filter { it.isNotBlank() }
+        if (entries.isEmpty()) return false
+
+        val candidates = if (message.isGroupChat) {
+            listOfNotNull(message.groupName)
+        } else {
+            listOfNotNull(message.senderName, message.cleanSenderName)
+        }.map { sanitizeText(it) }.filter { it.isNotBlank() }
+        if (candidates.isEmpty()) return false
+
+        for (entry in entries) {
+            val lowerEntry = entry.lowercase(Locale.ROOT)
+            val normEntry = normalizeSenderKey(entry)
+            val entryDigits = entry.filter { it.isDigit() }
+            val normWordRegex = if (normEntry.isNotBlank()) {
+                Regex("(?<![a-z0-9])${Regex.escape(normEntry)}(?![a-z0-9])")
+            } else null
+            val rawWordRegex = Regex("(?<![\\p{L}\\p{N}])${Regex.escape(lowerEntry)}(?![\\p{L}\\p{N}])")
+
+            for (cand in candidates) {
+                val lowerCand = cand.lowercase(Locale.ROOT)
+                val normCand = normalizeSenderKey(cand)
+                if (normEntry.isNotBlank() && normCand.isNotBlank() &&
+                    (normCand == normEntry || normWordRegex?.containsMatchIn(normCand) == true)
+                ) {
+                    return true
+                }
+                if (lowerCand == lowerEntry || rawWordRegex.containsMatchIn(lowerCand)) {
+                    return true
+                }
+                if (entryDigits.length >= 7) {
+                    val candDigits = cand.filter { it.isDigit() }
+                    if (candDigits.length >= 7 && (
+                            candDigits == entryDigits ||
+                                candDigits.endsWith(entryDigits) ||
+                                entryDigits.endsWith(candDigits) ||
+                                (entryDigits.length >= 10 && candDigits.length >= 10 &&
+                                    entryDigits.takeLast(10) == candDigits.takeLast(10))
+                            )
+                    ) {
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     /**
@@ -241,6 +320,15 @@ object WhatsAppAutoReplyHelper {
             )
         ) {
             return AutoReplyDecision(ReplyAction.IGNORE, "System/summary/empty/self-echo notification ignored")
+        }
+
+        if (config.onlyAllowedContacts && !matchesAllowedContacts(message, config.allowedContacts)) {
+            val why = if (config.allowedContacts.none { sanitizeText(it).isNotBlank() }) {
+                "Allowlist mode is on with no added contacts"
+            } else {
+                "Sender/group is not in the WhatsApp allowlist"
+            }
+            return AutoReplyDecision(ReplyAction.IGNORE, why)
         }
 
         val sensitive = isSensitiveOrRiskyMessage(message.messageText)

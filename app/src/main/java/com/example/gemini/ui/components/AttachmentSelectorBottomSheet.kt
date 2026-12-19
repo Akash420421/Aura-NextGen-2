@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Bolt
+import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -563,7 +564,7 @@ private fun AttachmentCard(
 private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): ImageVector = when (kind) {
     com.example.gemini.domain.model.AgentKind.AGY -> Icons.Outlined.WorkspacePremium
     com.example.gemini.domain.model.AgentKind.CLAUDE -> Icons.Outlined.Code
-    com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
+    com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.CloudQueue
     com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
     com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
     com.example.gemini.domain.model.AgentKind.ZCODE -> Icons.Outlined.Bolt

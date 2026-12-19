@@ -859,13 +859,27 @@ fun SettingsDialog(
                         cardBorder = cardBorder
                     )
 
-                    SettingsSection.AGENTS -> com.example.gemini.ui.agents.AgentsSettingsPage(
-                        enabled = enabledAgents,
-                        isApplying = isApplyingAgents,
-                        onApply = onApplyAgents,
-                        onOpenGlobalContext = { nav.push(SettingsSection.GLOBAL_CONTEXT) },
-                        onOpenAgentMemory = { nav.push(SettingsSection.AGENT_MEMORY) }
-                    )
+                    SettingsSection.AGENTS -> {
+                        val agentRows = rememberAgentConfigRows(
+                            enabledAgents = enabledAgents,
+                            mcpServers = mcpServers,
+                            claude = claude,
+                            openCode = openCode,
+                            codex = codex,
+                            dsh = dsh,
+                            zcode = zcode,
+                            directApi = directApi
+                        )
+                        com.example.gemini.ui.agents.AgentsSettingsPage(
+                            enabled = enabledAgents,
+                            isApplying = isApplyingAgents,
+                            onApply = onApplyAgents,
+                            onOpenGlobalContext = { nav.push(SettingsSection.GLOBAL_CONTEXT) },
+                            onOpenAgentMemory = { nav.push(SettingsSection.AGENT_MEMORY) },
+                            onNavigate = { nav.push(it) },
+                            agentStatuses = agentRows
+                        )
+                    }
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
                     SettingsSection.AGENT_MEMORY -> AgentMemoryScreen(onOpenHistory = { nav.push(SettingsSection.AGENT_HISTORY) })
                     SettingsSection.AGENT_HISTORY -> AgentHistoryScreen()
@@ -1136,18 +1150,6 @@ private fun MainSettingsMenu(
     onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
 ) {
-    val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
-    val claudeOn = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
-    val openCodeOn = com.example.gemini.domain.model.AgentKind.OPENCODE in enabledAgents
-    val openCodeState = openCode?.state?.collectAsState()?.value
-    val codexOn = com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
-    val codexState = codex?.state?.collectAsState()?.value
-    val dshOn = com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
-    val dshState = dsh?.state?.collectAsState()?.value
-    val zcodeOn = com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
-    val zcodeState = zcode?.chatState?.collectAsState()?.value
-    val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
-    val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
     val c = com.example.gemini.theme.AppColors
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
         SettingsRowItem(icon, tint, section.title, value, valueColor) { onNavigate(section) }
@@ -1189,27 +1191,10 @@ private fun MainSettingsMenu(
         },
         if (pcInUse != null) QuotaGreen else null
     )
-    val activeMcp = mcpServers.count { it.isEnabled }
     val deviceTools = rememberDeviceToolRows(onNavigate)
     val githubRow = rememberGitHubRow(onNavigate)
     val reaRow = rememberReaRow(onNavigate)
     val androidDevRow = rememberAndroidDevRow(onNavigate)
-
-    // Claude Code's row shows the account state (signed in / plan / signed out)
-    var claudeValue: String? = null
-    var claudeColor: Color? = null
-    if (claude != null && claudeOn) {
-        val status by claude.account.status.collectAsState()
-        val state by claude.account.state.collectAsState()
-        LaunchedEffect(Unit) { if (status == null) claude.account.refreshStatus() }
-        claudeValue = when (state) {
-            com.example.gemini.data.agent.claude.ClaudeStatus.READY ->
-                status?.auth?.subscriptionType?.let { com.example.gemini.ui.agents.claudePlanLabel(it) } ?: "Signed in"
-            com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT -> "Signed out"
-            else -> state.label
-        }
-        claudeColor = state.dotColor
-    }
 
     SettingsCategorizedList(
         scrollState = scrollState,
@@ -1250,24 +1235,6 @@ private fun MainSettingsMenu(
             SettingsCategoryGroup(
                 title = "Aura",
                 items = listOfNotNull(
-                    if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.WorkspacePremium, GeminiBlue,
-                        if (activeMcp > 0) "$activeMcp MCP" else null) else null,
-                    if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Psychology, com.example.gemini.ui.components.CodexAccent, codexState?.label,
-                        if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                    if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.CloudQueue, com.example.gemini.ui.components.OpenCodeAccent, openCodeState?.label,
-                        if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
-                    if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, com.example.gemini.ui.components.DshAccent, dshState?.label,
-                        if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
-                    if (zcode != null && zcodeOn) row(SettingsSection.ZCODE, Icons.Outlined.Bolt, com.example.gemini.ui.components.ZcodeAccent, zcodeState?.label,
-                        if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.READY) QuotaGreen else c.warning) else null,
-                    if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
-                    if (directApi != null && directApiOn) row(
-                        SettingsSection.API_KEY,
-                        Icons.Outlined.VpnKey,
-                        com.example.gemini.ui.components.DirectApiAccent,
-                        if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
-                        if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
-                    ) else null,
                     row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
                     row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
                         if (jarvisOn) QuotaGreen else null),
@@ -1277,6 +1244,113 @@ private fun MainSettingsMenu(
                 )
             )
         )
+    )
+}
+
+@Composable
+private fun rememberAgentConfigRows(
+    enabledAgents: Set<com.example.gemini.domain.model.AgentKind>,
+    mcpServers: List<com.example.gemini.domain.model.McpServerState>,
+    claude: com.example.gemini.ui.claude.ClaudeSettingsDeps?,
+    openCode: com.example.gemini.data.agent.opencode.OpenCodeChatBackend?,
+    codex: com.example.gemini.data.agent.codex.CodexChatBackend?,
+    dsh: com.example.gemini.data.agent.dsh.DshChatBackend?,
+    zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend?,
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?
+): List<com.example.gemini.ui.agents.AgentConfigRow> {
+    val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
+    val claudeOn = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
+    val openCodeOn = com.example.gemini.domain.model.AgentKind.OPENCODE in enabledAgents
+    val openCodeState = openCode?.state?.collectAsState()?.value
+    val codexOn = com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
+    val codexState = codex?.state?.collectAsState()?.value
+    val dshOn = com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
+    val dshState = dsh?.state?.collectAsState()?.value
+    val zcodeOn = com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
+    val zcodeState = zcode?.chatState?.collectAsState()?.value
+    val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
+    val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
+    val activeMcp = mcpServers.count { it.isEnabled }
+    val c = com.example.gemini.theme.AppColors
+
+    var claudeValue: String? = null
+    var claudeColor: Color? = null
+    if (claude != null && claudeOn) {
+        val status by claude.account.status.collectAsState()
+        val state by claude.account.state.collectAsState()
+        LaunchedEffect(Unit) { if (status == null) claude.account.refreshStatus() }
+        claudeValue = when (state) {
+            com.example.gemini.data.agent.claude.ClaudeStatus.READY ->
+                status?.auth?.subscriptionType?.let { com.example.gemini.ui.agents.claudePlanLabel(it) } ?: "Signed in"
+            com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT -> "Signed out"
+            else -> state.label
+        }
+        claudeColor = state.dotColor
+    }
+
+    return listOfNotNull(
+        if (agyOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.AGY,
+            section = SettingsSection.ANTIGRAVITY,
+            title = SettingsSection.ANTIGRAVITY.title,
+            icon = Icons.Outlined.WorkspacePremium,
+            tint = GeminiBlue,
+            value = if (activeMcp > 0) "$activeMcp MCP" else null
+        ) else null,
+        if (codex != null && codexOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.CODEX,
+            section = SettingsSection.CODEX,
+            title = SettingsSection.CODEX.title,
+            icon = Icons.Outlined.Psychology,
+            tint = com.example.gemini.ui.components.CodexAccent,
+            value = codexState?.label,
+            valueColor = if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
+        ) else null,
+        if (openCode != null && openCodeOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.OPENCODE,
+            section = SettingsSection.OPENCODE,
+            title = SettingsSection.OPENCODE.title,
+            icon = Icons.Outlined.CloudQueue,
+            tint = com.example.gemini.ui.components.OpenCodeAccent,
+            value = openCodeState?.label,
+            valueColor = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning
+        ) else null,
+        if (dsh != null && dshOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.DSH,
+            section = SettingsSection.DSH,
+            title = SettingsSection.DSH.title,
+            icon = Icons.Outlined.Terminal,
+            tint = com.example.gemini.ui.components.DshAccent,
+            value = dshState?.label,
+            valueColor = if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
+        ) else null,
+        if (zcode != null && zcodeOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.ZCODE,
+            section = SettingsSection.ZCODE,
+            title = SettingsSection.ZCODE.title,
+            icon = Icons.Outlined.Bolt,
+            tint = com.example.gemini.ui.components.ZcodeAccent,
+            value = zcodeState?.label,
+            valueColor = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.READY) QuotaGreen else c.warning
+        ) else null,
+        if (claude != null && claudeOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.CLAUDE,
+            section = SettingsSection.CLAUDE,
+            title = SettingsSection.CLAUDE.title,
+            icon = Icons.Outlined.AutoAwesome,
+            tint = ClaudeAccent,
+            value = claudeValue,
+            valueColor = claudeColor
+        ) else null,
+        if (directApi != null && directApiOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.API_KEY,
+            section = SettingsSection.API_KEY,
+            title = SettingsSection.API_KEY.title,
+            icon = Icons.Outlined.VpnKey,
+            tint = com.example.gemini.ui.components.DirectApiAccent,
+            value = if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
+            valueColor = if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
+        ) else null
     )
 }
 

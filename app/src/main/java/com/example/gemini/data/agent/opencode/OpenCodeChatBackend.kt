@@ -953,7 +953,8 @@ class OpenCodeChatBackend(
             lastActivityAt = System.currentTimeMillis()
             startWatchdog()
             emitNow()
-            if (conv.id !in createdSnapshot()) {
+            val isFirstUserTurn = conv.id !in createdSnapshot()
+            if (isFirstUserTurn) {
                 ensureBrowserMcpRegistered()
                 localConversations[conv.id] = updated
                 running.add(conv.id)
@@ -1002,9 +1003,14 @@ class OpenCodeChatBackend(
                 }
                 return@launch
             }
+            val wirePromptText = com.example.gemini.data.agent.AgentSystemPrompts.applyToMessage(
+                AgentKind.OPENCODE,
+                promptText.ifBlank { "See the attached file." },
+                isFirstUserTurn = isFirstUserTurn
+            )
             val r = client.post("/session/${conv.id}/prompt", buildJsonObject {
                 put("id", msgId)
-                put("text", promptText.ifBlank { "See the attached file." })
+                put("text", wirePromptText)
                 if (files.isNotEmpty()) put("files", JsonArray(files))
                 if (slashName != null && slashName in skillIds) put("skills", buildJsonArray { add(buildJsonObject { put("id", slashName) }) })
             })

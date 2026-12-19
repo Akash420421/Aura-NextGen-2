@@ -168,6 +168,13 @@ func (m *Manager) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"user":             st.User,
 		"credentials_file": m.credentialsPath(),
 	}
+	if st.SignedIn && r.URL.Query().Get("refresh") == "1" {
+		active, planName := m.checkStartPlanStatus()
+		resp["start_plan_active"] = active
+		if planName != "" {
+			resp["active_plan"] = planName
+		}
+	}
 	if job != nil {
 		resp["login"] = job.snapshot()
 	}
@@ -366,6 +373,7 @@ func (m *Manager) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 	if cmd, err := m.zcodeCommand(ctx, "logout"); err == nil {
 		_ = cmd.Run()
 	}
+	m.clearLocalOAuthCredentials()
 	_ = os.Remove(m.authMetaPath())
 	m.clearOAuthTokenCache()
 	if m.Running() {

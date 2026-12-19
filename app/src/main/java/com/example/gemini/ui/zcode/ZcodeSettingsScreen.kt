@@ -3,6 +3,11 @@ package com.example.gemini.ui.zcode
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -17,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
@@ -115,6 +121,30 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
     val status by backend.status.collectAsState()
     val authState by backend.authState.collectAsState()
     val loginFlow by backend.loginFlow.collectAsState()
+    val isSigningOut by backend.isSigningOut.collectAsState()
+    val isRefreshingAuth by backend.isRefreshingAuth.collectAsState()
+    LaunchedEffect(Unit) { backend.refreshAccountStatus() }
+
+    val refreshRotation = if (isRefreshingAuth) {
+        rememberInfiniteTransition(label = "zcode_refresh").animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(animation = tween(durationMillis = 850, easing = LinearEasing)),
+            label = "zcode_refresh_angle"
+        ).value
+    } else 0f
+
+    val openZCodeRewards: () -> Unit = {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse("https://zcode.z.ai")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            )
+        }.onFailure {
+            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -124,16 +154,40 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         ClaudeCard {
-            Text("Z.ai / BigModel OAuth", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    "Z.ai / BigModel OAuth",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = { backend.refreshAccountStatus() },
+                    enabled = !isRefreshingAuth && !isSigningOut
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = "Refresh account status",
+                        tint = ZcodeAccent,
+                        modifier = Modifier
+                            .size(20.dp)
+                            .rotate(if (isRefreshingAuth) refreshRotation else 0f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(2.dp))
             Text(
-                "Sign in with your Z.ai or BigModel Coding Plan account via browser OAuth, or configure an API key under Providers.",
+                "Sign in with your Z.ai or BigModel account via browser OAuth, or configure an API key under Providers. Free Start Plan is prioritized automatically ahead of paid Coding Plan.",
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Spacer(Modifier.height(12.dp))
 
-            val hasCreds = status?.signed_in == true || authState.signed_in || authState.status == "ready"
+            val hasCreds = !isSigningOut && (status?.signed_in == true || authState.signed_in || authState.status == "ready")
             val loginFailed = loginFlow?.status == "error" && !loginFlow?.error.isNullOrBlank()
             val isSignedIn = hasCreds && (authState.verified || !loginFailed)
             if (isSignedIn) {
@@ -143,7 +197,7 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                     border = BorderStroke(1.dp, ZcodeAccent.copy(alpha = 0.3f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.padding(12.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             text = if (authState.verified) "Connected (${status?.active_provider ?: authState.provider})"
                             else "Saved CLI credentials (${status?.active_provider ?: authState.provider})",
@@ -164,14 +218,49 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
+                        val planBadge = when {
+                            authState.start_plan_active -> authState.active_plan?.takeIf { it.isNotBlank() }?.let {
+                                "Active plan: $it (Start Plan priority active)"
+                            } ?: "Start Plan priority active"
+                            !authState.active_plan.isNullOrBlank() -> "Active plan: ${authState.active_plan}"
+                            authState.verified -> "No free Start Plan claimed yet"
+                            else -> null
+                        }
+                        if (planBadge != null) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (authState.start_plan_active) ZcodeAccent.copy(alpha = 0.14f) else AppColors.fill
+                            ) {
+                                Text(
+                                    text = planBadge,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = if (authState.start_plan_active) ZcodeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
-                    onClick = { backend.logout() },
+                    onClick = openZCodeRewards,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Sign out", color = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Outlined.CardGiftcard, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Claim Start Plan / Rewards", color = ZcodeAccent)
+                }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { backend.logout() },
+                    enabled = !isSigningOut,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        if (isSigningOut) "Signing out…" else "Sign out",
+                        color = if (isSigningOut) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
+                    )
                 }
             } else {
                 Row(
@@ -180,6 +269,7 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                 ) {
                     Button(
                         onClick = { backend.startOAuthLogin("zai") },
+                        enabled = !isSigningOut,
                         colors = ButtonDefaults.buttonColors(containerColor = ZcodeAccent, contentColor = Color.White),
                         modifier = Modifier.weight(1f)
                     ) {
@@ -187,10 +277,20 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                     }
                     OutlinedButton(
                         onClick = { backend.startOAuthLogin("bigmodel") },
+                        enabled = !isSigningOut,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("Sign in BigModel")
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    onClick = openZCodeRewards,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.CardGiftcard, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Claim Start Plan / Rewards", color = ZcodeAccent)
                 }
             }
 

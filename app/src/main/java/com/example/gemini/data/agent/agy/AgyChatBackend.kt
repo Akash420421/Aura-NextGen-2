@@ -2906,6 +2906,15 @@ class AgyChatBackend(
 
         val isKnownOnDaemon = knownDaemonCascadeIds.contains(conv.id) ||
                 (totalStepsCount > 0 && conv.title != "New Chat" && conv.title != "Antigravity Chat" && conv.title.isNotBlank())
+        val wirePromptBody = if (promptBody.isNotBlank()) {
+            com.example.gemini.data.agent.AgentSystemPrompts.applyToMessage(
+                AgentKind.AGY,
+                promptBody,
+                isFirstUserTurn = !isKnownOnDaemon
+            )
+        } else {
+            promptBody
+        }
 
         backendScope.launch(Dispatchers.IO) {
             try {
@@ -2995,7 +3004,7 @@ class AgyChatBackend(
 
                 var sendRes = agyHubClient.sendUserPrompt(
                     cascadeId = conv.id,
-                    text = promptBody,
+                    text = wirePromptBody,
                     modelEnum = modelEnum,
                     thinkingBudget = thinkingBudget,
                     autoExecutionPolicy = currentAutoExecPolicy,
@@ -3025,7 +3034,7 @@ class AgyChatBackend(
                             knownDaemonCascadeIds.add(conv.id)
                             sendRes = agyHubClient.sendUserPrompt(
                                 cascadeId = conv.id,
-                                text = promptBody,
+                                text = wirePromptBody,
                                 modelEnum = modelEnum,
                                 thinkingBudget = thinkingBudget,
                                 autoExecutionPolicy = currentAutoExecPolicy,

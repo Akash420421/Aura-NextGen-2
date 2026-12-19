@@ -252,3 +252,65 @@ func TestDecryptAndBuildAccountProviderPayload(t *testing.T) {
 		t.Fatalf("unexpected bigmodel state: %+v", bmState)
 	}
 }
+
+func TestStartPlanPriorityAndClearLocalOAuthCredentials(t *testing.T) {
+	secret := strings.Repeat("c", 64)
+	rules := []builtinAccountProviderRule{
+		{ProviderID: "account:zai-individual-coding-plan", AccountType: "zai", Mode: "individual-coding-plan", ModelIDs: []string{"GLM-5.4"}},
+		{ProviderID: "account:zai-start-plan", AccountType: "zai", Mode: "start-plan", ModelIDs: []string{"GLM-5.4", "GLM-5.3-Flash"}},
+		{ProviderID: "account:bigmodel-start-plan", AccountType: "bigmodel", Mode: "start-plan", ModelIDs: []string{"GLM-5.4"}},
+	}
+	creds := map[string]string{
+		accountIdentityKey("account:zai-individual-coding-plan"):   encryptTestV2Env(t, "user-123", secret),
+		accountAuthSourceKey("account:zai-individual-coding-plan"): encryptTestV2Env(t, "oauth", secret),
+		oauthAccessTokenKey("zai"):                                 encryptTestV2Env(t, "oauth-tok", secret),
+		"oauth:active_provider":                                    encryptTestV2Env(t, "zai", secret),
+		"zcodejwttoken":                                            encryptTestV2Env(t, "jwt-tok-123", secret),
+	}
+	payload, entitled := buildAccountProviderConfigPayload("zcode-builtin:54:cafebabe", rules, creds, secret)
+	if entitled != 2 {
+		t.Fatalf("expected 2 entitled providers (start-plan + coding-plan), got %d", entitled)
+	}
+	states := payload["states"].(map[string]interface{})
+	startState := states["account:zai-start-plan"].(map[string]interface{})
+	codingState := states["account:zai-individual-coding-plan"].(map[string]interface{})
+	bmStartState := states["account:bigmodel-start-plan"].(map[string]interface{})
+	if startState["entitled"] != true || startState["current"] != true || startState["availability"] != "available" {
+		t.Fatalf("expected zai-start-plan to be entitled and current first priority, got: %+v", startState)
+	}
+	if codingState["current"] == true {
+		t.Fatalf("expected paid coding plan NOT to be current when start-plan is entitled, got: %+v", codingState)
+	}
+	if bmStartState["entitled"] != false {
+		t.Fatalf("expected bigmodel-start-plan NOT entitled when active family is zai, got: %+v", bmStartState)
+	}
+
+	home := t.TempDir()
+	m := NewManager(home, t.TempDir(), "")
+	if err := os.MkdirAll(m.stateRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	rawCreds := map[string]string{
+		"oauth:zai:access_token":                 "tok",
+		"oauth:active_provider":                  "zai",
+		"zcodejwttoken":                          "jwt",
+		"account-provider:zai-start-plan:status": "ok",
+		"api_key:custom":                         "keep-me",
+	}
+	data, _ := json.Marshal(rawCreds)
+	if err := os.WriteFile(m.credentialsPath(), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	m.clearLocalOAuthCredentials()
+	afterRaw, err := os.ReadFile(m.credentialsPath())
+	if err != nil {
+		t.Fatalf("expected credentials file preserved with non-oauth key, err=%v", err)
+	}
+	var after map[string]string
+	if err := json.Unmarshal(afterRaw, &after); err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != 1 || after["api_key:custom"] != "keep-me" {
+		t.Fatalf("expected only non-oauth key left after clearLocalOAuthCredentials, got: %+v", after)
+	}
+}

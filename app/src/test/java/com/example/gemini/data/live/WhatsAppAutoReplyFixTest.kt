@@ -190,4 +190,156 @@ class WhatsAppAutoReplyFixTest {
         )
         assertTrue(score >= 85)
     }
+
+    @Test
+    fun `allowlist off leaves default policy behavior unchanged`() {
+        val cfg = AutoReplyPolicyConfig(
+            enabled = true,
+            directAutoReplyForSavedContacts = true
+        )
+        assertFalse(cfg.onlyAllowedContacts)
+        assertTrue(cfg.allowedContacts.isEmpty())
+
+        val decision = WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+            message = sampleMessage(sender = "Anyone Saved", isSaved = true, hasRemoteInput = true),
+            config = cfg
+        )
+        assertEquals(ReplyAction.DIRECT_AUTO_REPLY, decision.action)
+    }
+
+    @Test
+    fun `allowlist on with empty or blank entries ignores all messages`() {
+        listOf(emptySet<String>(), setOf("", "   ")).forEach { entries ->
+            val cfg = AutoReplyPolicyConfig(
+                enabled = true,
+                directAutoReplyForSavedContacts = true,
+                onlyAllowedContacts = true,
+                allowedContacts = entries
+            )
+            assertEquals(
+                ReplyAction.IGNORE,
+                WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                    message = sampleMessage(sender = "Rahul Sharma", isSaved = true, whitelisted = true),
+                    config = cfg
+                ).action
+            )
+            assertEquals(
+                ReplyAction.IGNORE,
+                WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                    message = sampleMessage(
+                        sender = "Rahul @ Office Team",
+                        text = "Urgent OTP 123456",
+                        isGroup = true,
+                        groupName = "Office Team"
+                    ),
+                    config = cfg
+                ).action
+            )
+        }
+    }
+
+    @Test
+    fun `allowlist on ignores non matching contacts and groups`() {
+        val cfg = AutoReplyPolicyConfig(
+            enabled = true,
+            directAutoReplyForSavedContacts = true,
+            onlyAllowedContacts = true,
+            allowedContacts = setOf("Mom", "Family Group")
+        )
+        assertEquals(
+            ReplyAction.IGNORE,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(sender = "Random Colleague", isSaved = true, whitelisted = true),
+                config = cfg
+            ).action
+        )
+        assertEquals(
+            ReplyAction.IGNORE,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(
+                    sender = "Amit @ Work Updates",
+                    text = "OTP 999111",
+                    isGroup = true,
+                    groupName = "Work Updates"
+                ),
+                config = cfg
+            ).action
+        )
+        // Allowlisted 1:1 contact must NOT match inside an unlisted group chat.
+        assertEquals(
+            ReplyAction.IGNORE,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(
+                    sender = "Mom @ Work Updates",
+                    text = "Are you coming?",
+                    isGroup = true,
+                    groupName = "Work Updates"
+                ),
+                config = cfg
+            ).action
+        )
+        // Short entry must NOT match via arbitrary substring.
+        assertEquals(
+            ReplyAction.IGNORE,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(sender = "Mom", isSaved = true, whitelisted = true),
+                config = cfg.copy(allowedContacts = setOf("om"))
+            ).action
+        )
+    }
+
+    @Test
+    fun `allowlist on allows matching contact, phone number, and group to proceed normally`() {
+        val parsed = WhatsAppAutoReplyHelper.parseAllowedContacts(
+            "  rahul , +91 98765 43210\noffice team\nRahul\n , "
+        )
+        assertEquals(listOf("rahul", "+91 98765 43210", "office team"), parsed)
+
+        val directCfg = AutoReplyPolicyConfig(
+            enabled = true,
+            directAutoReplyForSavedContacts = true,
+            onlyAllowedContacts = true,
+            allowedContacts = parsed.toSet()
+        )
+        val smartCfg = directCfg.copy(directAutoReplyForSavedContacts = false)
+
+        // Case-insensitive substring contact match -> DIRECT_AUTO_REPLY in direct mode, SMART_CONFIRM in smart mode
+        assertEquals(
+            ReplyAction.DIRECT_AUTO_REPLY,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(sender = "Rahul Sharma (2 messages)", isSaved = true, hasRemoteInput = true),
+                config = directCfg
+            ).action
+        )
+        assertEquals(
+            ReplyAction.SMART_CONFIRM,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(sender = "Rahul Sharma", isSaved = true, hasRemoteInput = true),
+                config = smartCfg
+            ).action
+        )
+
+        // Digits-normalized phone match (without country code) -> proceeds to SMART_CONFIRM (unsaved phone rule)
+        assertEquals(
+            ReplyAction.SMART_CONFIRM,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(sender = "9876543210", isSaved = false, hasRemoteInput = true),
+                config = directCfg
+            ).action
+        )
+
+        // Matching group name -> proceeds to SMART_CONFIRM (groups stay in Smart Confirm)
+        assertEquals(
+            ReplyAction.SMART_CONFIRM,
+            WhatsAppAutoReplyHelper.evaluateIncomingMessage(
+                message = sampleMessage(
+                    sender = "Amit @ Office Team",
+                    isSaved = false,
+                    isGroup = true,
+                    groupName = "Office Team"
+                ),
+                config = directCfg
+            ).action
+        )
+    }
 }

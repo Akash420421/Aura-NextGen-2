@@ -142,6 +142,8 @@ object WhatsAppAutoReplyManager {
 
     fun currentModeLabel(): String = when {
         !JarvisPreferences.waAutoReplyEnabled.value -> "Off"
+        JarvisPreferences.waOnlyAllowedContacts.value && JarvisPreferences.waDirectSavedContacts.value -> "Direct Auto-Reply (Allowlist)"
+        JarvisPreferences.waOnlyAllowedContacts.value -> "Smart Confirm (Allowlist)"
         JarvisPreferences.waDirectSavedContacts.value -> "Direct Auto-Reply (Saved Contacts)"
         else -> "Smart Confirm Mode"
     }
@@ -333,11 +335,16 @@ object WhatsAppAutoReplyManager {
             actionHandles["sender::$senderKey"] = replyHandle
         }
 
+        val allowedContacts = WhatsAppAutoReplyHelper.parseAllowedContacts(
+            JarvisPreferences.waAllowedContacts.value
+        ).toSet()
         val config = WhatsAppAutoReplyHelper.AutoReplyPolicyConfig(
             enabled = JarvisPreferences.waAutoReplyEnabled.value,
             directAutoReplyForSavedContacts = JarvisPreferences.waDirectSavedContacts.value,
             cooldownMs = WhatsAppAutoReplyHelper.DEFAULT_COOLDOWN_MS,
-            requireRemoteInputForDirect = true
+            requireRemoteInputForDirect = true,
+            onlyAllowedContacts = JarvisPreferences.waOnlyAllowedContacts.value,
+            allowedContacts = allowedContacts
         )
 
         val lastRepliedAt = lastRepliedBySender[senderKey] ?: 0L

@@ -68,7 +68,6 @@ import android.widget.Toast
 import androidx.compose.material.icons.outlined.Archive
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.ContentCopy
-import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.RecordVoiceOver
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Palette
@@ -80,6 +79,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.group
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -240,7 +244,6 @@ fun ChatHistoryDrawer(
         }
     }
 
-    val allFilteredIds = remember(filtered) { filtered.map { it.id }.toSet() }
 
     var pinnedIds by remember {
         mutableStateOf(com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context))
@@ -275,19 +278,22 @@ fun ChatHistoryDrawer(
         }
     }
 
-    // Subagents/nested tool threads are hidden from the drawer to keep a clean, premium chat list
-    val subagentsByParent = remember { emptyMap<String, List<Conversation>>() }
+    // Group subagent/nested conversations under their parent id from the filtered list
+    val subagentsByParent = remember(filtered) {
+        filtered
+            .filter { !it.parentConversationId.isNullOrBlank() && it.parentConversationId != it.id }
+            .groupBy { it.parentConversationId!! }
+            .mapValues { (_, list) -> list.sortedByDescending { it.updatedAt } }
+    }
 
-    // Top-level conversations filtered by category tabs (All, Pin, Project, Archive) and search query
+    // Top-level conversations filtered by category tabs (All, Pin, Project, Archive) and search query.
+    // Conversations whose parent is present in the tab-filtered set appear nested beneath it instead of
+    // duplicated here; orphaned subagents (whose parent is absent) and cycle roots remain visible.
     val topLevelChats = remember(filtered, pinnedIds, activeTabFilter, archivedIds) {
-        val baseChats = filtered.filter { conv ->
-            (conv.parentConversationId == null || conv.parentConversationId == conv.id) &&
-                    conv.subagentTypeName == null
-        }
-        val tabFiltered = when (activeTabFilter) {
-            DrawerTabFilter.ALL -> baseChats.filter { it.id !in archivedIds && !it.archived }
-            DrawerTabFilter.PIN -> baseChats.filter { it.id in pinnedIds && it.id !in archivedIds && !it.archived }
-            DrawerTabFilter.PROJECT -> baseChats.filter {
+        val tabMatches = when (activeTabFilter) {
+            DrawerTabFilter.ALL -> filtered.filter { it.id !in archivedIds && !it.archived }
+            DrawerTabFilter.PIN -> filtered.filter { it.id in pinnedIds && it.id !in archivedIds && !it.archived }
+            DrawerTabFilter.PROJECT -> filtered.filter {
                 it.id !in archivedIds && !it.archived && (
                     it.workspaceUri.isNotBlank() ||
                     it.cloudProjectId != null ||
@@ -295,7 +301,7 @@ fun ChatHistoryDrawer(
                     it.title.contains("workspace", ignoreCase = true)
                 )
             }
-            DrawerTabFilter.VOICE -> baseChats.filter {
+            DrawerTabFilter.VOICE -> filtered.filter {
                 it.id !in archivedIds && !it.archived && (
                     com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
                         conv = it,
@@ -304,9 +310,33 @@ fun ChatHistoryDrawer(
                     )
                 )
             }
-            DrawerTabFilter.ARCHIVE -> baseChats.filter { it.id in archivedIds || it.archived }
+            DrawerTabFilter.ARCHIVE -> filtered.filter { it.id in archivedIds || it.archived }
         }
-        tabFiltered.sortedWith(
+        val tabMatchById = tabMatches.associateBy { it.id }
+        val baseChats = tabMatches.filter { conv ->
+            val pId = conv.parentConversationId
+            if (pId.isNullOrBlank() || pId == conv.id || pId !in tabMatchById) {
+                true
+            } else {
+                // Detect cycles inside the visible tab set and promote the lexicographically smallest id as root.
+                val chain = mutableListOf(conv.id)
+                val seen = mutableSetOf(conv.id)
+                var curParent: String? = pId
+                var isCycleMember = false
+                while (!curParent.isNullOrBlank()) {
+                    val parentObj = tabMatchById[curParent] ?: break
+                    if (curParent == conv.id) {
+                        isCycleMember = true
+                        break
+                    }
+                    if (!seen.add(curParent)) break
+                    chain.add(curParent)
+                    curParent = parentObj.parentConversationId
+                }
+                isCycleMember && conv.id == chain.minOrNull()
+            }
+        }
+        baseChats.sortedWith(
             compareByDescending<Conversation> { pinnedIds.contains(it.id) }
                 .thenByDescending { it.updatedAt }
         )
@@ -324,9 +354,10 @@ fun ChatHistoryDrawer(
                 if (conversations.any { it.parentConversationId == curr.id }) {
                     toExpand.add(curr.id)
                 }
-                // Walk up the parent chain to expand all ancestors (nested parent of parent)
+                // Walk up the parent chain with cycle guard to expand all ancestors
+                val seen = mutableSetOf(curr.id)
                 var pId = curr.parentConversationId
-                while (!pId.isNullOrBlank()) {
+                while (!pId.isNullOrBlank() && seen.add(pId)) {
                     val parentConv = conversations.find { it.id == pId }
                     if (parentConv != null) {
                         toExpand.add(parentConv.id)
@@ -379,8 +410,9 @@ fun ChatHistoryDrawer(
                 chats.any { top ->
                     val allDescendantIds = mutableSetOf<String>()
                     fun collect(id: String) {
-                        allDescendantIds.add(id)
-                        subagentsByParent[id]?.forEach { collect(it.id) }
+                        if (allDescendantIds.add(id)) {
+                            subagentsByParent[id]?.forEach { collect(it.id) }
+                        }
                     }
                     collect(top.id)
                     allDescendantIds.contains(currentConversationId)
@@ -390,8 +422,9 @@ fun ChatHistoryDrawer(
                 val chatIndexInGroup = targetGroup.value.indexOfFirst { top ->
                     val allDescendantIds = mutableSetOf<String>()
                     fun collect(id: String) {
-                        allDescendantIds.add(id)
-                        subagentsByParent[id]?.forEach { collect(it.id) }
+                        if (allDescendantIds.add(id)) {
+                            subagentsByParent[id]?.forEach { collect(it.id) }
+                        }
                     }
                     collect(top.id)
                     allDescendantIds.contains(currentConversationId)
@@ -1622,11 +1655,14 @@ private fun buildVisibleChatTree(
     rootChats: List<Conversation>,
     subagentsByParent: Map<String, List<Conversation>>,
     expandedParentIds: Set<String>,
-    depth: Int = 0
+    depth: Int = 0,
+    visited: Set<String> = emptySet()
 ): List<VisibleChatTreeItem> {
     val result = mutableListOf<VisibleChatTreeItem>()
     for (conv in rootChats) {
-        val children = subagentsByParent[conv.id] ?: emptyList()
+        if (conv.id in visited) continue
+        val nextVisited = visited + conv.id
+        val children = subagentsByParent[conv.id]?.filter { it.id !in nextVisited } ?: emptyList()
         val isExpanded = expandedParentIds.contains(conv.id)
         result.add(
             VisibleChatTreeItem(
@@ -1642,7 +1678,8 @@ private fun buildVisibleChatTree(
                     rootChats = children,
                     subagentsByParent = subagentsByParent,
                     expandedParentIds = expandedParentIds,
-                    depth = depth + 1
+                    depth = depth + 1,
+                    visited = nextVisited
                 )
             )
         }
@@ -1814,10 +1851,10 @@ private fun ChatHistoryItemRow(
 
             if (isPinned) {
                 Icon(
-                    imageVector = Icons.Outlined.PushPin,
+                    imageVector = SleekPinIcon,
                     contentDescription = "Pinned",
                     tint = Color(0xFF2F6FED),
-                    modifier = Modifier.size(17.dp)
+                    modifier = Modifier.size(15.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
@@ -1948,7 +1985,7 @@ private fun ChatHistoryItemRow(
                 text = { Text(if (isPinned) "Unpin" else "Pin to Top", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.PushPin,
+                        imageVector = SleekPinIcon,
                         contentDescription = null,
                         tint = if (isPinned) Color(0xFF2F6FED) else Color(0xFF6E6E73),
                         modifier = Modifier.size(18.dp)
@@ -2644,4 +2681,56 @@ private fun formatDrawerRelativeTime(updatedAtMs: Long): String {
         mins < 48L * 60L -> "Yesterday"
         else -> java.text.SimpleDateFormat("MMM d", java.util.Locale.getDefault()).format(java.util.Date(updatedAtMs))
     }
+}
+
+/** Minimalist thin-stroke tilted pushpin vector matching the drawer's light outline style. */
+private val SleekPinIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "SleekPin",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).group(
+        rotate = 38f,
+        pivotX = 12f,
+        pivotY = 12f
+    ) {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.55f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(8.5f, 4f)
+            lineTo(15.5f, 4f)
+        }
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.55f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(10f, 4f)
+            lineTo(10f, 9.8f)
+            lineTo(7f, 13f)
+            lineTo(7f, 14.6f)
+            lineTo(17f, 14.6f)
+            lineTo(17f, 13f)
+            lineTo(14f, 9.8f)
+            lineTo(14f, 4f)
+        }
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.55f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 14.6f)
+            lineTo(12f, 20.5f)
+        }
+    }.build()
 }

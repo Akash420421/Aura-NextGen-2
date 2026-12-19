@@ -1978,13 +1978,6 @@ class BrowserSessionManager private constructor() {
                     }
                   }
                   if (btn && btn.offsetParent !== null) { btn.click(); return; }
-                  if (player.classList && player.classList.contains('ad-showing')) {
-                    var v = player.querySelector('video');
-                    if (v && isFinite(v.duration) && v.duration > 0 && v.currentTime < v.duration - 0.3) {
-                      v.muted = true;
-                      v.currentTime = v.duration;
-                    }
-                  }
                 } catch(e) {}
               }
               setInterval(trySkip, 750);

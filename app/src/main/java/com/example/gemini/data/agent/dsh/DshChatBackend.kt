@@ -858,6 +858,7 @@ class DshChatBackend(
             _isStreaming.value = true
             emitNow()
         }
+        val isFirstUserTurn = command == null && synchronized(known) { conv.id !in known }
         if (!ensureCreated(conv)) {
             if (coldStart) { serverStarting = false; startLineUntil = 0L }
             if (command == null) fail(clientId, "Could not start the Open Aura IDE chat", null)
@@ -876,11 +877,15 @@ class DshChatBackend(
             // the first lines of the message, so the typed text goes first and the context after it, as its own block
             val lead = LEADING_HIDDEN.find(prompt)?.value
             val typed = lead?.let { prompt.substring(it.length) }
+            val customPrompt = if (isFirstUserTurn) com.example.gemini.data.agent.AgentSystemPrompts.get(AgentKind.DSH) else ""
             if (lead != null && !typed.isNullOrBlank()) {
                 blocks.add(buildJsonObject { put("type", "text"); put("text", typed) })
                 blocks.add(buildJsonObject { put("type", "text"); put("text", lead.trim()) })
             } else {
                 blocks.add(buildJsonObject { put("type", "text"); put("text", prompt) })
+            }
+            if (customPrompt.isNotBlank()) {
+                blocks.add(buildJsonObject { put("type", "text"); put("text", "[System instruction]\n$customPrompt") })
             }
             blocks.addAll(media)
             running.add(id)

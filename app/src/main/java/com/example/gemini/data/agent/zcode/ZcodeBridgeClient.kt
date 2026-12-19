@@ -82,7 +82,9 @@ data class ZcodeAuthLoginState(
     val url: String? = null,
     val model: String? = null,
     val user: ZcodeUser? = null,
-    val error: String? = null
+    val error: String? = null,
+    val start_plan_active: Boolean = false,
+    val active_plan: String? = null
 )
 
 @Serializable
@@ -251,8 +253,9 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         return runCatching { ZcodeJson.decodeFromString(CliJobEnvelope.serializer(), text).job }.getOrNull()
     }
 
-    suspend fun authStatus(): ZcodeAuthLoginState {
-        val (_, text) = getText("/auth/status")
+    suspend fun authStatus(refresh: Boolean = false): ZcodeAuthLoginState {
+        val path = if (refresh) "/auth/status?refresh=1" else "/auth/status"
+        val (_, text) = getText(path)
         return runCatching { ZcodeJson.decodeFromString(ZcodeAuthLoginState.serializer(), text) }
             .getOrElse { ZcodeAuthLoginState() }
     }

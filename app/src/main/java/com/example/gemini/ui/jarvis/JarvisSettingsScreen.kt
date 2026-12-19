@@ -8,6 +8,7 @@ import android.widget.Toast
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.example.gemini.data.automation.WhatsAppAutoReplyHelper
 import com.example.gemini.data.automation.WhatsAppAutoReplyManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,11 +58,15 @@ enum class JarvisSettingsPage { AGENT, PERSONALITY, SETUP, WAKE, LISTEN, VOICE, 
 @Composable
 fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (JarvisSettingsPage) -> Unit) {
     val P = JarvisPreferences
+    val enabled by P.enabled.state.collectAsState()
+    val voiceAssistant by P.voiceAssistant.state.collectAsState()
+    val voiceMasterOn = enabled && voiceAssistant
     val hotword by P.hotword.state.collectAsState()
     val liveApiKey by P.liveApiKey.state.collectAsState()
     val allMemories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
     val waAutoEnabled by P.waAutoReplyEnabled.state.collectAsState()
     val waDirectSaved by P.waDirectSavedContacts.state.collectAsState()
+    val waOnlyAllowed by P.waOnlyAllowedContacts.state.collectAsState()
     val c = com.example.gemini.theme.AppColors
     val I = androidx.compose.material.icons.Icons.Outlined
     fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, value: String? = null) =
@@ -71,6 +76,71 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(14.dp),
+            colors = CardDefaults.cardColors(containerColor = cardBg),
+            border = if (voiceMasterOn) BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.55f)) else cardBorder
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(
+                            if (voiceMasterOn) JarvisCyan.copy(alpha = 0.16f)
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (voiceMasterOn) I.Mic else I.MicOff,
+                        contentDescription = null,
+                        tint = if (voiceMasterOn) JarvisCyan else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Aura Voice", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = when {
+                            voiceMasterOn -> "On • Voice controls & hands-free ready"
+                            enabled && !voiceAssistant -> "Chat only • Voice assistant turned off"
+                            else -> "Off • Tap to turn on Aura Voice"
+                        },
+                        fontSize = 12.sp,
+                        color = if (voiceMasterOn) Color(0xFF22C55E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = voiceMasterOn,
+                    onCheckedChange = { turnOn ->
+                        if (turnOn) {
+                            if (JarvisController.isAttached) {
+                                JarvisController.setVoiceAssistant(true)
+                                JarvisController.setEnabled(true)
+                            } else {
+                                P.voiceAssistant.set(true)
+                                P.enabled.set(true)
+                            }
+                        } else {
+                            if (JarvisController.isAttached) {
+                                JarvisController.setHandsFree(false)
+                                JarvisController.setEnabled(false)
+                            } else {
+                                P.handsFree.set(false)
+                                P.enabled.set(false)
+                            }
+                        }
+                    }
+                )
+            }
+        }
         listOf(
             listOf(
                 row(JarvisSettingsPage.LIVE_API, I.Key, c.accentTeal, "Gemini Live API", if (liveApiKey.isNotBlank()) "Configured • Ready" else "Enter API Key"),
@@ -84,6 +154,8 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                     "WhatsApp Auto-Reply",
                     when {
                         !waAutoEnabled -> "Off"
+                        waOnlyAllowed && waDirectSaved -> "Direct • Allowlist"
+                        waOnlyAllowed -> "Smart Confirm • Allowlist"
                         waDirectSaved -> "Direct • Saved Contacts"
                         else -> "Smart Confirm Mode"
                     }
@@ -398,13 +470,66 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         JChips(listOf("phrase" to "Whole phrase", "name" to "The name alone"), match) { P.wakeMatch.set(it) }
                         JHint("“Hey Aura, open my project” or “Hey Jarvis” starts right away.")
                     }
+                    val voiceAssistant by P.voiceAssistant.state.collectAsState()
                     val hands by P.handsFree.state.collectAsState()
+                    var hasMic by remember { mutableStateOf(JarvisController.hasMic()) }
+                    val wakeLifecycleOwner = LocalLifecycleOwner.current
+                    DisposableEffect(wakeLifecycleOwner) {
+                        val obs = LifecycleEventObserver { _, event ->
+                            if (event == Lifecycle.Event.ON_RESUME) {
+                                hasMic = JarvisController.hasMic()
+                            }
+                        }
+                        wakeLifecycleOwner.lifecycle.addObserver(obs)
+                        onDispose { wakeLifecycleOwner.lifecycle.removeObserver(obs) }
+                    }
+                    val wakeMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                        hasMic = granted
+                        if (granted) {
+                            if (!P.voiceAssistant.value) JarvisController.setVoiceAssistant(true)
+                            if (!P.enabled.value) JarvisController.setEnabled(true)
+                            JarvisController.setHandsFree(true)
+                        } else {
+                            Toast.makeText(context, "Microphone permission is required for hands-free mode.", Toast.LENGTH_SHORT).show()
+                        }
+                    }
                     JSwitch(
                         "Hands-free mode",
                         "Keeps Aura's microphone service running so the wake phrase and the headset button work with the screen off or another app open. " +
                             "A notification shows its state with Talk / Send / Stop.",
-                        hands, enabledSwitch = enabled
-                    ) { JarvisController.setHandsFree(it) }
+                        hands
+                    ) { turnOn ->
+                        if (turnOn) {
+                            if (!JarvisController.hasMic()) {
+                                hasMic = false
+                                Toast.makeText(context, "Allow microphone access to enable hands-free mode.", Toast.LENGTH_SHORT).show()
+                                wakeMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            } else {
+                                hasMic = true
+                                if (!P.voiceAssistant.value) JarvisController.setVoiceAssistant(true)
+                                if (!P.enabled.value) JarvisController.setEnabled(true)
+                                JarvisController.setHandsFree(true)
+                            }
+                        } else {
+                            JarvisController.setHandsFree(false)
+                        }
+                    }
+                    val handsStatusColor = when {
+                        hands -> Color(0xFF22C55E)
+                        !hasMic -> Color(0xFFF59E0B)
+                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    }
+                    Text(
+                        text = when {
+                            hands -> "Status: Active • Microphone service running"
+                            !hasMic -> "Status: Off • Microphone permission required"
+                            !enabled || !voiceAssistant -> "Status: Off • Turning on will also enable Aura Voice"
+                            else -> "Status: Off • Ready to enable"
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = handsStatusColor
+                    )
                     val headset by P.headsetButton.state.collectAsState()
                     JSwitch("Headset button", "With hands-free on: one press talks (or sends), two presses stop. Works while no music app holds the button.", headset) { P.headsetButton.set(it) }
                     JHint("Quick Settings tile: pull down the notification shade, edit the tiles and add “Aura” to talk from anywhere with one tap.")
@@ -783,12 +908,14 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JHint("“While it's active”: while Aura listens, works or speaks, or a task runs. Running chats of both agents keep the screen on anyway.")
                     val floatingEnabled by P.floatingOrbEnabled.state.collectAsState()
                     JSwitch("Show floating draggable bubble", "Display the draggable bubble overlay across the screen. Turn off to keep the UI clean and use the in-app Voice screen instead.", floatingEnabled) { P.floatingOrbEnabled.set(it) }
-                    val size by P.orbSize.state.collectAsState()
-                    Text("Orb while idle", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("tiny" to "Tiny", "small" to "Small", "normal" to "Normal", "hidden" to "Hidden"), size) { P.orbSize.set(it) }
-                    JHint("Drag the orb anywhere: it rests on the nearest edge. “Hidden” shows it only while Aura is active (use the tile, headset or wake phrase).")
-                    val style by P.orbStyle.state.collectAsState()
-                    JChips(listOf("floating" to "Floating card", "fullscreen" to "Full screen"), style) { P.orbStyle.set(it) }
+                    if (floatingEnabled) {
+                        val size by P.orbSize.state.collectAsState()
+                        Text("Orb while idle", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        JChips(listOf("tiny" to "Tiny", "small" to "Small", "normal" to "Normal", "hidden" to "Hidden"), size) { P.orbSize.set(it) }
+                        JHint("Drag the orb anywhere: it rests on the nearest edge. “Hidden” shows it only while Aura is active (use the tile, headset or wake phrase).")
+                        val style by P.orbStyle.state.collectAsState()
+                        JChips(listOf("floating" to "Floating card", "fullscreen" to "Full screen"), style) { P.orbStyle.set(it) }
+                    }
                     val haptics by P.haptics.state.collectAsState()
                     JSwitch("Vibrate when listening starts", null, haptics) { P.haptics.set(it) }
                     val activity by P.showActivity.state.collectAsState()
@@ -1152,6 +1279,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WhatsAppAutoReplySettingsContent(cardBg: Color, cardBorder: BorderStroke) {
     val context = LocalContext.current
@@ -1159,6 +1287,11 @@ private fun WhatsAppAutoReplySettingsContent(cardBg: Color, cardBorder: BorderSt
     val P = JarvisPreferences
     val enabled by P.waAutoReplyEnabled.state.collectAsState()
     val directSaved by P.waDirectSavedContacts.state.collectAsState()
+    val onlyAllowed by P.waOnlyAllowedContacts.state.collectAsState()
+    val allowedRaw by P.waAllowedContacts.state.collectAsState()
+    val allowedEntries = remember(allowedRaw) { WhatsAppAutoReplyHelper.parseAllowedContacts(allowedRaw) }
+    var allowInput by remember { mutableStateOf("") }
+    var allowNote by remember { mutableStateOf<String?>(null) }
     val aiDraft by P.waAutoReplyAiDraft.state.collectAsState()
     val template by P.waAutoReplyTemplate.state.collectAsState()
     val pending by WhatsAppAutoReplyManager.pendingReplies.collectAsState()
@@ -1227,6 +1360,93 @@ private fun WhatsAppAutoReplySettingsContent(cardBg: Color, cardBorder: BorderSt
             checked = directSaved,
             enabledSwitch = enabled
         ) { P.waDirectSavedContacts.set(it) }
+
+        JSwitch(
+            title = "Only reply to added contacts",
+            subtitle = "ON: Only contacts, numbers, or groups in the allowlist below trigger Smart Confirm or auto-reply. Empty list ignores all messages.",
+            checked = onlyAllowed,
+            enabledSwitch = enabled
+        ) { P.waOnlyAllowedContacts.set(it) }
+
+        if (onlyAllowed || allowedEntries.isNotEmpty()) {
+            fun addAllowedEntry() {
+                val parsed = WhatsAppAutoReplyHelper.parseAllowedContacts(allowInput)
+                if (parsed.isEmpty()) {
+                    allowNote = "Enter a contact name, phone number, or group name."
+                    return
+                }
+                val existingKeys = allowedEntries.map { entry ->
+                    WhatsAppAutoReplyHelper.normalizeSenderKey(entry).ifBlank { entry.lowercase(java.util.Locale.ROOT) }
+                }.toSet()
+                val additions = parsed.filter { entry ->
+                    val key = WhatsAppAutoReplyHelper.normalizeSenderKey(entry).ifBlank { entry.lowercase(java.util.Locale.ROOT) }
+                    key !in existingKeys
+                }
+                if (additions.isEmpty()) {
+                    allowNote = "Already in the allowlist."
+                } else {
+                    P.waAllowedContacts.set((allowedEntries + additions).joinToString("\n"))
+                    allowInput = ""
+                    allowNote = null
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = allowInput,
+                    onValueChange = { allowInput = it; allowNote = null },
+                    label = { Text("Add contact, phone, or group", fontSize = 12.sp) },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onDone = { addAllowedEntry() })
+                )
+                Spacer(Modifier.width(8.dp))
+                OutlinedButton(
+                    onClick = { addAllowedEntry() },
+                    enabled = allowInput.isNotBlank()
+                ) { Text("Add", fontSize = 12.sp) }
+            }
+            allowNote?.let { Text(it, fontSize = 12.sp, color = Color(0xFFF59E0B)) }
+
+            if (allowedEntries.isEmpty()) {
+                Text(
+                    "No contacts added yet — all incoming messages are currently ignored while allowlist mode is on.",
+                    fontSize = 11.5.sp,
+                    color = Color(0xFFF59E0B)
+                )
+            } else {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val chipShape = RoundedCornerShape(8.dp)
+                    val chipBorder = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                    val xColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                    allowedEntries.forEach { entry ->
+                        Row(
+                            Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(chipShape)
+                                .border(1.dp, chipBorder, chipShape)
+                                .clickable {
+                                    val next = allowedEntries.filterNot { it == entry }
+                                    P.waAllowedContacts.set(next.joinToString("\n"))
+                                }
+                                .padding(start = 12.dp, end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(entry, fontSize = 12.sp)
+                            Spacer(Modifier.width(6.dp))
+                            Text("×", fontSize = 14.sp, color = xColor)
+                        }
+                    }
+                }
+            }
+        }
 
         JSwitch(
             title = "AI Contextual Reply Drafts",

@@ -373,6 +373,8 @@ class ClaudeChatBackend(
                 send(frame)
                 return@launch
             }
+            val isFirstUserTurn = conv.stepCount == 0 &&
+                _messages.value.none { it.role == com.example.gemini.domain.model.MessageRole.USER }
             transcript.addLocalUserMessage(uuid, displayText, atts)
             if (!processLive) {
                 awaitingProcess = true
@@ -388,7 +390,12 @@ class ClaudeChatBackend(
                     com.example.gemini.data.checkpoint.ProjectCheckpoints.beforeTurn(AgentKind.CLAUDE, conv.id, conv.workspaceUri, uuid, displayText)
                 }
             }
-            val frame = ClaudeJson.encodeToString(ClaudeUserMessage(uuid = uuid, message = ClaudeOutgoingMessage(buildBlocks(text, atts))))
+            val wireText = com.example.gemini.data.agent.AgentSystemPrompts.applyToMessage(
+                AgentKind.CLAUDE,
+                text,
+                isFirstUserTurn = isFirstUserTurn
+            )
+            val frame = ClaudeJson.encodeToString(ClaudeUserMessage(uuid = uuid, message = ClaudeOutgoingMessage(buildBlocks(wireText, atts))))
             ensureConnected(conv.id)
             send(frame)
         }
