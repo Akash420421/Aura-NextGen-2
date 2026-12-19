@@ -86,6 +86,8 @@
     <string name="pick_agent_apikey_desc">Use your own key with any provider</string>
     <string name="pick_agent_dsh_name">Open Aura IDE</string>
     <string name="pick_agent_dsh_desc">Add your API key and build amazing tools</string>
+    <string name="pick_agent_zcode_name">ZCode</string>
+    <string name="pick_agent_zcode_desc">GLM coding agent with Z.ai, BigModel &amp; custom keys</string>
     <string name="pick_agents_state_selected">selected</string>
     <string name="pick_agents_state_unselected">not selected</string>
     <string name="settings_agents_name">Agents</string>

@@ -22,6 +22,7 @@ enum class HomeAction(
     NEW_OPENCODE("new_opencode", { "OpenCode chat" }, { "A new OpenCode chat" }, 0xFF10B981, R.drawable.ic_home_add_chat, AgentKind.OPENCODE),
     NEW_CODEX("new_codex", { "Codex chat" }, { "A new Codex chat" }, 0xFF8B5CF6, R.drawable.ic_home_add_chat, AgentKind.CODEX),
     NEW_DSH("new_dsh", { "Open Aura IDE chat" }, { "A new Open Aura IDE chat" }, 0xFF4D6BFE, R.drawable.ic_home_add_chat, AgentKind.DSH),
+    NEW_ZCODE("new_zcode", { "ZCode chat" }, { "A new ZCode chat" }, 0xFF0891B2, R.drawable.ic_home_add_chat, AgentKind.ZCODE),
     TERMINAL("terminal", { "Terminal" }, { "The terminal page" }, 0xFF334155, R.drawable.ic_home_terminal),
     TERMINAL_WINDOW("terminal_window", { "Terminal window" }, { "The terminal in a window of its own" }, 0xFF1E293B, R.drawable.ic_home_window),
     BROWSER("browser", { "Browser" }, { "Aura AI's web browser" }, 0xFF0EA5E9, R.drawable.ic_home_browser),

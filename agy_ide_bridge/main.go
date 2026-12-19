@@ -38,6 +38,7 @@ import (
 	"gemini-server/pkg/runlog"
 	"gemini-server/pkg/security"
 	"gemini-server/pkg/ws"
+	"gemini-server/pkg/zcode"
 )
 
 func printUsage() {
@@ -53,6 +54,7 @@ Flags:
   --opencode-bin <path>     Custom path to the OpenCode CLI (default: opencode on PATH or ~/.opencode/bin)
   --codex-bin <path>        Custom path to the Codex CLI (default: codex on PATH or ~/.local/bin)
   --dsh-bin <path>          Custom DeepSeek Harness dsh executable (default: the app-installed one in ~/.local/share/dsh)
+  --zcode-bin <path>        Custom path to the ZCode CLI or zcode.cjs (default: ~/.local/share/zcode/current/zcode.cjs)
   -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
   --show-token              Print the full token in the banner even when the output is not a terminal
   --no-proxy-headers        Never take the client address from X-Forwarded-For
@@ -67,6 +69,7 @@ Flags:
   --no-opencode             Disable OpenCode (no /api/opencode endpoints, never runs the opencode CLI)
   --no-codex                Disable Codex (no /api/codex endpoints, never runs the codex CLI)
   --no-dsh                  Disable DeepSeek Harness (no /api/dsh endpoints, never runs dsh)
+  --no-zcode                Disable ZCode (no /api/zcode endpoints, never runs zcode)
   --no-agy-patch            Never patch the agy binary (desktop): the hub keeps the standard x-codeium-csrf-token header
   --agy-data-dir <name>     agy history folder under ~/.gemini (default antigravity-cli; antigravity, antigravity-ide)
   -d, --dir <path>          Custom workspace directory
@@ -165,6 +168,8 @@ func main() {
 	var noCodex bool
 	var customDshBin string
 	var noDsh bool
+	var customZcodeBin string
+	var noZcode bool
 	var noAgyPatch bool
 	var forceStart bool
 	var skipHub bool
@@ -238,6 +243,15 @@ func main() {
 			}
 		case arg == "--no-dsh":
 			noDsh = true
+		case strings.HasPrefix(arg, "--zcode-bin="):
+			customZcodeBin = strings.TrimPrefix(arg, "--zcode-bin=")
+		case arg == "--zcode-bin":
+			if i+1 < len(os.Args) {
+				customZcodeBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-zcode":
+			noZcode = true
 		case arg == "--no-agy-patch":
 			noAgyPatch = true
 		case arg == "--agy-data-dir":
@@ -393,7 +407,7 @@ func main() {
 	if runLogFile != nil {
 		h.RunLogPath = runLogFile.Path
 	}
-	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex, "dsh": noDsh} {
+	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex, "dsh": noDsh, "zcode": noZcode} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
 		}
@@ -453,6 +467,19 @@ func main() {
 		mux.Handle("/api/dsh/", dshMgr)
 	}
 
+	// ZCode: one `zcode app-server --stdio` (NDJSON over stdio) for all ZCode chats; off with --no-zcode
+	var zcodeMgr *zcode.Manager
+	if noZcode {
+		mux.HandleFunc("/api/zcode/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"ZCode is turned off in the app"}`))
+		})
+	} else {
+		zcodeMgr = zcode.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customZcodeBin)
+		mux.Handle("/api/zcode/", zcodeMgr)
+	}
+
 	// What every Claude / OpenCode / Codex / DeepSeek Harness chat waits for and how its turns end
 	attn := attention.Default()
 	attn.SetSink(wsHub.Broadcast)
@@ -469,6 +496,9 @@ func main() {
 	}
 	if dshMgr != nil {
 		attn.Handle(attention.DSH, dshMgr.AnswerAttention)
+	}
+	if zcodeMgr != nil {
+		attn.Handle(attention.ZCode, zcodeMgr.AnswerAttention)
 	}
 
 	// Project checkpoints: a hidden copy of the project before each chat message (any agent), restore with preview
@@ -886,6 +916,9 @@ func main() {
 	}
 	if dshMgr != nil {
 		dshMgr.StopAll()
+	}
+	if zcodeMgr != nil {
+		zcodeMgr.StopAll()
 	}
 	agyWeb.Close()
 	if hubMgr != nil {

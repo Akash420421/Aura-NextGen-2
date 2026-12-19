@@ -186,6 +186,8 @@ class ChatScreenOverlayState(
     var openCodeSettingsPage by mutableStateOf<com.example.gemini.ui.opencode.OpenCodeSettingsPage?>(null)
     var openCodexSettings by mutableStateOf(false)
     var codexSettingsPage by mutableStateOf<com.example.gemini.ui.codex.CodexSettingsPage?>(null)
+    var openZcodeSettings by mutableStateOf(false)
+    var zcodeSettingsPage by mutableStateOf<com.example.gemini.ui.zcode.ZcodeSettingsPage?>(null)
     var openApiKeySettings by mutableStateOf(false)
 
     var pendingMessageAction by mutableStateOf<PendingMessageAction?>(null)
@@ -212,8 +214,10 @@ class ChatScreenOverlayState(
         showArtifactsDrawer = false
         openOpenCodeSettings = false
         openCodexSettings = false
+        openZcodeSettings = false
         openApiKeySettings = false
         claudeSettingsPage = null
+        zcodeSettingsPage = null
         showNetworkInspectorDialog = false
     }
 
@@ -272,9 +276,11 @@ class ChatOverlayContext(
     val codexEntry: AgentStatusEntry?,
     val apiKeyEntry: AgentStatusEntry?,
     val dshEntry: AgentStatusEntry?,
+    val zcodeEntry: AgentStatusEntry? = null,
     val openCodeStatus: OpenCodeStatus?,
     val codexStatus: CodexStatus?,
     val dshStatus: DshStatus?,
+    val zcodeStatus: com.example.gemini.data.agent.zcode.ZcodeStatus? = null,
     val isAgyChat: Boolean,
     val isClaudeChat: Boolean,
     val isCodexChat: Boolean,
@@ -704,9 +710,12 @@ private fun SettingsDialogOverlay(
             directApi = viewModel.directApiBackend,
             dsh = viewModel.dshBackend,
             initialDshPage = com.example.gemini.ui.dsh.DshScreen.settingsPage,
+            zcode = viewModel.zcodeBackend,
+            initialZcodePage = overlay.zcodeSettingsPage,
             initialSection = overlay.requestedSettingsSection
                 ?: if (overlay.openOpenCodeSettings) com.example.gemini.ui.settings.SettingsSection.OPENCODE
                 else if (overlay.openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
+                else if (overlay.openZcodeSettings) com.example.gemini.ui.settings.SettingsSection.ZCODE
                 else if (overlay.openApiKeySettings) com.example.gemini.ui.settings.SettingsSection.API_KEY
                 else null,
             enabledAgents = enabledAgents,
@@ -726,6 +735,8 @@ private fun SettingsDialogOverlay(
                 overlay.openCodeSettingsPage = null
                 overlay.openCodexSettings = false
                 overlay.codexSettingsPage = null
+                overlay.openZcodeSettings = false
+                overlay.zcodeSettingsPage = null
                 overlay.openApiKeySettings = false
                 com.example.gemini.ui.dsh.DshScreen.settingsPage = null
             }
@@ -816,6 +827,16 @@ private fun AccountsDialogOverlay(
         onDshSettings = {
             scope.launch { drawerState.close() }
             com.example.gemini.ui.dsh.openDshSettings()
+        },
+        zcode = ctx.zcodeEntry,
+        zcodeFacts = listOfNotNull(
+            ctx.zcodeStatus?.active_provider?.takeIf { it.isNotBlank() },
+            ctx.zcodeStatus?.version?.takeIf { it.isNotBlank() }?.let { "ZCode $it" }
+        ),
+        onZcodeSettings = {
+            scope.launch { drawerState.close() }
+            overlay.openZcodeSettings = true
+            overlay.showSettingsDialog = true
         }
     )
 }

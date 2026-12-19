@@ -4,6 +4,7 @@ import com.example.gemini.theme.ThemeManager
 import com.example.gemini.ui.claude.ClaudeSettingsPage
 import com.example.gemini.ui.codex.CodexSettingsPage
 import com.example.gemini.ui.dsh.DshSettingsPage
+import com.example.gemini.ui.zcode.ZcodeSettingsPage
 import com.example.gemini.ui.opencode.OpenCodeSettingsPage
 import com.example.gemini.ui.settings.SettingsSection
 import com.example.gemini.ui.settings.search.SettingsIndexEntry.Kind
@@ -16,6 +17,7 @@ internal object SettingsSearchData {
         SettingsSection.OPENCODE_PAGE,
         SettingsSection.CODEX_PAGE,
         SettingsSection.DSH_PAGE,
+        SettingsSection.ZCODE_PAGE,
         SettingsSection.JARVIS_SETUP,
     )
 
@@ -24,6 +26,7 @@ internal object SettingsSearchData {
         SettingsSection.OPENCODE_PAGE -> OpenCodeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.CODEX_PAGE -> CodexSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         SettingsSection.DSH_PAGE -> DshSettingsPage.entries.filter { it != DshSettingsPage.BROWSER }.map { Triple(it.name, it.title, it.subtitle) }
+        SettingsSection.ZCODE_PAGE -> ZcodeSettingsPage.entries.map { Triple(it.name, it.title, it.subtitle) }
         else -> emptyList()
     }
 
@@ -57,7 +60,7 @@ internal object SettingsSearchData {
             if (s in NOT_PAGES || !available(s)) continue
             out += SettingsIndexEntry("page:${s.name}", s, null, s.title, s.subtitle, "", null, Kind.PAGE, path(s, null, includeSelf = false))
         }
-        for (s in listOf(SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE, SettingsSection.DSH_PAGE)) {
+        for (s in listOf(SettingsSection.CLAUDE_PAGE, SettingsSection.OPENCODE_PAGE, SettingsSection.CODEX_PAGE, SettingsSection.DSH_PAGE, SettingsSection.ZCODE_PAGE)) {
             if (!available(s)) continue
             for ((name, title, subtitle) in subPages(s)) {
                 out += SettingsIndexEntry("page:${s.name}:$name", s, name, title, subtitle, "", null, Kind.PAGE, path(s, null, includeSelf = false))

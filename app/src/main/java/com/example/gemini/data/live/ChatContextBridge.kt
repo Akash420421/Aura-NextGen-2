@@ -498,6 +498,7 @@ object ChatContextBridge {
                         com.example.gemini.domain.model.AgentKind.CODEX -> vm.loadCodexMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.API_KEY -> vm.loadDirectApiMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.DSH -> vm.loadDshMessages(conv.id)
+                        com.example.gemini.domain.model.AgentKind.ZCODE -> vm.loadZcodeMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.AGY -> emptyList()
                     }
             }.getOrDefault(emptyList())

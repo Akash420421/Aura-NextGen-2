@@ -127,6 +127,7 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
     val models by backend.availableModels.collectAsState()
     val allModels by backend.allModels.collectAsState()
     val zeroModelProviders by backend.connectedProvidersWithZeroModels.collectAsState()
+    val showFreeZen by backend.showBuiltinFreeZen.collectAsState()
     var integrations by remember { mutableStateOf<List<OpenCodeAuth.Integration>>(emptyList()) }
     var credentials by remember { mutableStateOf<List<OpenCodeAuth.Credential>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -157,13 +158,63 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
         error?.let { Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
 
         val connected = integrations.filter { it.connected }
+        val hasOpenCodeCred = connected.any { it.id.equals("opencode", true) || it.id.equals("zen", true) }
         if (connected.isEmpty() && error == null && !loading) {
-            Text(
-                "Free Tier Ready — Zero API Key Needed: Aura Free Zen models work right away without sign-in.",
-                fontSize = 12.sp,
-                color = OpenCodeAccent,
-                modifier = Modifier.padding(top = 8.dp)
-            )
+            if (showFreeZen) {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Aura Free Zen (Zero-Key)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                        Text(
+                            "Built-in free models active (limit is IP/device-wide; switch to OpenRouter/API key if limited).",
+                            fontSize = 11.sp,
+                            color = OpenCodeAccent
+                        )
+                    }
+                    TextButton(onClick = {
+                        scope.launch {
+                            loading = true
+                            backend.disconnectCredentialAndReload(null, "opencode")
+                                .onSuccess { toast("Aura Free Zen disconnected — free models hidden") }
+                            reload()
+                        }
+                    }) { Text("Disconnect", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                }
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "No providers connected — all models are hidden. Connect below or re-enable Free Zen.",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = {
+                        backend.setBuiltinFreeZenEnabled(true)
+                        toast("Aura Free Zen re-enabled")
+                    }) { Text("Enable Free", fontSize = 12.sp) }
+                }
+            }
+        } else if (!hasOpenCodeCred && showFreeZen && !loading) {
+            HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Aura Free Zen (Zero-Key)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Built-in free models", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f))
+                }
+                TextButton(onClick = {
+                    scope.launch {
+                        loading = true
+                        backend.disconnectCredentialAndReload(null, "opencode")
+                            .onSuccess { toast("Aura Free Zen disconnected — free models hidden") }
+                        reload()
+                    }
+                }) { Text("Disconnect", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+            }
         }
         connected.forEach { integ ->
             HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
@@ -211,8 +262,9 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
                     if (!active && conn.id.startsWith("cred")) {
                         TextButton(onClick = {
                             scope.launch {
-                                backend.client.activateCredential(conn.id)
-                                    .onSuccess { toast("Now using ${conn.label}"); backend.refreshModels() }
+                                loading = true
+                                backend.activateCredentialAndReload(conn.id, integ.id)
+                                    .onSuccess { toast("Now using ${conn.label} (OpenCode reloaded)") }
                                     .onFailure { toast("Could not switch: ${it.message}", ok = false) }
                                 reload()
                             }
@@ -221,8 +273,9 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
                     if (conn.id.startsWith("cred")) {
                         TextButton(onClick = {
                             scope.launch {
-                                backend.client.removeCredential(conn.id)
-                                    .onSuccess { toast("${integ.name} disconnected"); backend.refreshModels() }
+                                loading = true
+                                backend.disconnectCredentialAndReload(conn.id, integ.id)
+                                    .onSuccess { toast("${integ.name} disconnected") }
                                     .onFailure { toast("Could not disconnect: ${it.message}", ok = false) }
                                 reload()
                             }
@@ -258,8 +311,11 @@ fun OpenCodeProvidersPage(backend: OpenCodeChatBackend) {
     signingIn?.let { integ ->
         ProviderSignInSheet(backend, integ, onDismiss = { signingIn = null }) {
             signingIn = null
-            backend.refreshModels()
-            scope.launch { reload() }
+            scope.launch {
+                loading = true
+                backend.onAccountConnectedAndReload(integ.id)
+                reload()
+            }
         }
     }
 }

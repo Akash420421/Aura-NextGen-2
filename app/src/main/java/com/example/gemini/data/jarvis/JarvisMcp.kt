@@ -831,6 +831,7 @@ object JarvisMcp {
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
         "dsh", "open aura ide", "open aura" -> AgentKind.DSH
+        "zcode" -> AgentKind.ZCODE
         "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
@@ -855,7 +856,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
@@ -1346,6 +1347,7 @@ object JarvisMcp {
                 AgentKind.CLAUDE -> vm.claudeBackend.setEffort(effort)
                 AgentKind.CODEX -> vm.codexBackend.selectEffort(effort)
                 AgentKind.DSH -> vm.dshBackend.selectEffort(effort)
+                AgentKind.ZCODE -> vm.zcodeBackend.selectThoughtLevel(effort)
                 else -> {}
             }
         }
@@ -1379,6 +1381,7 @@ object JarvisMcp {
         AgentKind.OPENCODE -> vm.openCodeBackend.availableModels.value
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
+        AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
@@ -1403,6 +1406,7 @@ object JarvisMcp {
             if ((which == "all" || which == "opencode") && AgentKind.OPENCODE in vm.enabledAgents.value) section("opencode", AgentKind.OPENCODE, vm.openCodeBackend.selectedModelId.value)
             if ((which == "all" || which == "codex") && AgentKind.CODEX in vm.enabledAgents.value) section("codex", AgentKind.CODEX, vm.codexBackend.selectedModelId.value)
             if ((which == "all" || which == "dsh") && AgentKind.DSH in vm.enabledAgents.value) section("dsh", AgentKind.DSH, vm.dshBackend.selectedModelId.value)
+            if ((which == "all" || which == "zcode") && AgentKind.ZCODE in vm.enabledAgents.value) section("zcode", AgentKind.ZCODE, vm.zcodeBackend.selectedModelId.value)
             if ((which == "all" || which == "api_key" || which == "apikey") && AgentKind.API_KEY in vm.enabledAgents.value) section("api_key", AgentKind.API_KEY, vm.directApiBackend.selectedModelId.value)
             put("jarvis_chat_model", JarvisPreferences.modelId.value.ifBlank { "default" })
         })
@@ -1434,6 +1438,7 @@ object JarvisMcp {
             if (kind == AgentKind.OPENCODE && JarvisPreferences.currentChatAgent.value == AgentKind.OPENCODE.name) JarvisController.jarvisOpenCode.selectModel(m.id)
             if (kind == AgentKind.CODEX && JarvisPreferences.currentChatAgent.value == AgentKind.CODEX.name) JarvisController.jarvisCodex.selectModel(m.id)
             if (kind == AgentKind.DSH && JarvisPreferences.currentChatAgent.value == AgentKind.DSH.name) JarvisController.jarvisDsh.selectModel(m.id)
+            if (kind == AgentKind.ZCODE && JarvisPreferences.currentChatAgent.value == AgentKind.ZCODE.name) JarvisController.jarvisZcode.selectModel(m.id)
             if (kind == AgentKind.API_KEY && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name) JarvisController.jarvisDirectApi.selectModel(m.id)
             return text("The Jarvis chat now uses ${m.displayName.ifBlank { m.id }}.")
         }
@@ -1517,10 +1522,10 @@ object JarvisMcp {
             bool("group_chats_by_workspace", "Group the chat list by project", false, { vm.groupChatsByWorkspace.value }, { vm.setGroupChatsByWorkspace(it) }),
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
-            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
-                    a == null -> "Use claude, agy, opencode, codex, dsh or api_key."
+                    a == null -> "Use claude, agy, opencode, codex, dsh, zcode or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."
                     else -> { vm.setNewChatAgent(a); null }
                 }

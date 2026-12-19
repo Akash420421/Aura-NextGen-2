@@ -169,6 +169,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.CloudQueue to OpenCodeAccent
         SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
         SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
+        SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> Icons.Outlined.Bolt to ZcodeAccent
         SettingsSection.API_KEY -> Icons.Outlined.VpnKey to DirectApiAccent
         SettingsSection.AGY_VOICE -> Icons.Outlined.RecordVoiceOver to GeminiBlue
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo

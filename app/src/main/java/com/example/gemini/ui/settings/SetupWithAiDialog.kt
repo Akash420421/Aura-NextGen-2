@@ -66,6 +66,7 @@ private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.AGY -> "Antigravity (agy)"
     AgentKind.OPENCODE -> "OpenCode"
     AgentKind.DSH -> "Open Aura IDE"
+    AgentKind.ZCODE -> "ZCode"
     AgentKind.API_KEY -> "API key"
 }
 
@@ -75,6 +76,7 @@ private fun agentAccent(agent: AgentKind) = when (agent) {
     AgentKind.AGY -> AgyAccent
     AgentKind.OPENCODE -> OpenCodeAccent
     AgentKind.DSH -> com.example.gemini.ui.components.DshAccent
+    AgentKind.ZCODE -> com.example.gemini.ui.components.ZcodeAccent
     AgentKind.API_KEY -> com.example.gemini.ui.components.DirectApiAccent
 }
 
@@ -108,6 +110,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.AGY -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.gemini/antigravity/skills/<skill-name>/"
         AgentKind.OPENCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.config/opencode/skills/<skill-name>/"
         AgentKind.DSH -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.dsh/skills/<skill-name>/"
+        AgentKind.ZCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.zcode/skills/<skill-name>/"
         AgentKind.API_KEY -> "skip skills: direct API chat has none"
     }
     val plugins = when (agent) {
@@ -132,6 +135,9 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.DSH -> listOf(
             "Open Aura IDE plugins are npm packages installed in Aura AI (Settings → Open Aura IDE → Plugins); it can't load Claude Code, Codex or Antigravity plugin bundles: install their skills and MCP servers separately instead."
         )
+        AgentKind.ZCODE -> listOf(
+            "Use `zcode plugins marketplace add <owner/repo>` or install its skills into ~/.zcode/skills/."
+        )
         AgentKind.API_KEY -> listOf("Skip plugins: direct API chat has none.")
     }
     val mcp = when (agent) {
@@ -140,6 +146,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.AGY -> "`agy mcp add <name> <command> [args]` (flags go before the name), or `agy mcp add <name> <url>`; check with `agy mcp list`"
         AgentKind.OPENCODE -> "`opencode mcp add --global <name> -- <command> [args]`, or `opencode mcp add --global <name> --url <url>`; check with `opencode mcp list`"
         AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Aura AI (Settings → Open Aura IDE → MCP servers), with the command or URL to use"
+        AgentKind.ZCODE -> "add MCP servers in `~/.zcode/` configuration or via ZCode plugins"
         AgentKind.API_KEY -> "skip MCP servers: direct API chat has no tools"
     }
     return buildString {

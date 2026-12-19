@@ -276,6 +276,7 @@ object Troubleshoot {
         AgentKind.OPENCODE -> "Aura Free"
         AgentKind.CODEX -> "Intelligent"
         AgentKind.DSH -> "Open Aura IDE"
+        AgentKind.ZCODE -> "ZCode"
         AgentKind.API_KEY -> "API key"
     }
 
@@ -736,7 +737,8 @@ object Troubleshoot {
             AgentKind.CLAUDE to "/api/claude/status",
             AgentKind.OPENCODE to "/api/opencode/status",
             AgentKind.CODEX to "/api/codex/status",
-            AgentKind.DSH to "/api/dsh/status"
+            AgentKind.DSH to "/api/dsh/status",
+            AgentKind.ZCODE to "/api/zcode/status"
         )
         kinds.filter { it.first in f.agentsOn }.map { (kind, path) ->
             async {
@@ -781,6 +783,7 @@ object Troubleshoot {
                 AgentKind.OPENCODE -> Kind.OPENCODE
                 AgentKind.CODEX -> Kind.CODEX
                 AgentKind.DSH -> Kind.DSH
+                AgentKind.ZCODE -> Kind.AGY
                 AgentKind.API_KEY -> Kind.AGY
             }
             Section(

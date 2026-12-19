@@ -111,11 +111,11 @@ object BrowserAgentLock {
         apply(tab, true)
     }
 
-    /** End of the call: the light lock lingers so back-to-back calls stay locked, then releases unless the tab is locked. */
+    /** End of the call: decrement running count cleanly even under extension locks, then recheck. */
     fun end(tab: BrowserTabSession) {
         lastUse[tab.id] = now()
-        if (extensionOwns(tab)) return
         running.compute(tab.id) { _, n -> ((n ?: 0) - 1).takeIf { it > 0 } }
+        if (extensionOwns(tab)) return
         releaseAt[tab.id] = now() + AUTO_MS
         scope.launch {
             delay(AUTO_MS + 100)
@@ -205,7 +205,20 @@ object BrowserAgentLock {
             }
             true
         }
-        if (on || changed) withTimeoutOrNull(5_000) { manager.evaluateJs(tab.id, BrowserAutomationScripts.agentInputLock(on, pin)) }
+        if (on || changed) {
+            val unlockScript = BrowserAutomationScripts.agentInputLock(on, pin)
+            val res = withTimeoutOrNull(5_000) { manager.evaluateJs(tab.id, unlockScript) }
+            if (!on && (res == null || res.isFailure)) {
+                scope.launch {
+                    delay(250)
+                    if (!tab.agentInputLock && !tab.aiBusy) {
+                        withTimeoutOrNull(3_000) {
+                            manager.evaluateJs(tab.id, BrowserAutomationScripts.agentInputLock(false, false))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

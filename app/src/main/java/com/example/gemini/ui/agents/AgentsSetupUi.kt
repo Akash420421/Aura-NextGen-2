@@ -186,6 +186,13 @@ private val DSH_AGENT_OPTION = AgentCardOption(
     icon = Icons.Outlined.Terminal
 )
 
+private val ZCODE_AGENT_OPTION = AgentCardOption(
+    agent = AgentKind.ZCODE,
+    nameRes = R.string.pick_agent_zcode_name,
+    descRes = R.string.pick_agent_zcode_desc,
+    icon = Icons.Outlined.Bolt
+)
+
 private val LEGACY_AGENT_OPTIONS = listOf(
     AgentCardOption(
         agent = AgentKind.CLAUDE,
@@ -206,9 +213,9 @@ fun AgentSelector(
     allowEmpty: Boolean = false
 ) {
     val options = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + LEGACY_AGENT_OPTIONS
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + LEGACY_AGENT_OPTIONS
     } else {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         options.forEach { option ->

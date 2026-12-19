@@ -28,6 +28,15 @@ class OpenCodePreferences(context: Context) {
     /** Provider ids turned off: none of their models are in the picker (each model keeps its own on/off). */
     val hiddenProviders: StateFlow<Set<String>> = _hiddenProviders.asStateFlow()
 
+    private val _showBuiltinFreeZen = MutableStateFlow(prefs.getBoolean(KEY_SHOW_BUILTIN_FREE_ZEN, true))
+    /** Whether zero-key Aura Free Zen models remain listed when no provider account is connected. */
+    val showBuiltinFreeZen: StateFlow<Boolean> = _showBuiltinFreeZen.asStateFlow()
+
+    fun setShowBuiltinFreeZen(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_BUILTIN_FREE_ZEN, enabled).apply()
+        _showBuiltinFreeZen.value = enabled
+    }
+
     fun setHiddenModels(ids: Set<String>) {
         prefs.edit().putStringSet(KEY_HIDDEN_MODELS, ids.toSet()).apply()
         _hiddenModels.value = ids.toSet()
@@ -77,6 +86,7 @@ class OpenCodePreferences(context: Context) {
         private const val KEY_MODE = "permission_mode"
         private const val KEY_HIDDEN_MODELS = "hidden_models"
         private const val KEY_HIDDEN_PROVIDERS = "hidden_providers"
+        private const val KEY_SHOW_BUILTIN_FREE_ZEN = "show_builtin_free_zen"
         private const val KEY_PICKER_PROVIDER = "picker_provider"
 
         /** OpenCode's own rules (its config and the agent's; most tools run without asking). */

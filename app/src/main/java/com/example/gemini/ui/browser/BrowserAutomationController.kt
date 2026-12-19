@@ -5,26 +5,34 @@ import android.os.Looper
 
 /** Extension-owned automation leases. Expiring leases also recover input after a worker crashes. */
 object BrowserAutomationController {
+    private const val BUSY_LEASE_MS = 60_000L
+    private const val LOCK_LEASE_MS = 180_000L
     private val handler = Handler(Looper.getMainLooper())
     private val busy = mutableMapOf<String, MutableMap<String, Long>>()
-    private val locks = mutableMapOf<String, MutableSet<String>>()
+    private val locks = mutableMapOf<String, MutableMap<String, Long>>()
 
     fun update(tab: BrowserTabSession, owner: String, working: Boolean? = null, locked: Boolean? = null) {
         check(Looper.myLooper() == Looper.getMainLooper())
+        val now = System.currentTimeMillis()
         if (working != null) {
             val owners = busy.getOrPut(tab.id) { mutableMapOf() }
-            if (working) owners[owner] = System.currentTimeMillis() + 60_000 else owners.remove(owner)
+            if (working) owners[owner] = now + BUSY_LEASE_MS else owners.remove(owner)
         }
         if (locked != null) {
-            val owners = locks.getOrPut(tab.id) { mutableSetOf() }
-            if (locked) owners.add(owner) else owners.remove(owner)
+            val owners = locks.getOrPut(tab.id) { mutableMapOf() }
+            if (locked) owners[owner] = now + LOCK_LEASE_MS else owners.remove(owner)
         }
         sync(tab)
-        handler.postDelayed({ sync(tab) }, 61_000)
+        handler.postDelayed({ sync(tab) }, BUSY_LEASE_MS + 1_000L)
+        if (locked == true) {
+            handler.postDelayed({ sync(tab) }, LOCK_LEASE_MS + 1_000L)
+        }
     }
 
     private fun sync(tab: BrowserTabSession) {
-        busy[tab.id]?.entries?.removeAll { it.value < System.currentTimeMillis() }
+        val now = System.currentTimeMillis()
+        busy[tab.id]?.entries?.removeAll { it.value < now }
+        locks[tab.id]?.entries?.removeAll { it.value < now }
         tab.aiBusy = !busy[tab.id].isNullOrEmpty()
         tab.aiLocked = !locks[tab.id].isNullOrEmpty()
         if (!tab.aiLocked) tab.userUnlocked = false

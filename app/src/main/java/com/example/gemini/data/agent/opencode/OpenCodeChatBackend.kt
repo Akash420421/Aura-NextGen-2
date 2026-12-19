@@ -120,6 +120,7 @@ class OpenCodeChatBackend(
     private var defaultModelId: String? = null
     val hiddenModels: StateFlow<Set<String>> = prefs.hiddenModels
     val hiddenProviders: StateFlow<Set<String>> = prefs.hiddenProviders
+    val showBuiltinFreeZen: StateFlow<Boolean> = prefs.showBuiltinFreeZen
     private val _modelsError = MutableStateFlow<String?>(null)
     val modelsError: StateFlow<String?> = _modelsError.asStateFlow()
     private val _isRefreshingModels = MutableStateFlow(false)
@@ -459,86 +460,175 @@ class OpenCodeChatBackend(
         backendScope.launch { client.cliJob().getOrNull()?.let { _cliJob.value = it } }
     }
 
+    private var lastConnectedProviderIds: Set<String> = emptySet()
+    private var lastCustomProviderIds: Set<String> = emptySet()
+    private var lastCatalogEntries: List<CatalogModelEntry> = emptyList()
+
+    private data class CatalogModelEntry(
+        val model: AiModel,
+        val isFree: Boolean
+    )
+
     fun restartServer(onDone: (String?) -> Unit = {}) {
         backendScope.launch {
             val r = client.restart()
             refreshStatus()
-            refreshModels()
+            refreshModelsSync()
             onDone(r.exceptionOrNull()?.message)
         }
+    }
+
+    fun setBuiltinFreeZenEnabled(enabled: Boolean) {
+        prefs.setShowBuiltinFreeZen(enabled)
+        if (!enabled) {
+            val filtered = lastCatalogEntries
+                .filter { entry ->
+                    shouldIncludeCatalogModel(
+                        providerId = providerOf(entry.model.id),
+                        isFreeModel = entry.isFree,
+                        connectedIds = lastConnectedProviderIds,
+                        customIds = lastCustomProviderIds,
+                        showBuiltinFreeZen = false
+                    )
+                }
+                .map { it.model }
+            if (lastCatalogEntries.isEmpty()) {
+                _allModels.value = _allModels.value.filterNot { isFreeZenProvider(providerOf(it.id)) && providerOf(it.id).lowercase() !in lastConnectedProviderIds }
+            } else {
+                _allModels.value = filtered
+            }
+            publishModels()
+        } else {
+            refreshModels()
+        }
+    }
+
+    suspend fun activateCredentialAndReload(credentialId: String, providerId: String): Result<Unit> {
+        val act = client.activateCredential(credentialId)
+        if (act.isFailure) return act
+        client.restart()
+        refreshStatus()
+        refreshModelsSync(preferProviderId = providerId)
+        return Result.success(Unit)
+    }
+
+    suspend fun disconnectCredentialAndReload(credentialId: String?, providerId: String): Result<Unit> {
+        if (credentialId != null) {
+            val rem = client.removeCredential(credentialId)
+            if (rem.isFailure) return rem
+        }
+        val remainingHasSame = if (credentialId == null) {
+            false
+        } else {
+            client.integrations().getOrNull().orEmpty()
+                .firstOrNull { it.id.equals(providerId, ignoreCase = true) }
+                ?.connections
+                ?.isNotEmpty() == true
+        }
+        if (isFreeZenProvider(providerId) && !remainingHasSame) {
+            prefs.setShowBuiltinFreeZen(false)
+        }
+        client.restart()
+        refreshStatus()
+        refreshModelsSync()
+        return Result.success(Unit)
+    }
+
+    suspend fun onAccountConnectedAndReload(providerId: String) {
+        if (isFreeZenProvider(providerId)) {
+            prefs.setShowBuiltinFreeZen(true)
+        }
+        client.restart()
+        refreshStatus()
+        refreshModelsSync(preferProviderId = providerId)
     }
 
     // ------------------------------------------------------------------ models, agents, sessions
 
     fun refreshModels() {
         backendScope.launch {
-            _isRefreshingModels.value = true
-            try {
-                var connectedRows: List<JsonObject> = emptyList()
-                client.get("/integration").getOrNull().obj().a("data")?.let { list ->
-                    connectedRows = list.mapNotNull { it.obj() }
-                        .filter { it.a("connections").orEmpty().isNotEmpty() }
-                    _connectedProviders.value = connectedRows.map { it.str("name") ?: it.str("id").orEmpty() }
-                }
-                val connectedIds = connectedRows.mapNotNull { it.str("id")?.lowercase() }.toSet()
-                val customIds = client.customProviders().getOrNull().orEmpty().map { it.id.lowercase() }.toSet()
-                val providerNames = client.get("/provider").getOrNull().obj().a("data").orEmpty()
-                    .mapNotNull { p -> p.obj()?.let { OpenCodeProviderInfo(it.str("id") ?: return@mapNotNull null, it.str("name") ?: it.str("id")!!) } }
-                _providers.value = providerNames
-                val names = providerNames.associate { it.id to it.name }
-                val default = client.get("/model/default").getOrNull().obj().o("data")
-                val defaultId = default?.let { "${it.str("providerID")}/${it.str("id")}" }
-                client.get("/model")
-                    .onSuccess { res ->
-                        val list = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
-                            .filter { (it.str("type") ?: "chat") == "chat" && it.bool("enabled") != false && it.str("status") != "deprecated" }
-                            .mapNotNull { m ->
-                                val provider = m.str("providerID").orEmpty()
-                                val providerLower = provider.lowercase()
-                                val costObj = m.o("cost") ?: m.a("cost")?.firstOrNull()?.obj()
-                                val hasExplicitZeroInput = (costObj?.get("input") as? JsonPrimitive) != null && costObj.dbl("input") == 0.0
-                                val hasExplicitZeroOutput = (costObj?.get("output") as? JsonPrimitive) != null && costObj.dbl("output") == 0.0
-                                val free = hasExplicitZeroInput && hasExplicitZeroOutput
-                                val isBuiltinFree = free && (providerLower == "opencode" || providerLower == "zen" || providerLower == "aura")
-                                if (providerLower !in connectedIds && providerLower !in customIds && !isBuiltinFree) {
-                                    return@mapNotNull null
-                                }
-                                val id = "$provider/${m.str("id")}"
-                                AiModel(
-                                    id = id,
-                                    displayName = m.str("name") ?: m.str("id").orEmpty(),
-                                    description = buildString {
-                                        append(names[provider] ?: provider)
-                                        m.o("limit").long("context")?.takeIf { it > 0 }?.let { append(" · ${it / 1000}K context") }
-                                        if (free) append(" · free")
-                                    },
-                                    isDefault = id == defaultId,
-                                    key = id,
-                                    baseName = names[provider] ?: provider,
-                                    supportsThinking = m.o("capabilities").bool("reasoning") == true || m.o("compatibility").str("reasoningField") != null,
-                                    supportsImages = m.o("capabilities").a("input")?.let { input ->
-                                        input.any { (it as? JsonPrimitive)?.content?.startsWith("image") == true }
-                                    }
-                                )
-                            }
-                            .sortedWith(compareBy({ !it.isDefault }, { it.baseName.lowercase() }, { it.displayName.lowercase() }))
-                        _modelVariants.value = res.obj().a("data").orEmpty().mapNotNull { it.obj() }.associate { m ->
-                            "${m.str("providerID").orEmpty()}/${m.str("id")}" to m.a("variants").orEmpty().mapNotNull { v -> v.obj().str("id") }
-                        }.filterValues { it.isNotEmpty() }
-                        _allModels.value = list
-                        val loadedProviders = list.map { providerOf(it.id).lowercase() }.toSet()
-                        _connectedProvidersWithZeroModels.value = connectedRows.mapNotNull { row ->
-                            val cid = row.str("id").orEmpty()
-                            val cname = row.str("name") ?: cid
-                            if (cid.isNotBlank() && cid.lowercase() !in loadedProviders) cname else null
-                        }.toSet()
-                        defaultModelId = defaultId
-                        publishModels()
-                    }
-                    .onFailure { _modelsError.value = it.message }
-            } finally {
-                _isRefreshingModels.value = false
+            refreshModelsSync()
+        }
+    }
+
+    private suspend fun refreshModelsSync(preferProviderId: String? = null) {
+        _isRefreshingModels.value = true
+        try {
+            var connectedRows: List<JsonObject> = emptyList()
+            client.get("/integration").getOrNull().obj().a("data")?.let { list ->
+                connectedRows = list.mapNotNull { it.obj() }
+                    .filter { it.a("connections").orEmpty().isNotEmpty() }
+                _connectedProviders.value = connectedRows.map { it.str("name") ?: it.str("id").orEmpty() }
             }
+            val connectedIds = connectedRows.mapNotNull { it.str("id")?.lowercase() }.toSet()
+            val customIds = client.customProviders().getOrNull().orEmpty().map { it.id.lowercase() }.toSet()
+            lastConnectedProviderIds = connectedIds
+            lastCustomProviderIds = customIds
+            val providerNames = client.get("/provider").getOrNull().obj().a("data").orEmpty()
+                .mapNotNull { p -> p.obj()?.let { OpenCodeProviderInfo(it.str("id") ?: return@mapNotNull null, it.str("name") ?: it.str("id")!!) } }
+            _providers.value = providerNames
+            val names = providerNames.associate { it.id to it.name }
+            val default = client.get("/model/default").getOrNull().obj().o("data")
+            val defaultId = default?.let { "${it.str("providerID")}/${it.str("id")}" }
+            val allowFreeZen = prefs.showBuiltinFreeZen.value
+            client.get("/model")
+                .onSuccess { res ->
+                    val catalogEntries = res.obj().a("data").orEmpty().mapNotNull { it.obj() }
+                        .filter { (it.str("type") ?: "chat") == "chat" && it.bool("enabled") != false && it.str("status") != "deprecated" }
+                        .map { m ->
+                            val provider = m.str("providerID").orEmpty()
+                            val costObj = m.o("cost") ?: m.a("cost")?.firstOrNull()?.obj()
+                            val hasExplicitZeroInput = (costObj?.get("input") as? JsonPrimitive) != null && costObj.dbl("input") == 0.0
+                            val hasExplicitZeroOutput = (costObj?.get("output") as? JsonPrimitive) != null && costObj.dbl("output") == 0.0
+                            val free = hasExplicitZeroInput && hasExplicitZeroOutput
+                            val id = "$provider/${m.str("id")}"
+                            val modelObj = AiModel(
+                                id = id,
+                                displayName = m.str("name") ?: m.str("id").orEmpty(),
+                                description = buildString {
+                                    append(names[provider] ?: provider)
+                                    m.o("limit").long("context")?.takeIf { it > 0 }?.let { append(" · ${it / 1000}K context") }
+                                    if (free) append(" · free")
+                                },
+                                isDefault = id == defaultId,
+                                key = id,
+                                baseName = names[provider] ?: provider,
+                                supportsThinking = m.o("capabilities").bool("reasoning") == true || m.o("compatibility").str("reasoningField") != null,
+                                supportsImages = m.o("capabilities").a("input")?.let { input ->
+                                    input.any { (it as? JsonPrimitive)?.content?.startsWith("image") == true }
+                                }
+                            )
+                            CatalogModelEntry(modelObj, free)
+                        }
+                        .sortedWith(compareBy({ !it.model.isDefault }, { it.model.baseName.lowercase() }, { it.model.displayName.lowercase() }))
+                    lastCatalogEntries = catalogEntries
+                    val list = catalogEntries
+                        .filter { entry ->
+                            shouldIncludeCatalogModel(
+                                providerId = providerOf(entry.model.id),
+                                isFreeModel = entry.isFree,
+                                connectedIds = connectedIds,
+                                customIds = customIds,
+                                showBuiltinFreeZen = allowFreeZen
+                            )
+                        }
+                        .map { it.model }
+                    _modelVariants.value = res.obj().a("data").orEmpty().mapNotNull { it.obj() }.associate { m ->
+                        "${m.str("providerID").orEmpty()}/${m.str("id")}" to m.a("variants").orEmpty().mapNotNull { v -> v.obj().str("id") }
+                    }.filterValues { it.isNotEmpty() }
+                    _allModels.value = list
+                    val loadedProviders = list.map { providerOf(it.id).lowercase() }.toSet()
+                    _connectedProvidersWithZeroModels.value = connectedRows.mapNotNull { row ->
+                        val cid = row.str("id").orEmpty()
+                        val cname = row.str("name") ?: cid
+                        if (cid.isNotBlank() && cid.lowercase() !in loadedProviders) cname else null
+                    }.toSet()
+                    defaultModelId = defaultId
+                    publishModels(preferProviderId = preferProviderId)
+                }
+                .onFailure { _modelsError.value = it.message }
+        } finally {
+            _isRefreshingModels.value = false
         }
     }
 
@@ -568,26 +658,41 @@ class OpenCodeChatBackend(
     }
 
     /**
-     * Puts the turned-on models of [allModels] in the picker, and picks the chat's model again when it is gone:
-     * what was picked before (if still there), else OpenCode's default, else the first one.
+     * Puts the turned-on models of [allModels] in the picker, clears stale disconnected selections,
+     * and auto-switches off exhausted Free Zen models when the user activates/connects a real provider.
      */
-    private fun publishModels() {
+    private fun publishModels(preferProviderId: String? = null) {
         val all = _allModels.value
         val list = all.filter { isModelVisible(it.id) }
         _availableModels.value = list
         _modelsError.value = when {
-            all.isEmpty() -> "No models: connect a provider in Settings → Aura Free."
+            all.isEmpty() -> "No models: connect a provider in Settings → Aura Free (or enable Free Zen)."
             list.isEmpty() -> "All models are turned off: turn some on in Settings → Aura Free → Providers."
             else -> null
         }
         val cur = _selectedModelId.value
-        if (cur.isBlank() || list.none { it.id == cur }) {
-            val pick = prefs.model.value.takeIf { p -> list.any { it.id == p } }
-                ?: defaultModelId?.takeIf { d -> list.any { it.id == d } }
-                ?: list.firstOrNull()?.id.orEmpty()
-            if (store.currentConversation.value?.agent != AgentKind.OPENCODE || store.currentConversation.value?.id !in createdSnapshot()) {
-                _selectedModelId.value = pick
-                _variant.value = rememberedVariant(pick)
+        val nextPick = pickModelAfterAccountChange(
+            availableModels = list,
+            currentSelectedId = cur,
+            preferredStoredModelId = prefs.model.value,
+            activatedProviderId = preferProviderId,
+            defaultModelId = defaultModelId
+        )
+        if (nextPick != null && nextPick != cur) {
+            val activeConv = store.currentConversation.value?.takeIf { it.agent == AgentKind.OPENCODE }
+            val canMutateCreatedChat = nextPick.isBlank() || list.none { it.id == cur } || preferProviderId != null
+            if (activeConv == null || activeConv.id !in createdSnapshot() || canMutateCreatedChat) {
+                _selectedModelId.value = nextPick
+                _variant.value = rememberedVariant(nextPick)
+                if (rememberChoices && nextPick.isNotBlank()) {
+                    prefs.setModel(nextPick)
+                }
+                if (activeConv != null) {
+                    store.currentConversation.value = activeConv.copy(modelId = nextPick)
+                    if (activeConv.id in createdSnapshot() && nextPick.isNotBlank()) {
+                        backendScope.launch { switchModelOf(activeConv.id, nextPick) }
+                    }
+                }
             }
         }
     }
@@ -1470,6 +1575,58 @@ class OpenCodeChatBackend(
             val rnd = StringBuilder()
             repeat(14) { rnd.append(BASE62[random.nextInt(BASE62.length)]) }
             return "${prefix}_$hex$rnd"
+        }
+
+        /** True if [providerId] is OpenCode's built-in Free Zen pool rather than a connected provider key/OAuth. */
+        internal fun isFreeZenProvider(providerId: String): Boolean {
+            val lower = providerId.lowercase()
+            return lower == "opencode" || lower == "zen" || lower == "aura"
+        }
+
+        /**
+         * Determines whether a catalog model stays in the UI after disconnects/account switches:
+         * connected/custom providers stay; Free Zen models appear only while enabled or explicitly connected.
+         */
+        internal fun shouldIncludeCatalogModel(
+            providerId: String,
+            isFreeModel: Boolean,
+            connectedIds: Set<String>,
+            customIds: Set<String>,
+            showBuiltinFreeZen: Boolean
+        ): Boolean {
+            val providerLower = providerId.lowercase()
+            if (providerLower in connectedIds || providerLower in customIds) return true
+            return isFreeZenProvider(providerLower) && isFreeModel && showBuiltinFreeZen
+        }
+
+        /**
+         * Chooses the model id after an account switch or disconnect:
+         * clears if no models exist, switches onto [activatedProviderId] when user connects/activates a real
+         * provider while sitting on an exhausted Free Zen model, or falls back safely if the old model disappeared.
+         */
+        internal fun pickModelAfterAccountChange(
+            availableModels: List<AiModel>,
+            currentSelectedId: String,
+            preferredStoredModelId: String,
+            activatedProviderId: String?,
+            defaultModelId: String?
+        ): String? {
+            if (availableModels.isEmpty()) return ""
+            val currentStillValid = currentSelectedId.isNotBlank() && availableModels.any { it.id == currentSelectedId }
+            val activated = activatedProviderId?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (activated != null && !isFreeZenProvider(activated)) {
+                val curProvider = currentSelectedId.substringBefore('/').lowercase()
+                if (!currentStillValid || isFreeZenProvider(curProvider)) {
+                    val providerModels = availableModels.filter { it.id.substringBefore('/').lowercase() == activated }
+                    val providerDefault = defaultModelId?.takeIf { d -> providerModels.any { it.id == d } }
+                    val candidate = providerDefault ?: providerModels.firstOrNull()?.id
+                    if (!candidate.isNullOrBlank()) return candidate
+                }
+            }
+            if (currentStillValid) return null
+            return preferredStoredModelId.takeIf { p -> availableModels.any { it.id == p } }
+                ?: defaultModelId?.takeIf { d -> availableModels.any { it.id == d } }
+                ?: availableModels.firstOrNull()?.id.orEmpty()
         }
 
         /**

@@ -96,6 +96,7 @@ object JarvisTasks {
     private val openCodeBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.opencode.OpenCodeChatBackend>()
     private val codexBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.codex.CodexChatBackend>()
     private val dshBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.dsh.DshChatBackend>()
+    private val zcodeBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.zcode.ZcodeChatBackend>()
     private val directApiBackends = ConcurrentHashMap<String, com.example.gemini.data.agent.apikey.DirectApiChatBackend>()
     private val attachedAt = ConcurrentHashMap<String, Long>()
     private val progressSig = ConcurrentHashMap<String, String>()
@@ -151,6 +152,11 @@ object JarvisTasks {
 
     fun dshBackendOf(id: String): com.example.gemini.data.agent.dsh.DshChatBackend? = dshBackends[id]
 
+    fun zcodeTaskBackends(): List<Pair<Task, com.example.gemini.data.agent.zcode.ZcodeChatBackend>> =
+        _tasks.value.filter { it.agent == AgentKind.ZCODE }.mapNotNull { t -> zcodeBackends[t.id]?.let { t to it } }
+
+    fun zcodeBackendOf(id: String): com.example.gemini.data.agent.zcode.ZcodeChatBackend? = zcodeBackends[id]
+
     // ------------------------------------------------------------------ starting and steering
 
     private fun newClaudeBackend() = ClaudeChatBackend(app, scope, ChatSessionStore(), vm.claudePrefs, ClaudeBridgeClient())
@@ -196,6 +202,25 @@ object JarvisTasks {
                 scope.launch {
                     delay(4000)
                     runCatching { vm.dshBackend.refreshSessions() }
+                    if (!title.isNullOrBlank()) {
+                        delay(4000)
+                        runCatching { b.renameConversation(id, title.trim().take(60)) }
+                    }
+                }
+                id
+            }
+            AgentKind.ZCODE -> {
+                val b = newZcodeBackend()
+                if (b.chatState.value.isBlocking || b.chatState.value == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING) b.refreshStatus()
+                if (b.chatState.value.isBlocking) { b.stop(); error("ZCode is not available: ${b.chatState.value.label}.") }
+                val id = runCatching { b.createChatNow(projectPath, modelId) }.getOrElse { b.stop(); throw it }
+                effort?.let { b.selectThoughtLevel(it) }
+                b.sendMessage(prompt)
+                zcodeBackends[id] = b
+                attachedAt[id] = System.currentTimeMillis()
+                scope.launch {
+                    delay(4000)
+                    runCatching { vm.zcodeBackend.refreshSessions() }
                     if (!title.isNullOrBlank()) {
                         delay(4000)
                         runCatching { b.renameConversation(id, title.trim().take(60)) }
@@ -379,6 +404,15 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
+            AgentKind.ZCODE -> {
+                if (vm.currentConversation.value?.id == t.id) {
+                    vm.zcodeBackend.sendMessage(outgoing)
+                } else {
+                    val b = ensureZcodeBackend(t.id)
+                    if (b.currentConversation.value?.id != t.id) { b.selectConversation(t.id); delay(900) }
+                    b.sendMessage(outgoing)
+                }
+            }
             AgentKind.API_KEY -> {
                 if (vm.currentConversation.value?.id == t.id) {
                     vm.directApiBackend.sendMessage(outgoing)
@@ -407,6 +441,7 @@ object JarvisTasks {
             AgentKind.OPENCODE -> (openCodeBackends[t.id] ?: vm.openCodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.ZCODE -> (zcodeBackends[t.id] ?: vm.zcodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
@@ -444,6 +479,7 @@ object JarvisTasks {
             AgentKind.OPENCODE -> openCodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.CODEX -> codexBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.DSH -> dshBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
+            AgentKind.ZCODE -> zcodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
@@ -530,6 +566,16 @@ object JarvisTasks {
         newDshBackend().also { it.selectConversation(id) }
     }
 
+    private fun newZcodeBackend() = com.example.gemini.data.agent.zcode.ZcodeChatBackend(
+        app, scope, ChatSessionStore(), vm.zcodePrefs, com.example.gemini.data.agent.zcode.ZcodeBridgeClient(),
+        rememberChoices = false, skipQuestions = true
+    ).also { it.start() }
+
+    private fun ensureZcodeBackend(id: String): com.example.gemini.data.agent.zcode.ZcodeChatBackend = zcodeBackends.getOrPut(id) {
+        attachedAt[id] = System.currentTimeMillis()
+        newZcodeBackend().also { it.selectConversation(id) }
+    }
+
     private fun ensureDirectApiBackend(id: String): com.example.gemini.data.agent.apikey.DirectApiChatBackend = directApiBackends.getOrPut(id) {
         attachedAt[id] = System.currentTimeMillis()
         newDirectApiBackend().also { it.selectConversation(id) }
@@ -540,6 +586,7 @@ object JarvisTasks {
         openCodeBackends.remove(id)?.let { runCatching { it.stop() } }
         codexBackends.remove(id)?.let { runCatching { it.stop() } }
         dshBackends.remove(id)?.let { runCatching { it.stop() } }
+        zcodeBackends.remove(id)?.let { runCatching { it.stop() } }
         directApiBackends.remove(id)?.let { runCatching { it.stop() } }
         attachedAt.remove(id)
         progressSig.remove(id)
@@ -550,6 +597,9 @@ object JarvisTasks {
         AgentKind.DSH -> dshBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.dshBackend.isCurrentChatActivelyRunning.value) ||
             vm.dshBackend.conversations.value.any { it.id == t.id && it.isRunning }
+        AgentKind.ZCODE -> zcodeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
+            (vm.currentConversation.value?.id == t.id && vm.zcodeBackend.isCurrentChatActivelyRunning.value) ||
+            vm.zcodeBackend.conversations.value.any { it.id == t.id && it.isRunning }
         AgentKind.CLAUDE -> claudeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.claudeBackend.isCurrentChatActivelyRunning.value)
         AgentKind.AGY -> agyBusy(t.id)
@@ -643,6 +693,16 @@ object JarvisTasks {
                 val last = msgs.lastOrNull()
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "Open Aura IDE failed" }
+                sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
+            }
+            AgentKind.ZCODE -> {
+                val b = ensureZcodeBackend(t.id)
+                running = b.isCurrentChatActivelyRunning.value
+                needsApproval = b.pendingApprovals.value.isNotEmpty()
+                val msgs = b.messages.value
+                val last = msgs.lastOrNull()
+                error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
+                    ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "ZCode failed" }
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
             AgentKind.API_KEY -> {

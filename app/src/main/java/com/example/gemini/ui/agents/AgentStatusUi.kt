@@ -287,6 +287,52 @@ fun dshStatusEntry(
     }
 }
 
+fun zcodeStatusEntry(
+    state: com.example.gemini.data.agent.zcode.ZcodeState,
+    status: com.example.gemini.data.agent.zcode.ZcodeStatus?,
+    serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit
+): AgentStatusEntry {
+    val color = when (state) {
+        com.example.gemini.data.agent.zcode.ZcodeState.READY -> SystemStatus.READY.dotColor
+        com.example.gemini.data.agent.zcode.ZcodeState.CHECKING -> SystemStatus.STARTING.dotColor
+        com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT -> ClaudeStatus.SIGNED_OUT.dotColor
+        com.example.gemini.data.agent.zcode.ZcodeState.OFFLINE,
+        com.example.gemini.data.agent.zcode.ZcodeState.DISABLED,
+        com.example.gemini.data.agent.zcode.ZcodeState.OUTDATED -> SystemStatus.OFFLINE.dotColor
+        else -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(AgentKind.ZCODE, "Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
+    }
+    if (state == com.example.gemini.data.agent.zcode.ZcodeState.OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(AgentKind.ZCODE, "Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
+    }
+    fun entry(detail: String? = null, action: AgentStatusAction? = null) = AgentStatusEntry(
+        AgentKind.ZCODE, state.label, color, detail, action,
+        pending = state == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING,
+        isReady = state == com.example.gemini.data.agent.zcode.ZcodeState.READY,
+        isSignedOut = state == com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT
+    )
+    return when (state) {
+        com.example.gemini.data.agent.zcode.ZcodeState.CHECKING -> entry("Starting… waiting for the server.")
+        com.example.gemini.data.agent.zcode.ZcodeState.READY -> entry(
+            listOfNotNull(status?.active_provider?.takeIf { it.isNotBlank() }, status?.version?.takeIf { it.isNotBlank() }?.let { "v$it" })
+                .joinToString(" · ").ifBlank { "Ready" }
+        )
+        com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT -> entry("Sign in with Z.ai / BigModel or add an API key.", AgentStatusAction("Sign in", onSetup))
+        com.example.gemini.data.agent.zcode.ZcodeState.NOT_INSTALLED,
+        com.example.gemini.data.agent.zcode.ZcodeState.NODE_MISSING -> entry("ZCode runtime setup needed.", AgentStatusAction("Install", onSetup))
+        com.example.gemini.data.agent.zcode.ZcodeState.DISABLED -> entry("The server was started with ZCode turned off.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.zcode.ZcodeState.OUTDATED -> entry("This server has no ZCode support yet. Update and restart.", AgentStatusAction("Restart", onRestartServer))
+        com.example.gemini.data.agent.zcode.ZcodeState.OFFLINE -> entry("The server is not running.", AgentStatusAction("Start", onRestartServer))
+        com.example.gemini.data.agent.zcode.ZcodeState.ERROR -> entry(status?.error, AgentStatusAction("Retry", onRetry))
+    }
+}
+
 fun apiKeyStatusEntry(
     configuredCount: Int,
     modelCount: Int,
@@ -370,6 +416,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
                 AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
                 AgentKind.DSH -> Text("OA", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
+                AgentKind.ZCODE -> Text("ZC", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
@@ -455,9 +502,10 @@ fun AgentStatusIndicator(
     val openCode = entries.find { it.agent == AgentKind.OPENCODE }
     val codex = entries.find { it.agent == AgentKind.CODEX }
     val dsh = entries.find { it.agent == AgentKind.DSH }
+    val zcode = entries.find { it.agent == AgentKind.ZCODE }
     val apiKey = entries.find { it.agent == AgentKind.API_KEY }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, apiKey).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, apiKey).map { it.color }
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center

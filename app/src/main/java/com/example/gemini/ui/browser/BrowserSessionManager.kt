@@ -148,6 +148,11 @@ class BrowserTabSession(
     /** The agent lock pinned the page zoom (only while agent-locked). */
     var agentZoomPinned = false
     var pendingDialog by mutableStateOf<BrowserJsDialog?>(null)
+    var textZoomPercent by mutableStateOf(BrowserFeatureHelpers.DEFAULT_TEXT_ZOOM)
+    var findQuery by mutableStateOf("")
+    var findMatchCount by mutableStateOf(0)
+    var findActiveIndex by mutableStateOf(0)
+    var findBarVisible by mutableStateOf(false)
 
     /** What the agent asked this tab not to load ([ResourceBlocker] bitmask). Zero means everything loads. */
     @Volatile var blockMask: Int = 0
@@ -556,11 +561,26 @@ class BrowserSessionManager private constructor() {
         val focusableInTouchMode: Boolean,
         val supportZoom: Boolean,
         val builtInZoomControls: Boolean,
-        val softInputMode: Int?,
-        val altFocusableIm: Boolean?
+        val windowKey: Int?,
+        val windowRef: java.lang.ref.WeakReference<android.view.Window>?
     )
 
     private val automationInputStates = mutableMapOf<String, AutomationInputState>()
+    private val sharedWindowLockTracker = SharedWindowLockTracker()
+
+    val bookmarks = mutableStateListOf<BrowserBookmark>()
+    private var bookmarksLoaded = false
+
+    val visitedHistory = mutableStateListOf<BrowserVisitedHistoryItem>()
+    private var visitedHistoryLoaded = false
+
+    val downloads = mutableStateListOf<BrowserDownloadItem>()
+
+    @Volatile
+    var userFileChooserRequester: ((WebChromeClient.FileChooserParams?, ValueCallback<Array<Uri>>) -> Boolean)? = null
+
+    @Volatile
+    var onWebViewLongPressLink: ((tab: BrowserTabSession, hitTestType: Int, url: String) -> Unit)? = null
 
     val tabs = mutableStateListOf<BrowserTabSession>().apply {
         add(BrowserTabSession(initialUrl = "", initialTitle = "New Tab"))
@@ -631,11 +651,282 @@ class BrowserSessionManager private constructor() {
         return true
     }
 
+    fun loadBookmarksIfNeeded(context: Context) {
+        if (bookmarksLoaded) return
+        bookmarksLoaded = true
+        val prefs = context.applicationContext.getSharedPreferences("antigem_browser_bookmarks", Context.MODE_PRIVATE)
+        val raw = prefs.getString("bookmarks_json", null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            val loaded = mutableListOf<BrowserBookmark>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url")
+                if (url.isNotBlank()) {
+                    loaded.add(
+                        BrowserBookmark(
+                            url = url,
+                            title = o.optString("title").ifBlank { BrowserFeatureHelpers.deriveReadableTitle(url) },
+                            createdAtMs = o.optLong("createdAtMs", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+            bookmarks.clear()
+            bookmarks.addAll(loaded)
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load bookmarks: ${e.message}")
+        }
+    }
+
+    private fun saveBookmarks(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        val prefs = ctx.getSharedPreferences("antigem_browser_bookmarks", Context.MODE_PRIVATE)
+        val arr = JSONArray()
+        bookmarks.forEach { b ->
+            arr.put(
+                JSONObject()
+                    .put("url", b.url)
+                    .put("title", b.title)
+                    .put("createdAtMs", b.createdAtMs)
+            )
+        }
+        prefs.edit().putString("bookmarks_json", arr.toString()).apply()
+    }
+
+    fun isBookmarked(url: String?): Boolean = BrowserFeatureHelpers.isUrlBookmarked(bookmarks, url)
+
+    fun toggleBookmark(url: String, title: String, context: Context? = appContext): Boolean {
+        val (updated, added) = BrowserFeatureHelpers.toggleBookmarkInList(bookmarks, url, title)
+        bookmarks.clear()
+        bookmarks.addAll(updated)
+        saveBookmarks(context)
+        return added
+    }
+
+    fun removeBookmark(url: String, context: Context? = appContext) {
+        val target = BrowserFeatureHelpers.normalizeBookmarkUrl(url)
+        bookmarks.removeAll { BrowserFeatureHelpers.normalizeBookmarkUrl(it.url).equals(target, ignoreCase = true) }
+        saveBookmarks(context)
+    }
+
+    fun loadVisitedHistoryIfNeeded(context: Context) {
+        if (visitedHistoryLoaded) return
+        visitedHistoryLoaded = true
+        val prefs = context.applicationContext.getSharedPreferences("antigem_browser_history", Context.MODE_PRIVATE)
+        val raw = prefs.getString("history_json", null) ?: return
+        try {
+            val arr = JSONArray(raw)
+            val loaded = mutableListOf<BrowserVisitedHistoryItem>()
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val url = o.optString("url")
+                if (BrowserFeatureHelpers.shouldRecordVisitedUrl(url)) {
+                    loaded.add(
+                        BrowserVisitedHistoryItem(
+                            url = url,
+                            title = o.optString("title").ifBlank { BrowserFeatureHelpers.deriveReadableTitle(url) },
+                            visitedAtMs = o.optLong("visitedAtMs", System.currentTimeMillis())
+                        )
+                    )
+                }
+            }
+            visitedHistory.clear()
+            visitedHistory.addAll(loaded.take(BrowserFeatureHelpers.MAX_VISITED_HISTORY))
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to load visited history: ${e.message}")
+        }
+    }
+
+    private fun saveVisitedHistory(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        val prefs = ctx.getSharedPreferences("antigem_browser_history", Context.MODE_PRIVATE)
+        val arr = JSONArray()
+        visitedHistory.take(BrowserFeatureHelpers.MAX_VISITED_HISTORY).forEach { h ->
+            arr.put(
+                JSONObject()
+                    .put("url", h.url)
+                    .put("title", h.title)
+                    .put("visitedAtMs", h.visitedAtMs)
+            )
+        }
+        prefs.edit().putString("history_json", arr.toString()).apply()
+    }
+
+    fun recordVisitedHistory(url: String?, title: String?, context: Context? = appContext) {
+        val clean = url ?: return
+        if (!BrowserFeatureHelpers.shouldRecordVisitedUrl(clean)) return
+        val updated = BrowserFeatureHelpers.upsertVisitedHistory(visitedHistory, clean, title)
+        visitedHistory.clear()
+        visitedHistory.addAll(updated)
+        saveVisitedHistory(context)
+    }
+
+    fun removeVisitedHistoryItem(url: String, context: Context? = appContext) {
+        visitedHistory.removeAll { it.url.equals(url.trim(), ignoreCase = true) }
+        saveVisitedHistory(context)
+    }
+
+    fun clearVisitedHistory(context: Context? = appContext) {
+        visitedHistory.clear()
+        saveVisitedHistory(context)
+    }
+
+    fun setTextZoom(tab: BrowserTabSession, percent: Int) {
+        val clamped = BrowserFeatureHelpers.clampTextZoom(percent)
+        tab.textZoomPercent = clamped
+        mainHandler.post {
+            runCatching { tab.webView?.settings?.textZoom = clamped }
+        }
+    }
+
+    fun findInPage(tab: BrowserTabSession, query: String) {
+        tab.findQuery = query
+        mainHandler.post {
+            val wv = tab.webView ?: return@post
+            if (query.isBlank()) {
+                wv.clearMatches()
+                tab.findMatchCount = 0
+                tab.findActiveIndex = 0
+            } else {
+                wv.findAllAsync(query)
+            }
+        }
+    }
+
+    fun findNextMatch(tab: BrowserTabSession, forward: Boolean) {
+        mainHandler.post {
+            if (tab.findQuery.isNotBlank()) {
+                tab.webView?.findNext(forward)
+            }
+        }
+    }
+
+    fun clearFindInPage(tab: BrowserTabSession) {
+        tab.findBarVisible = false
+        tab.findQuery = ""
+        tab.findMatchCount = 0
+        tab.findActiveIndex = 0
+        mainHandler.post {
+            runCatching { tab.webView?.clearMatches() }
+        }
+    }
+
+    fun startDownload(
+        context: Context,
+        url: String,
+        userAgent: String? = null,
+        contentDisposition: String? = null,
+        mimetype: String? = null,
+        @Suppress("UNUSED_PARAMETER") contentLength: Long = -1L
+    ) {
+        val appCtx = context.applicationContext
+        val uri = runCatching { Uri.parse(url) }.getOrNull()
+        val scheme = uri?.scheme?.lowercase().orEmpty()
+        if (scheme != "http" && scheme != "https") {
+            android.widget.Toast.makeText(
+                appCtx,
+                "Cannot download ${scheme.ifBlank { "this" }} link directly",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        val guessedName = runCatching {
+            android.webkit.URLUtil.guessFileName(url, contentDisposition, mimetype)
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "download"
+        val cleanMime = mimetype?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+        try {
+            val dm = appCtx.getSystemService(Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager
+                ?: throw IllegalStateException("DownloadManager unavailable")
+            val req = android.app.DownloadManager.Request(uri).apply {
+                setTitle(guessedName)
+                setDescription(url)
+                setMimeType(cleanMime)
+                setNotificationVisibility(
+                    android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
+                )
+                val hasPublicWrite = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q ||
+                    androidx.core.content.ContextCompat.checkSelfPermission(
+                        appCtx,
+                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                if (hasPublicWrite) {
+                    setDestinationInExternalPublicDir(android.os.Environment.DIRECTORY_DOWNLOADS, guessedName)
+                } else {
+                    setDestinationInExternalFilesDir(appCtx, android.os.Environment.DIRECTORY_DOWNLOADS, guessedName)
+                }
+                val cookie = runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()
+                if (!cookie.isNullOrBlank()) addRequestHeader("Cookie", cookie)
+                if (!userAgent.isNullOrBlank()) addRequestHeader("User-Agent", userAgent)
+            }
+            val dlId = dm.enqueue(req)
+            val entry = BrowserDownloadItem(
+                id = "${dlId}_${System.currentTimeMillis()}",
+                systemDownloadId = dlId,
+                fileName = guessedName,
+                url = url,
+                mimeType = cleanMime,
+                status = "Downloading"
+            )
+            downloads.add(0, entry)
+            while (downloads.size > BrowserFeatureHelpers.MAX_DOWNLOADS) {
+                downloads.removeAt(downloads.lastIndex)
+            }
+            android.widget.Toast.makeText(appCtx, "Downloading $guessedName", android.widget.Toast.LENGTH_SHORT).show()
+        } catch (e: Exception) {
+            Log.w(TAG, "Download enqueue failed: ${e.message}")
+            downloads.add(
+                0,
+                BrowserDownloadItem(
+                    id = "err_${System.currentTimeMillis()}",
+                    systemDownloadId = -1L,
+                    fileName = guessedName,
+                    url = url,
+                    mimeType = cleanMime,
+                    status = "Failed"
+                )
+            )
+            android.widget.Toast.makeText(appCtx, "Download failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun refreshDownloadStatuses(context: Context? = appContext) {
+        val ctx = context?.applicationContext ?: return
+        val dm = ctx.getSystemService(Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager ?: return
+        for (i in downloads.indices) {
+            val item = downloads[i]
+            if (item.systemDownloadId < 0L) continue
+            runCatching {
+                val query = android.app.DownloadManager.Query().setFilterById(item.systemDownloadId)
+                dm.query(query)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val statusCol = cursor.getColumnIndex(android.app.DownloadManager.COLUMN_STATUS)
+                        if (statusCol >= 0) {
+                            val label = when (cursor.getInt(statusCol)) {
+                                android.app.DownloadManager.STATUS_SUCCESSFUL -> "Completed"
+                                android.app.DownloadManager.STATUS_FAILED -> "Failed"
+                                android.app.DownloadManager.STATUS_PAUSED -> "Paused"
+                                android.app.DownloadManager.STATUS_PENDING -> "Pending"
+                                android.app.DownloadManager.STATUS_RUNNING -> "Downloading"
+                                else -> item.status
+                            }
+                            if (label != item.status) {
+                                downloads[i] = item.copy(status = label)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fun init(context: Context) {
         appContext = context.applicationContext
         // Only hold DevTools enabled while plugins, browser_mcp, or REA use it; debug builds keep it on
         if (com.example.gemini.BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
         loadShortcutsIfNeeded(context)
+        loadBookmarksIfNeeded(context)
+        loadVisitedHistoryIfNeeded(context)
         com.example.gemini.ui.browser.mcp.CdpEndpoint.restore(context)
     }
 
@@ -824,6 +1115,8 @@ class BrowserSessionManager private constructor() {
             GeolocationPermissions.getInstance().clearAll()
             WebViewDatabase.getInstance(ctx).clearHttpAuthUsernamePassword()
             clearHistory(ctx)
+            clearVisitedHistory(ctx)
+            downloads.clear()
             val cookies = CookieManager.getInstance()
             cookies.removeAllCookies {
                 cookies.flush()
@@ -1162,6 +1455,12 @@ class BrowserSessionManager private constructor() {
                             tab.title = it
                         }
                     }
+                    view?.settings?.let { s ->
+                        if (s.textZoom != tab.textZoomPercent) {
+                            s.textZoom = tab.textZoomPercent
+                        }
+                    }
+                    recordVisitedHistory(tab.url, tab.title)
                     tab.canGoBack = view?.canGoBack() == true
                     tab.canGoForward = view?.canGoForward() == true
                     if (tab.isDesktopMode) {
@@ -1389,6 +1688,30 @@ class BrowserSessionManager private constructor() {
                 }
             }
 
+            settings.textZoom = tab.textZoomPercent
+            setFindListener { activeMatchOrdinal, numberOfMatches, _ ->
+                tab.findMatchCount = numberOfMatches
+                tab.findActiveIndex = if (numberOfMatches > 0) activeMatchOrdinal + 1 else 0
+            }
+            setDownloadListener { dlUrl, dlUserAgent, contentDisposition, mimetype, contentLength ->
+                mainHandler.post {
+                    startDownload(context, dlUrl, dlUserAgent, contentDisposition, mimetype, contentLength)
+                }
+            }
+            setOnLongClickListener { view ->
+                val wv = view as? WebView ?: return@setOnLongClickListener false
+                if (tab.isLockedFromUser) return@setOnLongClickListener false
+                val result = wv.hitTestResult
+                val type = result.type
+                val isLinkOrImage = type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    type == WebView.HitTestResult.IMAGE_TYPE
+                if (!isLinkOrImage) return@setOnLongClickListener false
+                val extra = result.extra?.takeIf { it.isNotBlank() } ?: return@setOnLongClickListener false
+                onWebViewLongPressLink?.invoke(tab, type, extra)
+                true
+            }
+
             webChromeClient = object : WebChromeClient() {
                 override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
                     if (view == null) return
@@ -1549,9 +1872,20 @@ class BrowserSessionManager private constructor() {
                     filePathCallback: ValueCallback<Array<Uri>>?,
                     fileChooserParams: FileChooserParams?
                 ): Boolean {
-                    // Answer an automated upload for this tab without a picker; otherwise the normal picker
+                    // Answer an automated upload for this tab without a picker; otherwise open the user's file picker
                     val pending = pendingChooser?.takeIf { it.webView === webView }
-                        ?: return super.onShowFileChooser(webView, filePathCallback, fileChooserParams)
+                    if (pending == null) {
+                        val cb = filePathCallback ?: return false
+                        val handled = try {
+                            userFileChooserRequester?.invoke(fileChooserParams, cb) == true
+                        } catch (_: Throwable) {
+                            false
+                        }
+                        if (!handled) {
+                            runCatching { cb.onReceiveValue(null) }
+                        }
+                        return handled
+                    }
                     pendingChooser = null
                     val multiple = fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
                     val given = if (multiple) pending.files else pending.files.take(1)
@@ -2167,16 +2501,30 @@ class BrowserSessionManager private constructor() {
                 return@post
             }
             val view = tab.webView ?: return@post
+            val window = activityOf(view)?.window
+            val windowKey = window?.let { System.identityHashCode(it) }
             val previous = automationInputStates[tab.id]
             val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
             if (previous?.view !== view) {
+                if (window != null && windowKey != null) {
+                    val attrs = window.attributes
+                    sharedWindowLockTracker.acquire(
+                        windowKey = windowKey,
+                        tabId = tab.id,
+                        currentSoftInputMode = attrs?.softInputMode,
+                        currentAltFocusableIm = attrs?.flags?.let {
+                            it and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM != 0
+                        }
+                    )
+                }
                 automationInputStates[tab.id] = AutomationInputState(
-                    view, view.isFocusable, view.isFocusableInTouchMode,
-                    view.settings.supportZoom(), view.settings.builtInZoomControls,
-                    previous?.softInputMode ?: activityOf(view)?.window?.attributes?.softInputMode,
-                    previous?.altFocusableIm ?: activityOf(view)?.window?.attributes?.flags?.let {
-                        it and WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM != 0
-                    }
+                    view = view,
+                    focusable = view.isFocusable,
+                    focusableInTouchMode = view.isFocusableInTouchMode,
+                    supportZoom = view.settings.supportZoom(),
+                    builtInZoomControls = view.settings.builtInZoomControls,
+                    windowKey = windowKey,
+                    windowRef = window?.let { java.lang.ref.WeakReference(it) }
                 )
                 imm?.hideSoftInputFromWindow(view.windowToken, 0)
                 view.clearFocus()
@@ -2189,8 +2537,8 @@ class BrowserSessionManager private constructor() {
             view.settings.builtInZoomControls = false
             // Block IME interaction at the window too: newly mounted picker inputs can focus
             // before the page's inputmode observer runs.
-            activityOf(view)?.window?.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-            activityOf(view)?.window?.setSoftInputMode(
+            window?.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+            window?.setSoftInputMode(
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
             )
             view.evaluateJavascript(BrowserAutomationScripts.inputLock(true), null)
@@ -2201,15 +2549,32 @@ class BrowserSessionManager private constructor() {
         val state = automationInputStates.remove(tabId) ?: return false
         val view = state.view
         view.evaluateJavascript(BrowserAutomationScripts.inputLock(false), null)
+        // Retry DOM unlock once cleanly in case page script/navigation overlapped the first call
+        mainHandler.postDelayed({
+            if (view.isAttachedToWindow) {
+                runCatching { view.evaluateJavascript(BrowserAutomationScripts.inputLock(false), null) }
+            }
+        }, 250L)
         view.clearFocus()
         view.settings.setSupportZoom(state.supportZoom)
         view.settings.builtInZoomControls = state.builtInZoomControls
         view.isFocusableInTouchMode = state.focusableInTouchMode
         view.isFocusable = state.focusable
-        state.softInputMode?.let { activityOf(view)?.window?.setSoftInputMode(it) }
-        state.altFocusableIm?.let { enabled ->
-            val flag = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
-            activityOf(view)?.window?.setFlags(if (enabled) flag else 0, flag)
+
+        val window = state.windowRef?.get() ?: activityOf(view)?.window
+        val baselinesToRestore = if (state.windowKey != null) {
+            listOfNotNull(sharedWindowLockTracker.release(state.windowKey, tabId))
+        } else {
+            sharedWindowLockTracker.releaseTabEverywhere(tabId).values.toList()
+        }
+        if (window != null) {
+            baselinesToRestore.firstOrNull()?.let { baseline ->
+                baseline.softInputMode?.let { window.setSoftInputMode(it) }
+                baseline.altFocusableIm?.let { enabled ->
+                    val flag = WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM
+                    window.setFlags(if (enabled) flag else 0, flag)
+                }
+            }
         }
         val imm = view.context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(view.windowToken, 0)

@@ -138,6 +138,7 @@ object AttentionHub {
         "opencode" -> AgentKind.OPENCODE
         "codex" -> AgentKind.CODEX
         "dsh" -> AgentKind.DSH
+        "zcode" -> AgentKind.ZCODE
         else -> null
     }
 
@@ -146,6 +147,7 @@ object AttentionHub {
         AgentKind.OPENCODE -> "opencode"
         AgentKind.CODEX -> "codex"
         AgentKind.DSH -> "dsh"
+        AgentKind.ZCODE -> "zcode"
         else -> ""
     }
 

@@ -114,6 +114,10 @@ fun BrowserScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var showCdpEndpoint by remember { mutableStateOf(false) }
     var showClearDataConfirm by remember { mutableStateOf(false) }
+    var showBookmarksSheet by remember { mutableStateOf(false) }
+    var showHistorySheet by remember { mutableStateOf(false) }
+    var showDownloadsSheet by remember { mutableStateOf(false) }
+    var longPressTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var isControlsVisible by remember { mutableStateOf(true) }
     val density = androidx.compose.ui.platform.LocalDensity.current
     var footerHeightPx by remember { mutableFloatStateOf(0f) }
@@ -130,23 +134,72 @@ fun BrowserScreen(
         pendingPermissionCallback = null
         cb?.invoke(result)
     }
+    var pendingFileChooserCallback by remember {
+        mutableStateOf<android.webkit.ValueCallback<Array<android.net.Uri>>?>(null)
+    }
+    val singleFileChooserLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val cb = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        runCatching { cb?.onReceiveValue(if (uri != null) arrayOf(uri) else null) }
+    }
+    val multiFileChooserLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        val cb = pendingFileChooserCallback
+        pendingFileChooserCallback = null
+        runCatching { cb?.onReceiveValue(uris.takeIf { it.isNotEmpty() }?.toTypedArray()) }
+    }
     DisposableEffect(sessionManager) {
         sessionManager.runtimePermissionRequester = { perms, callback ->
             pendingPermissionCallback = callback
             webPermissionLauncher.launch(perms)
         }
+        sessionManager.userFileChooserRequester = { params, callback ->
+            pendingFileChooserCallback?.let { prev ->
+                runCatching { prev.onReceiveValue(null) }
+            }
+            pendingFileChooserCallback = callback
+            val acceptTypes = resolveAcceptMimeTypes(params)
+            val isMultiple = params?.mode == android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+            try {
+                if (isMultiple) {
+                    multiFileChooserLauncher.launch(acceptTypes)
+                } else {
+                    singleFileChooserLauncher.launch(acceptTypes)
+                }
+                true
+            } catch (_: Throwable) {
+                pendingFileChooserCallback = null
+                false
+            }
+        }
+        sessionManager.onWebViewLongPressLink = { tab, hitType, url ->
+            if (tab.id == activeTabId) {
+                longPressTarget = hitType to url
+            }
+        }
         onDispose {
             sessionManager.runtimePermissionRequester = null
+            sessionManager.userFileChooserRequester = null
+            sessionManager.onWebViewLongPressLink = null
+            pendingFileChooserCallback?.let { prev ->
+                runCatching { prev.onReceiveValue(null) }
+            }
+            pendingFileChooserCallback = null
         }
     }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    // Initialize speed dial shortcuts and typed history from storage
+    // Initialize speed dial shortcuts, bookmarks, and typed/visited history from storage
     LaunchedEffect(Unit) {
         sessionManager.loadShortcutsIfNeeded(context)
         sessionManager.loadHistoryIfNeeded(context)
+        sessionManager.loadBookmarksIfNeeded(context)
+        sessionManager.loadVisitedHistoryIfNeeded(context)
     }
 
     // Ensure at least one tab exists when opening browser
@@ -337,6 +390,19 @@ fun BrowserScreen(
                         .fillMaxWidth()
                         .statusBarsPadding()
                 ) {
+                    BrowserDesktopTabStrip(
+                        tabs = tabs,
+                        activeTabId = activeTabId,
+                        onSelectTab = { tabId ->
+                            activeTabId = tabId
+                            sessionManager.switchTab(tabId)
+                            isAddressFocused = false
+                            focusManager.clearFocus()
+                        },
+                        onCloseTab = { tabId -> closeTab(tabId) },
+                        onNewTab = { addNewTab() }
+                    )
+
                     val isHttps = activeTab?.url?.startsWith("https://", ignoreCase = true) == true
                     val isLocal = activeTab?.url?.contains("localhost") == true || activeTab?.url?.contains("127.0.0.1") == true
                     val pillBorderColor by animateColorAsState(
@@ -516,6 +582,29 @@ fun BrowserScreen(
                                         )
                                     }
                                 } else if (hasActivePage) {
+                                    val isCurrentBookmarked = sessionManager.isBookmarked(activeTab?.url)
+                                    if (BrowserFeatureHelpers.shouldRecordVisitedUrl(activeTab?.url)) {
+                                        BrowserBarIconButton(
+                                            icon = if (isCurrentBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                                            contentDescription = if (isCurrentBookmarked) "Remove bookmark" else "Bookmark page",
+                                            onClick = {
+                                                val targetUrl = activeTab?.url.orEmpty()
+                                                val added = sessionManager.toggleBookmark(
+                                                    url = targetUrl,
+                                                    title = activeTab?.title.orEmpty(),
+                                                    context = context
+                                                )
+                                                android.widget.Toast.makeText(
+                                                    context,
+                                                    if (added) "Bookmarked" else "Bookmark removed",
+                                                    android.widget.Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            size = 32.dp,
+                                            iconSize = 18.dp,
+                                            tint = if (isCurrentBookmarked) ClaudeTerracotta else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
                                     val loading = activeTab?.isLoading == true
                                     BrowserBarIconButton(
                                         icon = if (loading) Icons.Rounded.Close else Icons.Rounded.Refresh,
@@ -564,6 +653,20 @@ fun BrowserScreen(
                                 contentDescription = "Open in Chrome",
                                 tint = if (hasActivePage) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
                                 modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(visible = activeTab != null && activeTab.findBarVisible) {
+                        activeTab?.let { tab ->
+                            BrowserFindInPageBar(
+                                query = tab.findQuery,
+                                activeIndex = tab.findActiveIndex,
+                                matchCount = tab.findMatchCount,
+                                onQueryChange = { sessionManager.findInPage(tab, it) },
+                                onPrev = { sessionManager.findNextMatch(tab, forward = false) },
+                                onNext = { sessionManager.findNextMatch(tab, forward = true) },
+                                onClose = { sessionManager.clearFindInPage(tab) }
                             )
                         }
                     }
@@ -725,9 +828,9 @@ fun BrowserScreen(
                     SideEffect {
                         tab.isOnScreen = tabOnScreen
                     }
-                    // A temporary unlock ends as soon as the user leaves this tab or the browser screen
-                    LaunchedEffect(tabOnScreen) {
-                        if (!tabOnScreen) tab.userUnlocked = false
+                    // A temporary unlock ends when the user switches to another tab or leaves the browser screen
+                    LaunchedEffect(isActive, isVisible, hostedInFloating) {
+                        if (!isVisible || (!isActive && !hostedInFloating)) tab.userUnlocked = false
                     }
                     Box(
                         modifier = Modifier
@@ -888,9 +991,13 @@ fun BrowserScreen(
     }
 
     if (showMoreMenu) {
+        val currentBookmarked = sessionManager.isBookmarked(activeTab?.url)
         BrowserMenuSheet(
             activeTab = activeTab,
             hasActivePage = hasActivePage,
+            isBookmarked = currentBookmarked,
+            textZoomPercent = activeTab?.textZoomPercent ?: BrowserFeatureHelpers.DEFAULT_TEXT_ZOOM,
+            downloadsCount = sessionManager.downloads.size,
             onDismiss = { showMoreMenu = false },
             onNewTab = { addNewTab() },
             onReload = {
@@ -908,6 +1015,30 @@ fun BrowserScreen(
                     }
                 }
             },
+            onToggleBookmark = {
+                val url = activeTab?.url.orEmpty()
+                if (hasActivePage && BrowserFeatureHelpers.shouldRecordVisitedUrl(url)) {
+                    val added = sessionManager.toggleBookmark(url, activeTab?.title.orEmpty(), context)
+                    android.widget.Toast.makeText(
+                        context,
+                        if (added) "Bookmarked" else "Bookmark removed",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onFindInPage = {
+                if (activeTab != null && hasActivePage) {
+                    activeTab.findBarVisible = true
+                }
+            },
+            onOpenBookmarks = { showBookmarksSheet = true },
+            onOpenHistory = { showHistorySheet = true },
+            onOpenDownloads = { showDownloadsSheet = true },
+            onChangeZoom = { newZoom ->
+                if (activeTab != null) {
+                    sessionManager.setTextZoom(activeTab, newZoom)
+                }
+            },
             onClearTabCache = {
                 activeTab?.webView?.clearCache(true)
                 android.widget.Toast.makeText(context, "Tab cache cleared", android.widget.Toast.LENGTH_SHORT).show()
@@ -915,6 +1046,83 @@ fun BrowserScreen(
             onAutomationEndpoint = { showCdpEndpoint = true },
             onClearBrowsingData = { showClearDataConfirm = true },
             onCloseBrowser = { onClose() }
+        )
+    }
+
+    if (showBookmarksSheet) {
+        val currentUrl = activeTab?.url.orEmpty()
+        BrowserBookmarksSheet(
+            bookmarks = sessionManager.bookmarks.toList(),
+            currentUrl = currentUrl,
+            currentTitle = activeTab?.title.orEmpty(),
+            isCurrentBookmarked = sessionManager.isBookmarked(currentUrl),
+            hasActivePage = hasActivePage,
+            onToggleCurrentBookmark = {
+                if (hasActivePage && BrowserFeatureHelpers.shouldRecordVisitedUrl(currentUrl)) {
+                    sessionManager.toggleBookmark(currentUrl, activeTab?.title.orEmpty(), context)
+                }
+            },
+            onOpenUrl = { url, newTab ->
+                if (newTab) {
+                    val t = sessionManager.openUrl(url, newTab = true)
+                    activeTabId = t.id
+                } else {
+                    sessionManager.openUrl(url, tabId = activeTabId, newTab = false)
+                }
+            },
+            onRemoveBookmark = { sessionManager.removeBookmark(it, context) },
+            onDismiss = { showBookmarksSheet = false }
+        )
+    }
+
+    if (showHistorySheet) {
+        BrowserHistorySheet(
+            history = sessionManager.visitedHistory.toList(),
+            onOpenUrl = { url, newTab ->
+                if (newTab) {
+                    val t = sessionManager.openUrl(url, newTab = true)
+                    activeTabId = t.id
+                } else {
+                    sessionManager.openUrl(url, tabId = activeTabId, newTab = false)
+                }
+            },
+            onRemoveItem = { sessionManager.removeVisitedHistoryItem(it, context) },
+            onClearAll = { sessionManager.clearVisitedHistory(context) },
+            onDismiss = { showHistorySheet = false }
+        )
+    }
+
+    if (showDownloadsSheet) {
+        BrowserDownloadsSheet(
+            downloads = sessionManager.downloads.toList(),
+            onRefresh = { sessionManager.refreshDownloadStatuses(context) },
+            onOpenSystemDownloads = { openSystemDownloadsApp(context) },
+            onDismiss = { showDownloadsSheet = false }
+        )
+    }
+
+    longPressTarget?.let { (hitType, targetUrl) ->
+        BrowserLinkContextDialog(
+            url = targetUrl,
+            hitTestType = hitType,
+            onOpenInNewTab = {
+                val t = sessionManager.openUrl(targetUrl, newTab = true)
+                activeTabId = t.id
+            },
+            onOpenInCurrentTab = {
+                sessionManager.openUrl(targetUrl, tabId = activeTabId, newTab = false)
+            },
+            onCopyLink = { copyTextToClipboard(context, targetUrl, "Link") },
+            onDownloadLink = { sessionManager.startDownload(context, targetUrl) },
+            onBookmarkLink = {
+                val added = sessionManager.toggleBookmark(targetUrl, BrowserFeatureHelpers.deriveReadableTitle(targetUrl), context)
+                android.widget.Toast.makeText(
+                    context,
+                    if (added) "Bookmarked" else "Bookmark removed",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDismiss = { longPressTarget = null }
         )
     }
 
@@ -1021,11 +1229,20 @@ private fun BrowserBarIconButton(
 private fun BrowserMenuSheet(
     activeTab: BrowserTab?,
     hasActivePage: Boolean,
+    isBookmarked: Boolean,
+    textZoomPercent: Int,
+    downloadsCount: Int,
     onDismiss: () -> Unit,
     onNewTab: () -> Unit,
     onReload: () -> Unit,
     onToggleDesktop: () -> Unit,
     onToggleDevTools: () -> Unit,
+    onToggleBookmark: () -> Unit,
+    onFindInPage: () -> Unit,
+    onOpenBookmarks: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenDownloads: () -> Unit,
+    onChangeZoom: (Int) -> Unit,
     onClearTabCache: () -> Unit,
     onAutomationEndpoint: () -> Unit,
     onClearBrowsingData: () -> Unit,
@@ -1066,6 +1283,7 @@ private fun BrowserMenuSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 20.dp)
         ) {
@@ -1152,7 +1370,140 @@ private fun BrowserMenuSheet(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                BrowserMenuTile(
+                    icon = if (isBookmarked) Icons.Rounded.Bookmark else Icons.Rounded.BookmarkBorder,
+                    label = if (isBookmarked) "Saved" else "Bookmark",
+                    active = isBookmarked,
+                    enabled = hasActivePage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { closeThen(onToggleBookmark) }
+                )
+                BrowserMenuTile(
+                    icon = Icons.Rounded.FindInPage,
+                    label = "Find",
+                    active = activeTab?.findBarVisible == true,
+                    enabled = hasActivePage,
+                    modifier = Modifier.weight(1f),
+                    onClick = { closeThen(onFindInPage) }
+                )
+                BrowserMenuTile(
+                    icon = Icons.Rounded.Bookmarks,
+                    label = "Bookmarks",
+                    modifier = Modifier.weight(1f),
+                    onClick = { closeThen(onOpenBookmarks) }
+                )
+                BrowserMenuTile(
+                    icon = Icons.Outlined.History,
+                    label = "History",
+                    modifier = Modifier.weight(1f),
+                    onClick = { closeThen(onOpenHistory) }
+                )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = groupColor,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.ZoomIn,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Page zoom",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = hasActivePage) {
+                                        onChangeZoom(BrowserFeatureHelpers.stepTextZoom(textZoomPercent, -1))
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("−", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = hasActivePage) {
+                                        onChangeZoom(BrowserFeatureHelpers.DEFAULT_TEXT_ZOOM)
+                                    }
+                            ) {
+                                Text(
+                                    text = "$textZoomPercent%",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.background,
+                                modifier = Modifier
+                                    .size(30.dp)
+                                    .clip(CircleShape)
+                                    .clickable(enabled = hasActivePage) {
+                                        onChangeZoom(BrowserFeatureHelpers.stepTextZoom(textZoomPercent, 1))
+                                    }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text("+", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor
+                    )
+                    BrowserMenuRow(
+                        icon = Icons.Outlined.Download,
+                        title = "Downloads",
+                        subtitle = if (downloadsCount > 0) "$downloadsCount file(s) in this session"
+                        else "View and track downloaded files",
+                        onClick = { closeThen(onOpenDownloads) }
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             Surface(
                 shape = RoundedCornerShape(18.dp),

@@ -11,10 +11,11 @@ enum class AgentKind(
     OPENCODE("Aura Free Models", "Free cloud & everyday coding"),
     CODEX("Intelligent", "Precision logic & verification"),
     DSH("Open Aura IDE", "Add your API key and build amazing tools"),
+    ZCODE("ZCode", "Z.ai / BigModel GLM & multi-provider coding CLI"),
     API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys");
 
     companion object {
-        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, API_KEY)
+        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, ZCODE, API_KEY)
 
         /**
          * Dynamic list of agents for the `+` switcher sheet.

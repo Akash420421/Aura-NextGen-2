@@ -221,8 +221,9 @@ fun ChatScreen(
     val isCodexChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.CODEX
     val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
     val isDshChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.DSH
+    val isZcodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.ZCODE
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -246,6 +247,10 @@ fun ChatScreen(
     val dshPending by dshBackend.pendingApprovals.collectAsState()
     val dshState by dshBackend.state.collectAsState()
     val dshStatus by dshBackend.status.collectAsState()
+    val zcodeBackend = viewModel.zcodeBackend
+    val zcodePending by zcodeBackend.pendingApprovals.collectAsState()
+    val zcodeState by zcodeBackend.chatState.collectAsState()
+    val zcodeStatus by zcodeBackend.status.collectAsState()
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
@@ -749,7 +754,25 @@ fun ChatScreen(
             onRetry = { viewModel.dshBackend.retryConnections() }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, apiKeyEntry)
+    val zcodeEntry = if (com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents) {
+        com.example.gemini.ui.agents.zcodeStatusEntry(
+            state = zcodeState,
+            status = zcodeStatus,
+            serverRestarting = serverRestarting,
+            inStartupGrace = isInitialGracePeriod,
+            onSetup = {
+                overlay.zcodeSettingsPage = when (zcodeState) {
+                    com.example.gemini.data.agent.zcode.ZcodeState.NOT_INSTALLED,
+                    com.example.gemini.data.agent.zcode.ZcodeState.NODE_MISSING -> com.example.gemini.ui.zcode.ZcodeSettingsPage.RUNTIME
+                    else -> com.example.gemini.ui.zcode.ZcodeSettingsPage.ACCOUNT
+                }
+                overlay.showSettingsDialog = true
+            },
+            onRestartServer = restartLocalServer,
+            onRetry = { zcodeBackend.retryConnections() }
+        )
+    } else null
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -894,7 +917,8 @@ fun ChatScreen(
     val allSlashCommands by com.example.gemini.data.remote.SlashCommandsCache.commands.collectAsState()
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
     val dshSlashCommands by dshBackend.slashCommands.collectAsState()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
+    val zcodeSlashCommands by zcodeBackend.slashCommands.collectAsState()
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isZcodeChat) zcodeSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
 
     val isVoiceChat = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
         conv = currentConv,
@@ -1417,6 +1441,7 @@ fun ChatScreen(
     // or non-dev image-generation skeleton is already rendering in the feed.
     val waitingForUser = (isClaudeChat && claudePending.isNotEmpty()) || (isOpenCodeChat && openCodePending.isNotEmpty()) || (isCodexChat && codexPending.isNotEmpty()) ||
         (isDshChat && dshPending.isNotEmpty()) ||
+        (isZcodeChat && zcodePending.isNotEmpty()) ||
         lastToolCalls.any { it.status == "PENDING_APPROVAL" || it.status == "AWAITING_CHOICE" }
     val hasActiveStreamingThought = feedItems.any { item ->
         item is ChatFeedItem.AssistantBlock &&
@@ -1465,6 +1490,12 @@ fun ChatScreen(
         enabledModels.find { it.id == selectedModelId } ?: AiModel(
             id = selectedModelId.ifBlank { "default" },
             displayName = if (selectedModelId.isNotBlank()) selectedModelId else "Choose model",
+            family = com.example.gemini.domain.model.ModelFamily.OTHER
+        )
+    } else if (isZcodeChat) {
+        enabledModels.find { it.id == selectedModelId } ?: AiModel(
+            id = selectedModelId.ifBlank { "default" },
+            displayName = if (selectedModelId.isNotBlank()) selectedModelId.substringAfter('/') else "Choose model",
             family = com.example.gemini.domain.model.ModelFamily.OTHER
         )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
@@ -1650,9 +1681,11 @@ fun ChatScreen(
         codexEntry = codexEntry,
         apiKeyEntry = apiKeyEntry,
         dshEntry = dshEntry,
+        zcodeEntry = zcodeEntry,
         openCodeStatus = openCodeStatus,
         codexStatus = codexStatus,
         dshStatus = dshStatus,
+        zcodeStatus = zcodeStatus,
         isAgyChat = isAgyChat,
         isClaudeChat = isClaudeChat,
         isCodexChat = isCodexChat,
@@ -1811,6 +1844,7 @@ fun ChatScreen(
                         codex = codexEntry,
                         codexEmail = codexAccount?.email,
                         dsh = dshEntry,
+                        zcode = zcodeEntry,
                         directApi = apiKeyEntry
                     )
                 },
@@ -1820,6 +1854,7 @@ fun ChatScreen(
                             if (viewModel.openCodeBackend.conversations.value.any { it.id == id }) viewModel.loadOpenCodeMessages(id)
                             else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
                             else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
+                            else if (viewModel.zcodeBackend.conversations.value.any { it.id == id }) viewModel.loadZcodeMessages(id)
                             else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
@@ -2571,6 +2606,7 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.CODEX -> "Intelligent"
                                             com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free"
                                             com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek"
+                                            com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
                                         }
@@ -2584,6 +2620,7 @@ fun ChatScreen(
                             val needsAgentSetup = (isClaudeChat && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.READY) ||
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
                                 (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) ||
+                                (isZcodeChat && zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.READY) ||
                                 (isApiKeyChat && directApiConfigured.isEmpty())
                             if (isAuraHome && !needsAgentSetup) {
                                 com.example.gemini.ui.home.AuraChatWelcome(
@@ -2687,12 +2724,37 @@ fun ChatScreen(
                                             overlay.showSettingsDialog = true
                                         }
                                     )
+                                } else if (isZcodeChat && zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.READY) {
+                                    com.example.gemini.ui.agents.AgentSetupPrompt(
+                                        agent = com.example.gemini.domain.model.AgentKind.ZCODE,
+                                        title = when (zcodeState) {
+                                            com.example.gemini.data.agent.zcode.ZcodeState.CHECKING -> "Starting ZCode…"
+                                            com.example.gemini.data.agent.zcode.ZcodeState.NOT_INSTALLED -> "ZCode runtime needs setup"
+                                            com.example.gemini.data.agent.zcode.ZcodeState.NODE_MISSING -> "Node.js 24+ required"
+                                            com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT -> "Sign in to ZCode"
+                                            else -> "ZCode is unavailable"
+                                        },
+                                        message = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING)
+                                            "Waiting for the local bridge to report ZCode status."
+                                        else zcodeEntry?.detail ?: zcodeState.label,
+                                        statusColor = zcodeEntry?.color,
+                                        actionLabel = zcodeEntry?.action?.label ?: "Open ZCode Settings",
+                                        onAction = {
+                                            if (zcodeEntry?.action != null) zcodeEntry.action.onClick()
+                                            else {
+                                                overlay.zcodeSettingsPage = com.example.gemini.ui.zcode.ZcodeSettingsPage.ACCOUNT
+                                                overlay.showSettingsDialog = true
+                                            }
+                                        },
+                                        secondaryLabel = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING) null else "Server logs",
+                                        onSecondary = { overlay.showLocalServerOutputDialog = true }
+                                    )
                                 } else if (com.example.gemini.ui.dsh.isDshChatOnScreen() && com.example.gemini.ui.dsh.dshStateOnScreen() != com.example.gemini.data.agent.dsh.DshState.READY) {
                                     com.example.gemini.ui.dsh.DshSetupPromptOnScreen(
                                         entry = agentEntries.firstOrNull { it.agent == com.example.gemini.domain.model.AgentKind.DSH },
                                         onServerLogs = { overlay.showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -3002,7 +3064,7 @@ fun ChatScreen(
                                     if (showWorkingRow) {
                                         item(key = "working_spinner", contentType = "working_spinner") {
                                             com.example.gemini.ui.components.AgentWorkingSpinner(
-                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
+                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (isZcodeChat) com.example.gemini.ui.components.ZcodeAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
                                                 compacting = (isClaudeChat && claudeCompacting) || (isAgyChat && agyCompacting),
                                                 // leaves in the frame the reply's footer arrives, which fades in in its place
                                                 modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
@@ -3134,6 +3196,7 @@ fun ChatScreen(
                         lastSlashRefresh = now
                         when {
                             isCodexChat -> codexBackend.refreshSkills()
+                            isZcodeChat -> zcodeBackend.refreshSkills()
                             com.example.gemini.ui.dsh.dshChatOnScreenNow() -> viewModel.dshBackend.refreshSkills()
                             isAgyChat && !com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
                                 conv = currentConv,
@@ -3622,6 +3685,22 @@ fun ChatScreen(
                         }
                     )
                 }
+                if (isZcodeChat && !auraHomeVoice) {
+                    com.example.gemini.ui.zcode.ZcodeApprovalPanel(backend = zcodeBackend)
+                    if (messages.isNotEmpty() && !serverRestarting) {
+                        com.example.gemini.ui.zcode.ZcodeStatusBanner(
+                            backend = zcodeBackend,
+                            onOpenSettings = { page ->
+                                overlay.zcodeSettingsPage = page
+                                overlay.showSettingsDialog = true
+                            }
+                        )
+                    }
+                    com.example.gemini.ui.zcode.ZcodeControlsStrip(
+                        backend = zcodeBackend,
+                        onSelectModel = { overlay.showModelSelector = true }
+                    )
+                }
                 if (com.example.gemini.ui.dsh.isDshChatOnScreen() && !auraHomeVoice) {
                     com.example.gemini.ui.dsh.DshControlsStripOnScreen()
                 }
@@ -3684,15 +3763,20 @@ fun ChatScreen(
                         com.example.gemini.ui.claude.ReadOnlySubagentNote(currentConv?.subagentTypeName)
                     } else ChatInputBar(
                         isOnline = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) !com.example.gemini.ui.dsh.dshStateOnScreen().isBlocking
+                            else if (isZcodeChat) !zcodeState.isBlocking
                             else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.OFFLINE && codexState != com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED && codexState != com.example.gemini.data.agent.codex.CodexState.DISABLED && codexState != com.example.gemini.data.agent.codex.CodexState.OUTDATED
                             else if (isOpenCodeChat) !openCodeState.isBlocking
                             else if (isClaudeChat) !claudeState.isBlocking
                             else if (isApiKeyChat) directApiConfigured.isNotEmpty()
                             else systemConnectionState.canSend,
-                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
                             com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "Open Aura IDE is not installed yet. See Settings → Open Aura IDE."
                             com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use Open Aura IDE."
+                            else -> "The server is offline. Start it to send messages."
+                        } else if (isZcodeChat) when (zcodeState) {
+                            com.example.gemini.data.agent.zcode.ZcodeState.NOT_INSTALLED, com.example.gemini.data.agent.zcode.ZcodeState.NODE_MISSING -> "ZCode needs runtime setup. See Settings → ZCode."
+                            com.example.gemini.data.agent.zcode.ZcodeState.DISABLED, com.example.gemini.data.agent.zcode.ZcodeState.OUTDATED -> "Restart the server to use ZCode."
                             else -> "The server is offline. Start it to send messages."
                         } else if (isCodexChat) when (codexState) {
                             com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Intelligent CLI is not installed yet. See Settings → Intelligent."
@@ -3726,6 +3810,12 @@ fun ChatScreen(
                         isBackgroundActive = isBackgroundActive,
                         onSendMessage = { text ->
                             if (com.example.gemini.ui.dsh.runDshAppCommand(text) { overlay.showModelSelector = true }) {
+                                viewModel.clearDraft(activeConversationKey)
+                                inputState.clearText()
+                                return@ChatInputBar
+                            }
+                            if (isZcodeChat && attachments.isEmpty() && text.trim().equals("/model", ignoreCase = true)) {
+                                overlay.showModelSelector = true
                                 viewModel.clearDraft(activeConversationKey)
                                 inputState.clearText()
                                 return@ChatInputBar
@@ -3784,9 +3874,9 @@ fun ChatScreen(
                             viewModel.transcribeAudioFile(file, onDone, onError)
                         },
                         isTranscribingAudio = isTranscribingAudio,
-                        speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
-                        // Claude, Codex and DeepSeek Harness take text: a voice note becomes text
-                        voiceNotesAsText = isClaudeChat || isCodexChat || com.example.gemini.ui.dsh.isDshChatOnScreen(),
+                        speechManager = if (isClaudeChat) viewModel.claudeVoice else if (isCodexChat || isOpenCodeChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) viewModel.codexVoice else viewModel.speechManager,
+                        // Claude, Codex, ZCode and DeepSeek Harness take text: a voice note becomes text
+                        voiceNotesAsText = isClaudeChat || isCodexChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen(),
                         voiceEnabled = !isOpenCodeChat,
                         cascadeId = activeConversationKey,
                         focusRequester = chatInputFocusRequester,

@@ -135,6 +135,8 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
     DSH("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
     DSH_PAGE("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
+    ZCODE("ZCode", "Account OAuth, providers & API keys, runtime & skills"),
+    ZCODE_PAGE("ZCode", "Account OAuth, providers & API keys, runtime & skills"),
     API_KEY("API key", "Use your own key with any provider"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
@@ -206,6 +208,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
         OPENCODE_PAGE -> OPENCODE
         CODEX_PAGE -> CODEX
         DSH_PAGE -> DSH
+        ZCODE_PAGE -> ZCODE
         TERMUX_API, X11_DESKTOP -> TERMUX_SUPPORT
         REA_GROUPS -> REA
         GLOBAL_CONTEXT, AGENT_MEMORY -> AGENTS
@@ -357,6 +360,8 @@ fun SettingsDialog(
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     initialDshPage: com.example.gemini.ui.dsh.DshSettingsPage? = null,
+    zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
+    initialZcodePage: com.example.gemini.ui.zcode.ZcodeSettingsPage? = null,
     /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */
     initialSection: SettingsSection? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
@@ -370,12 +375,13 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage, claude, openCode, codex, dsh) {
+    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage, initialZcodePage, claude, openCode, codex, dsh, zcode) {
         initialSection ?: when {
             initialClaudePage != null && claude != null -> SettingsSection.CLAUDE_PAGE
             initialOpenCodePage != null && openCode != null -> SettingsSection.OPENCODE_PAGE
             initialCodexPage != null && codex != null -> SettingsSection.CODEX_PAGE
             initialDshPage != null && dsh != null -> SettingsSection.DSH_PAGE
+            initialZcodePage != null && zcode != null -> SettingsSection.ZCODE_PAGE
             else -> SettingsSection.MAIN
         }
     }
@@ -403,6 +409,13 @@ fun SettingsDialog(
             if (nav.current != SettingsSection.DSH_PAGE) nav.push(SettingsSection.DSH_PAGE)
         }
     }
+    var zcodePage by remember { mutableStateOf(initialZcodePage ?: com.example.gemini.ui.zcode.ZcodeSettingsPage.ACCOUNT) }
+    LaunchedEffect(initialZcodePage) {
+        if (initialZcodePage != null && zcode != null) {
+            zcodePage = initialZcodePage
+            if (nav.current != SettingsSection.ZCODE_PAGE) nav.push(SettingsSection.ZCODE_PAGE)
+        }
+    }
     LaunchedEffect(initialSection) {
         if (initialSection != null && nav.current != initialSection) {
             nav.push(initialSection)
@@ -427,6 +440,8 @@ fun SettingsDialog(
                 codex != null && com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
             SettingsSection.DSH, SettingsSection.DSH_PAGE ->
                 dsh != null && com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
+            SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE ->
+                zcode != null && com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD,
@@ -439,7 +454,7 @@ fun SettingsDialog(
     }
     var searchIndex by remember { mutableStateOf<SettingsSearchIndex?>(null) }
     val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, dsh, developerOn) {
+    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, dsh, zcode, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(Dispatchers.Default) {
             runCatching {
                 SettingsSearchData.build(searchAvailable, SettingsSearchData.dynamic(mcpNames))
@@ -480,6 +495,9 @@ fun SettingsDialog(
             }
             SettingsSection.DSH_PAGE -> e.page?.let { p ->
                 com.example.gemini.ui.dsh.DshSettingsPage.entries.firstOrNull { it.name == p }?.let { dshPage = it }
+            }
+            SettingsSection.ZCODE_PAGE -> e.page?.let { p ->
+                com.example.gemini.ui.zcode.ZcodeSettingsPage.entries.firstOrNull { it.name == p }?.let { zcodePage = it }
             }
             else -> Unit
         }
@@ -537,10 +555,11 @@ fun SettingsDialog(
                     val isOpenCodePage = currentSection == SettingsSection.OPENCODE_PAGE && openCode != null
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
                     val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
+                    val isZcodePage = currentSection == SettingsSection.ZCODE_PAGE && zcode != null
                     Column {
                         Text(
                             text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "Open Aura IDE · ${dshPage.title}" else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "Open Aura IDE · ${dshPage.title}" else if (isZcodePage) "ZCode · ${zcodePage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface,
@@ -550,7 +569,7 @@ fun SettingsDialog(
                         if (currentSection != SettingsSection.MAIN) {
                             Text(
                                 text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else currentSection.subtitle,
+                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else if (isZcodePage) zcodePage.subtitle else currentSection.subtitle,
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                                 maxLines = 1,
@@ -626,6 +645,7 @@ fun SettingsDialog(
                         openCode = openCode,
                         codex = codex,
                         dsh = dsh,
+                        zcode = zcode,
                         directApi = directApi,
                         onSearch = { searchOpen = true },
                         onNavigate = { nav.push(it) }
@@ -943,6 +963,15 @@ fun SettingsDialog(
                             onOpenReaGroups = { nav.push(SettingsSection.REA_GROUPS) }
                         )
                     }
+                    SettingsSection.ZCODE -> if (zcode != null) {
+                        com.example.gemini.ui.zcode.ZcodeSettingsGroup(zcode, cardBg) { page ->
+                            zcodePage = page
+                            nav.push(SettingsSection.ZCODE_PAGE)
+                        }
+                    }
+                    SettingsSection.ZCODE_PAGE -> if (zcode != null) {
+                        com.example.gemini.ui.zcode.ZcodeSettingsScreen(zcode, zcodePage)
+                    }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         com.example.gemini.ui.opencode.OpenCodeSettingsScreen(
                             openCode, openCodePage,
@@ -1101,6 +1130,7 @@ private fun MainSettingsMenu(
     openCode: com.example.gemini.data.agent.opencode.OpenCodeChatBackend? = null,
     codex: com.example.gemini.data.agent.codex.CodexChatBackend? = null,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
+    zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
@@ -1114,6 +1144,8 @@ private fun MainSettingsMenu(
     val codexState = codex?.state?.collectAsState()?.value
     val dshOn = com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
     val dshState = dsh?.state?.collectAsState()?.value
+    val zcodeOn = com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
+    val zcodeState = zcode?.chatState?.collectAsState()?.value
     val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
     val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
     val c = com.example.gemini.theme.AppColors
@@ -1226,6 +1258,8 @@ private fun MainSettingsMenu(
                         if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
                     if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, com.example.gemini.ui.components.DshAccent, dshState?.label,
                         if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
+                    if (zcode != null && zcodeOn) row(SettingsSection.ZCODE, Icons.Outlined.Bolt, com.example.gemini.ui.components.ZcodeAccent, zcodeState?.label,
+                        if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.READY) QuotaGreen else c.warning) else null,
                     if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
                     if (directApi != null && directApiOn) row(
                         SettingsSection.API_KEY,

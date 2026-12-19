@@ -566,5 +566,6 @@ private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): Imag
     com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.Bolt
     com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
     com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
+    com.example.gemini.domain.model.AgentKind.ZCODE -> Icons.Outlined.Bolt
     com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
 }

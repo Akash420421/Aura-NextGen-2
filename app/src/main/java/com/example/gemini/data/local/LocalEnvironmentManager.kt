@@ -2272,6 +2272,77 @@ object LocalEnvironmentManager {
         }
     }
 
+    /**
+     * Extracts the bundled ZCode CLI runtime archive (`assets/zcode/zcode-runtime.tar.xz`)
+     * into `~/.local/share/zcode/current/` when missing or when `VERSION` differs.
+     */
+    fun extractZcodeRuntimeAsset(
+        context: Context,
+        homeDir: File = getHomeDir(context)
+    ): Boolean {
+        val assetPath = "zcode/zcode-runtime.tar.xz"
+        val shareDir = File(homeDir, ".local/share/zcode")
+        val targetDir = File(shareDir, "current")
+        val entryFile = File(targetDir, "zcode.cjs")
+        val versionFile = File(targetDir, "VERSION")
+        val expectedVersion = "0.18.4"
+        if (entryFile.isFile && runCatching { versionFile.readText().trim() }.getOrNull() == expectedVersion) {
+            return true
+        }
+        val inStream = try {
+            context.assets.open(assetPath)
+        } catch (_: Exception) {
+            return entryFile.isFile
+        }
+        return try {
+            val stageDir = File(shareDir, "current.unpacking")
+            if (stageDir.exists()) stageDir.deleteRecursively()
+            stageDir.mkdirs()
+
+            org.tukaani.xz.XZInputStream(BufferedInputStream(inStream, 64 * 1024)).use { rawStream ->
+                TarArchiveInputStream(rawStream).use { tarIn ->
+                    var entry: TarArchiveEntry? = tarIn.nextEntry
+                    while (entry != null) {
+                        val rel = entry.name.removePrefix("./")
+                        if (rel.isNotBlank() && rel != "/" && !rel.contains("..")) {
+                            val outFile = File(stageDir, rel)
+                            if (entry.isDirectory) {
+                                outFile.mkdirs()
+                            } else if (!entry.isSymbolicLink) {
+                                outFile.parentFile?.mkdirs()
+                                FileOutputStream(outFile).use { fos -> tarIn.copyTo(fos) }
+                                outFile.setReadable(true, false)
+                                if (rel == "zcode.cjs") outFile.setExecutable(true, false)
+                            }
+                        }
+                        entry = tarIn.nextEntry
+                    }
+                }
+            }
+            if (!File(stageDir, "zcode.cjs").isFile) {
+                stageDir.deleteRecursively()
+                return false
+            }
+            if (targetDir.exists()) targetDir.deleteRecursively()
+            if (!stageDir.renameTo(targetDir)) {
+                stageDir.copyRecursively(targetDir, overwrite = true)
+                stageDir.deleteRecursively()
+            }
+            val binDir = File(homeDir, ".local/bin").apply { mkdirs() }
+            val shBin = File(getPrefixDir(context), "bin/sh").takeIf { it.isFile }?.absolutePath ?: "/system/bin/sh"
+            val nodeBin = File(getPrefixDir(context), "bin/node").takeIf { it.isFile }?.absolutePath ?: "node"
+            File(binDir, "zcode").apply {
+                writeText("#!$shBin\nexec \"$nodeBin\" \"${targetDir.absolutePath}/zcode.cjs\" \"$@\"\n")
+                setExecutable(true, false)
+            }
+            Log.i(TAG, "✓ Unpacked bundled ZCode runtime into ${targetDir.absolutePath}")
+            true
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed extracting bundled ZCode runtime: ${e.message}")
+            entryFile.isFile
+        }
+    }
+
     private fun readAndroidNameservers(): List<String> {
         val ips = LinkedHashSet<String>()
         listOf("net.dns1", "net.dns2", "net.dns3").forEach { prop ->
@@ -3102,6 +3173,7 @@ done
         if (!ldLinux.exists()) {
             extractGlibcMinAsset(context, prefixDir)
         }
+        extractZcodeRuntimeAsset(context, getHomeDir(context))
 
         configureGlibcRuntimeFiles(context, prefixDir, getEtcDir(context), getHomeDir(context))
         return ldLinux.exists()
@@ -3505,6 +3577,7 @@ export LC_ALL="en_US.UTF-8"
 
         // Extract bundled minimal glibc runtime (1.7MB) if available
         extractGlibcMinAsset(context, prefixDir)
+        extractZcodeRuntimeAsset(context, homeDir)
 
         // Configure Glibc DNS, NSS resolver, and com.termux path patches via shared helper
         configureGlibcRuntimeFiles(context, prefixDir, etcDir, homeDir)

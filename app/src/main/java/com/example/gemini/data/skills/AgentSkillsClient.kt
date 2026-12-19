@@ -109,6 +109,7 @@ object AgentSkillsClient {
         AgentKind.AGY -> "agy"
         AgentKind.OPENCODE -> "opencode"
         AgentKind.DSH -> "dsh"
+        AgentKind.ZCODE -> "zcode"
         AgentKind.API_KEY -> "api_key"
     }
 

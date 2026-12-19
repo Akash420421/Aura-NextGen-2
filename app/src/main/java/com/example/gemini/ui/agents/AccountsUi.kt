@@ -184,9 +184,10 @@ fun AccountsButton(
     codex: AgentStatusEntry? = null,
     codexEmail: String? = null,
     dsh: AgentStatusEntry? = null,
+    zcode: AgentStatusEntry? = null,
     directApi: AgentStatusEntry? = null
 ) {
-    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, directApi)
+    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi)
     val needsSignIn = entries.any { it.isSignedOut }
     Surface(
         onClick = onClick,
@@ -256,6 +257,9 @@ fun AccountsDialog(
     dsh: AgentStatusEntry? = null,
     dshFacts: List<String> = emptyList(),
     onDshSettings: () -> Unit = {},
+    zcode: AgentStatusEntry? = null,
+    zcodeFacts: List<String> = emptyList(),
+    onZcodeSettings: () -> Unit = {},
     directApi: AgentStatusEntry? = null,
     directApiFacts: List<String> = emptyList(),
     onDirectApiSettings: () -> Unit = {}
@@ -405,6 +409,24 @@ fun AccountsDialog(
                                     entry.action.onClick()
                                 } else {
                                     onDshSettings()
+                                }
+                                onDismiss()
+                            }
+                        )
+                    }
+
+                    zcode?.let { entry ->
+                        SlimTierRow(
+                            entry = entry,
+                            avatar = { AccountAvatar(AgentKind.ZCODE, entry, null, size = 38.dp) },
+                            title = "ZCode",
+                            subtitle = if (entry.isReady) zcodeFacts.joinToString(" · ").ifBlank { "Connected & ready" } else entry.detail ?: "Tap to configure",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
+                            onClick = {
+                                if (!entry.isReady && entry.action != null) {
+                                    entry.action.onClick()
+                                } else {
+                                    onZcodeSettings()
                                 }
                                 onDismiss()
                             }

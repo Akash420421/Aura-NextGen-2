@@ -383,6 +383,10 @@ func agentName(agent string) string {
 		return "OpenCode"
 	case "agy":
 		return "Antigravity"
+	case "dsh":
+		return "Open Aura IDE"
+	case "zcode":
+		return "ZCode"
 	case "", "user":
 		return "User"
 	}

@@ -29,6 +29,7 @@ object HomeIcons {
         AgentKind.CODEX -> 0xFF8B5CF6.toInt()
         AgentKind.API_KEY -> 0xFF0EA5E9.toInt()
         AgentKind.DSH -> 0xFF4D6BFE.toInt()
+        AgentKind.ZCODE -> 0xFF0891B2.toInt()
     }
 
     fun agentLabel(agent: AgentKind): String = when (agent) {
@@ -38,6 +39,7 @@ object HomeIcons {
         AgentKind.CODEX -> "Codex"
         AgentKind.API_KEY -> "API key"
         AgentKind.DSH -> "Open Aura IDE"
+        AgentKind.ZCODE -> "ZCode"
     }
 
     /** One or two letters for a chat: the first letters of its first two words ("Fix login bug" → "FL"). */

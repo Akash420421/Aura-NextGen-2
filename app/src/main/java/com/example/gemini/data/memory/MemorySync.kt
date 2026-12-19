@@ -119,6 +119,7 @@ object MemorySync {
                 AgentKind.OPENCODE -> vm.loadOpenCodeMessages(c.id)
                 AgentKind.CODEX -> vm.loadCodexMessages(c.id)
                 AgentKind.DSH -> vm.loadDshMessages(c.id)
+                AgentKind.ZCODE -> vm.loadZcodeMessages(c.id)
                 AgentKind.API_KEY -> vm.loadDirectApiMessages(c.id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(c.id).getOrNull().orEmpty()
