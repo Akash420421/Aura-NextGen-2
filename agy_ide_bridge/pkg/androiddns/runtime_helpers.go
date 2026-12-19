@@ -1,6 +1,7 @@
 package androiddns
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"debug/elf"
@@ -415,4 +416,21 @@ func LoopbackConnectProxyURL() string {
 		go func() { _ = srv.Serve(ln) }()
 	})
 	return proxyURL
+}
+
+func readNameservers(path string) []string {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) >= 2 && fields[0] == "nameserver" && net.ParseIP(fields[1]) != nil {
+			out = append(out, net.JoinHostPort(fields[1], "53"))
+		}
+	}
+	return out
 }
