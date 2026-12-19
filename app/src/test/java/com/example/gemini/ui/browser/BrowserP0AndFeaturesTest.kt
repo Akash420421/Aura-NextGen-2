@@ -46,9 +46,9 @@ class BrowserP0AndFeaturesTest {
     @Test
     fun `SharedWindowLockTracker releaseTabEverywhere cleans closed tab safely`() {
         val tracker = SharedWindowLockTracker()
-        tracker.acquire(1, "tab1", softInputMode = 32, altFocusableIm = false)
-        tracker.acquire(2, "tab1", softInputMode = 16, altFocusableIm = false)
-        tracker.acquire(2, "tab2", softInputMode = 48, altFocusableIm = true)
+        tracker.acquire(1, "tab1", currentSoftInputMode = 32, currentAltFocusableIm = false)
+        tracker.acquire(2, "tab1", currentSoftInputMode = 16, currentAltFocusableIm = false)
+        tracker.acquire(2, "tab2", currentSoftInputMode = 48, currentAltFocusableIm = true)
 
         val restored = tracker.releaseTabEverywhere("tab1")
         // Window 1 only had tab1 so baseline is returned; Window 2 still has tab2
