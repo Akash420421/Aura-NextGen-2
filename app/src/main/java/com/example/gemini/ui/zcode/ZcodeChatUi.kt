@@ -100,7 +100,7 @@ fun ZcodeControlsStrip(
     if (showModeSheet) {
         ClaudePickerSheet(
             title = "ZCode Mode",
-            subtitle = "Execution and tool permission policy",
+            detail = "Execution and tool permission policy",
             onDismiss = { showModeSheet = false },
             agent = AgentKind.ZCODE
         ) {

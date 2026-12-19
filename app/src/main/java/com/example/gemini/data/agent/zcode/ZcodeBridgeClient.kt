@@ -150,22 +150,17 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
 
     private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/zcode" + path
 
-    private fun authed(req: Request.Builder): Request.Builder {
-        AuthPreferences.authToken?.takeIf { it.isNotBlank() }?.let {
-            req.addHeader("Authorization", "Bearer $it")
-        }
-        return req
-    }
+    private fun authed(req: Request.Builder): Request.Builder = req
 
     private suspend fun getText(path: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = authed(Request.Builder().url(url(path)).get()).build()
-        bridge.httpClient.newCall(req).execute().use { resp ->
+        bridge.client.newCall(req).execute().use { resp ->
             resp.code to resp.body?.string().orEmpty()
         }
     }
 
     private suspend fun postJson(path: String, body: JsonObject, timeoutSec: Long = 120): Pair<Int, String> = withContext(Dispatchers.IO) {
-        val client = if (timeoutSec == 120L) bridge.httpClient else bridge.httpClient.newBuilder()
+        val client = if (timeoutSec == 120L) bridge.client else bridge.client.newBuilder()
             .readTimeout(timeoutSec, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .build()
@@ -181,7 +176,7 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
 
     private suspend fun deletePath(path: String): Pair<Int, String> = withContext(Dispatchers.IO) {
         val req = authed(Request.Builder().url(url(path)).delete()).build()
-        bridge.httpClient.newCall(req).execute().use { resp ->
+        bridge.client.newCall(req).execute().use { resp ->
             resp.code to resp.body?.string().orEmpty()
         }
     }
@@ -221,7 +216,7 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         val (code, text) = postJson("/rpc", body, timeoutSec = (timeoutMs / 1000L + 15L).coerceAtLeast(30L))
         if (code == 503) throw ZcodeUnavailableException("ZCode is disabled on the bridge", disabled = true)
         if (code == 404) throw ZcodeUnavailableException("Bridge does not support ZCode yet", outdated = true)
-        val obj = runCatching { ZcodeJson.parseToJsonElement(text).o }.getOrNull()
+        val obj = runCatching { ZcodeJson.parseToJsonElement(text).obj() }.getOrNull()
             ?: throw ZcodeRpcException("Invalid ZCode RPC response (HTTP $code): ${text.take(200)}", unavailable = true)
         if (obj.bool("success") != true) {
             val err = obj.str("error") ?: "ZCode RPC $method failed"
@@ -325,13 +320,13 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         val base = AuthPreferences.currentBridgeWsUrl.trimEnd('/')
         val wsUrl = "$base/api/zcode/ws" + if (since != null && since >= 0L) "?since=$since" else ""
         val req = authed(Request.Builder().url(wsUrl)).build()
-        val socket = bridge.wsClient.newWebSocket(req, object : WebSocketListener() {
+        val socket = bridge.client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 trySend(ZcodeSocketEvent.Opened)
             }
 
             override fun onMessage(webSocket: WebSocket, text: String) {
-                val obj = runCatching { ZcodeJson.parseToJsonElement(text).o }.getOrNull() ?: return
+                val obj = runCatching { ZcodeJson.parseToJsonElement(text).obj() }.getOrNull() ?: return
                 trySend(ZcodeSocketEvent.Frame(obj))
             }
 

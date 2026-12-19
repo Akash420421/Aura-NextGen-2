@@ -1700,7 +1700,7 @@ class BrowserSessionManager private constructor() {
             }
             setOnLongClickListener { view ->
                 val wv = view as? WebView ?: return@setOnLongClickListener false
-                if (tab.isLockedFromUser) return@setOnLongClickListener false
+                if (tab.blocksUserInput || tab.agentLocked || tab.agentInputLock) return@setOnLongClickListener false
                 val result = wv.hitTestResult
                 val type = result.type
                 val isLinkOrImage = type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||

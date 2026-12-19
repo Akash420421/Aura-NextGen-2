@@ -370,12 +370,12 @@ class ZcodeChatBackend(
                 }
                 put("limit", 40)
             }
-        ).o ?: return
+        ).obj() ?: return
         val sessions = res.a("sessions").orEmpty()
         val mapped = sessions.mapNotNull { el ->
-            val s = el.o ?: return@mapNotNull null
+            val s = el.obj() ?: return@mapNotNull null
             val sid = s.str("sessionId") ?: s.str("id") ?: return@mapNotNull null
-            val ws = s.obj("workspace")?.str("workspacePath").orEmpty()
+            val ws = s.o("workspace")?.str("workspacePath").orEmpty()
             val title = s.str("title")?.takeIf { it.isNotBlank() } ?: "ZCode Chat"
             Conversation(
                 id = sid,
@@ -419,9 +419,9 @@ class ZcodeChatBackend(
                 put("mode", prefs.permissionMode.value)
                 put("titleGenerationEnabled", true)
             }
-            val created = client.rpc("session/create", createParams).o
+            val created = client.rpc("session/create", createParams).obj()
                 ?: throw ZcodeRpcException("Empty session/create response")
-            val realSid = created.obj("session")?.str("sessionId")
+            val realSid = created.o("session")?.str("sessionId")
                 ?: throw ZcodeRpcException("Missing sessionId from ZCode")
             runCatching {
                 client.rpc(
@@ -519,7 +519,7 @@ class ZcodeChatBackend(
                             })
                         }
                     }
-                ).o
+                ).obj()
                 runCatching {
                     client.rpc(
                         "session/subscribe",
@@ -530,7 +530,7 @@ class ZcodeChatBackend(
                         }
                     )
                 }
-                val readRes = client.rpc("session/read", buildJsonObject { put("sessionId", id) }).o ?: res
+                val readRes = client.rpc("session/read", buildJsonObject { put("sessionId", id) }).obj() ?: res
                 readRes?.let { applySessionMetadataAndMessages(id, it) }
             } catch (e: Throwable) {
                 _conversationError.value = e.message ?: "Failed to load ZCode session"
@@ -567,9 +567,9 @@ class ZcodeChatBackend(
                         put("mode", prefs.permissionMode.value)
                         put("titleGenerationEnabled", true)
                     }
-                    val created = client.rpc("session/create", createParams).o
+                    val created = client.rpc("session/create", createParams).obj()
                         ?: throw ZcodeRpcException("Empty session/create response")
-                    val sessObj = created.obj("session")
+                    val sessObj = created.o("session")
                     realSid = sessObj?.str("sessionId")
                         ?: throw ZcodeRpcException("Missing sessionId from ZCode")
 
@@ -649,6 +649,7 @@ class ZcodeChatBackend(
                 .map { sk ->
                     com.example.gemini.data.remote.SlashCommandItem(
                         name = sk.name,
+                        command = "/${sk.name}",
                         description = sk.description.orEmpty(),
                         type = "skill"
                     )
@@ -660,7 +661,7 @@ class ZcodeChatBackend(
     suspend fun loadMessages(conversationId: String): List<ChatMessage> {
         if (conversationId.startsWith("zcode_draft_")) return emptyList()
         return runCatching {
-            val res = client.rpc("session/read", buildJsonObject { put("sessionId", conversationId) }).o
+            val res = client.rpc("session/read", buildJsonObject { put("sessionId", conversationId) }).obj()
                 ?: return emptyList()
             val msgs = res.a("messages") ?: return emptyList()
             ZcodeTranscript(conversationId).apply { applyHistory(msgs) }.toChatMessages(conversationId)
@@ -747,9 +748,9 @@ class ZcodeChatBackend(
     fun approveRequest(req: ZcodePendingRequest, allowAlways: Boolean = false) {
         val desiredDecision = "allow"
         val picked = if (allowAlways) {
-            req.options.firstOrNull { it.str("kind") == "allow_always" }?.obj("response")
+            req.options.firstOrNull { it.str("kind") == "allow_always" }?.o("response")
         } else {
-            req.options.firstOrNull { it.str("kind") == "allow_once" }?.obj("response")
+            req.options.firstOrNull { it.str("kind") == "allow_once" }?.o("response")
         } ?: buildJsonObject {
             put("decision", desiredDecision)
             put("reason", if (allowAlways) "Always allowed" else "Approved once")
@@ -761,7 +762,7 @@ class ZcodeChatBackend(
     }
 
     fun denyRequest(req: ZcodePendingRequest) {
-        val denied = req.options.firstOrNull { it.str("kind") == "deny" }?.obj("response")
+        val denied = req.options.firstOrNull { it.str("kind") == "deny" }?.o("response")
             ?: buildJsonObject {
                 put("decision", "deny")
                 put("reason", "Denied by user")
@@ -838,16 +839,16 @@ class ZcodeChatBackend(
     private fun handleWsFrame(frame: JsonObject) {
         val frameType = frame.str("type")
         if (frameType == "bridge_state") {
-            val st = frame.obj("state")
+            val st = frame.o("state")
             st?.long("next_seq")?.let { if (lastSeq < 0) lastSeq = it - 1L }
             return
         }
         if (frameType != "bridge_line") return
         frame.long("seq")?.let { if (it > lastSeq) lastSeq = it }
         val key = frame.str("key").orEmpty()
-        val data = frame.obj("data") ?: return
+        val data = frame.o("data") ?: return
         val method = data.str("method") ?: return
-        val params = data.obj("params") ?: JsonObject(emptyMap())
+        val params = data.o("params") ?: JsonObject(emptyMap())
 
         if (method == "interaction/requestUserInput" && skipQuestions && key.isNotBlank()) {
             backendScope.launch(Dispatchers.IO) {
@@ -865,7 +866,7 @@ class ZcodeChatBackend(
             val sid = params.str("sessionId").orEmpty()
             val curId = store.currentConversation.value?.id
             if (sid.isNotBlank() && sid == curId && key.isNotBlank()) {
-                val inp = params.obj("input")
+                val inp = params.o("input")
                 val cmd = ZcodeTranscript.extractToolCommand(params.str("toolName") ?: "tool", inp)
                 val req = ZcodePendingRequest(
                     key = key,
@@ -874,7 +875,7 @@ class ZcodeChatBackend(
                     toolName = params.str("toolName") ?: "tool",
                     summary = cmd,
                     reason = params.str("reason") ?: "Permission required",
-                    options = params.a("options").orEmpty().mapNotNull { it.o }
+                    options = params.a("options").orEmpty().mapNotNull { it.obj() }
                 )
                 _pendingApprovals.value = _pendingApprovals.value.filterNot { it.key == key } + req
             }
@@ -885,7 +886,7 @@ class ZcodeChatBackend(
             val sid = params.str("sessionId").orEmpty()
             val evType = params.str("type").orEmpty()
             if (evType == "session.titleUpdated") {
-                val newTitle = params.obj("payload")?.str("title")
+                val newTitle = params.o("payload")?.str("title")
                 if (!newTitle.isNullOrBlank()) {
                     _conversations.value = _conversations.value.map { c ->
                         if (c.id == sid) c.copy(title = newTitle) else c
@@ -918,19 +919,19 @@ class ZcodeChatBackend(
     }
 
     private fun applySettingsFromResult(res: JsonObject) {
-        val settings = res.obj("settings") ?: return
-        val avail = settings.obj("model")?.a("available").orEmpty()
+        val settings = res.o("settings") ?: return
+        val avail = settings.o("model")?.a("available").orEmpty()
         if (avail.isNotEmpty()) {
             val models = mutableListOf<AiModel>()
             for (el in avail) {
-                val m = el.o ?: continue
-                val ref = m.obj("ref") ?: continue
+                val m = el.obj() ?: continue
+                val ref = m.o("ref") ?: continue
                 val pid = ref.str("providerId") ?: continue
                 val mid = ref.str("modelId") ?: continue
                 val composite = "$pid/$mid"
                 val label = m.str("label") ?: mid
                 val pLabel = m.str("providerLabel") ?: pid
-                val levels = m.obj("reasoning")?.a("levels").orEmpty().mapNotNull { it.o?.str("value") }
+                val levels = m.o("reasoning")?.a("levels").orEmpty().mapNotNull { it.obj()?.str("value") }
                 if (levels.isNotEmpty()) modelReasoningMap[composite] = levels
                 models.add(
                     AiModel(
@@ -940,7 +941,7 @@ class ZcodeChatBackend(
                         supportsThinking = levels.size > 1 || "enabled" in levels,
                         description = pLabel,
                         key = composite,
-                        supportsImages = m.obj("properties")?.obj("inputFormat")?.bool("supportsImage"),
+                        supportsImages = m.o("properties")?.o("inputFormat")?.bool("supportsImage"),
                         contextLimit = m.long("contextWindow")?.toInt() ?: 0
                     )
                 )
@@ -948,7 +949,7 @@ class ZcodeChatBackend(
             if (models.isNotEmpty()) {
                 _availableModels.value = models
                 if (_selectedModelId.value.isBlank() || models.none { it.id == _selectedModelId.value }) {
-                    val curObj = settings.obj("model")?.obj("current")
+                    val curObj = settings.o("model")?.o("current")
                     val curRef = if (curObj != null) {
                         val p = curObj.str("providerId")
                         val m = curObj.str("modelId")
@@ -960,8 +961,8 @@ class ZcodeChatBackend(
                 }
             }
         }
-        settings.obj("thoughtLevel")?.let { tl ->
-            val availLevels = tl.a("available").orEmpty().mapNotNull { it.o?.str("value") }
+        settings.o("thoughtLevel")?.let { tl ->
+            val availLevels = tl.a("available").orEmpty().mapNotNull { it.obj()?.str("value") }
             if (availLevels.isNotEmpty()) _supportedThoughtLevels.value = availLevels
             tl.str("current")?.takeIf { it.isNotBlank() }?.let { _thoughtLevel.value = it }
         }
@@ -970,10 +971,12 @@ class ZcodeChatBackend(
     private fun rebuildCatalogFromProviders(provs: ZcodeProvidersResponse) {
         val list = mutableListOf<AiModel>()
         val auth = _authState.value
-        if (auth.signed_in) {
-            val pid = if (auth.provider == "bigmodel") "account:bigmodel-individual-coding-plan"
+        val activeProv = _status.value?.active_provider?.takeIf { it.isNotBlank() } ?: auth.provider
+        val isSignedIn = _status.value?.signed_in == true || auth.status == "ready" || auth.success
+        if (isSignedIn) {
+            val pid = if (activeProv == "bigmodel") "account:bigmodel-individual-coding-plan"
             else "account:zai-individual-coding-plan"
-            val pLabel = if (auth.provider == "bigmodel") "BigModel Plan" else "Z.ai Coding Plan"
+            val pLabel = if (activeProv == "bigmodel") "BigModel Plan" else "Z.ai Coding Plan"
             listOf("GLM-5.4", "GLM-5.3", "GLM-5.3-Flash").forEach { mid ->
                 val cid = "$pid/$mid"
                 modelReasoningMap[cid] = listOf("disabled", "enabled")
@@ -1025,11 +1028,11 @@ class ZcodeChatBackend(
         private const val TAG = "ZcodeChatBackend"
 
         private val DEFAULT_SLASH_COMMANDS = listOf(
-            com.example.gemini.data.remote.SlashCommandItem("compact", "Compact current conversation context", "command"),
-            com.example.gemini.data.remote.SlashCommandItem("new", "Start a new ZCode session", "command"),
-            com.example.gemini.data.remote.SlashCommandItem("mode", "Switch permission mode", "command"),
-            com.example.gemini.data.remote.SlashCommandItem("model", "Switch ZCode model", "command"),
-            com.example.gemini.data.remote.SlashCommandItem("help", "Show ZCode commands", "command")
+            com.example.gemini.data.remote.SlashCommandItem(name = "compact", command = "/compact", description = "Compact current conversation context", type = "command"),
+            com.example.gemini.data.remote.SlashCommandItem(name = "new", command = "/new", description = "Start a new ZCode session", type = "command"),
+            com.example.gemini.data.remote.SlashCommandItem(name = "mode", command = "/mode", description = "Switch permission mode", type = "command"),
+            com.example.gemini.data.remote.SlashCommandItem(name = "model", command = "/model", description = "Switch ZCode model", type = "command"),
+            com.example.gemini.data.remote.SlashCommandItem(name = "help", command = "/help", description = "Show ZCode commands", type = "command")
         )
 
         fun defaultFallbackCatalog(): List<AiModel> = listOf(

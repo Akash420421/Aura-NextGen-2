@@ -77,23 +77,23 @@ class ZcodeTranscript(var sessionId: String = "") {
         var synthIdx = 0
 
         for (el in messages) {
-            val obj = el.o ?: continue
-            val info = obj.obj("info") ?: continue
-            val semantics = info.obj("semantics")
+            val obj = el.obj() ?: continue
+            val info = obj.o("info") ?: continue
+            val semantics = info.o("semantics")
             if (semantics?.str("uiVisibility") == "hidden") continue
 
             val role = info.str("role").orEmpty()
             val msgId = info.str("messageId") ?: "h_${synthIdx++}"
             val parentId = info.str("parentMessageId")
-            val modelObj = info.obj("model")
+            val modelObj = info.o("model")
             val modelStr = listOfNotNull(modelObj?.str("providerId"), modelObj?.str("modelId"))
                 .takeIf { it.size == 2 }?.joinToString("/")
-            val created = info.obj("time")?.long("created") ?: System.currentTimeMillis()
-            val completed = info.obj("time")?.long("completed")
+            val created = info.o("time")?.long("created") ?: System.currentTimeMillis()
+            val completed = info.o("time")?.long("completed")
             val parts = obj.a("parts").orEmpty()
 
             if (role == "user") {
-                val text = parts.mapNotNull { it.o }.filter { it.str("type") == "text" }
+                val text = parts.mapNotNull { it.obj() }.filter { it.str("type") == "text" }
                     .joinToString("\n") { it.str("text").orEmpty() }.trim()
                 val t = TurnState(id = msgId).apply {
                     userText = text
@@ -117,11 +117,11 @@ class ZcodeTranscript(var sessionId: String = "") {
                 if (completed != null && completed >= created) {
                     turn.durationMs = completed - created
                 }
-                info.obj("tokens")?.let { tok ->
+                info.o("tokens")?.let { tok ->
                     val input = tok.long("input")?.toInt() ?: 0
                     val output = tok.long("output")?.toInt() ?: 0
                     val total = tok.long("total")?.toInt() ?: (input + output)
-                    val cacheRead = tok.obj("cache")?.long("read")?.toInt() ?: 0
+                    val cacheRead = tok.o("cache")?.long("read")?.toInt() ?: 0
                     val reasoning = tok.long("reasoning")?.toInt() ?: 0
                     turn.usage = TokenUsage(
                         promptTokens = input,
@@ -135,7 +135,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                 }
 
                 for (pEl in parts) {
-                    val p = pEl.o ?: continue
+                    val p = pEl.obj() ?: continue
                     when (p.str("type")) {
                         "text" -> {
                             val txt = p.str("text").orEmpty()
@@ -154,8 +154,8 @@ class ZcodeTranscript(var sessionId: String = "") {
                         "tool" -> {
                             val callId = p.str("callId") ?: continue
                             val toolName = p.str("tool") ?: "tool"
-                            val stObj = p.obj("state")
-                            val inpObj = stObj?.obj("input")
+                            val stObj = p.o("state")
+                            val inpObj = stObj?.o("input")
                             val rawStatus = stObj?.str("status").orEmpty().lowercase()
                             val mappedStatus = when {
                                 rawStatus == "completed" || rawStatus == "success" -> "SUCCESS"
@@ -189,7 +189,7 @@ class ZcodeTranscript(var sessionId: String = "") {
     fun applyEvent(params: JsonObject): Boolean {
         val type = params.str("type") ?: return false
         val turnId = params.str("turnId") ?: "live_turn"
-        val payload = params.obj("payload") ?: JsonObject(emptyMap())
+        val payload = params.o("payload") ?: JsonObject(emptyMap())
         val ts = params.long("timestamp") ?: System.currentTimeMillis()
 
         when (type) {
@@ -232,7 +232,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                     "tool_call" -> {
                         val callId = payload.str("toolCallId") ?: return false
                         val name = payload.str("toolName") ?: "tool"
-                        val inputObj = payload.obj("input")
+                        val inputObj = payload.o("input")
                         val tool = t.tools.getOrPut(callId) { ToolState(id = callId, name = name) }
                         tool.name = name
                         tool.command = extractToolCommand(name, inputObj)
@@ -254,7 +254,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                         return true
                     }
                     "result" -> {
-                        val res = payload.obj("result")
+                        val res = payload.o("result")
                         val ok = res?.bool("success") != false
                         tool.status = if (ok) "SUCCESS" else "FAILED"
                         tool.output = res?.str("content") ?: res?.str("error").orEmpty()
@@ -271,7 +271,7 @@ class ZcodeTranscript(var sessionId: String = "") {
                     t.assistantText.append(respText)
                 }
                 t.durationMs = payload.long("duration")
-                payload.obj("usage")?.let { u ->
+                payload.o("usage")?.let { u ->
                     val input = u.long("inputTokens")?.toInt() ?: 0
                     val output = u.long("outputTokens")?.toInt() ?: 0
                     val total = u.long("totalTokens")?.toInt() ?: (input + output)

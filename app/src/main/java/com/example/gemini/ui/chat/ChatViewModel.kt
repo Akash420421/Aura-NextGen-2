@@ -1316,7 +1316,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 enabledAgents,
                 ::Pair
             )
-        ) { agy, claude, openCode, codex, ((directApi, dsh, zcode), enabled) ->
+        ) { agy, claude, openCode, codex, extraPair ->
+            val (extraTriple, enabled) = extraPair
+            val (directApi, dsh, zcode) = extraTriple
             // a disabled agent's chats stay on disk but are not listed
             ((if (AgentKind.AGY in enabled) agy else emptyList()) + (if (AgentKind.CLAUDE in enabled) claude else emptyList()) +
                 (if (AgentKind.OPENCODE in enabled) openCode else emptyList()) + (if (AgentKind.CODEX in enabled) codex else emptyList()) +

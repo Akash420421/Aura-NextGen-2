@@ -2558,21 +2558,6 @@ object JarvisController {
             )
         }
 
-    private fun zcodePerms(b: com.example.gemini.data.agent.zcode.ZcodeChatBackend, source: String): List<Perm> =
-        b.pendingApprovals.value.map { p ->
-            val name = p.toolName.ifBlank { "tool" }
-            Perm(
-                key = "zc:${p.key}",
-                source = source,
-                chatId = p.sessionId,
-                tool = name,
-                summary = if (p.summary.isNotBlank()) "use $name: ${p.summary.take(120)}" else "use $name",
-                risk = if (name.contains("bash", true) || name.contains("exec", true)) bashRisk(p.summary) else Risk.NORMAL,
-                approve = { b.approveRequest(p, allowAlways = false) },
-                reject = { _ -> b.denyRequest(p) }
-            )
-        }
-
     private fun collectPermissions() {
         val live = allPending()
         val liveKeys = live.map { it.key }.toSet()

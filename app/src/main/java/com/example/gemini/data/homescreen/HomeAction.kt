@@ -39,7 +39,7 @@ enum class HomeAction(
 
     val target: HomeLinks.Target get() = when (this) {
         NEW_CHAT -> HomeLinks.Target.NewChat(null)
-        NEW_AGY, NEW_CLAUDE, NEW_OPENCODE, NEW_CODEX, NEW_DSH -> HomeLinks.Target.NewChat(agent)
+        NEW_AGY, NEW_CLAUDE, NEW_OPENCODE, NEW_CODEX, NEW_DSH, NEW_ZCODE -> HomeLinks.Target.NewChat(agent)
         TERMINAL -> HomeLinks.Target.OpenPage(HomeLinks.Page.TERMINAL)
         TERMINAL_WINDOW -> HomeLinks.Target.TerminalWindow
         BROWSER -> HomeLinks.Target.OpenPage(HomeLinks.Page.BROWSER)

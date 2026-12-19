@@ -704,22 +704,6 @@ class OpenCodeTranscript(var sessionId: String = "") {
         else -> "OpenCode error"
     }
 
-    companion object {
-        internal fun isLimitOrQuotaError(raw: String): Boolean {
-            val l = raw.lowercase()
-            return l.contains("free usage limit reached") ||
-                l.contains("usage limit reached") ||
-                l.contains("subscribe to opencode go")
-        }
-
-        internal fun humanizeProviderErrorMessage(raw: String): String {
-            if (raw.contains("Free usage limit reached", ignoreCase = true)) {
-                return "Free usage limit reached. OpenCode Zen's free tier limits by IP/device pool, so switching free accounts won't reset it. Connect your own provider (e.g. OpenRouter / Gemini API) and select its model, or subscribe to OpenCode Go."
-            }
-            return raw
-        }
-    }
-
     // ------------------------------------------------------------------ output
 
     /** A message made last time and what it was made from ([fingerprint]), by the id of its first OpenCode message. */
@@ -1165,6 +1149,20 @@ class OpenCodeTranscript(var sessionId: String = "") {
     }
 
     companion object {
+        internal fun isLimitOrQuotaError(raw: String): Boolean {
+            val l = raw.lowercase()
+            return l.contains("free usage limit reached") ||
+                l.contains("usage limit reached") ||
+                l.contains("subscribe to opencode go")
+        }
+
+        internal fun humanizeProviderErrorMessage(raw: String): String {
+            if (raw.contains("Free usage limit reached", ignoreCase = true)) {
+                return "Free usage limit reached. OpenCode Zen's free tier limits by IP/device pool, so switching free accounts won't reset it. Connect your own provider (e.g. OpenRouter / Gemini API) and select its model, or subscribe to OpenCode Go."
+            }
+            return raw
+        }
+
         /** The tool name of the System cards made from OpenCode's own messages (see noticeMsg). */
         const val SYSTEM_TOOL = "system_notice"
 
