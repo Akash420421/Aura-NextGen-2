@@ -1,5 +1,7 @@
 package com.example.gemini.ui.codex
 
+import android.util.JsonReader
+import android.util.JsonToken
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,11 +16,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -26,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Switch
@@ -45,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -59,9 +64,12 @@ import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.components.AppToastHelper
 import com.example.gemini.ui.components.ChatToastType
 import com.example.gemini.ui.components.CodexAccent
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import com.example.gemini.ui.settings.SettingsSection
@@ -92,6 +100,22 @@ private data class CxPluginData(val marketplaces: List<CxMarketplace>, val loadE
     val all: List<CxPlugin> = marketplaces.flatMap { it.plugins }.distinctBy { it.id }
 }
 
+private data class CxSearchPage(val plugins: List<CxPlugin>, val nextCursor: String?)
+
+private fun CxPlugin.withInstalled(installed: List<CxPlugin>): CxPlugin {
+    // Remote search may report installed=false for an installed remote plugin, so use Codex' installed list.
+    // Match by id first; a local plugin of the same name in another marketplace is not the remote one.
+    val match = installed.firstOrNull { it.id == id }
+        ?: installed.firstOrNull { it.name == name && it.marketplace == marketplace }
+        ?: return this
+    return copy(
+        installed = true,
+        enabled = match.enabled,
+        version = match.version ?: version,
+        marketplacePath = match.marketplacePath ?: marketplacePath
+    )
+}
+
 private fun parsePluginList(result: JsonElement): CxPluginData {
     val o = result as? JsonObject ?: return CxPluginData(emptyList(), emptyList())
     val markets = o.a("marketplaces").orEmpty().mapNotNull { m ->
@@ -119,6 +143,116 @@ private fun parsePluginList(result: JsonElement): CxPluginData {
     }.distinctBy { it.name } // marketplace and plugin rows are keyed by name / id: a repeat would crash the list
     val errors = o.a("marketplaceLoadErrors").orEmpty().mapNotNull { (it as? JsonObject)?.str("message") }
     return CxPluginData(markets, errors)
+}
+
+/**
+ * Parses one page of Codex' remote catalog (`plugin/search`) as a stream: `keywords` and screenshots can be over
+ * 1 MB per plugin, so only the fields the list shows are kept.
+ */
+private fun parsePluginSearch(reader: JsonReader): CxSearchPage {
+    val plugins = mutableListOf<CxPlugin>()
+    var nextCursor: String? = null
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "data" -> if (reader.peek() == JsonToken.NULL) {
+                reader.nextNull()
+            } else {
+                reader.beginArray()
+                while (reader.hasNext()) parsePluginSearchItem(reader)?.let { plugins += it }
+                reader.endArray()
+            }
+            "nextCursor" -> nextCursor = reader.stringOrNull()
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+    return CxSearchPage(plugins.distinctBy { it.id }, nextCursor)
+}
+
+private fun parsePluginSearchItem(reader: JsonReader): CxPlugin? {
+    var marketplace: String? = null
+    var marketplacePath: String? = null
+    var plugin: CxPlugin? = null
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "marketplaceName" -> marketplace = reader.stringOrNull()
+            "marketplacePath" -> marketplacePath = reader.stringOrNull()
+            "plugin" -> plugin = parsePluginSummary(reader)
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+    val p = plugin ?: return null
+    val market = marketplace ?: p.marketplace
+    return p.copy(
+        id = p.id.ifBlank { "${p.name}@$market" },
+        marketplace = market,
+        marketplacePath = marketplacePath ?: p.marketplacePath
+    )
+}
+
+private fun parsePluginSummary(reader: JsonReader): CxPlugin? {
+    var id = ""
+    var name = ""
+    var version: String? = null
+    var localVersion: String? = null
+    var installed = false
+    var enabled = true
+    var title: String? = null
+    var description: String? = null
+    var category: String? = null
+    reader.beginObject()
+    while (reader.hasNext()) {
+        when (reader.nextName()) {
+            "id" -> id = reader.stringOrNull().orEmpty()
+            "name" -> name = reader.stringOrNull().orEmpty()
+            "version" -> version = reader.stringOrNull()
+            "localVersion" -> localVersion = reader.stringOrNull()
+            "installed" -> installed = reader.booleanOr(false)
+            "enabled" -> enabled = reader.booleanOr(true)
+            "interface" -> if (reader.peek() == JsonToken.NULL) {
+                reader.nextNull()
+            } else {
+                reader.beginObject()
+                while (reader.hasNext()) {
+                    when (reader.nextName()) {
+                        "displayName" -> title = reader.stringOrNull()
+                        "shortDescription" -> description = reader.stringOrNull()
+                        "longDescription" -> if (description == null) description = reader.stringOrNull() else reader.skipValue()
+                        "category" -> category = reader.stringOrNull()
+                        else -> reader.skipValue()
+                    }
+                }
+                reader.endObject()
+            }
+            else -> reader.skipValue()
+        }
+    }
+    reader.endObject()
+    if (name.isBlank()) return null
+    return CxPlugin(
+        id = id.ifBlank { name },
+        name = name,
+        title = title ?: name,
+        description = description ?: "",
+        category = category,
+        version = localVersion ?: version,
+        installed = installed,
+        enabled = enabled,
+        marketplace = "",
+        marketplacePath = null
+    )
+}
+
+private fun JsonReader.stringOrNull(): String? =
+    if (peek() == JsonToken.NULL) { nextNull(); null } else nextString()
+
+private fun JsonReader.booleanOr(default: Boolean): Boolean = when (peek()) {
+    JsonToken.NULL -> { nextNull(); default }
+    JsonToken.BOOLEAN -> nextBoolean()
+    else -> { skipValue(); default }
 }
 
 /** "method not found" from an older Codex: the plugin commands came with newer versions. */
@@ -151,12 +285,45 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
     // a repository Codex couldn't add as a marketplace: (source, why) for the "Set up with AI" dialog
     var aiSetup by remember { mutableStateOf<Pair<String, String?>?>(null) }
     var lastFailed by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    // Remote plugins may not be in the local list (older bridge fallback); this small list keeps Installed complete.
+    var installedRemote by remember { mutableStateOf<List<CxPlugin>>(emptyList()) }
+    // Remote tab: Codex' ChatGPT catalog is searched server-side; only one page is kept in memory.
+    var remoteQuery by remember { mutableStateOf("") }
+    var remoteResults by remember { mutableStateOf<List<CxPlugin>>(emptyList()) }
+    var remoteCursor by remember { mutableStateOf<String?>(null) }
+    var remoteLoading by remember { mutableStateOf(false) }
+    var remoteError by remember { mutableStateOf<String?>(null) }
+    var remoteSearched by remember { mutableStateOf(false) }
+    var remoteSeq by remember { mutableIntStateOf(0) }
 
     suspend fun reload() {
         loading = true
-        backend.client.rpc("plugin/list", buildJsonObject { }, timeoutMs = 90_000)
-            .onSuccess { data = parsePluginList(it); error = null }
-            .onFailure { error = friendly(it) }
+        // Prefer Go bridge's fast disk-backed GET /api/codex/plugins (<50 KB, one disk scan, no app-server RPC).
+        // It already includes remote-installed plugins (~/.codex/plugins/cache/<marketplace>-remote). Only fall
+        // back to Codex' local-only plugin/list RPC on an older bridge without /plugins.
+        val fastRes = backend.client.pluginsLocal()
+        val fromFast = fastRes.isSuccess
+        val finalRes = if (fromFast) fastRes else {
+            val msg = fastRes.exceptionOrNull()?.message.orEmpty()
+            if (msg.contains("no Codex support", ignoreCase = true) || msg.contains("404") || msg.contains("unknown codex endpoint", ignoreCase = true)) {
+                backend.client.rpc("plugin/list", buildJsonObject {
+                    put("marketplaceKinds", buildJsonArray { add(JsonPrimitive("local")) })
+                }, timeoutMs = 90_000)
+            } else fastRes
+        }
+        finalRes
+            .onSuccess {
+                data = parsePluginList(it)
+                error = null
+                if (fromFast) installedRemote = emptyList()
+            }
+            .onFailure { error = friendly(it); installedRemote = emptyList() }
+        if (finalRes.isSuccess && !fromFast) {
+            // Remote-installed plugins are not in Codex' local list; Codex keeps this answer tiny (~10 KB).
+            backend.client.rpc("plugin/installed", buildJsonObject { }, timeoutMs = 30_000)
+                .onSuccess { installedRemote = parsePluginList(it).all.filter { p -> p.installed } }
+                .onFailure { installedRemote = emptyList() }
+        }
         loading = false
     }
     LaunchedEffect(Unit) { reload() }
@@ -184,9 +351,64 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
         if (apps.isNotEmpty()) "${p.title} installed. Start a new chat to use it. Sign in to ${apps.joinToString()} when Codex asks." else "${p.title} installed. Start a new chat to use it."
     }
 
+    suspend fun searchRemote(reset: Boolean) {
+        val q = remoteQuery.trim()
+        if (q.length < 2) {
+            remoteResults = emptyList()
+            remoteCursor = null
+            remoteError = null
+            remoteSearched = false
+            remoteLoading = false
+            return
+        }
+        val seq = ++remoteSeq
+        if (reset) {
+            remoteResults = emptyList()
+            remoteCursor = null
+        }
+        remoteLoading = true
+        remoteError = null
+        val res = backend.client.rpcStream("plugin/search", buildJsonObject {
+            put("searchTerm", q)
+            put("scope", "global")
+            put("limit", 10)
+            if (!reset) remoteCursor?.let { put("cursor", it) }
+        }, timeoutMs = 60_000) { reader -> parsePluginSearch(reader) }
+        // Ignore an answer whose query was replaced or cleared while it was in flight.
+        if (seq != remoteSeq || remoteQuery.trim() != q) return
+        res.onSuccess { page ->
+            remoteResults = (if (reset) page.plugins else remoteResults + page.plugins).distinctBy { it.id }
+            remoteCursor = page.nextCursor
+            remoteSearched = true
+        }.onFailure {
+            remoteError = friendly(it)
+            if (reset) {
+                remoteResults = emptyList()
+                remoteCursor = null
+            }
+        }
+        remoteLoading = false
+    }
+
+    LaunchedEffect(remoteQuery) {
+        // A new query invalidates any answer still on its way for the previous one.
+        ++remoteSeq
+        remoteResults = emptyList()
+        remoteCursor = null
+        remoteError = null
+        remoteSearched = false
+        if (remoteQuery.trim().length < 2) {
+            remoteLoading = false
+            return@LaunchedEffect
+        }
+        remoteLoading = true
+        delay(450)
+        searchRemote(true)
+    }
+
     Column(Modifier.fillMaxSize()) {
         TabRow(selectedTabIndex = tab, containerColor = Color.Transparent) {
-            listOf("Installed", "Discover", "Marketplaces").forEachIndexed { i, t ->
+            listOf("Installed", "Discover", "Remote", "Marketplaces").forEachIndexed { i, t ->
                 Tab(selected = tab == i, onClick = { tab = i }, text = { Text(t, fontSize = 13.sp) })
             }
         }
@@ -205,7 +427,7 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
             }
             return@Column
         }
-        val installed = d.all.filter { it.installed }
+        val installed = (d.all.filter { it.installed } + installedRemote).distinctBy { it.id }
         val available = d.all.filter { !it.installed }
         val q = query.trim().lowercase()
         val results = if (q.isEmpty()) available else available.filter { "${it.title}\n${it.name}\n${it.description}\n${it.category.orEmpty()}\n${it.marketplace}".lowercase().contains(q) }
@@ -214,7 +436,7 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
             val name = scrollToMarket ?: return@LaunchedEffect
             val i = d.marketplaces.indexOfFirst { it.name == name }
             // before the marketplaces: the error lines, "about" and "add"; only the opened one has rows under it
-            if (tab == 2 && i >= 0) listState.animateScrollToItem((if (error != null) 1 else 0) + d.loadErrors.size + 2 + i)
+            if (tab == 3 && i >= 0) listState.animateScrollToItem((if (error != null) 1 else 0) + d.loadErrors.size + 2 + i)
             scrollToMarket = null
         }
         LazyColumn(
@@ -265,6 +487,63 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                                 Text("Install", fontSize = 12.sp)
                             }
                         }
+                    }
+                }
+                2 -> {
+                    item(key = "rsearch") {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CodexCompactInput(
+                                value = remoteQuery,
+                                onValueChange = { remoteQuery = it },
+                                placeholder = "Search 21,000+ ChatGPT plugins",
+                                leadingIcon = Icons.Outlined.Search,
+                                modifier = Modifier.weight(1f),
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { scope.launch { searchRemote(true) } })
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Button(
+                                onClick = { scope.launch { searchRemote(true) } },
+                                enabled = remoteQuery.trim().length >= 2 && !remoteLoading,
+                                colors = ButtonDefaults.buttonColors(containerColor = CodexAccent)
+                            ) {
+                                if (remoteLoading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                else Text("Search", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                    item(key = "rnote") {
+                        val hint = when {
+                            remoteQuery.trim().length < 2 -> "Codex' ChatGPT catalog has 21,000+ plugins. Type at least 2 letters to search it."
+                            remoteLoading -> "Searching the ChatGPT catalog…"
+                            remoteError != null -> ""
+                            remoteSearched -> "${remoteResults.size} result(s) from the ChatGPT catalog"
+                            else -> "Search the ChatGPT catalog; results install like any other plugin."
+                        }
+                        if (hint.isNotEmpty()) Hint(hint)
+                    }
+                    remoteError?.let { msg ->
+                        item(key = "rerr") { Text(msg, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                    }
+                    items(remoteResults.size, key = { "r_${remoteResults[it].id}_$it" }) { i ->
+                        val p = remoteResults[i].withInstalled(installed)
+                        PluginCard(p, ops[p.id]) {
+                            if (!p.installed) {
+                                Button(onClick = { install(p) }, enabled = ops[p.id] == null, colors = ButtonDefaults.buttonColors(containerColor = CodexAccent)) {
+                                    Text("Install", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (remoteCursor != null) item(key = "rmore") {
+                        OutlinedButton(
+                            onClick = { scope.launch { searchRemote(false) } },
+                            enabled = !remoteLoading,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text(if (remoteLoading) "Loading…" else "Load more", fontSize = 12.sp) }
+                    }
+                    if (remoteSearched && !remoteLoading && remoteError == null && remoteResults.isEmpty()) {
+                        item(key = "rnone") { Hint("No remote plugins matched “${remoteQuery.trim()}”.") }
                     }
                 }
                 else -> {
@@ -357,8 +636,12 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                             // its plugins, to install right here (the same as from Discover)
                             val plugins = m.plugins.sortedBy { it.title.lowercase() }
                             if (plugins.size > 8) item(key = "mq_" + m.name) {
-                                OutlinedTextField(marketQuery, { marketQuery = it }, singleLine = true, placeholder = { Text("Search ${plugins.size} plugins in ${m.title}") },
-                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp))
+                                CodexCompactInput(
+                                    value = marketQuery,
+                                    onValueChange = { marketQuery = it },
+                                    placeholder = "Search ${plugins.size} plugins in ${m.title}",
+                                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp)
+                                )
                             }
                             val mq = marketQuery.trim().lowercase()
                             val shown = if (mq.isEmpty()) plugins else plugins.filter { "${it.title}\n${it.name}\n${it.description}\n${it.category.orEmpty()}".lowercase().contains(mq) }

@@ -205,12 +205,16 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                 Column(Modifier.weight(1f)) {
                     Text("Tools Codex can call", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Text(
-                        "Servers added here go into Codex's own config, so every Codex chat (and the Codex CLI on the server) can use them. They connect when a chat starts.",
+                        "Synced to Codex config and active in every new chat.",
                         fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }
-                if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
-                else IconButton(onClick = { reload(force = true) }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+                    if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
+                    else IconButton(onClick = { reload(force = true) }, modifier = Modifier.size(40.dp)) {
+                        Icon(Icons.Outlined.Refresh, "Refresh", modifier = Modifier.size(20.dp))
+                    }
+                }
             }
             Spacer(Modifier.height(10.dp))
             Text(

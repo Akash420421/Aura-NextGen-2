@@ -65,8 +65,8 @@ private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.CODEX -> "Codex"
     AgentKind.AGY -> "Antigravity (agy)"
     AgentKind.OPENCODE -> "OpenCode"
-    AgentKind.DSH -> "Open Aura IDE"
-    AgentKind.ZCODE -> "ZCode"
+    AgentKind.DSH -> "API IDE"
+    AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
 }
 

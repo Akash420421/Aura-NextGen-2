@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.example.gemini.R
 import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.jarvis.JarvisVoice
 import com.example.gemini.data.jarvis.ShakeWakeDetector
@@ -319,12 +320,12 @@ fun ConnectorsSubScreen(
     val isTermux = com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)
     val c = com.example.gemini.theme.AppColors
     val connectorRows = listOfNotNull(
-        SettingsRowItem(Icons.Outlined.Hub, c.info, "MCP Servers", "Browser, Notes, Tools & custom") { onNavigate(SettingsSection.MCP) },
+        SettingsRowItem(Icons.Outlined.Hub, c.info, "MCP Servers") { onNavigate(SettingsSection.MCP) },
         SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, "Skills & Plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-        SettingsRowItem(Icons.Outlined.PhoneAndroid, c.accentTeal, "Device Automation", "Tap, read & control apps") { onNavigate(SettingsSection.ANDROID_AUTOMATION) },
-        if (isTermux) SettingsRowItem(Icons.Outlined.Code, c.accentIndigo, "GitHub", "Repos & git credentials") { onNavigate(SettingsSection.GITHUB) } else null,
-        if (isTermux) SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, "REA · Reverse Engineering", "APK, Flutter & native inspection") { onNavigate(SettingsSection.REA) } else null,
-        if (isTermux) SettingsRowItem(Icons.Outlined.DeveloperMode, c.accentAlt, "Android App Builder", "Kotlin, Flutter & React Native") { onNavigate(SettingsSection.ANDROID_DEV) } else null,
+        SettingsRowItem(Icons.Outlined.PhoneAndroid, c.accentTeal, "Device Automation") { onNavigate(SettingsSection.ANDROID_AUTOMATION) },
+        if (isTermux) SettingsRowItem(Icons.Outlined.Code, Color(0xFF171717), "GitHub", iconRes = R.drawable.ic_github_mark) { onNavigate(SettingsSection.GITHUB) } else null,
+        if (isTermux) SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, "REA · Reverse Engineering") { onNavigate(SettingsSection.REA) } else null,
+        if (isTermux) SettingsRowItem(Icons.Outlined.DeveloperMode, c.accentAlt, "Android App Builder") { onNavigate(SettingsSection.ANDROID_DEV) } else null,
         SettingsRowItem(Icons.Outlined.PhonelinkSetup, c.accentTeal, "ADB Wireless Connect") { onNavigate(SettingsSection.ADB_CONNECT) }
     )
 
@@ -414,14 +415,6 @@ fun VoiceAndDictationSubScreen(
     val shakeToWake by JarvisPreferences.shakeToWake.state.collectAsState()
     val lang by AgyVoicePreferences.language.collectAsState()
 
-    val voices = listOf(
-        "Charon" to "Deep, clear grounded male",
-        "Orus" to "Steady, articulate baritone",
-        "Fenrir" to "Warm, natural conversational",
-        "Puck" to "Crisp, upbeat clarity",
-        "Aoede" to "Warm, smooth balanced"
-    )
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -429,50 +422,6 @@ fun VoiceAndDictationSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Voice Preview", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
-                voices.forEach { (voiceName, desc) ->
-                    val selected = liveVoice.equals(voiceName, ignoreCase = true)
-                    Surface(
-                        onClick = {
-                            JarvisPreferences.liveVoice.set(voiceName)
-                            JarvisPreferences.ttsVoice.set(voiceName)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (selected) Color(0xFFF3F3F1) else Color.White,
-                        border = BorderStroke(1.dp, if (selected) Color(0xFF171717) else Color(0xFFE6E5E1))
-                    ) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            RadioButton(
-                                selected = selected,
-                                onClick = {
-                                    JarvisPreferences.liveVoice.set(voiceName)
-                                    JarvisPreferences.ttsVoice.set(voiceName)
-                                }
-                            )
-                            Column(Modifier.weight(1f)) {
-                                Text(voiceName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
-                                Text(desc, fontSize = 11.5.sp, color = Color(0xFF737373))
-                            }
-                            IconButton(onClick = {
-                                JarvisPreferences.liveVoice.set(voiceName)
-                                JarvisPreferences.ttsVoice.set(voiceName)
-                                scope.launch {
-                                    JarvisVoice.speak("Hello, I'm $voiceName on Aura AI. Ready when you are.", wait = false)
-                                }
-                            }) {
-                                Icon(Icons.Outlined.PlayCircle, "Play voice preview", tint = Color(0xFF171717))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(

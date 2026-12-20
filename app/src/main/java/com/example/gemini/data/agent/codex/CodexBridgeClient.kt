@@ -1,5 +1,7 @@
 package com.example.gemini.data.agent.codex
 
+import android.util.JsonReader
+import android.util.JsonToken
 import com.example.gemini.data.agent.opencode.bool
 import com.example.gemini.data.agent.opencode.long
 import com.example.gemini.data.agent.opencode.o
@@ -8,6 +10,7 @@ import com.example.gemini.data.agent.opencode.str
 import com.example.gemini.data.preferences.AuthPreferences
 import com.example.gemini.data.remote.AgyBridgeService
 import com.example.gemini.ui.chat.ChatPerf
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -101,9 +104,30 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     /** A cold app-server start can take a while on a phone (the bridge waits up to 45 s). */
     private val client by lazy { bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
 
+    private const val MAX_RPC_RESPONSE_BYTES = 16 * 1024 * 1024
+
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { resp ->
-            val text = resp.body?.string().orEmpty()
+            val contentLen = resp.body?.contentLength() ?: -1L
+            if (contentLen > MAX_RPC_RESPONSE_BYTES) {
+                error("Response too large (${contentLen / (1024 * 1024)} MB). Use the lightweight endpoint.")
+            }
+            val stream = resp.body?.byteStream()
+            val text = if (stream != null) {
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n <= 0) break
+                    total += n
+                    if (total > MAX_RPC_RESPONSE_BYTES) {
+                        error("Response exceeded 16 MB safety limit.")
+                    }
+                    out.write(buf, 0, n)
+                }
+                out.toString(Charsets.UTF_8.name())
+            } else ""
             val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
             if (resp.code == 404 && !isJson) throw CodexUnavailableException("This server has no Codex support yet. Update and restart the server.", outdated = true)
             if (resp.code == 503 && text.contains("\"disabled\":true")) {
@@ -112,6 +136,16 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
             if (!resp.isSuccessful && !isJson) error(text.trim().take(200).ifBlank { "HTTP ${resp.code}" })
             text
         }
+    }
+
+    /** Fast disk-backed plugins & marketplaces list from GET /api/codex/plugins (avoids Codex' 155 MB plugin/list OOM). */
+    suspend fun pluginsLocal(): Result<JsonElement> = runCatching {
+        val text = execute(Request.Builder().url(url("/plugins")).get().build())
+        val o = CodexJson.parseToJsonElement(text).obj() ?: error("bad answer from the server")
+        if (o.bool("success") != true) {
+            throw CodexRpcException(o.str("error")?.take(400) ?: "Could not load plugins")
+        }
+        o["result"] ?: JsonNull
     }
 
     private fun post(path: String, body: JsonElement) =
@@ -145,6 +179,78 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         }
         (o["result"] ?: JsonNull) to text.length
     }
+
+    /**
+     * [rpc] for an answer too big to read into a String. [readResult] gets the JSON reader at the start of the
+     * `result` value and must consume exactly that value; the rest of the bridge envelope is skipped. A remote plugin
+     * catalog page is several MB, and some of its fields (`keywords`) are over 1 MB each.
+     */
+    suspend fun <T : Any> rpcStream(
+        method: String,
+        params: JsonElement? = null,
+        timeoutMs: Long? = null,
+        readResult: (JsonReader) -> T
+    ): Result<T> = try {
+        val body = buildJsonObject {
+            put("method", method)
+            put("params", params ?: JsonObject(emptyMap()))
+            timeoutMs?.let { put("timeout_ms", it) }
+        }
+        Result.success(withContext(Dispatchers.IO) {
+            client.newCall(post("/rpc", body)).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    val text = resp.body?.string().orEmpty()
+                    val isJson = text.trimStart().let { it.startsWith("{") || it.startsWith("[") }
+                    if (resp.code == 404 && !isJson) throw CodexUnavailableException("This server has no Codex support yet. Update and restart the server.", outdated = true)
+                    if (resp.code == 503 && text.contains("\"disabled\":true")) {
+                        throw CodexUnavailableException("The server was started with Codex turned off. Restart it to use Codex.", disabled = true)
+                    }
+                    error(text.trim().take(200).ifBlank { "HTTP ${resp.code}" })
+                }
+                JsonReader(resp.body?.charStream() ?: error("empty answer from the server")).use { reader ->
+                    readRpcEnvelope(reader, readResult)
+                }
+            }
+        })
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        Result.failure(e)
+    }
+
+    private fun <T : Any> readRpcEnvelope(reader: JsonReader, readResult: (JsonReader) -> T): T {
+        var success = false
+        var errorMessage: String? = null
+        var code: Int? = null
+        var unavailable = false
+        var result: T? = null
+        var hasResult = false
+        reader.beginObject()
+        while (reader.hasNext()) {
+            when (reader.nextName()) {
+                "success" -> success = reader.nextBoolean()
+                "error" -> errorMessage = reader.nextStringOrNull()
+                "code" -> code = if (reader.peek() == JsonToken.NULL) { reader.nextNull(); null } else reader.nextInt()
+                "codex_unavailable" -> unavailable = reader.nextBoolean()
+                "result" -> {
+                    if (reader.peek() == JsonToken.NULL) {
+                        reader.nextNull()
+                    } else {
+                        result = readResult(reader)
+                        hasResult = true
+                    }
+                }
+                else -> reader.skipValue()
+            }
+        }
+        reader.endObject()
+        if (!success) throw CodexRpcException(errorMessage?.take(400) ?: "Codex did not answer", code = code, unavailable = unavailable)
+        if (!hasResult) error("bad answer from the server")
+        return result ?: error("bad answer from the server")
+    }
+
+    private fun JsonReader.nextStringOrNull(): String? =
+        if (peek() == JsonToken.NULL) { nextNull(); null } else nextString()
 
     /** Answers a waiting request (approval, question) with [result]. */
     suspend fun reply(key: String, result: JsonElement): Result<Unit> = runCatching {

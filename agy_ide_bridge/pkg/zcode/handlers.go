@@ -49,7 +49,7 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/stop" && r.Method == http.MethodPost:
 		m.Stop()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
-	case path == "/web" && r.Method == http.MethodGet:
+	case (path == "/web" && r.Method == http.MethodGet) || (path == "/web/start" && r.Method == http.MethodPost) || (path == "/web/stop" && r.Method == http.MethodPost):
 		m.handleWeb(w, r)
 	case path == "/config":
 		m.handleConfig(w, r)
@@ -59,6 +59,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handlePlugins(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/plugins"), "/"))
 	case path == "/permissions":
 		m.handlePermissions(w, r)
+	case path == "/workspace/dirs" && r.Method == http.MethodGet:
+		m.handleWorkspaceDirs(w, r)
 	case path == "/workspace":
 		m.handleWorkspace(w, r)
 	case path == "/auth/status" && r.Method == http.MethodGet:

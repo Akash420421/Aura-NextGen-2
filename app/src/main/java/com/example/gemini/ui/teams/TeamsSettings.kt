@@ -75,17 +75,17 @@ fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpe
     fun save(key: String, card: FreshCard?) {
         TeamCore.saveCompany(company.copy(fresh = if (card == null) company.fresh - key else company.fresh + (key to card)))
     }
-    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
+    Column(modifier.verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // in the app's Settings: the way to the Teams page itself (members, teams, chats live there)
             onOpenTeams?.let { open ->
-                Card(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp).clickable(onClick = open)) {
-                    Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                com.example.gemini.ui.claude.ClaudeCard(Modifier.clickable(onClick = open)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Groups, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary)
+                            tint = MaterialTheme.colorScheme.onSurface)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Open the Teams page", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                            Text("Add members and teams, see their chats, tasks and routines. It is also in the page switcher (the grid button).", style = MaterialTheme.typography.bodySmall,
+                            Text("Members, teams, chats & routines.", style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.AutoMirrored.Outlined.KeyboardArrowRight,
@@ -107,10 +107,10 @@ fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpe
             SafetySettings()
             GrowthSettings()
             Text("Fresh chats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.searchableSetting(
-                SettingsSection.TEAMS, "Fresh chats", hint = "AI providers keep a chat's start ready (cached) only for a while, and nobody says exactly how long. After that, continuing a long chat reads the whole history again at full price. Here you decide, per agent, when a member's chat continues in a fresh chat that starts with a summary instead. The member still knows everything through the summary, its memory and its activity.", keywords = "new chat context reset summary"
-            ).padding(top = 12.dp))
+                SettingsSection.TEAMS, "Fresh chats", hint = "Start a fresh summary-backed chat when idle or oversized.", keywords = "new chat context reset summary"
+            ).padding(top = 8.dp))
             Text(
-                "AI providers keep a chat's start ready (cached) only for a while, and nobody says exactly how long. After that, continuing a long chat reads the whole history again at full price. Here you decide, per agent, when a member's chat continues in a fresh chat that starts with a summary instead. The member still knows everything through the summary, its memory and its activity.",
+                "Auto-continue long member chats with a compact summary.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             agents.forEach { a ->
@@ -149,15 +149,15 @@ fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpe
 private fun FreshCardEditor(title: String, card0: FreshCard?, onChange: (FreshCard?) -> Unit, onRemove: (() -> Unit)? = null) {
     val card = card0 ?: FreshCard()
     var open by remember { mutableStateOf(false) }
-    Card(Modifier.fillMaxWidth().padding(top = 10.dp)) {
-        Column(Modifier.padding(12.dp)) {
+    com.example.gemini.ui.claude.ClaudeCard(Modifier.padding(top = 4.dp)) {
+        Column {
             Row(Modifier.fillMaxWidth().clickable { open = !open }, verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Text(summaryOf(card) + if (card0 == null) " (default)" else "", style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Text(if (open) "Close" else "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                Text(if (open) "Close" else "Change", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             }
             if (!open) return@Column
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {

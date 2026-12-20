@@ -485,11 +485,11 @@ func TestWorkspaceWebAndMultiProvider(t *testing.T) {
 		t.Fatalf("POST /workspace failed: code=%d body=%s eff=%q", wsRec.Code, wsRec.Body.String(), m.effectiveWorkspaceDir())
 	}
 
-	// Web endpoint returns Z.ai portal by default
+	// Web endpoint reports portal URL and local Web IDE availability
 	webReq := httptest.NewRequest(http.MethodGet, "/api/zcode/web", nil)
 	webRec := httptest.NewRecorder()
 	m.ServeHTTP(webRec, webReq)
-	if webRec.Code != http.StatusOK || !strings.Contains(webRec.Body.String(), `"local_server":false`) || !strings.Contains(webRec.Body.String(), `https://chat.z.ai`) {
+	if webRec.Code != http.StatusOK || !strings.Contains(webRec.Body.String(), `"success":true`) || !strings.Contains(webRec.Body.String(), `"local_url":"http://127.0.0.1:3030/"`) {
 		t.Fatalf("GET /web unexpected: code=%d body=%s", webRec.Code, webRec.Body.String())
 	}
 

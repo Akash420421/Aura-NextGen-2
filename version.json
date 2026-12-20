@@ -1,8 +1,13 @@
 {
-  "version_code": 285,
-  "version_name": "2.4.45",
+  "version_code": 286,
+  "version_name": "2.4.46",
   "min_supported_version_code": 1,
   "changelog": [
+    "Fixed Codex Plugins 536 MB OutOfMemoryError crash: added fast disk-backed Go endpoint `GET /api/codex/plugins` (<50 KB) reading `~/.codex/.tmp/plugins` and installed cache directly instead of Codex' 155 MB `plugin/list` RPC; added 16 MB safety cap in `CodexBridgeClient.execute()`",
+    "Codex MCP & Plugins UI polish: fixed refresh button arc/clipping glitch with a fixed 40dp box, shortened verbose MCP helper text, replaced leftover tall Marketplace search field with `CodexCompactInput`",
+    "Agent renames & geometric icon upgrade: renamed `ZCode` → `Open Aura IDE` with a new geometric IDE hex mark (no plain `Z` letter), renamed `DSH` → `API IDE` (`Add your API key and start your IDE`), kept `API Key` unchanged",
+    "Open Aura IDE (ZCode) full parity: minimal Account card without clutter, real `Browser access` local Web IDE toggle (`127.0.0.1:3030`) with start/stop & `Open in a browser`, real `Check for updates` CLI check, `Custom Provider` chip, MCP quick presets with real Aura icons writing straight to `~/.zcode/cli/config.json`, Plugins Marketplaces + `Sync Catalog`, compact Permissions radio rows, and `Browse` folder picker dialog (`Select Workspace Directory`)",
+    "Settings & UI cleanup from video review: slim 42dp rounded inputs on `AgentSkillsPanel` & `PluginRepositoriesTab`, removed `Official` badge on API IDE Plugins, removed `Good to know` card on API IDE Browser access, removed `Voice Preview` list on Speech & Dictation, removed `Privacy` row from Settings, hid `Screen & look` row from Aura Voice, removed right-side status labels on Aura Voice & Connectors so full names display untruncated with real `ic_github_mark` logo, removed gender hint on Personality & you, removed `Auto (Turbo)` bolt / `Always Ask` hand / `Turbo Mode` double-arrow icons, polished `PluginRepositoriesTab` & `TeamsSettings` to Aura clean cards, kept `Universal MCP, Skills & Plugins` section",
     "Real offline vector brand & subagent icons everywhere: added 12 VectorDrawable marks (OpenAI, Anthropic, Claude, xAI/Grok, Gemini, DeepSeek, ZCode, Python, Antigravity, OpenCode, Open Aura IDE, Subagent); removed all `AutoAwesome` star/sparkle icons and all `OA`/`ZC` 2-letter monogram logos across AgentMark, Drawer, Teams, API Keys, MCP, Skills, Settings, Floating Bubble, and Chat",
     "Codex Plugins, Skills & MCP upgrade: fixed MCP persistence & reload storms, added `CodexSkillsPage` & `CodexCompactComponents` with slim rounded 12dp inputs, upgraded `CodexPluginsPage` with compact search/repo inputs, matched real preset icons on configured Codex MCP server rows, and made Codex `Mode:` chip tap-to-cycle",
     "ZCode Full Settings Parity: added native bridge & UI pages for ZCode `MCP`, `Plugins`, `Permissions`, and `Workspace`; added `Open in Browser`, `Update CLI`, and `Remove` (with confirm dialog); slim rounded inputs matching Aura UI",

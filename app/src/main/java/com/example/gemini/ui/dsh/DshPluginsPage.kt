@@ -831,8 +831,8 @@ fun DshPluginsPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend) {
             }
             if (offered.isNotEmpty()) {
                 item(key = "h_offered") {
-                    SearchableSetting(SettingsSection.DSH_PAGE, "Official plugins to download", keywords = "download install", page = "PLUGINS") {
-                        DpSection("Official plugins to download")
+                    SearchableSetting(SettingsSection.DSH_PAGE, "Plugins to download", keywords = "download install", page = "PLUGINS") {
+                        DpSection("Plugins to download")
                     }
                 }
                 bundleItems(offered)
@@ -1114,7 +1114,6 @@ private fun DpBundleCard(
                         b.title, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 2,
                         overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (b.official) DpBadge("Official")
                 }
                 val facts = listOfNotNull(b.version?.let { v -> "v$v" }, dpAvailabilityText(b), b.name.takeIf { it != b.title })
                 if (facts.isNotEmpty()) DpHint(facts.joinToString(" · "), maxLines = 2)

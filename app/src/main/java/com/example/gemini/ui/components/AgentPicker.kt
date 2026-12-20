@@ -51,8 +51,8 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.CLAUDE -> "Claude"
     AgentKind.OPENCODE -> "Aura Free"
     AgentKind.CODEX -> "Intelligent"
-    AgentKind.DSH -> "Open Aura IDE"
-    AgentKind.ZCODE -> "ZCode"
+    AgentKind.DSH -> "API IDE"
+    AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
 }
 

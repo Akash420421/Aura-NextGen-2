@@ -143,26 +143,13 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         }
         listOf(
             listOf(
-                row(JarvisSettingsPage.LIVE_API, I.Key, iconInk, "Gemini Live API", if (liveApiKey.isNotBlank()) "Configured • Ready" else "Enter API Key"),
-                row(JarvisSettingsPage.MEMORY, I.BookmarkBorder, iconInk, "Memory, Rules & Content Studio", "${allMemories.size} facts"),
-                row(JarvisSettingsPage.AUTHORIZATIONS, I.Shield, iconInk, "System Authorizations", "13 System Capabilities"),
-                row(JarvisSettingsPage.CONTACTS, I.Contacts, iconInk, "Contacts & Quick Dial", "WhatsApp & Call Nicknames"),
-                row(
-                    JarvisSettingsPage.WHATSAPP_AUTO_REPLY,
-                    I.MarkChatUnread,
-                    iconInk,
-                    "WhatsApp Auto-Reply",
-                    when {
-                        !waAutoEnabled -> "Off"
-                        waOnlyAllowed && waDirectSaved -> "Direct • Allowlist"
-                        waOnlyAllowed -> "Smart Confirm • Allowlist"
-                        waDirectSaved -> "Direct • Saved Contacts"
-                        else -> "Smart Confirm Mode"
-                    }
-                ),
-                row(JarvisSettingsPage.WAKE, I.Hearing, iconInk, "Waking Aura", if (hotword == "phrase") "Wake phrase" else "Button"),
-                row(JarvisSettingsPage.PERSONALITY, I.Tune, iconInk, "Personality & you"),
-                row(JarvisSettingsPage.SCREEN, I.Visibility, iconInk, "Screen & look")
+                row(JarvisSettingsPage.LIVE_API, I.Key, iconInk, "Gemini Live API"),
+                row(JarvisSettingsPage.MEMORY, I.BookmarkBorder, iconInk, "Memory, Rules & Content Studio"),
+                row(JarvisSettingsPage.AUTHORIZATIONS, I.Shield, iconInk, "System Authorizations"),
+                row(JarvisSettingsPage.CONTACTS, I.Contacts, iconInk, "Contacts & Quick Dial"),
+                row(JarvisSettingsPage.WHATSAPP_AUTO_REPLY, I.MarkChatUnread, iconInk, "WhatsApp Auto-Reply"),
+                row(JarvisSettingsPage.WAKE, I.Hearing, iconInk, "Waking Aura"),
+                row(JarvisSettingsPage.PERSONALITY, I.Tune, iconInk, "Personality & you")
             )
         ).forEach { com.example.gemini.ui.settings.SettingsRowGroup(it, cardBg) }
     }
@@ -183,8 +170,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
         AgentKind.AGY -> "Antigravity"
         AgentKind.OPENCODE -> "OpenCode"
         AgentKind.CODEX -> "Codex"
-        AgentKind.DSH -> "Open Aura IDE"
-        AgentKind.ZCODE -> "ZCode"
+        AgentKind.DSH -> "API IDE"
+        AgentKind.ZCODE -> "Open Aura IDE"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -213,8 +200,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             AgentKind.AGY.name to "Antigravity",
                             AgentKind.OPENCODE.name to "OpenCode",
                             AgentKind.CODEX.name to "Codex",
-                            AgentKind.DSH.name to "Open Aura IDE",
-                            AgentKind.ZCODE.name to "ZCode",
+                            AgentKind.DSH.name to "API IDE",
+                            AgentKind.ZCODE.name to "Open Aura IDE",
                             AgentKind.API_KEY.name to "API Key"
                         ),
                         agentName
@@ -275,8 +262,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                             }
                         }
                     }
-                    JHint("The grammatical gender Aura uses for itself. It matters in languages like Hindi (“main kar rahi hoon” / “main kar raha hoon”). " +
-                        "Pick a matching voice under Gemini Live API.")
+                    Spacer(Modifier.height(6.dp))
                     val about by P.aboutUser.state.collectAsState()
                     OutlinedTextField(
                         value = about, onValueChange = { P.aboutUser.set(it.take(2000)) },

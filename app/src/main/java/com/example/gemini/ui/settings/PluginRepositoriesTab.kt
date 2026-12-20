@@ -7,10 +7,12 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -18,8 +20,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.browser.PluginRepo
 import com.example.gemini.ui.browser.PluginRepositories
 import com.example.gemini.ui.browser.PluginVersions
@@ -62,46 +68,70 @@ fun PluginRepositoriesTab(busy: Boolean, runOperation: (suspend () -> String?) -
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Card(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "Host your own repository", keywords = "guide publish github").fillMaxWidth()) {
-            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ClaudeCard(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "Host your own repository", keywords = "guide publish github")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Host your own repository", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                    Text("How to lay out a GitHub repo and its ${PluginRepositories.INDEX}", style = MaterialTheme.typography.bodySmall)
+                    Text("Host your own repository", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                    Text("Layout guide and ${PluginRepositories.INDEX}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { guide = runCatching { readBundledGuide(context) }.getOrElse { "Guide not found: ${it.message}" } }) { Icon(Icons.Outlined.Visibility, "View guide") }
                 IconButton(onClick = { scope.launch { saveToDownloads(context, "antigem-plugin-repository.md", readBundledGuide(context)) } }) { Icon(Icons.Outlined.Download, "Download guide") }
             }
         }
-        Card(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "Plugin SDK for PC", hint = "All plugin docs and examples as a ZIP. Copy it to your PC to build plugins there; start with pc-development.md.", keywords = "download docs examples zip").fillMaxWidth()) {
-            Row(Modifier.padding(start = 14.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        ClaudeCard(Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "Plugin SDK for PC", hint = "Docs and examples ZIP for building plugins.", keywords = "download docs examples zip")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Plugin SDK for PC", style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
-                    Text("All plugin docs and examples as a ZIP. Copy it to your PC to build plugins there; start with pc-development.md.", style = MaterialTheme.typography.bodySmall)
+                    Text("Plugin SDK for PC", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                    Text("Docs and examples ZIP for building plugins.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 IconButton(onClick = { scope.launch { saveToDownloads(context, "antigem-plugin-sdk.zip", bundledSdkZip(context), "application/zip") } }) { Icon(Icons.Outlined.FolderZip, "Download plugin SDK ZIP") }
             }
         }
-        OutlinedTextField(value = input, onValueChange = { input = it; addError = null }, label = { Text("GitHub repository") },
-            placeholder = { Text("owner/repo, owner/repo@branch or URL") }, singleLine = true,
-            modifier = Modifier.searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "GitHub repository", hint = "Only add repositories you trust: plugins run code on your device.", keywords = "add plugin source").fillMaxWidth(),
-            isError = addError != null, supportingText = { Text(addError ?: "Only add repositories you trust: plugins run code on your device.") })
-        Button(enabled = input.isNotBlank(), onClick = {
-            runCatching { PluginRepositories.parse(input).also { PluginRepositories.add(it) } }
-                .onSuccess { repo -> input = ""; scope.launch { PluginRepositories.refresh(repo) } }
-                .onFailure { addError = it.message }
-        }) { Text("Add repository") }
+        ClaudeCard {
+            Text("Add GitHub repository", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SlimPanelInput(
+                    value = input,
+                    onValueChange = { input = it; addError = null },
+                    placeholder = "owner/repo or URL",
+                    accent = Color(0xFF171717),
+                    imeAction = ImeAction.Done,
+                    modifier = Modifier
+                        .weight(1f)
+                        .searchableSetting(SettingsSection.WEBVIEW_EXTENSIONS, "GitHub repository", hint = "Only add repositories you trust.", keywords = "add plugin source")
+                )
+                Button(
+                    enabled = input.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171717), contentColor = Color.White),
+                    modifier = Modifier.heightIn(min = 42.dp),
+                    onClick = {
+                        runCatching { PluginRepositories.parse(input).also { PluginRepositories.add(it) } }
+                            .onSuccess { repo -> input = ""; scope.launch { PluginRepositories.refresh(repo) } }
+                            .onFailure { addError = it.message }
+                    }
+                ) { Text("Add", fontSize = 13.sp) }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                addError ?: "Only add repositories you trust: plugins run code on your device.",
+                fontSize = 11.5.sp,
+                color = if (addError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         if (PluginRepositories.repos.isEmpty()) Text("No repositories added.", style = MaterialTheme.typography.bodySmall)
         PluginRepositories.repos.forEach { repo ->
             val listing = PluginRepositories.listings[repo.label]
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            ClaudeCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(listing?.title ?: repo.label, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
-                            if (listing?.title != null && listing.title != repo.label) Text(repo.label, style = MaterialTheme.typography.bodySmall)
+                            Text(listing?.title ?: repo.label, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.semantics { heading() })
+                            if (listing?.title != null && listing.title != repo.label) Text(repo.label, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        if (repo.label in PluginRepositories.loading) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Checking…" }, strokeWidth = 2.dp)
+                        if (repo.label in PluginRepositories.loading) CircularProgressIndicator(Modifier.size(20.dp).semantics { contentDescription = "Checking…" }, strokeWidth = 2.dp, color = Color(0xFF171717))
                         else IconButton(onClick = { scope.launch { PluginRepositories.refresh(repo) } }) { Icon(Icons.Outlined.Refresh, "Check for updates") }
                         IconButton(onClick = { PluginRepositories.remove(repo) }) { Icon(Icons.Outlined.Delete, "Remove repository") }
                     }

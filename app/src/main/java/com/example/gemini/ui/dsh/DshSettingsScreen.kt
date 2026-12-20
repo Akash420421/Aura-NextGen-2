@@ -198,14 +198,14 @@ private fun DshServerPage(backend: DshChatBackend) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val st = status
         ClaudeCard(Modifier.searchableSetting(
-            SettingsSection.DSH_PAGE, "Open Aura IDE", hint = "Restarting or stopping ends replies that are running.",
+            SettingsSection.DSH_PAGE, "API IDE", hint = "Restarting or stopping ends replies that are running.",
             keywords = "install update restart stop version", page = "SERVER"
         )) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 com.example.gemini.ui.agents.AgentMark(com.example.gemini.domain.model.AgentKind.DSH, size = 40.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Open Aura IDE", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                    Text("API IDE", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     Text(
                         when {
                             st?.installed == true -> listOfNotNull(
@@ -412,18 +412,12 @@ private fun DshBrowserPage(backend: DshChatBackend) {
                 )
             }
             config?.web_port?.takeIf { on && it > 0 }?.let { Muted("Address: 127.0.0.1:$it (only this device)", Modifier.padding(top = 6.dp)) }
-            if (restartPending) Muted("Applies when Open Aura IDE restarts (it does by itself once no reply is running).", Modifier.padding(top = 6.dp))
+            if (restartPending) Muted("Applies when API IDE restarts.", Modifier.padding(top = 6.dp))
             if (on) {
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = { showLink = true }, shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = DshAccent, contentColor = Color.White)) { Text("Open in a browser") }
             }
-        }
-        ClaudeCard {
-            Text("Good to know", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-            Muted("• The page belongs to dsh (it may look different from the app and change with dsh's versions).")
-            Muted("• The login lasts 30 days in that browser. Don't share the link.")
-            Muted("• With the server on another machine, the page is on that machine (127.0.0.1 there).")
         }
     }
     if (showLink) DshBrowserDialog(backend, null) { showLink = false }

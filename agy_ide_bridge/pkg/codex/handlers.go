@@ -44,6 +44,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		m.handleReply(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/requests/"), "/reply"))
 	case path == "/status" && r.Method == http.MethodGet:
 		m.handleStatus(w, r)
+	case path == "/plugins" && r.Method == http.MethodGet:
+		m.handlePlugins(w, r)
 	case path == "/turns-meta" && r.Method == http.MethodGet:
 		m.handleTurnsMeta(w, r)
 	case path == "/start" && r.Method == http.MethodPost:

@@ -10,8 +10,8 @@ enum class AgentKind(
     CLAUDE("Deep Mode", "Deep architectural reasoning", isLegacy = true),
     OPENCODE("Aura Free Models", "Free cloud & everyday coding"),
     CODEX("Intelligent", "Precision logic & verification"),
-    DSH("Open Aura IDE", "Add your API key and build amazing tools"),
-    ZCODE("ZCode", "Z.ai / BigModel GLM & multi-provider coding CLI"),
+    DSH("API IDE", "Add your API key and start your IDE"),
+    ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys");
 
     companion object {

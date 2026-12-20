@@ -47,8 +47,9 @@ enum class ZcodeSettingsPage(val title: String, val subtitle: String) {
     MCP("MCP servers", "ZCode native MCP servers (~/.zcode/cli/config.json)"),
     PLUGINS("Plugins", "ZCode plugins & marketplace installs"),
     SKILLS("Skills", "Custom agent skills in ~/.zcode/skills"),
-    WORKSPACE("Workspace", "Default workspace directory for ZCode sessions"),
-    RUNTIME("Runtime & Install", "Node 24+, ZCode CLI bundle, update & remove")
+    WORKSPACE("Workspace", "Default workspace directory for Open Aura IDE sessions"),
+    BROWSER("Browser access", "Local web IDE server (127.0.0.1:3030)"),
+    RUNTIME("Runtime & Install", "Node 24+, CLI bundle, update & remove")
 }
 
 @Composable
@@ -90,7 +91,8 @@ fun ZcodeSettingsGroup(
                 row(ZcodeSettingsPage.MCP, Icons.Outlined.Hub, null),
                 row(ZcodeSettingsPage.PLUGINS, Icons.Outlined.Extension, null),
                 row(ZcodeSettingsPage.SKILLS, Icons.Outlined.Psychology, null),
-                row(ZcodeSettingsPage.WORKSPACE, Icons.Outlined.Folder, status?.workspace_dir?.substringAfterLast('/'))
+                row(ZcodeSettingsPage.WORKSPACE, Icons.Outlined.Folder, status?.workspace_dir?.substringAfterLast('/')),
+                row(ZcodeSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser, null)
             ),
             listOf(
                 row(
@@ -117,6 +119,7 @@ fun ZcodeSettingsScreen(
         ZcodeSettingsPage.MCP -> ZcodeMcpPage(backend)
         ZcodeSettingsPage.PLUGINS -> ZcodePluginsPage(backend)
         ZcodeSettingsPage.WORKSPACE -> ZcodeWorkspacePage(backend)
+        ZcodeSettingsPage.BROWSER -> ZcodeBrowserPage(backend)
         ZcodeSettingsPage.RUNTIME -> ZcodeRuntimePage(backend)
         ZcodeSettingsPage.SKILLS -> Column(
             Modifier
@@ -181,13 +184,7 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                     )
                 }
             }
-            Spacer(Modifier.height(2.dp))
-            Text(
-                "Sign in with your Z.ai or BigModel account via browser OAuth, or configure an API key under Providers. Free Start Plan is prioritized automatically ahead of paid Coding Plan.",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
 
             val hasCreds = !isSigningOut && (status?.signed_in == true || authState.signed_in || authState.status == "ready")
             val loginFailed = loginFlow?.status == "error" && !loginFlow?.error.isNullOrBlank()
@@ -195,14 +192,13 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
             if (isSignedIn) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = ZcodeAccent.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, ZcodeAccent.copy(alpha = 0.3f)),
+                    color = ZcodeAccent.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, ZcodeAccent.copy(alpha = 0.25f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = if (authState.verified) "Connected (${status?.active_provider ?: authState.provider})"
-                            else "Saved CLI credentials (${status?.active_provider ?: authState.provider})",
+                            text = "Connected (${status?.active_provider ?: authState.provider})",
                             fontWeight = FontWeight.SemiBold,
                             color = ZcodeAccent,
                             fontSize = 13.5.sp
@@ -213,60 +209,10 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                         ).joinToString(" · ")
                         if (label.isNotBlank()) {
                             Text(label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        } else if (!authState.verified) {
-                            Text(
-                                "Sign in again if models do not load.",
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        val planBadge = when {
-                            authState.start_plan_active -> authState.active_plan?.takeIf { it.isNotBlank() }?.let {
-                                "Active plan: $it (Start Plan priority active)"
-                            } ?: "Start Plan priority active"
-                            !authState.active_plan.isNullOrBlank() -> "Active plan: ${authState.active_plan}"
-                            authState.verified -> "No free Start Plan claimed yet"
-                            else -> null
-                        }
-                        if (planBadge != null) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (authState.start_plan_active) ZcodeAccent.copy(alpha = 0.14f) else AppColors.fill
-                            ) {
-                                Text(
-                                    text = planBadge,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = if (authState.start_plan_active) ZcodeAccent else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                )
-                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
-                OutlinedButton(
-                    onClick = {
-                        val portalUrl = status?.web_url?.takeIf { it.isNotBlank() }
-                            ?: status?.console_url?.takeIf { it.isNotBlank() }
-                            ?: "https://zcode.z.ai"
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl)).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                            )
-                        }.onFailure {
-                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.OpenInBrowser, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Open in Browser", color = ZcodeAccent)
-                }
-                Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { backend.logout() },
                     enabled = !isSigningOut,
@@ -424,26 +370,28 @@ private fun ZcodeAddProviderDialog(
 ) {
     val context = LocalContext.current
     val presets = remember(templates) {
-        if (templates.isNotEmpty()) templates else listOf(
+        val customTpl = ZcodeBuiltinTemplate("custom", "Custom Provider", "openai-chat-completions", "api-key", "", emptyList())
+        val base = if (templates.isNotEmpty()) templates else listOf(
             ZcodeBuiltinTemplate("zai-api", "Z.ai Coding Plan", "anthropic-messages", "zhipu-coding-plan-api-key", "https://api.z.ai/api/anthropic", listOf("GLM-5.4", "GLM-5.3", "GLM-5.3-Flash")),
             ZcodeBuiltinTemplate("zai-standard-api", "Z.ai API", "openai-chat-completions", "api-key", "https://api.z.ai/api/paas/v4", listOf("GLM-5.4", "GLM-5.3")),
             ZcodeBuiltinTemplate("bigmodel-api", "BigModel Coding Plan", "anthropic-messages", "zhipu-coding-plan-api-key", "https://open.bigmodel.cn/api/anthropic", listOf("GLM-5.4", "GLM-5.3")),
             ZcodeBuiltinTemplate("openrouter", "OpenRouter", "anthropic-messages", "api-key", "https://openrouter.ai/api", listOf("z-ai/glm-5.3", "deepseek/deepseek-v4.1-flash"))
         )
+        listOf(customTpl) + base
     }
-    var selectedTpl by remember { mutableStateOf(presets.first()) }
-    var name by remember { mutableStateOf(presets.first().name) }
-    var baseUrl by remember { mutableStateOf(presets.first().base_url) }
-    var apiType by remember { mutableStateOf(presets.first().api_type) }
-    var accessType by remember { mutableStateOf(presets.first().access_type.ifBlank { "api-key" }) }
-    var modelsCsv by remember { mutableStateOf(presets.first().models.take(4).joinToString(", ")) }
+    var selectedTpl by remember { mutableStateOf(presets.getOrElse(1) { presets.first() }) }
+    var name by remember { mutableStateOf(selectedTpl.name) }
+    var baseUrl by remember { mutableStateOf(selectedTpl.base_url) }
+    var apiType by remember { mutableStateOf(selectedTpl.api_type) }
+    var accessType by remember { mutableStateOf(selectedTpl.access_type.ifBlank { "api-key" }) }
+    var modelsCsv by remember { mutableStateOf(selectedTpl.models.take(4).joinToString(", ")) }
     var apiKey by remember { mutableStateOf("") }
     var testStatus by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Add ZCode Provider", fontWeight = FontWeight.Bold) },
+        title = { Text("Add Provider", fontWeight = FontWeight.Bold) },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -453,12 +401,12 @@ private fun ZcodeAddProviderDialog(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    presets.take(8).forEach { tpl ->
+                    presets.take(9).forEach { tpl ->
                         FilterChip(
                             selected = selectedTpl.template_id == tpl.template_id,
                             onClick = {
                                 selectedTpl = tpl
-                                name = tpl.name
+                                name = if (tpl.template_id == "custom") "" else tpl.name
                                 baseUrl = tpl.base_url
                                 apiType = tpl.api_type
                                 accessType = tpl.access_type.ifBlank { "api-key" }
@@ -466,6 +414,17 @@ private fun ZcodeAddProviderDialog(
                             },
                             label = { Text(tpl.name, fontSize = 11.5.sp) }
                         )
+                    }
+                }
+                if (selectedTpl.template_id == "custom") {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("openai-chat-completions" to "OpenAI", "anthropic-messages" to "Anthropic").forEach { (id, lbl) ->
+                            FilterChip(
+                                selected = apiType == id,
+                                onClick = { apiType = id },
+                                label = { Text(lbl, fontSize = 11.5.sp) }
+                            )
+                        }
                     }
                 }
 
@@ -595,6 +554,40 @@ private fun ZcodeRuntimePage(backend: ZcodeChatBackend) {
                 ) {
                     Text("Refresh")
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            var updateMsg by remember { mutableStateOf<String?>(null) }
+            var checkingUpdate by remember { mutableStateOf(false) }
+            OutlinedButton(
+                onClick = {
+                    checkingUpdate = true
+                    updateMsg = "Checking for updates…"
+                    scope.launch {
+                        runCatching { backend.apiClient().getJsonObj("/cli/check-update") }
+                            .onSuccess { res ->
+                                val cur = res["current"]?.toString()?.trim('"').orEmpty()
+                                val latest = res["latest"]?.toString()?.trim('"').orEmpty()
+                                val avail = res["update_available"]?.toString() == "true"
+                                updateMsg = when {
+                                    avail -> "Update available: $cur → $latest"
+                                    latest.isNotBlank() -> "Up to date ($cur)"
+                                    else -> "Current version: ${cur.ifBlank { "unknown" }} (registry unreachable)"
+                                }
+                            }
+                            .onFailure { updateMsg = "Check failed: ${it.message}" }
+                        checkingUpdate = false
+                    }
+                },
+                enabled = !checkingUpdate && job?.running != true,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (checkingUpdate) "Checking…" else "Check for updates")
+            }
+            updateMsg?.let {
+                Spacer(Modifier.height(4.dp))
+                Text(it, fontSize = 12.sp, color = ZcodeAccent)
             }
             Spacer(Modifier.height(8.dp))
             Row(

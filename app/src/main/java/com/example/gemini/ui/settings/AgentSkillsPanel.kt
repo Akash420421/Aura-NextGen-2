@@ -1,23 +1,35 @@
 package com.example.gemini.ui.settings
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -168,22 +180,27 @@ fun AgentSkillsPanel(agent: AgentKind, accent: Color, onChanged: () -> Unit = {}
     // ---- add from GitHub
     ClaudeCard {
         PanelTitle("Add skills from GitHub")
-        PanelHint("A GitHub repository (owner/repo), or a link to a folder in one. Every folder with a SKILL.md in it is a skill; you pick which ones to add.")
+        PanelHint("owner/repo or a folder link with SKILL.md.")
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                source, { source = it; findError = null }, singleLine = true,
-                placeholder = { Text("owner/repo or github.com link") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { find() }),
-                modifier = Modifier.weight(1f), enabled = !installing
+            SlimPanelInput(
+                value = source,
+                onValueChange = { source = it; findError = null },
+                placeholder = "owner/repo or github.com link",
+                accent = accent,
+                enabled = !installing,
+                imeAction = ImeAction.Search,
+                onImeAction = { find() },
+                modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
             Button(
                 onClick = { find() }, enabled = source.isNotBlank() && !inspecting && !installing,
-                colors = ButtonDefaults.buttonColors(containerColor = accent)
+                colors = ButtonDefaults.buttonColors(containerColor = accent),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.heightIn(min = 42.dp)
             ) {
-                if (inspecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White) else Text("Find")
+                if (inspecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White) else Text("Find", fontSize = 13.sp)
             }
         }
         if (inspecting) PanelHint("Looking for skills in the repository…", Modifier.padding(top = 6.dp))
@@ -436,11 +453,14 @@ fun AgyGitHubPluginDialog(accent: Color, onInstalled: () -> Unit, onDismiss: () 
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 PanelHint("An Antigravity or Claude Code plugin (or a Claude Code marketplace, which installs all its plugins): owner/repo or a github.com link. agy's own installer adds it, the same as `agy plugin install`.")
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    source, { source = it }, singleLine = true, enabled = !installing,
-                    placeholder = { Text("owner/repo or github.com link") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { install() }),
+                SlimPanelInput(
+                    value = source,
+                    onValueChange = { source = it },
+                    placeholder = "owner/repo or github.com link",
+                    accent = accent,
+                    enabled = !installing,
+                    imeAction = ImeAction.Done,
+                    onImeAction = { install() },
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (installing) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -479,6 +499,65 @@ fun GitHubActionRow(title: String, subtitle: String, button: String, accent: Col
             }
             Spacer(Modifier.width(8.dp))
             OutlinedButton(onClick = onClick, shape = RoundedCornerShape(10.dp)) { Text(button, fontSize = 12.sp, color = accent) }
+        }
+    }
+}
+
+/** Slim single-line text input matching Aura's compact 42dp bar design (used in Skills & Plugin Repositories). */
+@Composable
+internal fun SlimPanelInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    accent: Color,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    imeAction: ImeAction = ImeAction.Search,
+    onImeAction: (() -> Unit)? = null
+) {
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val shape = RoundedCornerShape(12.dp)
+    Row(
+        modifier = modifier
+            .heightIn(min = 42.dp)
+            .clip(shape)
+            .background(onSurface.copy(alpha = if (enabled) 0.045f else 0.025f))
+            .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.14f)), shape)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (value.isEmpty()) {
+                Text(
+                    placeholder,
+                    fontSize = 13.sp,
+                    color = onSurface.copy(alpha = 0.42f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                enabled = enabled,
+                singleLine = true,
+                cursorBrush = SolidColor(accent),
+                textStyle = TextStyle(fontSize = 13.sp, color = onSurface),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = imeAction),
+                keyboardActions = KeyboardActions(
+                    onSearch = { onImeAction?.invoke() },
+                    onDone = { onImeAction?.invoke() }
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        if (value.isNotEmpty() && enabled) {
+            Icon(
+                Icons.Outlined.Close,
+                contentDescription = "Clear",
+                tint = onSurface.copy(alpha = 0.5f),
+                modifier = Modifier.size(16.dp).clickable { onValueChange("") }
+            )
         }
     }
 }

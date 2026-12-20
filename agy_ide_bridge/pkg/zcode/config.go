@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -165,25 +167,110 @@ func readInt(m map[string]interface{}, key string) int {
 	return 0
 }
 
-// --- Web portal info ----------------------------------------------------------------------------
+// --- Web portal / standalone local Web IDE info ------------------------------------------------
+
+func (m *Manager) localWebLauncherPath() string {
+	if prefix := m.termuxPrefix(); prefix != "" {
+		p := filepath.Join(prefix, "tmp", "opencode", "run-zcode-web-3030.sh")
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return p
+		}
+	}
+	alt := "/data/user/0/com.aura.ai/files/usr/tmp/opencode/run-zcode-web-3030.sh"
+	if fi, err := os.Stat(alt); err == nil && !fi.IsDir() {
+		return alt
+	}
+	return ""
+}
+
+func isLocalPortOpen(addr string) bool {
+	conn, err := net.DialTimeout("tcp", addr, 150*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
 
 func (m *Manager) webURLs() (webURL string, consoleURL string, provider string) {
 	provider = m.inferActiveOAuthProviderFromCredentials()
+	if isLocalPortOpen("127.0.0.1:3030") {
+		return "http://127.0.0.1:3030/", "http://127.0.0.1:3030/", provider
+	}
 	if provider == "bigmodel" {
 		return "https://open.bigmodel.cn", "https://open.bigmodel.cn/usercenter/apikeys", provider
 	}
 	return "https://chat.z.ai", "https://z.ai/manage-apikey/subscription", "zai"
 }
 
-func (m *Manager) handleWeb(w http.ResponseWriter, _ *http.Request) {
-	webURL, consoleURL, provider := m.webURLs()
+func (m *Manager) handleWeb(w http.ResponseWriter, r *http.Request) {
+	provider := m.inferActiveOAuthProviderFromCredentials()
+	launcher := m.localWebLauncherPath()
+	running := isLocalPortOpen("127.0.0.1:3030")
+	localURL := "http://127.0.0.1:3030/"
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/start") {
+		if !running && launcher != "" {
+			cmd := exec.Command("sh", launcher)
+			if logPath := filepath.Join(filepath.Dir(launcher), "zcode-web-3030.log"); logPath != "" {
+				if lf, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
+					cmd.Stdout = lf
+					cmd.Stderr = lf
+				}
+			}
+			_ = cmd.Start()
+			deadline := time.Now().Add(8 * time.Second)
+			for time.Now().Before(deadline) {
+				if isLocalPortOpen("127.0.0.1:3030") {
+					running = true
+					break
+				}
+				time.Sleep(250 * time.Millisecond)
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":      running || launcher == "",
+			"available":    launcher != "",
+			"running":      running,
+			"local_server": launcher != "",
+			"local_url":    localURL,
+			"port":         3030,
+			"error": func() string {
+				if launcher == "" {
+					return "Local web IDE launcher not installed on this device"
+				}
+				if !running {
+					return "Web IDE server did not open port 3030 in time"
+				}
+				return ""
+			}(),
+		})
+		return
+	}
+	if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/stop") {
+		_ = exec.Command("pkill", "-f", "zcode.mjs --web").Run()
+		time.Sleep(200 * time.Millisecond)
+		running = isLocalPortOpen("127.0.0.1:3030")
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":      true,
+			"available":    launcher != "",
+			"running":      running,
+			"local_server": launcher != "",
+			"local_url":    localURL,
+			"port":         3030,
+		})
+		return
+	}
+	webURL, consoleURL, _ := m.webURLs()
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":      true,
 		"web_url":      webURL,
 		"console_url":  consoleURL,
+		"local_url":    localURL,
+		"port":         3030,
 		"provider":     provider,
-		"local_server": false,
-		"note":         "ZCode CLI 0.18.x runs as a stdio app-server without a local HTTP web UI; open the Z.ai / BigModel web portal in your browser.",
+		"available":    launcher != "",
+		"running":      running,
+		"local_server": running || launcher != "",
 	})
 }
 
@@ -667,6 +754,17 @@ func (m *Manager) handlePlugins(w http.ResponseWriter, r *http.Request, tail str
 			if parsed := parseJSONOutput(mpOut); len(parsed) > 0 {
 				resp["marketplaces"] = parsed
 			}
+		} else {
+			// Fallback to known_marketplaces.json directly on disk
+			kmPath := filepath.Join(m.dataBaseDir(), ".zcode", "cli", "plugins", "known_marketplaces.json")
+			if raw, rerr := os.ReadFile(kmPath); rerr == nil {
+				var km struct {
+					Marketplaces json.RawMessage `json:"marketplaces"`
+				}
+				if json.Unmarshal(raw, &km) == nil && len(km.Marketplaces) > 0 {
+					resp["marketplaces"] = km.Marketplaces
+				}
+			}
 		}
 		writeJSON(w, http.StatusOK, resp)
 
@@ -922,6 +1020,54 @@ func (m *Manager) trustFileStatuses() []TrustFileStatus {
 		out = append(out, st)
 	}
 	return out
+}
+
+func (m *Manager) handleWorkspaceDirs(w http.ResponseWriter, r *http.Request) {
+	dir := strings.TrimSpace(r.URL.Query().Get("path"))
+	if dir == "" {
+		dir = m.effectiveWorkspaceDir()
+	}
+	if dir == "" {
+		dir = m.HomeDir
+	}
+	dir = filepath.Clean(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		// Fall back to home dir if configured dir vanished
+		dir = m.HomeDir
+		entries, err = os.ReadDir(dir)
+		if err != nil {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+			return
+		}
+	}
+	showHidden := r.URL.Query().Get("hidden") == "1"
+	dirs := make([]map[string]string, 0, len(entries))
+	for _, e := range entries {
+		if !e.IsDir() {
+			continue
+		}
+		name := e.Name()
+		if !showHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		dirs = append(dirs, map[string]string{
+			"name": name,
+			"path": filepath.Join(dir, name),
+		})
+	}
+	sort.Slice(dirs, func(i, j int) bool { return strings.ToLower(dirs[i]["name"]) < strings.ToLower(dirs[j]["name"]) })
+	parent := filepath.Dir(dir)
+	if parent == dir {
+		parent = ""
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"success":  true,
+		"path":     dir,
+		"parent":   parent,
+		"home_dir": m.HomeDir,
+		"dirs":     dirs,
+	})
 }
 
 func (m *Manager) handleWorkspace(w http.ResponseWriter, r *http.Request) {

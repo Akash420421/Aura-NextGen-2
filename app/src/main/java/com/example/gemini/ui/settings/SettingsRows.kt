@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +39,7 @@ class SettingsRowItem(
     val title: String,
     val value: String? = null,
     val valueColor: Color? = null,
+    val iconRes: Int? = null,
     val onClick: () -> Unit
 )
 
@@ -135,7 +137,11 @@ private fun SettingsRow(item: SettingsRowItem) {
             Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(item.tint.copy(alpha = 0.14f)),
             contentAlignment = Alignment.Center
         ) {
-            Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(19.dp))
+            if (item.iconRes != null) {
+                Icon(painterResource(item.iconRes), null, tint = item.tint, modifier = Modifier.size(19.dp))
+            } else {
+                Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(19.dp))
+            }
         }
         Spacer(Modifier.width(14.dp))
         Text(

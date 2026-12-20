@@ -50,6 +50,45 @@ func (j *installJob) snapshot() map[string]interface{} {
 }
 
 func (m *Manager) handleInstall(w http.ResponseWriter, r *http.Request, tail string) {
+	if tail == "check-update" && r.Method == http.MethodGet {
+		cur := strings.TrimSpace(m.Version())
+		latest := ""
+		client := &http.Client{Timeout: 8 * time.Second}
+		checkErr := ""
+		for _, pkgURL := range []string{
+			"https://registry.npmjs.org/@zcode-ai/cli/latest",
+			"https://registry.npmjs.org/zcode-cli/latest",
+		} {
+			req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodGet, pkgURL, nil)
+			if reqErr != nil {
+				continue
+			}
+			resp, derr := client.Do(req)
+			if derr != nil {
+				checkErr = derr.Error()
+				continue
+			}
+			if resp.StatusCode == http.StatusOK {
+				var doc struct {
+					Version string `json:"version"`
+				}
+				if json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&doc) == nil && strings.TrimSpace(doc.Version) != "" {
+					latest = strings.TrimSpace(doc.Version)
+					_ = resp.Body.Close()
+					break
+				}
+			}
+			_ = resp.Body.Close()
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{
+			"success":          true,
+			"current":          cur,
+			"latest":           latest,
+			"update_available": latest != "" && cur != "" && latest != cur,
+			"error":            checkErr,
+		})
+		return
+	}
 	if tail == "job" && r.Method == http.MethodGet {
 		m.jobMu.Lock()
 		j := m.job

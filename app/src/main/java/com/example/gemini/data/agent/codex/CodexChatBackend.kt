@@ -1428,6 +1428,11 @@ class CodexChatBackend(
         val cwd = activeCwdPath()
         return client.rpc("plugin/list", buildJsonObject {
             cwd?.let { put("cwds", JsonArray(listOf(JsonPrimitive(it)))) }
+            // Without a kind filter Codex also returns its whole remote catalog (~155 MB), which OOMs the app.
+            put("marketplaceKinds", buildJsonArray {
+                add(JsonPrimitive("local"))
+                add(JsonPrimitive("workspace-directory"))
+            })
             if (forceRefetch) put("forceRefetch", true)
         }, timeoutMs = 90_000)
     }

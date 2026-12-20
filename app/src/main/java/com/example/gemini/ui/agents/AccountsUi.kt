@@ -401,7 +401,7 @@ fun AccountsDialog(
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.DSH, entry, null, size = 38.dp) },
-                            title = "Open Aura IDE",
+                            title = "API IDE",
                             subtitle = if (entry.isReady) dshFacts.joinToString(" · ").ifBlank { "Connected & ready" } else entry.detail ?: "Tap to configure",
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
@@ -419,7 +419,7 @@ fun AccountsDialog(
                         SlimTierRow(
                             entry = entry,
                             avatar = { AccountAvatar(AgentKind.ZCODE, entry, null, size = 38.dp) },
-                            title = "ZCode",
+                            title = "Open Aura IDE",
                             subtitle = if (entry.isReady) zcodeFacts.joinToString(" · ").ifBlank { "Connected & ready" } else entry.detail ?: "Tap to configure",
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {

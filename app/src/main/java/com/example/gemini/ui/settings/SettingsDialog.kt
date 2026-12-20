@@ -135,14 +135,14 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     OPENCODE_PAGE("Aura Free", "Free models, providers, MCP & approvals"),
     CODEX("Intelligent", "Account, permissions, MCP, server & install"),
     CODEX_PAGE("Intelligent", "Account, permissions, MCP, server & install"),
-    DSH("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
-    DSH_PAGE("Open Aura IDE", "Install, providers & keys, MCP servers & approvals"),
-    ZCODE("ZCode", "Account OAuth, providers & API keys, runtime & skills"),
-    ZCODE_PAGE("ZCode", "Account OAuth, providers & API keys, runtime & skills"),
+    DSH("API IDE", "Add your API key and start your IDE"),
+    DSH_PAGE("API IDE", "Add your API key and start your IDE"),
+    ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
+    ZCODE_PAGE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     API_KEY("API key", "Use your own key with any provider"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
-    VOICE_DICTATION("Speech & Dictation", "Voice preview, speed, language & shake-to-wake"),
+    VOICE_DICTATION("Speech & Dictation", "Speed, language & shake-to-wake"),
     PRIVACY("Privacy", "Local-first data storage and telemetry controls"),
     AGENTS("Agents", "Pick Expert, Intelligent, Aura Free & API key"),
     GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
@@ -1209,8 +1209,7 @@ private fun MainSettingsMenu(
                     row(SettingsSection.AGENTS, Icons.Outlined.WorkspacePremium, c.accentAlt),
                     row(SettingsSection.JARVIS_PERMISSIONS, Icons.Outlined.VerifiedUser, c.success),
                     row(SettingsSection.CAPABILITIES, Icons.Outlined.Tune, c.accentTeal),
-                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo),
-                    row(SettingsSection.PRIVACY, Icons.Outlined.Lock, c.info)
+                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo)
                 )
             ),
             SettingsCategoryGroup(
@@ -3545,7 +3544,7 @@ private fun McpSubScreen(
             if (mcpServers.isNotEmpty()) {
                 val totalTools = mcpServers.sumOf { it.tools.size }
                 Text(
-                    text = "$totalTools tools available",
+                    text = if (isLoading && totalTools == 0) "Checking tools…" else "$totalTools tools available",
                     fontSize = 11.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                 )
@@ -7524,12 +7523,6 @@ private fun CommandsSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(
-                                imageVector = Icons.Outlined.Bolt,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                                modifier = Modifier.size(16.dp)
-                            )
                             Text(
                                 text = "Auto (Turbo)",
                                 fontSize = 13.sp,
@@ -7576,12 +7569,6 @@ private fun CommandsSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(
-                                imageVector = Icons.Outlined.PanTool,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
-                                modifier = Modifier.size(15.dp)
-                            )
                             Text(
                                 text = "Always Ask",
                                 fontSize = 13.sp,
@@ -7642,7 +7629,7 @@ private fun CommandsSubScreen(
                 "TURBO",
                 "Turbo Mode",
                 "Runs commands and accesses files immediately."
-            ) to Icons.Outlined.FastForward,
+            ) to Icons.Outlined.VerifiedUser,
             Triple(
                 "CUSTOM",
                 "Custom Granular Mode",
