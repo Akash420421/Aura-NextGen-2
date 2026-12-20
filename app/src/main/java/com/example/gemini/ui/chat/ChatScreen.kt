@@ -1691,6 +1691,7 @@ fun ChatScreen(
         isCodexChat = isCodexChat,
         isOpenCodeChat = isOpenCodeChat,
         isApiKeyChat = isApiKeyChat,
+        isZcodeChat = isZcodeChat,
         isReadOnlyChat = isReadOnlyChat,
         isActivelyRunning = isActivelyRunning,
         isDevModeEnabled = isDevModeEnabled,

@@ -3409,13 +3409,13 @@ private fun McpSubScreen(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Model Context Protocol (MCP)",
+                            text = "Model Context Protocol",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Global config: ~/.gemini/config/mcp_config.json",
+                            text = "~/.gemini/config/mcp_config.json",
                             fontSize = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
@@ -3423,14 +3423,15 @@ private fun McpSubScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+                    IconButton(onClick = { showCascadeCatalogDialog = true }) {
+                        Icon(
+                            imageVector = Icons.Outlined.Storefront,
+                            contentDescription = "MCP Marketplace",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-
-                Text(
-                    text = "Configure local process (Stdio) or remote (SSE) MCP servers. Discovered tools are dynamically available to all models during chat turns.",
-                    fontSize = 12.5.sp,
-                    lineHeight = 17.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
-                )
 
                 // Top action row
                 Row(
@@ -3480,25 +3481,6 @@ private fun McpSubScreen(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Add Server", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     }
-                }
-
-                // Browse Cascade MCP Marketplace button
-                OutlinedButton(
-                    onClick = { showCascadeCatalogDialog = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta),
-                    border = BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.5f)),
-                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Storefront,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = ClaudeTerracotta
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Browse MCP Catalog / Marketplace (1-Click)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta)
                 }
             }
         }
@@ -7536,7 +7518,7 @@ private fun CommandsSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "⚡ Auto (Turbo)",
+                            text = "Auto (Turbo)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isAutoReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
@@ -7580,7 +7562,7 @@ private fun CommandsSubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "✋ Always Ask",
+                            text = "Always Ask",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (isAlwaysReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
@@ -7626,22 +7608,22 @@ private fun CommandsSubScreen(
         val presets = listOf(
             Triple(
                 "DEFAULT",
-                "🛡️ Default Mode",
+                "Default Mode",
                 "Terminal commands require confirmation. Files outside workspace require confirmation."
-            ) to ("Recommended" to com.example.gemini.theme.AppColors.accentTeal),
+            ) to ("" to com.example.gemini.theme.AppColors.accentTeal),
             Triple(
                 "FULL_MACHINE",
-                "💻 Full Machine Mode",
+                "Full Machine Mode",
                 "Terminal commands require confirmation. Full read/write access to all files on device."
             ) to ("Open Files" to com.example.gemini.theme.AppColors.warning),
             Triple(
                 "TURBO",
-                "⚡ Turbo Mode",
+                "Turbo Mode",
                 "Full auto-run: terminal commands execute immediately and all files can be accessed."
             ) to ("Full Auto" to QuotaGreen),
             Triple(
                 "CUSTOM",
-                "⚙️ Custom Granular Mode",
+                "Custom Granular Mode",
                 "Configure terminal command execution and external filesystem permissions separately."
             ) to ("Custom" to com.example.gemini.theme.AppColors.accentAlt)
         )
@@ -7726,17 +7708,19 @@ private fun CommandsSubScreen(
                             color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = badgeColor.copy(alpha = 0.15f)
-                        ) {
-                            Text(
-                                text = badgeText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = badgeColor,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
+                        if (badgeText.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = badgeColor.copy(alpha = 0.15f)
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = badgeColor,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                     }
 

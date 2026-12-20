@@ -134,18 +134,6 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
         ).value
     } else 0f
 
-    val openZCodeRewards: () -> Unit = {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse("https://zcode.z.ai")).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-            )
-        }.onFailure {
-            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
-        }
-    }
-
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -244,15 +232,6 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                 }
                 Spacer(Modifier.height(10.dp))
                 OutlinedButton(
-                    onClick = openZCodeRewards,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.CardGiftcard, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Claim Start Plan / Rewards", color = ZcodeAccent)
-                }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
                     onClick = { backend.logout() },
                     enabled = !isSigningOut,
                     modifier = Modifier.fillMaxWidth()
@@ -282,15 +261,6 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                     ) {
                         Text("Sign in BigModel")
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                TextButton(
-                    onClick = openZCodeRewards,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.CardGiftcard, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
-                    Spacer(Modifier.width(6.dp))
-                    Text("Claim Start Plan / Rewards", color = ZcodeAccent)
                 }
             }
 

@@ -389,6 +389,28 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	}
 	if !hasNoProxy {
 		env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
+	} else {
+		for i, e := range env {
+			for _, key := range []string{"NO_PROXY=", "no_proxy="} {
+				if strings.HasPrefix(e, key) {
+					val := strings.TrimPrefix(e, key)
+					parts := strings.Split(val, ",")
+					have := map[string]bool{}
+					for _, pt := range parts {
+						have[strings.TrimSpace(pt)] = true
+					}
+					for _, host := range []string{"127.0.0.1", "localhost", "::1"} {
+						if !have[host] {
+							if val != "" {
+								val += ","
+							}
+							val += host
+						}
+					}
+					env[i] = key + val
+				}
+			}
+		}
 	}
 	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host), ~/.local/bin, and Termux prefix/bin are in PATH.
 	extraPathDirs := []string{}
@@ -701,7 +723,7 @@ func (m *Manager) start() (*process, error) {
 		return nil, err
 	}
 	ensureCodexDefaults(m.termuxPrefix(), m.HomeDir)
-	m.ensureCodeModeHostOnStart(bin)
+	go m.ensureCodeModeHostOnStart(bin)
 	cmd := m.command(context.Background(), bin, "app-server", "--listen", "stdio://")
 	dir := m.WorkspaceDir
 	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {

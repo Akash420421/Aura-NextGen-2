@@ -136,15 +136,16 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
     var choosePlugin by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
 
-    fun reload() {
-        backend.refreshMcpServers(includeLiveProbe = true)
+    fun reload(force: Boolean = false) {
+        backend.refreshMcpServers(includeLiveProbe = true, force = force)
     }
-    LaunchedEffect(Unit) { reload() }
+    LaunchedEffect(Unit) { reload(force = false) }
 
     val deviceId = remember(context) { com.example.gemini.data.remote.LocalServerAuth.key(context) }
     val deviceHeaders = if (deviceId.isNotBlank()) mapOf("X-Device-Id" to deviceId) else emptyMap()
     val bridge = com.example.gemini.data.remote.AndroidLocalBridgeServer
-    fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:${bridge.DEFAULT_PORT}$path", headers = lines(deviceHeaders))
+    val bridgePort = bridge.instance.boundPort.takeIf { it > 0 } ?: bridge.DEFAULT_PORT
+    fun local(name: String, path: String) = McpDraft(name = name, url = "http://127.0.0.1:$bridgePort$path", headers = lines(deviceHeaders))
     val presets = listOf(
         CodexMcpPreset("Custom Plugin MCP", "Pick an installed plugin", Icons.Outlined.Extension, ClaudeTerracotta, null),
         CodexMcpPreset("Plugin Developer", "Build & test custom plugins", Icons.Outlined.DeveloperMode, GeminiPurple, local(bridge.DEVELOPER_MCP_NAME, "/extension_developer")),
@@ -182,7 +183,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
             showReaDialog = false
             scope.launch {
                 backend.addLocalMcp(name, listOf(com.example.gemini.data.rea.ReaManager.LAUNCHER), env)
-                    .onSuccess { AppToastHelper.showToast("$name saved", ChatToastType.SUCCESS); reload() }
+                    .onSuccess { AppToastHelper.showToast("$name saved", ChatToastType.SUCCESS) }
                     .onFailure { AppToastHelper.showToast("Could not save: ${it.message}", ChatToastType.ERROR) }
             }
         },
@@ -209,7 +210,7 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                     )
                 }
                 if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = CodexAccent)
-                else IconButton(onClick = { reload() }) { Icon(Icons.Outlined.Refresh, "Refresh") }
+                else IconButton(onClick = { reload(force = true) }) { Icon(Icons.Outlined.Refresh, "Refresh") }
             }
             Spacer(Modifier.height(10.dp))
             Text(
@@ -291,7 +292,6 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                                 backend.setMcpEnabled(srv.name, on)
                                     .onSuccess { AppToastHelper.showToast(if (on) "${srv.name} turned on: new chats start it" else "${srv.name} turned off: new chats won't start it", ChatToastType.SUCCESS) }
                                     .onFailure { AppToastHelper.showToast("Could not change ${srv.name}: ${it.message.orEmpty()}", ChatToastType.ERROR) }
-                                reload()
                                 toggling = null
                             }
                         },
@@ -318,7 +318,6 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                             backend.removeMcp(srv.name)
                                 .onSuccess { AppToastHelper.showToast("${srv.name} removed", ChatToastType.SUCCESS) }
                                 .onFailure { AppToastHelper.showToast("Could not remove: ${it.message}", ChatToastType.ERROR) }
-                            reload()
                         }
                     }) { Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.error) }
                 }
@@ -334,7 +333,6 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                 r.onSuccess {
                     AppToastHelper.showToast("${saved.name.trim()} saved", ChatToastType.SUCCESS)
                     draft = null
-                    reload()
                 }.onFailure { AppToastHelper.showToast("Could not save: ${it.message}", ChatToastType.ERROR) }
                 done()
             }

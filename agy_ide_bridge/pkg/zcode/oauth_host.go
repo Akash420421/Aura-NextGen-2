@@ -468,6 +468,10 @@ func computeAccountScope(providerID, family, identity, oauth string) string {
 }
 
 func buildAccountProviderConfigPayload(builtinRev string, rules []builtinAccountProviderRule, creds map[string]string, secret string) (map[string]interface{}, int) {
+	return buildAccountProviderConfigPayloadWithStartPlan(builtinRev, rules, creds, secret, true)
+}
+
+func buildAccountProviderConfigPayloadWithStartPlan(builtinRev string, rules []builtinAccountProviderRule, creds map[string]string, secret string, startPlanActive bool) (map[string]interface{}, int) {
 	providers := make(map[string]interface{}, len(rules))
 	states := make(map[string]interface{}, len(rules))
 	entitledMap := make(map[string]bool, len(rules))
@@ -499,7 +503,7 @@ func buildAccountProviderConfigPayload(builtinRev string, rules []builtinAccount
 
 	for _, r := range rules {
 		entitled := false
-		if r.Mode == "start-plan" && r.AccountType != "" && len(r.ModelIDs) > 0 && hasJWT {
+		if r.Mode == "start-plan" && r.AccountType != "" && len(r.ModelIDs) > 0 && hasJWT && startPlanActive {
 			if activeFamily == r.AccountType {
 				entitled = true
 				hasStartPlanEntitled = true
@@ -601,7 +605,8 @@ func (m *Manager) syncAccountConfigBestEffort(p *process) {
 		m.addLog("[oauth] skipped provider/updateAccountConfig: builtin revision not found in log yet")
 		return
 	}
-	payload, entitled := buildAccountProviderConfigPayload(builtinRev, rules, creds, secret)
+	startPlanActive, _ := m.checkStartPlanStatus()
+	payload, entitled := buildAccountProviderConfigPayloadWithStartPlan(builtinRev, rules, creds, secret, startPlanActive)
 	if entitled == 0 {
 		return
 	}

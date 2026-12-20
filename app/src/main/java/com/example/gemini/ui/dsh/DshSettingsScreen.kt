@@ -20,6 +20,7 @@ import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
+import androidx.compose.material.icons.outlined.OpenInBrowser
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -114,7 +115,8 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
                 row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
                 row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
                 row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
-                    if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null)
+                    if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null),
+                row(DshSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser)
             )
         )
     )

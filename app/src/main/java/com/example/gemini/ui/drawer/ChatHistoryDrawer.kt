@@ -1033,7 +1033,7 @@ fun ChatHistoryDrawer(
                 )
                 tabItems.forEach { (cat, label) ->
                     val selected = activeTabFilter == cat
-                    val accent = Color(0xFF2F6FED)
+                    val accent = MaterialTheme.colorScheme.onSurface
                     Text(
                         text = label,
                         fontSize = 12.sp,
@@ -1849,27 +1849,49 @@ private fun ChatHistoryItemRow(
                 Spacer(modifier = Modifier.width(8.dp))
             }
 
-            if (isPinned) {
-                Icon(
-                    imageVector = SleekPinIcon,
-                    contentDescription = "Pinned",
-                    tint = Color(0xFF2F6FED),
-                    modifier = Modifier.size(15.dp)
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-
             Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
-                    fontSize = 15.5.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    color = textPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPinned) {
+                        Icon(
+                            imageVector = SleekPinIcon,
+                            contentDescription = "Pinned",
+                            tint = textPrimary.copy(alpha = 0.75f),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
+                        fontSize = 15.5.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        color = textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (subagents.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onToggleSubagents?.invoke() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                                contentDescription = if (isSubagentsExpanded) "Collapse subagents" else "Expand subagents",
+                                tint = if (isSubagentsExpanded) textPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
                 if (!isGenericTitle && (isSelected || relTime.isNotBlank())) {
                     Row(
+                        modifier = if (isPinned) Modifier.padding(start = 20.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -1878,7 +1900,7 @@ private fun ChatHistoryItemRow(
                                 text = "Active",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF2F6FED)
+                                color = textPrimary
                             )
                             if (relTime.isNotBlank()) {
                                 Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
@@ -1894,42 +1916,6 @@ private fun ChatHistoryItemRow(
                         }
                     }
                 }
-            }
-
-            if (subagents.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSubagentsExpanded) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surfaceVariant.copy(
-                        alpha = 0.7f
-                    ),
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSubagentsExpanded) MaterialTheme.colorScheme.outline.copy(alpha = 0.3f) else Color.Transparent
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onToggleSubagents?.invoke() }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${subagents.size}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (isSubagentsExpanded) textPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Icon(
-                            imageVector = if (isSubagentsExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (isSubagentsExpanded) "Collapse subagents" else "Expand subagents",
-                            tint = if (isSubagentsExpanded) textPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(4.dp))
             }
 
             if (activeInst != null) {

@@ -115,17 +115,17 @@ fun CascadeMcpCatalogDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
-                // Search Bar
+                // Search Bar (compact height)
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = {
                         searchQuery = it
                         onSearch(it)
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Search MCP packages (e.g. Firebase, BigQuery, Firestore)...", fontSize = 13.sp) },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                    placeholder = { Text("Search MCP packages...", fontSize = 12.5.sp) },
                     leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Search, contentDescription = null, modifier = Modifier.size(17.dp))
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
@@ -133,12 +133,13 @@ fun CascadeMcpCatalogDialog(
                                 searchQuery = ""
                                 onSearch("")
                             }) {
-                                Icon(Icons.Default.Clear, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+                                Icon(Icons.Default.Clear, contentDescription = "Clear", modifier = Modifier.size(15.dp))
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp)
+                    textStyle = androidx.compose.ui.text.TextStyle(fontSize = 13.sp),
+                    shape = RoundedCornerShape(10.dp)
                 )
 
                 Spacer(modifier = Modifier.height(14.dp))
@@ -236,20 +237,6 @@ private fun CascadePluginCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (plugin.trustLevel.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = GeminiBlue.copy(alpha = 0.12f)
-                            ) {
-                                Text(
-                                    text = plugin.trustLevel,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = GeminiBlue,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
                     Text(
                         text = "ID: ${plugin.id}",
@@ -265,16 +252,16 @@ private fun CascadePluginCard(
                 if (isInstalled) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = QuotaGreen.copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f))
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
-                            Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                            Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
+                            Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
                         }
                     }
                 } else {
@@ -282,12 +269,19 @@ private fun CascadePluginCard(
                         onClick = onInstall,
                         enabled = !isInstalling,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ClaudeTerracotta,
+                            disabledContainerColor = ClaudeTerracotta.copy(alpha = 0.65f),
+                            disabledContentColor = Color.White
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.height(32.dp)
                     ) {
                         if (isInstalling) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 2.dp, color = Color.White)
+                                Text("Installing", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
                         } else {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))

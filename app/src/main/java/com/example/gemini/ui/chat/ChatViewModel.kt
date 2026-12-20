@@ -1013,7 +1013,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             if (list.any { it.name.equals(name, ignoreCase = true) && (!commandsOnly || it.type == "command") }) HiddenPlacement.HOLD else HiddenPlacement.FRONT
         return when {
             isClaudeActive -> hold(claudeBackend.slashCommands.value, commandsOnly = false)
-            isCodexActive -> hold(codexBackend.slashCommands.value, commandsOnly = true)
+            isCodexActive -> hold(codexBackend.slashCommands.value, commandsOnly = false)
             isOpenCodeActive -> hold(openCodeBackend.slashCommands.value, commandsOnly = true)
             isDshActive -> hold(dshBackend.slashCommands.value, commandsOnly = false)
             isZcodeActive -> hold(zcodeBackend.slashCommands.value, commandsOnly = true)

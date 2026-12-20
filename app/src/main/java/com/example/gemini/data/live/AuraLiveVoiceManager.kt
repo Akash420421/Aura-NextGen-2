@@ -1205,7 +1205,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             sb.append("- You are currently the natural human-voice front-end for the user's selected Chat Agent ($agentLabel with full provider/model & jarvis_mcp capabilities).\n")
             sb.append("- Side-talk filter: silently ignore background chatter, noise, incomplete fillers, or speech clearly meant for someone else — do NOT speak and do NOT call forward_to_advanced_agent.\n")
             sb.append("- MANDATORY ROUTING: For EVERY real user request, question, coding task, research prompt, or command (except switching back to normal mode / mute / stop / end call), do NOT answer from your own knowledge. Call `forward_to_advanced_agent(prompt)` immediately.\n")
-            sb.append("- After calling `forward_to_advanced_agent`, say only a tiny 2-3 word acknowledgement ('Bhej diya.' or 'Check kar raha hoon.') and wait for `[ADVANCED_AGENT_REPLY]`.\n")
+            sb.append("- After calling `forward_to_advanced_agent`, stay COMPLETELY SILENT (do NOT say 'Check kar raha hoon', 'Bhej diya', or any filler) and wait quietly for `[ADVANCED_AGENT_REPLY]`.\n")
             sb.append("- When `[ADVANCED_AGENT_REPLY]` arrives, relay the exact response faithfully in your natural human voice (preserve questions, options, errors, commands, and next steps).\n")
             sb.append("- Call `set_advanced_mode(enabled=false)` immediately if the user asks to go back to normal voice mode.\n")
         }

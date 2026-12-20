@@ -113,7 +113,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                             else -> "Off • Tap to turn on Aura Voice"
                         },
                         fontSize = 12.sp,
-                        color = if (voiceMasterOn) Color(0xFF22C55E) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
                 }
                 Spacer(Modifier.width(8.dp))

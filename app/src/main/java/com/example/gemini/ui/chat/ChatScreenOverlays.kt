@@ -286,6 +286,7 @@ class ChatOverlayContext(
     val isCodexChat: Boolean,
     val isOpenCodeChat: Boolean,
     val isApiKeyChat: Boolean,
+    val isZcodeChat: Boolean = false,
     val isReadOnlyChat: Boolean,
     val isActivelyRunning: Boolean,
     val isDevModeEnabled: Boolean,
@@ -440,6 +441,15 @@ private fun ModelAndThinkingSheetsOverlay(
             viewModel.directApiBackend,
             onOpenSettings = {
                 overlay.openApiKeySettings = true
+                overlay.showSettingsDialog = true
+            }
+        ) { overlay.showModelSelector = false }
+    } else if (overlay.showModelSelector && ctx.isZcodeChat) {
+        com.example.gemini.ui.zcode.ZcodeModelSheet(
+            viewModel.zcodeBackend,
+            onOpenSettings = {
+                overlay.openZcodeSettings = true
+                overlay.zcodeSettingsPage = com.example.gemini.ui.zcode.ZcodeSettingsPage.PROVIDERS
                 overlay.showSettingsDialog = true
             }
         ) { overlay.showModelSelector = false }
@@ -1384,7 +1394,13 @@ private fun ToolsAndAttachmentsOverlay(
             onDismiss = { overlay.showAttachmentSelector = false },
             agentKind = currentConv?.agent ?: newChatAgent,
             enabledAgents = enabledAgents,
-            onSelectAgentTier = { targetAgent -> viewModel.switchAgentPreference(targetAgent) }
+            onSelectAgentTier = { targetAgent -> viewModel.switchAgentPreference(targetAgent) },
+            onOpenFullModelPicker = if (ctx.isZcodeChat) {
+                {
+                    overlay.showAttachmentSelector = false
+                    overlay.showModelSelector = true
+                }
+            } else null
         )
     }
 

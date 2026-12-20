@@ -57,12 +57,19 @@ object CodexMcpCache {
         val previousByName = previous.associateBy { it.name }
         return configObj.keys.sorted().map { name ->
             val prev = previousByName[name]
+            val cfg = configObj[name] as? JsonObject ?: JsonObject(emptyMap())
+            val cfgDisabled = (cfg["enabled"] as? JsonPrimitive)?.contentOrNull?.equals("false", ignoreCase = true) == true
+            val mergedStatus = when {
+                cfgDisabled -> "disabled"
+                prev?.status == "disabled" -> null
+                else -> prev?.status
+            }
             CodexMcpServer(
                 name = name,
-                config = configObj[name] as? JsonObject ?: JsonObject(emptyMap()),
-                status = prev?.status,
-                error = prev?.error,
-                toolCount = prev?.toolCount ?: 0
+                config = cfg,
+                status = mergedStatus,
+                error = if (cfgDisabled) null else prev?.error,
+                toolCount = if (cfgDisabled) 0 else (prev?.toolCount ?: 0)
             )
         }
     }
@@ -72,11 +79,16 @@ object CodexMcpCache {
             .associateBy { (it["name"] as? JsonPrimitive)?.contentOrNull.orEmpty() }
         if (liveByName.isEmpty()) return baseList
         return baseList.map { base ->
+            if (base.status == "disabled") return@map base
             val st = liveByName[base.name] ?: return@map base
             val toolsError = (st["toolsError"] as? JsonPrimitive)?.contentOrNull
             val runtimeStatus = (st["runtimeStatus"] as? JsonPrimitive)?.contentOrNull
                 ?: if (toolsError == null) "connected" else "failed"
-            val toolCount = (st["tools"] as? JsonObject)?.size ?: base.toolCount
+            val toolCount = when (val t = st["tools"]) {
+                is JsonObject -> t.size
+                is JsonArray -> t.size
+                else -> base.toolCount
+            }
             base.copy(status = runtimeStatus, error = toolsError, toolCount = toolCount)
         }
     }

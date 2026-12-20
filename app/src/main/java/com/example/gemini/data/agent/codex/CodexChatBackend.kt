@@ -235,6 +235,7 @@ class CodexChatBackend(
     private val _mcpError = MutableStateFlow<String?>(null)
     val mcpError: StateFlow<String?> = _mcpError.asStateFlow()
     private var mcpProbeJob: Job? = null
+    private var mcpLastRefreshMs: Long = 0L
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val toasts: SharedFlow<String> = _toasts
@@ -493,8 +494,9 @@ class CodexChatBackend(
                 _account.value = nextAccount
                 val needsAuth = o?.get("requiresOpenaiAuth")?.toString() == "true"
                 _state.value = if (acc == null && needsAuth) CodexState.SIGNED_OUT else CodexState.READY
-                if (_state.value == CodexState.READY && _mcpServers.value.isEmpty()) {
-                    refreshMcpServers(includeLiveProbe = false)
+                if (_state.value == CodexState.READY) {
+                    if (_mcpServers.value.isEmpty()) refreshMcpServers(includeLiveProbe = false)
+                    refreshSkills(force = false)
                 }
                 if (switchedAccount) {
                     _rateLimits.value = null
@@ -1571,34 +1573,56 @@ class CodexChatBackend(
      * 1) Instant `config/read` updates `_mcpServers` immediately preserving prior status (no `Servers (0)` flicker).
      * 2) Background `mcpServerStatus/list` (15s timeout) merges live status & tool counts cleanly.
      */
-    fun refreshMcpServers(includeLiveProbe: Boolean = true) {
+    fun refreshMcpServers(includeLiveProbe: Boolean = true, force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!force && includeLiveProbe && _mcpServers.value.isNotEmpty() && (now - mcpLastRefreshMs) < 20_000L && mcpProbeJob?.isActive != true) {
+            return
+        }
         mcpProbeJob?.cancel()
         mcpProbeJob = backendScope.launch {
             _mcpLoading.value = true
-            val cfgRes = client.rpc("config/read", buildJsonObject { put("includeLayers", false) })
-            val cfgObj = cfgRes.getOrNull()?.obj()?.o("config")?.o("mcp_servers")
-            if (cfgObj != null) {
-                val immediate = CodexMcpCache.mergeConfigWithPrevious(cfgObj, _mcpServers.value)
-                _mcpServers.value = immediate
-                _mcpError.value = null
-                saveMcpSnapshot(immediate)
-            } else {
-                cfgRes.exceptionOrNull()?.let { _mcpError.value = it.message }
-            }
-
-            if (includeLiveProbe && cfgObj != null) {
-                val live = client.rpc(
-                    "mcpServerStatus/list",
-                    buildJsonObject { put("detail", "toolsAndAuthOnly") },
+            try {
+                val cfgRes = client.rpc(
+                    "config/read",
+                    buildJsonObject { put("includeLayers", false) },
                     timeoutMs = 15_000
-                ).getOrNull().obj().a("data").orEmpty()
-                if (live.isNotEmpty()) {
-                    val updated = CodexMcpCache.mergeLiveStatus(_mcpServers.value, live)
-                    _mcpServers.value = updated
-                    saveMcpSnapshot(updated)
+                )
+                val cfgObj = cfgRes.getOrNull()?.obj()?.o("config")?.o("mcp_servers")
+                if (cfgObj != null) {
+                    val immediate = CodexMcpCache.mergeConfigWithPrevious(cfgObj, _mcpServers.value)
+                    _mcpServers.value = immediate
+                    _mcpError.value = null
+                    saveMcpSnapshot(immediate)
+                    mcpLastRefreshMs = System.currentTimeMillis()
+                } else {
+                    cfgRes.exceptionOrNull()?.let { _mcpError.value = it.message }
                 }
+
+                if (includeLiveProbe && cfgObj != null) {
+                    val liveParams = buildJsonObject {
+                        put("detail", "toolsAndAuthOnly")
+                        wantedId?.takeIf { it.isNotBlank() }?.let { put("threadId", it) }
+                    }
+                    val liveRes = client.rpc(
+                        "mcpServerStatus/list",
+                        liveParams,
+                        timeoutMs = 15_000
+                    )
+                    val live = liveRes.getOrNull().obj().a("data").orEmpty()
+                    if (live.isNotEmpty()) {
+                        val updated = CodexMcpCache.mergeLiveStatus(_mcpServers.value, live)
+                        _mcpServers.value = updated
+                        saveMcpSnapshot(updated)
+                        mcpLastRefreshMs = System.currentTimeMillis()
+                    } else {
+                        liveRes.exceptionOrNull()?.let { err ->
+                            android.util.Log.w(TAG, "mcpServerStatus/list failed: ${err.message}")
+                        }
+                    }
+                }
+            } finally {
+                _mcpLoading.value = false
             }
-            _mcpLoading.value = false
         }
     }
 
@@ -1639,7 +1663,7 @@ class CodexChatBackend(
             put("reloadUserConfig", true)
         }).getOrThrow()
         client.rpc("config/mcpServer/reload")
-        refreshMcpServers(includeLiveProbe = true)
+        refreshMcpServers(includeLiveProbe = true, force = true)
     }
 
     /** Adds (or replaces) a local MCP server (a command Codex starts) for every Codex chat. */
@@ -1665,7 +1689,7 @@ class CodexChatBackend(
     suspend fun setMcpEnabled(name: String, enabled: Boolean): Result<Unit> = runCatching {
         writeConfigValue("mcp_servers.$name.enabled", JsonPrimitive(enabled))
         client.rpc("config/mcpServer/reload")
-        refreshMcpServers(includeLiveProbe = true)
+        refreshMcpServers(includeLiveProbe = true, force = true)
     }
 
     /** Turns installed plugin [pluginId] (name@marketplace) off or on: `[plugins."<id>"] enabled` in config.toml. */

@@ -438,8 +438,6 @@ private fun SkillItemCard(
                             contentDescription = null,
                             modifier = Modifier.size(22.dp)
                         )
-                    } else {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = categoryColor, modifier = Modifier.size(18.dp))
                     }
 
                     Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
@@ -584,7 +582,7 @@ private fun InstalledPluginsTabView(
                 CircularProgressIndicator(modifier = Modifier.semantics { contentDescription = "Loading…" }, color = GeminiBlue)
             }
         } else if (plugins.isEmpty()) {
-            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Box(modifier = Modifier.fillMaxWidth().padding(top = 8.dp), contentAlignment = Alignment.TopStart) {
                 Text("No plugin bundles installed in ~/.gemini/config/plugins/.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
             }
         } else {
@@ -925,20 +923,6 @@ private fun GoogleCatalogPluginCard(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        if (p.trustLevel.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = GeminiBlue.copy(alpha = 0.12f)
-                            ) {
-                                Text(
-                                    text = p.trustLevel,
-                                    fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = GeminiBlue,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
                     Text(
                         text = p.uid,
@@ -953,16 +937,16 @@ private fun GoogleCatalogPluginCard(
                 if (isInstalled) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
-                        color = QuotaGreen.copy(alpha = 0.15f),
-                        border = BorderStroke(1.dp, QuotaGreen.copy(alpha = 0.4f))
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = QuotaGreen, modifier = Modifier.size(14.dp))
-                            Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = QuotaGreen)
+                            Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f), modifier = Modifier.size(14.dp))
+                            Text("Installed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f))
                         }
                     }
                 } else {
@@ -970,12 +954,26 @@ private fun GoogleCatalogPluginCard(
                         onClick = onInstall,
                         enabled = !isInstalling,
                         shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = GeminiBlue),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = GeminiBlue,
+                            disabledContainerColor = GeminiBlue.copy(alpha = 0.65f),
+                            disabledContentColor = Color.White
+                        ),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).height(32.dp)
                     ) {
                         if (isInstalling) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp).semantics { contentDescription = "Installing…" }, strokeWidth = 2.dp, color = Color.White)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(13.dp).semantics { contentDescription = "Installing…" },
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Text("Installing", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                            }
                         } else {
                             Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(modifier = Modifier.width(4.dp))

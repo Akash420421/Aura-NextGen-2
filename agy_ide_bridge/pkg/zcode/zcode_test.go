@@ -301,6 +301,19 @@ func TestStartPlanPriorityAndClearLocalOAuthCredentials(t *testing.T) {
 		t.Fatalf("expected bigmodel-start-plan NOT entitled when active family is zai, got: %+v", bmStartState)
 	}
 
+	// When Start Plan balance/status is inactive (e.g. code 1005 exhausted), paid Coding Plan becomes current instead.
+	noStartPayload, noStartEntitled := buildAccountProviderConfigPayloadWithStartPlan("zcode-builtin:54:cafebabe", rules, creds, secret, false)
+	if noStartEntitled != 1 {
+		t.Fatalf("expected 1 entitled provider when start plan inactive, got %d", noStartEntitled)
+	}
+	noStartStates := noStartPayload["states"].(map[string]interface{})
+	if noStartStates["account:zai-start-plan"].(map[string]interface{})["entitled"] != false {
+		t.Fatalf("expected zai-start-plan NOT entitled when startPlanActive=false")
+	}
+	if noStartStates["account:zai-individual-coding-plan"].(map[string]interface{})["current"] != true {
+		t.Fatalf("expected coding plan to become current when startPlanActive=false")
+	}
+
 	home := t.TempDir()
 	m := NewManager(home, t.TempDir(), "")
 	if err := os.MkdirAll(m.stateRoot(), 0700); err != nil {

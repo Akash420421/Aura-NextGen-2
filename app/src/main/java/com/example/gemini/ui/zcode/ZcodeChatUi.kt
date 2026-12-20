@@ -3,7 +3,10 @@ package com.example.gemini.ui.zcode
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.*
@@ -11,8 +14,10 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -24,6 +29,7 @@ import com.example.gemini.data.agent.zcode.ZcodePreferences
 import com.example.gemini.data.agent.zcode.ZcodeState
 import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.theme.AppColors
+import com.example.gemini.ui.agents.AgentSheetHeader
 import com.example.gemini.ui.claude.ClaudePickerSheet
 import com.example.gemini.ui.claude.ControlChip
 import com.example.gemini.ui.claude.PickerOption
@@ -78,7 +84,11 @@ fun ZcodeControlsStrip(
                 icon = zcodeModeIcon(mode),
                 color = if (mode == ZcodePreferences.MODE_YOLO) AppColors.warning else ZcodeAccent,
                 highlighted = mode == ZcodePreferences.MODE_PLAN || mode == ZcodePreferences.MODE_YOLO,
-                onClick = { showModeSheet = true }
+                onClick = {
+                    val modes = ZcodePreferences.MODES
+                    val idx = modes.indexOf(mode)
+                    backend.selectPermissionMode(modes[(idx + 1).mod(modes.size)])
+                }
             )
 
             if (levels.size > 1) {
@@ -245,6 +255,104 @@ fun ZcodeStatusBanner(
             )
             TextButton(onClick = { onOpenSettings(targetPage) }) {
                 Text(actionLabel, color = ZcodeAccent, fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ZcodeModelSheet(
+    backend: ZcodeChatBackend,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val models by backend.availableModels.collectAsState()
+    val selected by backend.selectedModelId.collectAsState()
+    var query by remember { mutableStateOf("") }
+    val filtered = remember(models, query) {
+        if (query.isBlank()) models
+        else models.filter {
+            it.displayName.contains(query, ignoreCase = true) ||
+                it.id.contains(query, ignoreCase = true) ||
+                it.description.contains(query, ignoreCase = true)
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.background,
+        tonalElevation = 0.dp,
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 16.dp)
+                .navigationBarsPadding()
+        ) {
+            AgentSheetHeader(
+                AgentKind.ZCODE,
+                title = "Select ZCode model",
+                detail = if (models.isNotEmpty()) "${models.size} models" else "No models loaded"
+            )
+            Spacer(Modifier.height(8.dp))
+            if (models.size > 6) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    singleLine = true,
+                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
+                    placeholder = { Text("Search models") },
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+            }
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 460.dp)) {
+                items(filtered, key = { it.id }) { m ->
+                    val isOn = m.id == selected
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isOn) ZcodeAccent.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (isOn) ZcodeAccent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 3.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .selectable(selected = isOn, role = Role.RadioButton) {
+                                backend.selectModel(m.id)
+                                onDismiss()
+                            }
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(m.displayName, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (m.description.isNotBlank()) {
+                                    Text(
+                                        m.description,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (isOn) Icon(Icons.Outlined.Check, null, tint = ZcodeAccent, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(onClick = { onDismiss(); onOpenSettings() }) {
+                Icon(Icons.Outlined.Settings, null, Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("ZCode providers & settings")
             }
         }
     }

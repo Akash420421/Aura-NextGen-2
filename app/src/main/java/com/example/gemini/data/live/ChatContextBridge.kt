@@ -1475,7 +1475,7 @@ object ChatContextBridge {
                 success = true,
                 conversationId = resolvedConvId,
                 agentLabel = effectiveLabel,
-                message = "[ADVANCED_MODE_DISPATCHED] agent=$effectiveLabel sessionId=${resolvedConvId ?: "pending"} — Request sent to $effectiveLabel Chat Agent. Say only a tiny 2-3 word acknowledgement ('Bhej diya.' or 'Check kar raha hoon.') and wait for [ADVANCED_AGENT_REPLY]."
+                message = "[ADVANCED_MODE_DISPATCHED] agent=$effectiveLabel sessionId=${resolvedConvId ?: "pending"} — Request sent to $effectiveLabel Chat Agent. Do NOT speak any acknowledgement or filler; wait silently for [ADVANCED_AGENT_REPLY]."
             )
         } catch (e: Exception) {
             clearPromptCache()

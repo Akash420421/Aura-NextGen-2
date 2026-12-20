@@ -160,6 +160,8 @@ class ZcodeChatBackend(
     private val transcript = ZcodeTranscript()
     private val modelReasoningMap = mutableMapOf<String, List<String>>()
     private var hasLiveSessionModels = false
+    private var cachedLiveSessionModels: List<AiModel> = emptyList()
+    private var cachedProviderModels: List<AiModel> = emptyList()
 
     fun setWorkspaceOfNewChat(path: String) {
         workspaceDir = path.trim()
@@ -1001,6 +1003,17 @@ class ZcodeChatBackend(
             if (evType == "permission.resolved") {
                 _pendingApprovals.value = _pendingApprovals.value.filterNot { it.sessionId == sid }
             }
+            if (evType == "turn.failed") {
+                val errText = params.o("payload")?.toString().orEmpty()
+                if (errText.contains("1005") || errText.contains("Insufficient Start Plan", ignoreCase = true)) {
+                    hasLiveSessionModels = false
+                    cachedLiveSessionModels = emptyList()
+                    _conversationError.value = "Insufficient Start Plan balance. Tap the model selector to switch to another ZCode model or provider."
+                    backendScope.launch(Dispatchers.IO) {
+                        runCatching { refreshStatus(showProgress = false) }
+                    }
+                }
+            }
             if (sid.isNotBlank() && sid == store.currentConversation.value?.id) {
                 if (transcript.applyEvent(params)) {
                     _messages.value = transcript.toChatMessages(sid)
@@ -1051,19 +1064,21 @@ class ZcodeChatBackend(
             if (models.isNotEmpty()) {
                 val sortedModels = models.sortedBy { if (it.id.contains("-start-plan/")) 0 else 1 }
                 hasLiveSessionModels = true
-                _availableModels.value = sortedModels
-                if (_selectedModelId.value.isBlank() || sortedModels.none { it.id == _selectedModelId.value }) {
+                cachedLiveSessionModels = sortedModels
+                val merged = (sortedModels + cachedProviderModels).distinctBy { it.id }
+                _availableModels.value = merged
+                if (_selectedModelId.value.isBlank() || merged.none { it.id == _selectedModelId.value }) {
                     val curObj = settings.o("model")?.o("current")
                     val curRef = if (curObj != null) {
                         val p = curObj.str("providerId")
                         val m = curObj.str("modelId")
                         if (!p.isNullOrBlank() && !m.isNullOrBlank()) "$p/$m" else null
                     } else null
-                    val startFirst = sortedModels.firstOrNull { it.id.contains("-start-plan/") }?.id
+                    val startFirst = merged.firstOrNull { it.id.contains("-start-plan/") }?.id
                     val nextId = if (startFirst != null && _authState.value.start_plan_active && (curRef == null || curRef.contains("-individual-coding-plan/"))) {
                         startFirst
                     } else {
-                        curRef ?: sortedModels.first().id
+                        curRef ?: merged.first().id
                     }
                     _selectedModelId.value = nextId
                     if (rememberChoices) prefs.setModel(nextId)
@@ -1078,9 +1093,6 @@ class ZcodeChatBackend(
     }
 
     private fun rebuildCatalogFromProviders(provs: ZcodeProvidersResponse) {
-        if (hasLiveSessionModels) {
-            return
-        }
         val list = mutableListOf<AiModel>()
         val auth = _authState.value
         val activeProv = _status.value?.active_provider?.takeIf { it.isNotBlank() } ?: auth.provider
@@ -1138,16 +1150,18 @@ class ZcodeChatBackend(
                 )
             }
         }
-        if (list.isNotEmpty()) {
-            _availableModels.value = list
+        cachedProviderModels = list
+        val merged = (cachedLiveSessionModels + list).distinctBy { it.id }
+        if (merged.isNotEmpty()) {
+            _availableModels.value = merged
             val def = provs.default_selection
             val defComposite = if (def != null && def.providerId.isNotBlank() && def.modelId.isNotBlank()) {
                 // Prioritize Free Start Plan ahead of paid Coding Plan defaults when Start Plan is active.
                 val candidate = "${def.providerId}/${def.modelId}"
-                val startFirst = list.firstOrNull { it.id.contains("-start-plan/") }?.id
+                val startFirst = merged.firstOrNull { it.id.contains("-start-plan/") }?.id
                 if (startFirst != null && auth.start_plan_active && candidate.contains("-individual-coding-plan/")) startFirst else candidate
-            } else list.first().id
-            if (_selectedModelId.value.isBlank() || list.none { it.id == _selectedModelId.value }) {
+            } else merged.first().id
+            if (_selectedModelId.value.isBlank() || merged.none { it.id == _selectedModelId.value }) {
                 _selectedModelId.value = defComposite
                 if (rememberChoices) prefs.setModel(defComposite)
             }

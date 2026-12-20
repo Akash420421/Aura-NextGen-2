@@ -47,6 +47,7 @@ object WhatsAppAutoReplyManager {
     private const val CHANNEL_ID = "aura_wa_smart_confirm"
     private const val CHANNEL_NAME = "Aura WhatsApp Smart Confirm"
     private const val DEDUPE_WINDOW_MS = 20_000L
+    private const val PENDING_TTL_MS = 180_000L
     private const val MAX_PENDING = 15
     private const val MAX_LOGS = 40
     private const val BASE_GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models"
@@ -242,7 +243,7 @@ object WhatsAppAutoReplyManager {
             append("\n[RECENT INCOMING WHATSAPP CONTEXT — exact sender & app source for 'use reply do']\n")
             for (item in recent) {
                 val ageSec = ((now - item.arrivedAtMs) / 1000L).coerceAtLeast(0L)
-                if (ageSec > 1800L) continue
+                if (ageSec > 180L) continue
                 val where = if (item.isGroupChat && !item.groupName.isNullOrBlank()) {
                     "${item.appLabel} (${item.packageName}) • Group '${item.groupName}' • Sender '${item.senderName}'"
                 } else {
@@ -438,8 +439,10 @@ object WhatsAppAutoReplyManager {
         )
 
         val senderKey = WhatsAppAutoReplyHelper.normalizeSenderKey(incoming.cleanSenderName)
+        val nowMs = System.currentTimeMillis()
         val filtered = _pendingReplies.value.filterNot { existing ->
-            existing.message.notificationKey == incoming.notificationKey ||
+            (nowMs - existing.arrivedAtMs) > PENDING_TTL_MS ||
+                existing.message.notificationKey == incoming.notificationKey ||
                 (!incoming.isGroupChat &&
                     WhatsAppAutoReplyHelper.normalizeSenderKey(existing.message.cleanSenderName) == senderKey &&
                     existing.message.messageText == incoming.messageText)

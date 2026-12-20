@@ -61,7 +61,8 @@ fun AttachmentSelectorBottomSheet(
     agentKind: com.example.gemini.domain.model.AgentKind = com.example.gemini.domain.model.AgentKind.AGY,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = emptySet(),
     showLegacyAgents: Boolean = com.example.gemini.ui.agents.PickAgentsSpec.SHOW_LEGACY_AGENTS,
-    onSelectAgentTier: ((com.example.gemini.domain.model.AgentKind) -> Unit)? = null
+    onSelectAgentTier: ((com.example.gemini.domain.model.AgentKind) -> Unit)? = null,
+    onOpenFullModelPicker: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
@@ -352,15 +353,18 @@ fun AttachmentSelectorBottomSheet(
                             fontWeight = FontWeight.Medium,
                             color = Color(0xFF8A8A8E)
                         )
-                        if (geminiModels.size > 1) {
+                        if (geminiModels.size > 1 || onOpenFullModelPicker != null) {
                             Text(
-                                text = if (isModelExpanded) "Collapse" else "Change",
+                                text = if (geminiModels.size > 1 && isModelExpanded) "Collapse" else "Change",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color(0xFF2F6FED),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { isModelExpanded = !isModelExpanded }
+                                    .clickable {
+                                        if (geminiModels.size > 1) isModelExpanded = !isModelExpanded
+                                        else onOpenFullModelPicker?.invoke()
+                                    }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -396,6 +400,8 @@ fun AttachmentSelectorBottomSheet(
                                             if (geminiModels.size > 1) {
                                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                                 isModelExpanded = !isModelExpanded
+                                            } else {
+                                                onOpenFullModelPicker?.invoke()
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
