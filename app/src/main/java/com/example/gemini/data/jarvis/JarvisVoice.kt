@@ -174,6 +174,12 @@ object JarvisVoice {
     // ------------------------------------------------------------------ playback
 
     private suspend fun playOne(text: String) {
+        // When Gemini Live Voice Mode is active, route speech directly into its human voice
+        // instead of acquiring competing audio focus or falling back to robotic device TTS.
+        if (com.example.gemini.data.live.AuraLiveVoiceManager.relaySpeechIfLive(text)) {
+            _lastError.value = null
+            return
+        }
         requestFocus()
         for (chunk in chunks(text)) {
             val engine = JarvisPreferences.ttsEngine.value
@@ -629,7 +635,13 @@ object JarvisVoice {
     }
 
     private suspend fun playBytes(bytes: ByteArray) {
-        val file = File(app.cacheDir, "jarvis_tts_${System.nanoTime()}.mp3")
+        val isWav = bytes.size >= 4 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte()
+        val ext = if (isWav) "wav" else "mp3"
+        val file = File(app.cacheDir, "jarvis_tts_${System.nanoTime()}.$ext")
         withContext(Dispatchers.IO) { file.writeBytes(bytes) }
         try {
             suspendCancellableCoroutine<Unit> { cont ->

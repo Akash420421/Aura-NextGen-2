@@ -384,6 +384,7 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	env := make([]string, 0, len(rawEnv)+16)
 	hasTmp := false
 	hasNoProxy := false
+	hasZCodeAppVersion := false
 	var envHTTPProxy, envHTTPSProxy, envAllProxy string
 
 	for _, e := range rawEnv {
@@ -402,6 +403,11 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 			if trimmedV != "" {
 				hasTmp = true
 			}
+		case "ZCODE_APP_VERSION":
+			if trimmedV == "" {
+				continue
+			}
+			hasZCodeAppVersion = true
 		case "HTTP_PROXY":
 			if trimmedV == "" {
 				continue
@@ -442,6 +448,9 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	env = androiddns.AppendSSLCertEnv(prefix, env)
 	if m.dataBaseDir() != "" {
 		env = append(env, "ZCODE_DATA_BASE_DIR="+m.dataBaseDir())
+	}
+	if !hasZCodeAppVersion {
+		env = append(env, "ZCODE_APP_VERSION="+defaultZCodeAppVersion)
 	}
 	if secret, err := m.ensureCredentialSecret(); err == nil && secret != "" {
 		env = append(env, "ZCODE_CREDENTIAL_SECRET="+secret)

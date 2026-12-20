@@ -65,6 +65,22 @@ func TestCredentialSecretAndCommandEnv(t *testing.T) {
 	if envMap["ZCODE_CREDENTIAL_SECRET"] != secret {
 		t.Fatalf("expected ZCODE_CREDENTIAL_SECRET injected")
 	}
+	if envMap["ZCODE_APP_VERSION"] != defaultZCodeAppVersion {
+		t.Fatalf("expected ZCODE_APP_VERSION=%q, got %q", defaultZCodeAppVersion, envMap["ZCODE_APP_VERSION"])
+	}
+
+	t.Setenv("ZCODE_APP_VERSION", "4.9.9")
+	cmdOverride := m.command(t.Context(), "/usr/bin/node", "--version")
+	overrideMap := map[string]string{}
+	for _, kv := range cmdOverride.Env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok {
+			overrideMap[k] = v
+		}
+	}
+	if overrideMap["ZCODE_APP_VERSION"] != "4.9.9" {
+		t.Fatalf("expected explicit ZCODE_APP_VERSION preserved, got %q", overrideMap["ZCODE_APP_VERSION"])
+	}
 }
 
 func TestProviderConfigStrictSchemaAndMasking(t *testing.T) {
@@ -312,5 +328,52 @@ func TestStartPlanPriorityAndClearLocalOAuthCredentials(t *testing.T) {
 	}
 	if len(after) != 1 || after["api_key:custom"] != "keep-me" {
 		t.Fatalf("expected only non-oauth key left after clearLocalOAuthCredentials, got: %+v", after)
+	}
+}
+
+func TestCheckStartPlanStatusUsesBillingBalance(t *testing.T) {
+	var gotPath, gotQuery, gotAuth, gotMid, gotVer, gotUA string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotQuery = r.URL.RawQuery
+		gotAuth = r.Header.Get("Authorization")
+		gotMid = r.Header.Get("X-Device-Mid")
+		gotVer = r.Header.Get("X-ZCode-App-Version")
+		gotUA = r.Header.Get("User-Agent")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":0,"data":{"plans":[{"name":"Expired Plan","status":"expired"},{"name":"ZCode Start Plan","status":"active"}]}}`))
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	m := NewManager(home, t.TempDir(), "")
+	secret, err := m.ensureCredentialSecret()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(m.stateRoot(), 0700); err != nil {
+		t.Fatal(err)
+	}
+	creds, _ := json.Marshal(map[string]string{
+		"zcodejwttoken": encryptTestV2Env(t, "test-jwt-123", secret),
+	})
+	if err := os.WriteFile(m.credentialsPath(), creds, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.stateRoot(), "telemetry-state.json"), []byte(`{"deviceMid":"mid-test-1"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("ZCODE_ENDPOINT_ORIGIN", srv.URL)
+	t.Setenv("ZCODE_APP_VERSION", "")
+
+	active, label := m.checkStartPlanStatus()
+	if !active || label != "ZCode Start Plan" {
+		t.Fatalf("expected active ZCode Start Plan, got active=%v label=%q", active, label)
+	}
+	if gotPath != "/api/v1/zcode-plan/billing/balance" || gotQuery != "app_version="+defaultZCodeAppVersion {
+		t.Fatalf("unexpected endpoint: path=%q query=%q", gotPath, gotQuery)
+	}
+	if gotAuth != "Bearer test-jwt-123" || gotMid != "mid-test-1" || gotVer != defaultZCodeAppVersion || gotUA != "ZCode/"+defaultZCodeAppVersion {
+		t.Fatalf("unexpected headers: auth=%q mid=%q ver=%q ua=%q", gotAuth, gotMid, gotVer, gotUA)
 	}
 }

@@ -83,6 +83,69 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val _lastTranscript = MutableStateFlow("")
     val lastTranscript: StateFlow<String> = _lastTranscript.asStateFlow()
 
+    /** Sticky Advanced Mode: keeps Live Voice listening continuously & speaking in human voice while routing requests to the selected Chat Agent. */
+    private val _advancedMode = MutableStateFlow(false)
+    val advancedMode: StateFlow<Boolean> = _advancedMode.asStateFlow()
+
+    @Volatile
+    private var advancedAgentConvId: String? = null
+
+    fun activeAdvancedAgentLabel(): String =
+        ChatContextBridge.formatAgentLabel(ChatContextBridge.resolveAdvancedAgent())
+
+    fun setAdvancedMode(enabled: Boolean, announceToSocket: Boolean = true, source: String = "ui") {
+        val changed = _advancedMode.value != enabled
+        _advancedMode.value = enabled
+        val agentLabel = activeAdvancedAgentLabel()
+        Log.i(TAG, "[AdvancedMode] enabled=$enabled (changed=$changed, source=$source, agent=$agentLabel)")
+        _statusText.value = if (enabled) {
+            "Advanced • $agentLabel"
+        } else if (isLive()) {
+            "Listening…"
+        } else {
+            "Tap to Start"
+        }
+        appContext?.let { ctx ->
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val msg = if (enabled) "Advanced Mode ON ($agentLabel)" else "Normal Voice Mode"
+                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+        if (announceToSocket && isLive() && changed) {
+            webSocket?.sendExactDirectiveUpdate(buildAdvancedModeDirective(enabled, agentLabel), turnComplete = true)
+        }
+    }
+
+    private fun buildAdvancedModeDirective(enabled: Boolean, agentLabel: String): String {
+        return if (enabled) {
+            "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now ON (connected to Chat Agent: $agentLabel). " +
+                "RULES FROM NOW ON: (1) Stay listening continuously and silently ignore irrelevant background/side-talk. " +
+                "(2) For EVERY real request, question, coding task, or command, do NOT answer it from your own knowledge — call forward_to_advanced_agent(prompt) immediately. " +
+                "(3) When [ADVANCED_AGENT_REPLY] arrives, read/relay the exact response faithfully in your natural human voice without inventing facts or skipping questions/errors/next steps. " +
+                "Right now confirm in ONE short Hinglish sentence: 'Advanced mode on hai, $agentLabel se connect kar diya.'"
+        } else {
+            "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now OFF. You are back in Normal fast Voice Mode — handle requests directly with your normal fast tools. " +
+                "Confirm in ONE short Hinglish sentence: 'Normal voice mode wapas on ho gaya.'"
+        }
+    }
+
+    /**
+     * Redirects standalone JarvisVoice speech into the active Gemini Live human voice session
+     * so we never trigger competing audio focus or robotic Android TTS while Voice Mode is live.
+     */
+    fun relaySpeechIfLive(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isBlank() || !isLive()) return false
+        val s = scope ?: return false
+        s.launch(Dispatchers.IO) {
+            announceSerialized(
+                "Speak this message verbatim in your natural human voice (do not add commentary): \"$clean\"",
+                turnComplete = true
+            )
+        }
+        return true
+    }
+
     private val _showEnrollmentRequiredDialog = MutableStateFlow(false)
     val showEnrollmentRequiredDialog: StateFlow<Boolean> = _showEnrollmentRequiredDialog.asStateFlow()
 
@@ -990,6 +1053,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         _showEnrollmentRequiredDialog.value = false
         delegatedChatActiveInSession = false
+        advancedAgentConvId = null
         val remainingUser = commitPendingUserTurnIfReady()
         flushUserTurnForMemory(remainingUser, _spokenSentence.value)
         synchronized(userTurnBufferLock) {
@@ -1135,6 +1199,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         sb.append(AuraMemoryV2.getSystemPromptContext(lastUserUtterance))
         sb.append(ChatContextBridge.getActiveChatPromptContext())
+        if (_advancedMode.value) {
+            val agentLabel = activeAdvancedAgentLabel()
+            sb.append("\n### ADVANCED MODE ACTIVE (Sticky Chat Agent Bridge -> $agentLabel)\n")
+            sb.append("- You are currently the natural human-voice front-end for the user's selected Chat Agent ($agentLabel with full provider/model & jarvis_mcp capabilities).\n")
+            sb.append("- Side-talk filter: silently ignore background chatter, noise, incomplete fillers, or speech clearly meant for someone else — do NOT speak and do NOT call forward_to_advanced_agent.\n")
+            sb.append("- MANDATORY ROUTING: For EVERY real user request, question, coding task, research prompt, or command (except switching back to normal mode / mute / stop / end call), do NOT answer from your own knowledge. Call `forward_to_advanced_agent(prompt)` immediately.\n")
+            sb.append("- After calling `forward_to_advanced_agent`, say only a tiny 2-3 word acknowledgement ('Bhej diya.' or 'Check kar raha hoon.') and wait for `[ADVANCED_AGENT_REPLY]`.\n")
+            sb.append("- When `[ADVANCED_AGENT_REPLY]` arrives, relay the exact response faithfully in your natural human voice (preserve questions, options, errors, commands, and next steps).\n")
+            sb.append("- Call `set_advanced_mode(enabled=false)` immediately if the user asks to go back to normal voice mode.\n")
+        }
         if (lastCommittedTurnCount > 0) {
             sb.append("\n### Session Continuity\n- Ongoing session (${lastCommittedTurnCount} turns done). Do NOT re-greet the user or repeat 'Hey Akash, bolo'. Answer the next turn directly.\n")
         }
@@ -1173,7 +1247,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         completionMonitorJob = sessionScope.launch(Dispatchers.IO) {
             ChatCompletionMonitor.events.collect { event ->
                 if (!isLive()) return@collect
-                if (event.id == ChatContextBridge.activeVoiceConvId || !delegatedChatActiveInSession) {
+                val isAdvancedReply = event.id == advancedAgentConvId
+                if (event.id == ChatContextBridge.activeVoiceConvId || (!delegatedChatActiveInSession && !isAdvancedReply)) {
                     return@collect
                 }
                 proactiveStatusJob?.cancel()
@@ -1185,12 +1260,23 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
                 lastAnnouncedReplyHash.set(replyHash)
                 lastAnnouncedReplyAtMs.set(now)
-                val statusMsg = buildString {
-                    appendLine("Agent update from chat '${event.title}':")
-                    appendLine("<AGENT_RESPONSE>")
-                    appendLine(exactReply)
-                    appendLine("</AGENT_RESPONSE>")
-                    append("Tell the user FAITHFULLY what the agent actually replied. NEVER summarize as 'complete' if there is any pending question, choice/option, permission/approval needed, error, blocker, or next step required to move forward — clearly state those exact critical points in the user's chosen language.")
+                val statusMsg = if (isAdvancedReply) {
+                    val agentLabel = ChatContextBridge.formatAgentLabel(event.agent)
+                    buildString {
+                        appendLine("[ADVANCED_AGENT_REPLY] Chat Agent ($agentLabel) replied:")
+                        appendLine("<AGENT_RESPONSE>")
+                        appendLine(exactReply)
+                        appendLine("</AGENT_RESPONSE>")
+                        append("Read and relay this reply faithfully in your natural human voice in the user's chosen language. Preserve exact facts, questions, choices/options, errors, blockers, commands, and next steps. Do NOT claim complete if anything is pending or failed.")
+                    }
+                } else {
+                    buildString {
+                        appendLine("Agent update from chat '${event.title}':")
+                        appendLine("<AGENT_RESPONSE>")
+                        appendLine(exactReply)
+                        appendLine("</AGENT_RESPONSE>")
+                        append("Tell the user FAITHFULLY what the agent actually replied. NEVER summarize as 'complete' if there is any pending question, choice/option, permission/approval needed, error, blocker, or next step required to move forward — clearly state those exact critical points in the user's chosen language.")
+                    }
                 }
                 waitUntilVoiceIdleForMonitor()
                 announceSerialized(statusMsg, turnComplete = true)
@@ -1558,6 +1644,28 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         anyToolCalledInCurrentTurn = false
         if (completedUserTurn.isNotBlank() && !sessionController.wasLastTurnRejectedBySpeakerGate()) {
             when (DeterministicVoiceCommand.classify(completedUserTurn)) {
+                VoiceCommandAction.ENABLE_ADVANCED_MODE -> {
+                    Log.i(TAG, "[DeterministicCommand] Enabling Advanced Mode for '$completedUserTurn'")
+                    sessionController.flushPlaybackForAction("deterministic_enable_advanced_mode")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    setAdvancedMode(enabled = true, announceToSocket = true, source = "voice_command")
+                    _spokenSentence.value = "Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
+                VoiceCommandAction.DISABLE_ADVANCED_MODE -> {
+                    Log.i(TAG, "[DeterministicCommand] Disabling Advanced Mode for '$completedUserTurn'")
+                    sessionController.flushPlaybackForAction("deterministic_disable_advanced_mode")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    setAdvancedMode(enabled = false, announceToSocket = true, source = "voice_command")
+                    _spokenSentence.value = "Normal Voice Mode"
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
                 VoiceCommandAction.END_VOICE_SESSION -> {
                     Log.i(TAG, "[DeterministicCommand] Ending voice session for '$completedUserTurn'")
                     appContext?.let { ctx ->
@@ -1644,7 +1752,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
         "save_voice_contact", "get_voice_contacts",
         "save_memory", "forget_memory", "recall_memory", "list_memories",
-        "switch_voice"
+        "switch_voice", "set_advanced_mode"
     )
 
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
@@ -1698,6 +1806,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (calls.any {
                 it.name in setOf(
                     "start_new_chat_task",
+                    "delegate_task_to_app_agent",
+                    "execute_in_app_chat",
+                    "forward_to_advanced_agent",
                     "delegate_research_to_chat",
                     "delegate_browser_task_to_chat",
                     "send_message_to_chat",
@@ -2254,6 +2365,52 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             put("status", "success")
                             put("result", reply)
                             put("message", reply)
+                        }
+                    }
+                }
+
+                "set_advanced_mode" -> {
+                    val enabled = args.optBoolean("enabled", true)
+                    // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
+                    setAdvancedMode(enabled = enabled, announceToSocket = false, source = "tool")
+                    val agentLabel = activeAdvancedAgentLabel()
+                    JSONObject().apply {
+                        put("status", "success")
+                        put("advanced_mode", enabled)
+                        put("agent", agentLabel)
+                        put("message", buildAdvancedModeDirective(enabled, agentLabel))
+                    }
+                }
+
+                "forward_to_advanced_agent" -> {
+                    val prompt = args.optString("prompt", "").ifBlank { args.optString("task", "") }.trim()
+                    val forceNew = args.optBoolean("new_chat", false)
+                    if (prompt.isBlank()) {
+                        JSONObject().put("status", "error").put("message", "Prompt cannot be empty.")
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            _phase.value = Phase.THINKING
+                            _statusText.value = "Sending to ${activeAdvancedAgentLabel()}..."
+                        }
+                        val res = ChatContextBridge.sendToAdvancedAgentChat(
+                            prompt = prompt,
+                            existingConvId = advancedAgentConvId,
+                            forceNew = forceNew
+                        )
+                        if (res.success && !res.conversationId.isNullOrBlank()) {
+                            advancedAgentConvId = res.conversationId
+                            delegatedChatActiveInSession = true
+                        }
+                        if (!res.immediateReply.isNullOrBlank()) {
+                            lastAnnouncedReplyHash.set(res.immediateReply.hashCode().toLong())
+                            lastAnnouncedReplyAtMs.set(System.currentTimeMillis())
+                        }
+                        JSONObject().apply {
+                            put("status", if (res.success) "success" else "error")
+                            put("agent", res.agentLabel)
+                            res.conversationId?.let { put("conversation_id", it) }
+                            res.immediateReply?.let { put("immediate_reply", it) }
+                            put("message", res.message)
                         }
                     }
                 }

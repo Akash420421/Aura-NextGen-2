@@ -104,8 +104,10 @@ object JarvisPreferences {
     val showVoiceDebugOverlay = pref("show_voice_debug_overlay", false)
 
     // ---- voice output
-    /** "deepgram" (Deepgram Aura TTS), "gemini" (Google Gemini Audio API), "android" (device TTS), "google_cloud" or "openai". */
-    val ttsEngine = pref("tts_engine", "deepgram")
+    /** "gemini" (Gemini Live voice — the same human voice as the Voice tab), "deepgram" (Deepgram Aura TTS), "android" (device TTS), "google_cloud" or "openai". */
+    val ttsEngine = pref("tts_engine", "gemini")
+    /** One-time migration: old installs stored "deepgram" as the default; they move to the Gemini voice unless they set their own Deepgram key. */
+    val ttsEngineDefaultMigrated = pref("tts_engine_default_migrated_v1", false)
     val ttsVoice = pref("tts_voice", "Charon")
     val ttsLanguage = pref("tts_language", "")
     val ttsRate = pref("tts_rate", 1.0f)
@@ -115,8 +117,10 @@ object JarvisPreferences {
     val deepgramApiKey = pref("deepgram_api_key", "bffb3813de6410a2f0970e12b42a6dc5c221026b")
     val ttsBaseUrl = pref("tts_base_url", "")
     val ttsModel = pref("tts_model", "models/gemini-3.8-live")
-    /** Floating draggable orb overlay inside the app (disabled by default to prevent screen obstruction). */
+    /** Floating draggable orb overlay inside the app (hidden by default to keep Chat & Voice screens clean). */
     val floatingOrbEnabled = pref("floating_orb_enabled", false)
+    /** One-time migration: force-hides the small floating Jarvis orb for installs that had previously turned it on. */
+    val floatingOrbHiddenMigrated = pref("floating_orb_hidden_migrated_v1", false)
     /** Jarvis says short progress updates while it works. */
     val speakProgress = pref("speak_progress", false)
     /** Background firm double-shake gesture to wake Aura Voice even in background. */
@@ -334,6 +338,23 @@ object JarvisPreferences {
         }
         if (liveModel.value.contains("1.5") || liveModel.value.isBlank()) {
             liveModel.set("models/gemini-3.8-live")
+        }
+        // One-time migration: move legacy default "deepgram" installs to Gemini Live human voice
+        // (unless the user saved their own custom Deepgram key).
+        if (!ttsEngineDefaultMigrated.value) {
+            val savedDgKey = deepgramApiKey.value.trim()
+            val isLegacyBundledDgKey = savedDgKey.isBlank() ||
+                savedDgKey.startsWith("AIzaSy") ||
+                savedDgKey == deepgramApiKey.default
+            if (ttsEngine.value == "deepgram" && isLegacyBundledDgKey) {
+                ttsEngine.set("gemini")
+            }
+            ttsEngineDefaultMigrated.set(true)
+        }
+        // One-time migration: hide the small floating Jarvis orb so Chat & Voice screens stay clean.
+        if (!floatingOrbHiddenMigrated.value) {
+            floatingOrbEnabled.set(false)
+            floatingOrbHiddenMigrated.set(true)
         }
         if (permanentMaleVoice.value) {
             if (persona.value.equals("female", ignoreCase = true) || persona.value.equals("neutral", ignoreCase = true)) {

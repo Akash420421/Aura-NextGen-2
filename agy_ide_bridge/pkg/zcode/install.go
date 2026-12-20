@@ -193,7 +193,7 @@ func (m *Manager) writeWrapperScript() error {
 	if node == "" {
 		node = "node"
 	}
-	script := fmt.Sprintf("#!%s\nexec %q %q \"$@\"\n", sh, node, entry)
+	script := fmt.Sprintf("#!%s\nexport ZCODE_APP_VERSION=\"${ZCODE_APP_VERSION:-%s}\"\nexec %q %q \"$@\"\n", sh, defaultZCodeAppVersion, node, entry)
 	return os.WriteFile(filepath.Join(binDir, "zcode"), []byte(script), 0755)
 }
 

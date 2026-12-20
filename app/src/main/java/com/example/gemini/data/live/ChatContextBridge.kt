@@ -1323,6 +1323,172 @@ object ChatContextBridge {
         }
     }
 
+    data class AdvancedDispatchResult(
+        val success: Boolean,
+        val conversationId: String?,
+        val agentLabel: String,
+        val immediateReply: String? = null,
+        val message: String
+    )
+
+    fun resolveAdvancedAgent(
+        preferred: com.example.gemini.domain.model.AgentKind? = null
+    ): com.example.gemini.domain.model.AgentKind {
+        val vm = viewModel
+        val enabled = vm?.enabledAgents?.value.orEmpty()
+        return preferred?.takeIf { enabled.isEmpty() || it in enabled }
+            ?: com.example.gemini.data.jarvis.JarvisPreferences.agentKind?.takeIf { enabled.isEmpty() || it in enabled }
+            ?: vm?.newChatAgent?.value?.takeIf { it in enabled }
+            ?: if (com.example.gemini.domain.model.AgentKind.AGY in enabled) com.example.gemini.domain.model.AgentKind.AGY
+            else enabled.firstOrNull() ?: com.example.gemini.domain.model.AgentKind.AGY
+    }
+
+    fun formatAgentLabel(agent: com.example.gemini.domain.model.AgentKind): String = when (agent) {
+        com.example.gemini.domain.model.AgentKind.AGY -> "Antigravity"
+        com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
+        com.example.gemini.domain.model.AgentKind.OPENCODE -> "OpenCode"
+        com.example.gemini.domain.model.AgentKind.CODEX -> "Codex"
+        com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
+        com.example.gemini.domain.model.AgentKind.DSH -> "DSH"
+        com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
+    }
+
+    /**
+     * Dispatches a spoken request from Voice Mode's sticky Advanced Mode directly into a regular
+     * Chat Agent conversation (keeping the user on the Voice screen and keeping ChatCompletionMonitor
+     * active so the reply is relayed back in Gemini Live's natural human voice).
+     */
+    suspend fun sendToAdvancedAgentChat(
+        prompt: String,
+        existingConvId: String? = null,
+        preferredAgent: com.example.gemini.domain.model.AgentKind? = null,
+        forceNew: Boolean = false
+    ): AdvancedDispatchResult = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext AdvancedDispatchResult(
+            success = false,
+            conversationId = existingConvId,
+            agentLabel = "Agent",
+            message = "Error: App chat is not connected yet."
+        )
+        val cleanPrompt = sanitizeTaskPrompt(prompt)
+        if (cleanPrompt.isBlank()) {
+            return@withContext AdvancedDispatchResult(
+                success = false,
+                conversationId = existingConvId,
+                agentLabel = formatAgentLabel(resolveAdvancedAgent(preferredAgent)),
+                message = "Error: Empty task prompt."
+            )
+        }
+
+        val chosenAgent = resolveAdvancedAgent(preferredAgent)
+        val agentLabel = formatAgentLabel(chosenAgent)
+
+        val now = System.currentTimeMillis()
+        if (cleanPrompt == lastSentPrompt && (now - lastSentTime < 8_000L)) {
+            return@withContext AdvancedDispatchResult(
+                success = true,
+                conversationId = existingConvId,
+                agentLabel = agentLabel,
+                message = "[ADVANCED_MODE_DUPLICATE] Same request was just sent to $agentLabel. Wait silently for the reply."
+            )
+        }
+
+        if (vm.isStreaming.value) {
+            return@withContext AdvancedDispatchResult(
+                success = false,
+                conversationId = existingConvId,
+                agentLabel = agentLabel,
+                message = "$agentLabel abhi pichhle task par kaam kar raha hai. Thoda wait karein ya status poochhein."
+            )
+        }
+
+        // Answer pending questionnaire in the active advanced chat instead of creating a duplicate turn
+        val activePending = findActivePendingQuestion(vm)
+        if (activePending?.toolCall?.questionnaire != null && !forceNew &&
+            !existingConvId.isNullOrBlank() && vm.currentConversation.value?.id == existingConvId
+        ) {
+            val ans = answerActiveChatQuestion(cleanPrompt, "submit")
+            return@withContext AdvancedDispatchResult(
+                success = ans.success,
+                conversationId = existingConvId,
+                agentLabel = agentLabel,
+                message = ans.message
+            )
+        }
+
+        lastSentPrompt = cleanPrompt
+        lastSentTime = now
+
+        try {
+            val canReuse = !forceNew &&
+                !existingConvId.isNullOrBlank() &&
+                existingConvId != activeVoiceConvId &&
+                vm.allConversations.value.any { it.id == existingConvId }
+
+            if (canReuse) {
+                if (vm.currentConversation.value?.id != existingConvId) {
+                    vm.selectConversation(existingConvId)
+                    delay(180L)
+                }
+            } else {
+                isNewChatDraft = false
+                vm.startNewChat(chosenAgent)
+                delay(280L)
+            }
+
+            // Do NOT switch away from Voice Mode — user stays in Voice Mode and hears the reply in human voice.
+            val beforeConvId = vm.currentConversation.value?.id
+            val initialMsgCount = vm.messages.value.size
+            val convBefore = vm.currentConversation.value
+            val effectiveLabel = convBefore?.agent?.let { formatAgentLabel(it) } ?: agentLabel
+
+            vm.sendMessage(cleanPrompt)
+
+            // Briefly wait for the conversation ID to materialize and catch instant replies/errors.
+            var resolvedConvId = beforeConvId
+            val waitStart = System.currentTimeMillis()
+            while (System.currentTimeMillis() - waitStart < 700L) {
+                val cur = vm.currentConversation.value
+                if (cur != null && cur.id != activeVoiceConvId) {
+                    resolvedConvId = cur.id
+                }
+                val lastMsg = vm.messages.value.lastOrNull()
+                if (lastMsg != null &&
+                    lastMsg.role == MessageRole.ASSISTANT &&
+                    lastMsg.content.isNotBlank() &&
+                    vm.messages.value.size > initialMsgCount &&
+                    !vm.isStreaming.value
+                ) {
+                    return@withContext AdvancedDispatchResult(
+                        success = true,
+                        conversationId = resolvedConvId,
+                        agentLabel = effectiveLabel,
+                        immediateReply = lastMsg.content,
+                        message = lastMsg.content
+                    )
+                }
+                delay(140L)
+            }
+
+            if (resolvedConvId == activeVoiceConvId) resolvedConvId = null
+            return@withContext AdvancedDispatchResult(
+                success = true,
+                conversationId = resolvedConvId,
+                agentLabel = effectiveLabel,
+                message = "[ADVANCED_MODE_DISPATCHED] agent=$effectiveLabel sessionId=${resolvedConvId ?: "pending"} — Request sent to $effectiveLabel Chat Agent. Say only a tiny 2-3 word acknowledgement ('Bhej diya.' or 'Check kar raha hoon.') and wait for [ADVANCED_AGENT_REPLY]."
+            )
+        } catch (e: Exception) {
+            clearPromptCache()
+            Log.e(TAG, "Error in sendToAdvancedAgentChat: ${e.message}", e)
+            return@withContext AdvancedDispatchResult(
+                success = false,
+                conversationId = existingConvId,
+                agentLabel = agentLabel,
+                message = "Error sending to $agentLabel: ${e.message}"
+            )
+        }
+    }
+
     /**
      * Natively sends a message to chat without requiring Android accessibility or Screen Share.
      * Can send to the current chat, create a new chat, or target a specific chat by ID or title.

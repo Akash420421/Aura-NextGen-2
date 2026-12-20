@@ -655,8 +655,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val engine by P.ttsEngine.state.collectAsState()
                     JChips(
                         listOf(
-                            "deepgram" to "Deepgram Aura",
                             "gemini" to "Google Gemini",
+                            "deepgram" to "Deepgram Aura",
                             "android" to "This device",
                             "google_cloud" to "Google Cloud",
                             "openai" to "OpenAI-compatible"

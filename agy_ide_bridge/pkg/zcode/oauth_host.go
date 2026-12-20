@@ -29,6 +29,7 @@ const (
 	defaultZaiAPIBase      = "https://api.z.ai"
 	defaultBigModelAPIBase = "https://bigmodel.cn"
 	defaultZCodePlanOrigin = "https://zcode.z.ai"
+	defaultZCodeAppVersion = "4.2.0"
 	codingPlanUsageScene   = 1
 	projectTokenClientVer  = "0.18.4"
 	defaultOrgNameCN       = "默认机构"
@@ -259,7 +260,28 @@ func (m *Manager) clearLocalOAuthCredentials() {
 	}
 }
 
-// checkStartPlanStatus queries ZCode's billing/current endpoint to report active free/promo plans.
+func zcodeAppVersion() string {
+	if v := strings.TrimSpace(os.Getenv("ZCODE_APP_VERSION")); v != "" {
+		return v
+	}
+	return defaultZCodeAppVersion
+}
+
+func (m *Manager) readTelemetryDeviceMid() string {
+	raw, err := os.ReadFile(filepath.Join(m.stateRoot(), "telemetry-state.json"))
+	if err != nil {
+		return ""
+	}
+	var state struct {
+		DeviceMid string `json:"deviceMid"`
+	}
+	if json.Unmarshal(raw, &state) != nil {
+		return ""
+	}
+	return strings.TrimSpace(state.DeviceMid)
+}
+
+// checkStartPlanStatus queries ZCode's billing/balance endpoint to report active free/promo plans.
 func (m *Manager) checkStartPlanStatus() (bool, string) {
 	creds := m.loadRawCredentialMap()
 	jwt, err := m.decryptCredentialKey(creds, "zcodejwttoken")
@@ -271,6 +293,15 @@ func (m *Manager) checkStartPlanStatus() (bool, string) {
 	if origin == "" {
 		origin = defaultZCodePlanOrigin
 	}
+	appVersion := zcodeAppVersion()
+	headers := map[string]string{
+		"Authorization":       "Bearer " + jwt,
+		"X-ZCode-App-Version": appVersion,
+		"User-Agent":          "ZCode/" + appVersion,
+	}
+	if deviceMid := m.readTelemetryDeviceMid(); deviceMid != "" {
+		headers["X-Device-Mid"] = deviceMid
+	}
 	var resp struct {
 		Code int `json:"code"`
 		Data struct {
@@ -278,30 +309,36 @@ func (m *Manager) checkStartPlanStatus() (bool, string) {
 				Name     string `json:"name"`
 				PlanName string `json:"plan_name"`
 				Title    string `json:"title"`
+				Status   string `json:"status"`
 			} `json:"plans"`
 		} `json:"data"`
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
-	if _, err := doJSONRequest(client, http.MethodGet, origin+"/api/v1/zcode-plan/billing/current", map[string]string{
-		"Authorization": "Bearer " + jwt,
-	}, nil, &resp); err != nil {
+	endpoint := origin + "/api/v1/zcode-plan/billing/balance?app_version=" + url.QueryEscape(appVersion)
+	if _, err := doJSONRequest(client, http.MethodGet, endpoint, headers, nil, &resp); err != nil {
 		return false, ""
 	}
 	if resp.Code != 0 || len(resp.Data.Plans) == 0 {
 		return false, ""
 	}
-	first := resp.Data.Plans[0]
-	label := strings.TrimSpace(first.Name)
-	if label == "" {
-		label = strings.TrimSpace(first.PlanName)
+	for _, plan := range resp.Data.Plans {
+		st := strings.TrimSpace(plan.Status)
+		if st != "" && !strings.EqualFold(st, "active") {
+			continue
+		}
+		label := strings.TrimSpace(plan.Name)
+		if label == "" {
+			label = strings.TrimSpace(plan.PlanName)
+		}
+		if label == "" {
+			label = strings.TrimSpace(plan.Title)
+		}
+		if label == "" {
+			label = "Start Plan"
+		}
+		return true, label
 	}
-	if label == "" {
-		label = strings.TrimSpace(first.Title)
-	}
-	if label == "" {
-		label = "Start Plan"
-	}
-	return true, label
+	return false, ""
 }
 
 func (m *Manager) decryptCredentialKey(creds map[string]string, key string) (string, error) {

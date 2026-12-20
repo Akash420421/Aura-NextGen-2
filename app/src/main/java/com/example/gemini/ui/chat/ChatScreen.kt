@@ -3722,19 +3722,8 @@ fun ChatScreen(
                     com.example.gemini.ui.teams.TeamChatMenuDialogs(viewModel)
                 }
 
-                // Jarvis chat: cute floating robot badge for mission & tasks dialog
-                if (jarvisEnabled && !auraHomeVoice && currentConv != null && (isJarvisTextChat || jarvisConversations.any { it.id == currentConv?.id })) {
-                    val jarvisToolsMissing = remember(messages) {
-                        messages.lastOrNull { it.role == com.example.gemini.domain.model.MessageRole.ASSISTANT }?.content
-                            ?.contains(com.example.gemini.data.jarvis.JarvisSkill.MCP_MISSING) == true
-                    }
-                    com.example.gemini.ui.jarvis.JarvisMissionFloatingBadge(
-                        chatId = currentConv!!.id,
-                        onOpenChat = openJarvisLinkedChat,
-                        toolsMissing = jarvisToolsMissing,
-                        modifier = Modifier.padding(start = 16.dp, bottom = 4.dp)
-                    )
-                }
+                // Floating robot badge intentionally hidden from ChatScreen to remove the duplicate orb
+                // and eliminate the 46dp layout gap above the composer bar.
 
 
 

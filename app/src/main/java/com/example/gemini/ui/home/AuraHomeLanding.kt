@@ -302,6 +302,10 @@ fun AuraVoiceWelcome(
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
+    val advancedMode by com.example.gemini.data.live.AuraLiveVoiceManager.advancedMode.collectAsState()
+    val advancedAgentLabel = remember(advancedMode) {
+        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.activeAdvancedAgentLabel() }.getOrDefault("Agent")
+    }
 
     val greetingName = resolveVoiceDisplayName(userName)
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -354,6 +358,59 @@ fun AuraVoiceWelcome(
                     minFontSizeSp = 12f,
                     fontWeight = FontWeight.Bold
                 )
+                Spacer(Modifier.height(10.dp))
+                Surface(
+                    onClick = {
+                        com.example.gemini.data.live.AuraLiveVoiceManager.setAdvancedMode(
+                            enabled = !advancedMode,
+                            announceToSocket = true,
+                            source = "voice_tab_pill"
+                        )
+                    },
+                    shape = RoundedCornerShape(999.dp),
+                    color = when {
+                        advancedMode && isDark -> Color(0xFF1E3A5F)
+                        advancedMode -> Color(0xFFEFF6FF)
+                        isDark -> Color(0xFF1F2937).copy(alpha = 0.72f)
+                        else -> Color.White.copy(alpha = 0.85f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        when {
+                            advancedMode -> AuraBlue.copy(alpha = 0.55f)
+                            isDark -> Color.White.copy(alpha = 0.14f)
+                            else -> Color(0xFFE2E8F0)
+                        }
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(
+                                    color = if (advancedMode) Color(0xFF16A34A) else Color(0xFF94A3B8),
+                                    shape = CircleShape
+                                )
+                        )
+                        Text(
+                            text = if (advancedMode) "Advanced · $advancedAgentLabel" else "Standard · Switch Advanced",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = when {
+                                advancedMode && isDark -> Color(0xFFBFDBFE)
+                                advancedMode -> AuraBlue
+                                isDark -> Color(0xFFCBD5E1)
+                                else -> Color(0xFF475569)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 if (aecUnavailableBanner) {
                     Spacer(Modifier.height(8.dp))
                     Surface(

@@ -2332,7 +2332,7 @@ object LocalEnvironmentManager {
             val shBin = File(getPrefixDir(context), "bin/sh").takeIf { it.isFile }?.absolutePath ?: "/system/bin/sh"
             val nodeBin = File(getPrefixDir(context), "bin/node").takeIf { it.isFile }?.absolutePath ?: "node"
             File(binDir, "zcode").apply {
-                writeText("#!$shBin\nexec \"$nodeBin\" \"${targetDir.absolutePath}/zcode.cjs\" \"$@\"\n")
+                writeText("#!$shBin\nexport ZCODE_APP_VERSION=\"${'$'}{ZCODE_APP_VERSION:-4.2.0}\"\nexec \"$nodeBin\" \"${targetDir.absolutePath}/zcode.cjs\" \"$@\"\n")
                 setExecutable(true, false)
             }
             Log.i(TAG, "✓ Unpacked bundled ZCode runtime into ${targetDir.absolutePath}")

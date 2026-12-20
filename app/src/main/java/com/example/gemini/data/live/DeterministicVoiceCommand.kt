@@ -5,7 +5,9 @@ import java.util.Locale
 enum class VoiceCommandAction {
     MUTE_MIC,
     STOP_PLAYBACK,
-    END_VOICE_SESSION
+    END_VOICE_SESSION,
+    ENABLE_ADVANCED_MODE,
+    DISABLE_ADVANCED_MODE
 }
 
 /**
@@ -96,6 +98,63 @@ object DeterministicVoiceCommand {
         "cancel"
     )
 
+    private val EXACT_ENABLE_ADVANCED = setOf(
+        "switch advanced mode",
+        "switch to advanced mode",
+        "advanced mode",
+        "advanced mode on",
+        "advanced mode on karo",
+        "advanced mode on kar do",
+        "advanced mode chalu karo",
+        "advanced mode chalu kar do",
+        "advanced mode start",
+        "advanced mode start karo",
+        "advanced mode me switch karo",
+        "advanced mode mein switch karo",
+        "advanced mode me jao",
+        "advanced mode mein jao",
+        "advanced mode enable",
+        "enable advanced mode",
+        "turn on advanced mode",
+        "activate advanced mode",
+        "switch agent mode",
+        "switch to agent mode",
+        "agent mode on",
+        "agent mode on karo",
+        "agent mode chalu karo",
+        "switch jarvis mode",
+        "switch to jarvis mode",
+        "jarvis mode on",
+        "jarvis mode on karo",
+        "jarvis mode chalu karo"
+    )
+
+    private val EXACT_DISABLE_ADVANCED = setOf(
+        "switch normal mode",
+        "switch to normal mode",
+        "normal mode",
+        "normal mode on",
+        "normal mode on karo",
+        "normal mode me wapas",
+        "normal mode mein wapas",
+        "normal mode me jao",
+        "normal mode mein jao",
+        "normal voice mode",
+        "switch back to normal mode",
+        "exit advanced mode",
+        "leave advanced mode",
+        "disable advanced mode",
+        "turn off advanced mode",
+        "advanced mode off",
+        "advanced mode off karo",
+        "advanced mode band karo",
+        "advanced mode band kar do",
+        "agent mode off",
+        "agent mode band karo",
+        "jarvis mode off",
+        "jarvis mode band karo"
+    )
+
     fun classify(rawUtterance: String): VoiceCommandAction? {
         if (rawUtterance.isBlank()) return null
         val trimmedRaw = rawUtterance.trim()
@@ -120,6 +179,8 @@ object DeterministicVoiceCommand {
 
         return when {
             normalized in EXACT_END_SESSION -> VoiceCommandAction.END_VOICE_SESSION
+            normalized in EXACT_ENABLE_ADVANCED -> VoiceCommandAction.ENABLE_ADVANCED_MODE
+            normalized in EXACT_DISABLE_ADVANCED -> VoiceCommandAction.DISABLE_ADVANCED_MODE
             normalized in EXACT_MUTE_MIC -> VoiceCommandAction.MUTE_MIC
             normalized in EXACT_STOP_PLAYBACK -> VoiceCommandAction.STOP_PLAYBACK
             else -> null
@@ -135,5 +196,8 @@ object DeterministicVoiceCommand {
             .replace(Regex("""(?<![\u0900-\u097F])(?:म्यूट\s*हो\s*जाओ|म्यूट\s*हो\s*जा|म्यूट\s*कर\s*दो|म्यूट\s*करो|माइक\s*म्यूट\s*करो|माइक\s*म्यूट|म्यूट)(?![\u0900-\u097F])"""), "mute")
             .replace(Regex("""(?<![\u0900-\u097F])(?:कट\s*कर\s*के|कट\s*करके|कट\s*कर\s*दे|कट\s*कर\s*दो|कट\s*करो|कट\s*कर|कॉल\s*कट\s*करो|कॉल\s*काट\s*दो|फोन\s*काट\s*दो|काट\s*दो)(?![\u0900-\u097F])"""), "cut karke")
             .replace(Regex("""(?<![\u0900-\u097F])(?:बोलना\s*बंद\s*करो|बंद\s*करो\s*बोलना|शांत\s*हो\s*जा|रुक\s*जाओ|रुक\s*जा|रुको|बस\s*करो|रोक\s*दो|स्टॉप)(?![\u0900-\u097F])"""), "stop")
+            .replace(Regex("""(?iu)(?:एडवांस्ड|एडवांस|advanced)\s*मोड\s*(?:ऑफ|बंद)(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "advanced mode off")
+            .replace(Regex("""(?iu)(?:स्विच\s*(?:टू\s*)?)?(?:एडवांस्ड|एडवांस|advanced)\s*मोड(?!\s*(?:ऑफ|बंद|off\b))(?:\s*(?:ऑन|चालू|स्टार्ट|में\s*स्विच|में\s*जाओ))?(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "switch advanced mode")
+            .replace(Regex("""(?iu)(?:स्विच\s*(?:टू\s*)?)?(?:नॉर्मल|normal)\s*(?:वॉइस\s*)?मोड(?:\s*(?:ऑन|चालू|में\s*वापस(?:\s*आओ|\s*आ\s*जाओ|\s*जाओ)?|में\s*जाओ|पर\s*वापस(?:\s*आओ|\s*जाओ)?))?(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "switch normal mode")
     }
 }

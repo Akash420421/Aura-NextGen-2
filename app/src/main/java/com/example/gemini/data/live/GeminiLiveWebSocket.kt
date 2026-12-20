@@ -2414,6 +2414,42 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 43k. set_advanced_mode (Toggle sticky Advanced Mode routing to the selected Chat Agent)
+            put(JSONObject().apply {
+                put("name", "set_advanced_mode")
+                put("description", "Switches Voice Mode between Normal (fast Gemini Live) and Advanced Mode (continuous voice front-end for the user's selected Chat Agent/provider/model with jarvis_mcp, speaking every reply back in natural human voice). Call immediately when user asks to switch to/from advanced mode, agent mode, or jarvis mode.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("enabled", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "true to enable Advanced Mode, false to return to Normal Voice Mode.")
+                        })
+                    })
+                    put("required", JSONArray().put("enabled"))
+                })
+            })
+
+            // 43l. forward_to_advanced_agent (Route spoken task to the sticky Advanced Mode Chat Agent thread)
+            put(JSONObject().apply {
+                put("name", "forward_to_advanced_agent")
+                put("description", "In Advanced Mode, forwards the user's spoken request/question/coding task directly to the selected Chat Agent thread while keeping the user inside Voice Mode so the response is read back in natural human voice. Do NOT call for background chatter or side-talk.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("prompt", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "The user's complete spoken request/question faithfully preserved.")
+                        })
+                        put("new_chat", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Optional. true ONLY if the user explicitly asks to start a brand-new/fresh chat.")
+                        })
+                    })
+                    put("required", JSONArray().put("prompt"))
+                })
+            })
+
             // 44. recall_memory
             put(JSONObject().apply {
                 put("name", "recall_memory")
