@@ -801,7 +801,7 @@ private fun InstalledPluginCard(
                             AssistChip(
                                 onClick = { onSkillClick(s.name) },
                                 label = { Text("/${s.name}", fontSize = 11.sp, fontFamily = FontFamily.Monospace) },
-                                leadingIcon = { Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(12.dp)) },
+                                leadingIcon = { Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(12.dp)) },
                                 shape = RoundedCornerShape(6.dp)
                             )
                         }

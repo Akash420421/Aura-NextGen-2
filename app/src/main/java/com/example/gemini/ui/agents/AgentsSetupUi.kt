@@ -40,9 +40,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudQueue
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Terminal
@@ -209,7 +210,7 @@ private val LEGACY_AGENT_OPTIONS = listOf(
         agent = AgentKind.CLAUDE,
         nameRes = R.string.pick_agent_expert_name,
         descRes = R.string.pick_agent_expert_desc,
-        icon = Icons.Outlined.AutoAwesome
+        icon = Icons.Outlined.Code
     )
 )
 
@@ -272,17 +273,24 @@ fun AgentSelector(
                     Spacer(Modifier.width(10.dp))
                     Box(
                         Modifier
-                            .size(20.dp)
-                            .clip(RoundedCornerShape(6.dp))
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (isOn) MaterialTheme.colorScheme.onSurface else Color.Transparent)
                             .border(
-                                1.5.dp,
-                                if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                RoundedCornerShape(6.dp)
-                            )
-                            .background(if (isOn) accent else Color.Transparent),
+                                width = 1.5.dp,
+                                color = if (isOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
+                                shape = CircleShape
+                            ),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (isOn) Text("✓", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        if (isOn) {
+                            Icon(
+                                imageVector = Icons.Rounded.Check,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -976,7 +984,9 @@ private fun AgentSystemPromptEditorCard() {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Clear")
+                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Delete")
                 }
                 Button(
                     onClick = {
@@ -986,7 +996,9 @@ private fun AgentSystemPromptEditorCard() {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text("Save")
+                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Update")
                 }
             }
         }

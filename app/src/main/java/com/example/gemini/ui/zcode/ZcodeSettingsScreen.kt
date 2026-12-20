@@ -43,8 +43,12 @@ import kotlinx.coroutines.launch
 enum class ZcodeSettingsPage(val title: String, val subtitle: String) {
     ACCOUNT("Account & Sign-in", "Z.ai & BigModel OAuth sign-in or status"),
     PROVIDERS("Providers & API keys", "Z.ai, BigModel, OpenRouter, DeepSeek & custom keys"),
-    RUNTIME("Runtime & Install", "Node 24+, ZCode CLI bundle & bridge server"),
-    SKILLS("Skills", "Custom agent skills in ~/.zcode/skills")
+    PERMISSIONS("Permissions", "Tool approval policy and risk controls"),
+    MCP("MCP servers", "ZCode native MCP servers (~/.zcode/cli/config.json)"),
+    PLUGINS("Plugins", "ZCode plugins & marketplace installs"),
+    SKILLS("Skills", "Custom agent skills in ~/.zcode/skills"),
+    WORKSPACE("Workspace", "Default workspace directory for ZCode sessions"),
+    RUNTIME("Runtime & Install", "Node 24+, ZCode CLI bundle, update & remove")
 }
 
 @Composable
@@ -82,13 +86,19 @@ fun ZcodeSettingsGroup(
                 )
             ),
             listOf(
+                row(ZcodeSettingsPage.PERMISSIONS, Icons.Outlined.Tune, null),
+                row(ZcodeSettingsPage.MCP, Icons.Outlined.Hub, null),
+                row(ZcodeSettingsPage.PLUGINS, Icons.Outlined.Extension, null),
+                row(ZcodeSettingsPage.SKILLS, Icons.Outlined.Psychology, null),
+                row(ZcodeSettingsPage.WORKSPACE, Icons.Outlined.Folder, status?.workspace_dir?.substringAfterLast('/'))
+            ),
+            listOf(
                 row(
                     ZcodeSettingsPage.RUNTIME,
                     Icons.Outlined.Dns,
                     listOfNotNull(status?.version?.ifBlank { null }, state.label).joinToString(" · "),
                     if (state == ZcodeState.READY) ZcodeAccent else MaterialTheme.colorScheme.error
-                ),
-                row(ZcodeSettingsPage.SKILLS, Icons.Outlined.Psychology, null)
+                )
             )
         )
     )
@@ -103,6 +113,10 @@ fun ZcodeSettingsScreen(
     when (page) {
         ZcodeSettingsPage.ACCOUNT -> ZcodeAccountPage(backend)
         ZcodeSettingsPage.PROVIDERS -> ZcodeProvidersPage(backend)
+        ZcodeSettingsPage.PERMISSIONS -> ZcodePermissionsPage(backend)
+        ZcodeSettingsPage.MCP -> ZcodeMcpPage(backend)
+        ZcodeSettingsPage.PLUGINS -> ZcodePluginsPage(backend)
+        ZcodeSettingsPage.WORKSPACE -> ZcodeWorkspacePage(backend)
         ZcodeSettingsPage.RUNTIME -> ZcodeRuntimePage(backend)
         ZcodeSettingsPage.SKILLS -> Column(
             Modifier
@@ -231,6 +245,28 @@ private fun ZcodeAccountPage(backend: ZcodeChatBackend) {
                     }
                 }
                 Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = {
+                        val portalUrl = status?.web_url?.takeIf { it.isNotBlank() }
+                            ?: status?.console_url?.takeIf { it.isNotBlank() }
+                            ?: "https://zcode.z.ai"
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(portalUrl)).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            )
+                        }.onFailure {
+                            Toast.makeText(context, "Unable to open browser", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.OpenInBrowser, null, modifier = Modifier.size(16.dp), tint = ZcodeAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open in Browser", color = ZcodeAccent)
+                }
+                Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { backend.logout() },
                     enabled = !isSigningOut,
@@ -510,9 +546,13 @@ private fun ZcodeAddProviderDialog(
 
 @Composable
 private fun ZcodeRuntimePage(backend: ZcodeChatBackend) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val state by backend.chatState.collectAsState()
     val status by backend.status.collectAsState()
     val job by backend.installJob.collectAsState()
+    var confirmRemove by remember { mutableStateOf(false) }
+    var busyAction by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -543,11 +583,11 @@ private fun ZcodeRuntimePage(backend: ZcodeChatBackend) {
             ) {
                 Button(
                     onClick = { backend.installOrRepairRuntime() },
-                    enabled = job?.running != true,
+                    enabled = job?.running != true && !busyAction,
                     colors = ButtonDefaults.buttonColors(containerColor = ZcodeAccent, contentColor = Color.White),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (job?.running == true) "Installing…" else "Install / Repair")
+                    Text(if (job?.running == true) "Working…" else "Install / Repair")
                 }
                 OutlinedButton(
                     onClick = { backend.refreshStatus(showProgress = true) },
@@ -555,6 +595,67 @@ private fun ZcodeRuntimePage(backend: ZcodeChatBackend) {
                 ) {
                     Text("Refresh")
                 }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        busyAction = true
+                        scope.launch {
+                            runCatching { backend.apiClient().startCliUpdate() }
+                                .onSuccess {
+                                    Toast.makeText(context, "ZCode update started", Toast.LENGTH_SHORT).show()
+                                    backend.refreshStatus(showProgress = false)
+                                }
+                                .onFailure { Toast.makeText(context, it.message ?: "Update failed", Toast.LENGTH_SHORT).show() }
+                            busyAction = false
+                        }
+                    },
+                    enabled = job?.running != true && !busyAction,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.SystemUpdateAlt, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Update CLI")
+                }
+                OutlinedButton(
+                    onClick = { confirmRemove = true },
+                    enabled = job?.running != true && !busyAction && status?.installed == true,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.Delete, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Remove", color = MaterialTheme.colorScheme.error)
+                }
+            }
+
+            if (confirmRemove) {
+                AlertDialog(
+                    onDismissRequest = { confirmRemove = false },
+                    title = { Text("Remove ZCode CLI?") },
+                    text = { Text("Removes the bundled ZCode CLI binary. Your chats and sign-in stay saved unless deleted separately.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmRemove = false
+                            busyAction = true
+                            scope.launch {
+                                runCatching { backend.apiClient().startCliRemove(deleteSettings = false) }
+                                    .onSuccess {
+                                        Toast.makeText(context, "ZCode removal started", Toast.LENGTH_SHORT).show()
+                                        backend.refreshStatus(showProgress = false)
+                                    }
+                                    .onFailure { Toast.makeText(context, it.message ?: "Remove failed", Toast.LENGTH_SHORT).show() }
+                                busyAction = false
+                            }
+                        }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmRemove = false }) { Text("Cancel") }
+                    }
+                )
             }
 
             job?.log?.takeIf { it.isNotBlank() }?.let { logText ->

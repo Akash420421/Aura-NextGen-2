@@ -172,7 +172,7 @@ class ClaudeVoiceTranscriber(
         val scope = cb?.scope ?: return
         scope.launch {
             // wait for the final transcript (the bridge closes the socket after it)
-            withContext(Dispatchers.IO) { closed.await(3_000) }
+            withContext(Dispatchers.IO) { closed.await(600) }
             ws.close(1000, null)
             socket = null
             val rest = pendingText

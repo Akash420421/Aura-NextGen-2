@@ -156,6 +156,8 @@ type Manager struct {
 	oauthMu    sync.Mutex
 	oauthCache *oauthHeaderCache
 
+	configMu sync.Mutex
+
 	reaperOnce sync.Once
 }
 
@@ -670,12 +672,9 @@ func (m *Manager) Ensure(ctx context.Context) (*process, error) {
 func (m *Manager) start() (*process, error) {
 	if _, _, _, err := m.ResolveRuntime(); err != nil {
 		// Try auto-extracting a staged runtime archive silently before reporting missing
-		_ = m.tryExtractStagedRuntime(nil)
+		_ = m.tryExtractStagedRuntime(nil, false)
 	}
-	dir := m.WorkspaceDir
-	if fi, err := os.Stat(dir); dir == "" || err != nil || !fi.IsDir() {
-		dir = m.HomeDir
-	}
+	dir := m.effectiveWorkspaceDir()
 	cmd, err := m.zcodeCommand(context.Background(), "app-server", "--stdio", "--surface", "desktop", "--cwd", dir)
 	if err != nil {
 		return nil, err
@@ -856,10 +855,7 @@ func (m *Manager) ensureSubscribed(ctx context.Context, p *process, sid string) 
 	if sid == "" || m.subscribed(sid) {
 		return nil
 	}
-	dir := m.WorkspaceDir
-	if dir == "" {
-		dir = m.HomeDir
-	}
+	dir := m.effectiveWorkspaceDir()
 	resumeParams := map[string]interface{}{
 		"sessionId": sid,
 		"workspace": map[string]string{"workspacePath": dir, "workspaceKey": dir},

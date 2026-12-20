@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -272,6 +273,7 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, tail s
 			AccessType  string   `json:"access_type"`
 			APIKey      string   `json:"api_key"`
 			Models      []string `json:"models"`
+			Enabled     *bool    `json:"enabled"`
 			SetDefault  bool     `json:"set_default"`
 			DefaultMod  string   `json:"default_model"`
 		}
@@ -279,15 +281,20 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, tail s
 			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "invalid request body"})
 			return
 		}
-		id := strings.TrimSpace(body.ProviderID)
+		cfg := m.loadProviderConfig()
+		explicitID := strings.TrimSpace(body.ProviderID)
+		id := explicitID
 		if id == "" {
-			id = sanitizeProviderID(body.Name)
+			baseID := sanitizeProviderID(body.Name)
+			if baseID == "" {
+				baseID = "custom-provider"
+			}
+			id = uniqueProviderID(cfg, baseID)
 		}
 		if id == "" || strings.HasPrefix(id, "account:") {
 			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "valid provider_id is required"})
 			return
 		}
-		cfg := m.loadProviderConfig()
 		var existing *ProviderRule
 		for i := range cfg.Config.ProviderConfigRules.ProviderRules {
 			if cfg.Config.ProviderConfigRules.ProviderRules[i].ProviderID == id {
@@ -331,11 +338,18 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, tail s
 		if t := strings.TrimSpace(body.TemplateID); t != "" {
 			tplPtr = &t
 		}
+		enabled := true
+		if existing != nil {
+			enabled = existing.Enabled
+		}
+		if body.Enabled != nil {
+			enabled = *body.Enabled
+		}
 		rule := ProviderRule{
 			ProviderID:   id,
 			TemplateID:   tplPtr,
 			ProviderName: name,
-			Enabled:      true,
+			Enabled:      enabled,
 			Config: ProviderRuleConfig{
 				Group: "standard-personal",
 				Logo:  &ProviderLogo{Type: "builtin", Key: inferLogoKey(id, baseURL)},
@@ -403,6 +417,37 @@ func (m *Manager) handleProviders(w http.ResponseWriter, r *http.Request, tail s
 
 	case tail == "test" && r.Method == http.MethodPost:
 		m.handleProviderTest(w, r)
+
+	case strings.HasSuffix(tail, "/toggle") && r.Method == http.MethodPost:
+		id := strings.TrimSpace(strings.TrimSuffix(tail, "/toggle"))
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "expected {\"enabled\"}"})
+			return
+		}
+		cfg := m.loadProviderConfig()
+		found := false
+		for i := range cfg.Config.ProviderConfigRules.ProviderRules {
+			if cfg.Config.ProviderConfigRules.ProviderRules[i].ProviderID == id {
+				cfg.Config.ProviderConfigRules.ProviderRules[i].Enabled = body.Enabled
+				found = true
+				break
+			}
+		}
+		if !found {
+			writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "provider not found"})
+			return
+		}
+		if err := m.saveProviderConfig(cfg); err != nil {
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": err.Error()})
+			return
+		}
+		if m.Running() {
+			m.Stop()
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "provider_id": id, "enabled": body.Enabled})
 
 	case tail != "" && r.Method == http.MethodDelete:
 		id := strings.TrimSpace(tail)
@@ -559,6 +604,23 @@ func sanitizeProviderID(name string) string {
 		}
 	}
 	return strings.Trim(b.String(), "-")
+}
+
+func uniqueProviderID(cfg ProviderConfigFile, base string) string {
+	exists := map[string]bool{}
+	for _, pr := range cfg.Config.ProviderConfigRules.ProviderRules {
+		exists[pr.ProviderID] = true
+	}
+	if !exists[base] {
+		return base
+	}
+	for i := 2; i < 1000; i++ {
+		cand := base + "-" + strings.TrimSpace(strconv.Itoa(i))
+		if !exists[cand] {
+			return cand
+		}
+	}
+	return base
 }
 
 func inferLogoKey(id, baseURL string) string {

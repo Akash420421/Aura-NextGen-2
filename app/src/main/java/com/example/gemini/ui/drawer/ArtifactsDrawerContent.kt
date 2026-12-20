@@ -23,6 +23,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.example.gemini.R
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -277,10 +279,12 @@ private fun ArtifactCardItem(
                         )
                     }
                 } else {
-                    val (icon, bgTint, iconTint) = when {
-                        isPlan -> Triple(Icons.Outlined.AutoAwesome, Color(0xFF6366F1).copy(alpha = 0.16f), Color(0xFF6366F1))
-                        isWalkthrough -> Triple(Icons.Outlined.Description, GeminiBlue.copy(alpha = 0.16f), GeminiBlue)
-                        else -> Triple(Icons.AutoMirrored.Outlined.InsertDriveFile, com.example.gemini.theme.AppColors.accentTeal.copy(alpha = 0.16f), com.example.gemini.theme.AppColors.accentTeal)
+                    val isSubagent = artifact.name.contains("subagent", ignoreCase = true) || artifact.absoluteUri.contains("subagent", ignoreCase = true)
+                    val (bgTint, iconTint) = when {
+                        isSubagent -> Color(0xFF0EA5E9).copy(alpha = 0.14f) to Color(0xFF0284C7)
+                        isPlan -> Color(0xFF6366F1).copy(alpha = 0.14f) to Color(0xFF4F46E5)
+                        isWalkthrough -> GeminiBlue.copy(alpha = 0.14f) to GeminiBlue
+                        else -> com.example.gemini.theme.AppColors.accentTeal.copy(alpha = 0.14f) to com.example.gemini.theme.AppColors.accentTeal
                     }
                     Box(
                         modifier = Modifier
@@ -289,12 +293,25 @@ private fun ArtifactCardItem(
                             .background(bgTint),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = iconTint,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        if (isSubagent) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_subagent),
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = when {
+                                    isPlan -> Icons.Outlined.FactCheck
+                                    isWalkthrough -> Icons.Outlined.Description
+                                    else -> Icons.AutoMirrored.Outlined.InsertDriveFile
+                                },
+                                contentDescription = null,
+                                tint = iconTint,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
 

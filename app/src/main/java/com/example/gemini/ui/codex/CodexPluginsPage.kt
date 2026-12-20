@@ -250,7 +250,12 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                 }
                 1 -> {
                     item(key = "search") {
-                        OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Search ${available.size} plugins") }, modifier = Modifier.fillMaxWidth())
+                        CodexCompactInput(
+                            value = query,
+                            onValueChange = { query = it },
+                            placeholder = "Search ${available.size} plugins",
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                     item(key = "count") { Hint("${results.size} plugin(s)") }
                     items(results.size, key = { "a_" + results[it].id }) { i ->
@@ -278,7 +283,13 @@ fun CodexPluginsPage(backend: CodexChatBackend) {
                             }
                             Spacer(Modifier.height(6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                OutlinedTextField(marketSource, { marketSource = it.trim() }, singleLine = true, placeholder = { Text("owner/repo") }, modifier = Modifier.weight(1f), enabled = !addingMarket)
+                                CodexCompactInput(
+                                    value = marketSource,
+                                    onValueChange = { marketSource = it.trim() },
+                                    placeholder = "owner/repo",
+                                    modifier = Modifier.weight(1f),
+                                    enabled = !addingMarket
+                                )
                                 Spacer(Modifier.width(8.dp))
                                 Button(onClick = {
                                     addingMarket = true

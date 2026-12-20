@@ -160,7 +160,8 @@ object ChatContextBridge {
         val message: String,
         val matchedId: String? = null,
         val matchedTitle: String? = null,
-        val isPinned: Boolean = false
+        val isPinned: Boolean = false,
+        val agent: String? = null
     )
 
     data class InternalNavCommand(
@@ -537,7 +538,11 @@ object ChatContextBridge {
         return parts.joinToString(" | ").take(1800) to hasGeneratedImage
     }
 
-    suspend fun openChatByName(chatName: String, stayInVoice: Boolean = false): ChatSwitchResult {
+    suspend fun openChatByName(
+        chatName: String,
+        stayInVoice: Boolean = false,
+        agentFilter: String? = null
+    ): ChatSwitchResult {
         val vm = viewModel ?: return ChatSwitchResult(false, "Chat system is not available.")
         val query = chatName.trim()
         if (query.isBlank()) return ChatSwitchResult(false, "Please specify a chat name or hint to open.")
@@ -550,11 +555,17 @@ object ChatContextBridge {
         val topicTokens = ChatMatcher.extractTopicTokens(query)
         val memList = withContext(Dispatchers.Main) { vm.allConversations.value }
         val db = com.example.gemini.data.database.ChatDatabase.getInstance(ctx)
+        val hitsById = HashMap<String, Int>()
         val dbList = withContext(Dispatchers.IO) {
             runCatching {
                 val exactHits = db.searchSessions(query, 20)
-                val tokenHits = if (topicTokens.isNotEmpty()) db.searchSessionsByTokens(topicTokens, 25) else emptyList()
-                (exactHits + tokenHits + db.searchSessions(null, 120)).distinctBy { it.id }
+                val tokenPairs = if (topicTokens.isNotEmpty()) db.searchSessionsByTokensWithHits(topicTokens, 25) else emptyList()
+                for ((meta, hits) in tokenPairs) {
+                    if (hits > (hitsById[meta.id] ?: 0)) {
+                        hitsById[meta.id] = hits
+                    }
+                }
+                (exactHits + tokenPairs.map { it.first } + db.searchSessions(null, 120)).distinctBy { it.id }
             }.getOrDefault(emptyList())
         }
         val dbById = dbList.associateBy { it.id }
@@ -566,6 +577,11 @@ object ChatContextBridge {
 
         val initialCandidates = mergedConvs.map { c ->
             val meta = dbById[c.id]
+            val resolvedAgentName = if (memList.any { it.id == c.id }) {
+                c.agent.name
+            } else {
+                meta?.agent?.takeIf { it.isNotBlank() } ?: c.agent.name
+            }
             ChatMatcher.ChatCandidate(
                 id = c.id,
                 title = c.title,
@@ -576,16 +592,20 @@ object ChatContextBridge {
                 isPinned = c.id in pinnedIds,
                 isArchived = c.archived || meta?.archived == true,
                 isActiveSession = (c.id == activeVoiceConvId),
-                agentName = c.agent.name
+                agentName = resolvedAgentName,
+                matchHits = hitsById[c.id] ?: 0
             )
         }
 
-        var match = ChatMatcher.findBestMatch(query, initialCandidates)
+        var match = ChatMatcher.findBestMatch(query, initialCandidates, agentFilter = agentFilter)
         // If no strong title/summary match (or query uses memory/topic/image hints), inspect actual message + image digests across recent chats.
         val needsContentScan = match == null || match.score < 760 || topicTokens.isNotEmpty()
         if (needsContentScan) {
             val scanTargets = mergedConvs
-                .sortedByDescending { it.updatedAt }
+                .sortedWith(
+                    compareByDescending<Conversation> { hitsById[it.id] ?: 0 }
+                        .thenByDescending { it.updatedAt }
+                )
                 .take(36)
             val digestMap = withContext(Dispatchers.IO) {
                 val map = HashMap<String, Pair<String, Boolean>>(scanTargets.size)
@@ -619,24 +639,31 @@ object ChatContextBridge {
                     )
                 } else cand
             }
-            val contentMatch = ChatMatcher.findBestMatch(query, enrichedCandidates)
+            val contentMatch = ChatMatcher.findBestMatch(query, enrichedCandidates, agentFilter = agentFilter)
             if (contentMatch != null && (match == null || contentMatch.score >= match.score)) {
                 match = contentMatch
             }
         }
 
         if (match == null) {
-            val topPinnedTitles = initialCandidates.filter { it.isPinned }.take(3).map { "'${it.title}' (pinned)" }
-            val sampleTitles = (topPinnedTitles + initialCandidates.filterNot { it.isPinned }.take(4).map { "'${it.title}'" })
+            val agentNote = parseAgentKind(agentFilter)?.let { " ${formatAgentLabel(it)}" }.orEmpty()
+            val topPinnedTitles = initialCandidates.filter { it.isPinned }.take(3).map { "'${it.title}' (${formatAgentLabel(parseAgentKind(it.agentName) ?: com.example.gemini.domain.model.AgentKind.AGY)}, pinned)" }
+            val sampleTitles = (topPinnedTitles + initialCandidates.filterNot { it.isPinned }.take(4).map { "'${it.title}' (${formatAgentLabel(parseAgentKind(it.agentName) ?: com.example.gemini.domain.model.AgentKind.AGY)})" })
                 .distinct().take(5).joinToString(", ")
             return ChatSwitchResult(
                 false,
-                "Could not find a chat matching '$query'. Available chats: $sampleTitles."
+                "Could not find a$agentNote chat matching '$query'. Available chats: $sampleTitles."
             )
         }
 
         val matchedConv = mergedConvs.first { it.id == match!!.candidate.id }
-        return navigateToChatAndVerify(vm, matchedConv, match!!.candidate.isPinned, stayInVoice = stayInVoice)
+        val resolvedAgent = parseAgentKind(match!!.candidate.agentName) ?: matchedConv.agent
+        return navigateToChatAndVerify(
+            vm,
+            matchedConv.copy(agent = resolvedAgent),
+            match!!.candidate.isPinned,
+            stayInVoice = stayInVoice
+        )
     }
 
     private suspend fun navigateToChatAndVerify(
@@ -646,11 +673,13 @@ object ChatContextBridge {
         stayInVoice: Boolean = false
     ): ChatSwitchResult {
         val targetId = matched.id
+        val targetAgent = matched.agent
+        val agentLabel = formatAgentLabel(targetAgent)
         val keepVoiceUi = stayInVoice && isVoiceLandingVisible
         withContext(Dispatchers.Main) {
             isNewChatDraft = false
             explicitlySelectedChatId = targetId
-            vm.selectConversation(targetId)
+            vm.selectConversation(targetId, targetAgent)
             syncActiveProjectFromConversation(matched)
             if (!keepVoiceUi) {
                 closeOverlaysForChatNavigation()
@@ -672,10 +701,11 @@ object ChatContextBridge {
             }
             return ChatSwitchResult(
                 success = true,
-                message = "Loaded${if (isPinned) " pinned" else ""} chat '${matched.title}' into active context while keeping Voice Mode active.",
+                message = "Loaded${if (isPinned) " pinned" else ""} chat '${matched.title}' ($agentLabel) into active context while keeping Voice Mode active.",
                 matchedId = matched.id,
                 matchedTitle = matched.title,
-                isPinned = isPinned
+                isPinned = isPinned,
+                agent = targetAgent.name
             )
         }
 
@@ -693,10 +723,11 @@ object ChatContextBridge {
             if (activeConvIdNow == targetId && snapshot.third) {
                 return ChatSwitchResult(
                     success = true,
-                    message = "Opened${if (isPinned) " pinned" else ""} chat '${matched.title}' on screen.",
+                    message = "Opened${if (isPinned) " pinned" else ""} chat '${matched.title}' ($agentLabel) on screen.",
                     matchedId = matched.id,
                     matchedTitle = matched.title,
-                    isPinned = isPinned
+                    isPinned = isPinned,
+                    agent = targetAgent.name
                 )
             }
             delay(50L)
@@ -706,10 +737,11 @@ object ChatContextBridge {
         if (activeConvIdNow == targetId && currentViewMode == "CHAT") {
             return ChatSwitchResult(
                 success = true,
-                message = "Opened${if (isPinned) " pinned" else ""} chat '${matched.title}' on screen.",
+                message = "Opened${if (isPinned) " pinned" else ""} chat '${matched.title}' ($agentLabel) on screen.",
                 matchedId = matched.id,
                 matchedTitle = matched.title,
-                isPinned = isPinned
+                isPinned = isPinned,
+                agent = targetAgent.name
             )
         }
 
@@ -898,7 +930,8 @@ object ChatContextBridge {
             hasCustomTitle = conv.hasCustomTitle,
             projectName = inferredName.takeIf { it.isNotBlank() },
             projectPath = wsPath.takeIf { it.isNotBlank() },
-            summary = (conv.summary?.takeIf { it.isNotBlank() } ?: fallbackSummary.take(200)).takeIf { it.isNotBlank() }
+            summary = (conv.summary?.takeIf { it.isNotBlank() } ?: fallbackSummary.take(200)).takeIf { it.isNotBlank() },
+            agent = conv.agent.name
         )
     }
 
@@ -913,7 +946,8 @@ object ChatContextBridge {
         projectName: String? = null,
         projectType: String? = null,
         projectPath: String? = null,
-        summary: String? = null
+        summary: String? = null,
+        agent: String? = null
     ) {
         val ctx = viewModel?.getApplication<android.app.Application>() ?: return
         val resolvedType = sessionType ?: if (
@@ -923,7 +957,7 @@ object ChatContextBridge {
         } else {
             com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_CHAT
         }
-        val key = "$sessionId|$title|$resolvedType|$hasCustomTitle|${projectName.orEmpty()}|${projectType.orEmpty()}|${projectPath.orEmpty()}|${summary.orEmpty()}"
+        val key = "$sessionId|$title|$resolvedType|$hasCustomTitle|${projectName.orEmpty()}|${projectType.orEmpty()}|${projectPath.orEmpty()}|${summary.orEmpty()}|${agent.orEmpty()}"
         if (key == lastPersistedMetaKey) return
         lastPersistedMetaKey = key
         bridgeDbScope.launch {
@@ -936,7 +970,8 @@ object ChatContextBridge {
                     projectType = projectType,
                     projectPath = projectPath,
                     summary = summary,
-                    customTitle = if (hasCustomTitle) true else null
+                    customTitle = if (hasCustomTitle) true else null,
+                    agent = agent
                 )
             }
         }
@@ -988,7 +1023,7 @@ object ChatContextBridge {
                     minsAgo < 24L * 60L -> "${minsAgo / 60L}h ago"
                     else -> "${minsAgo / (24L * 60L)}d ago"
                 }
-                sb.append("${idx + 1}. id=\"${c.id}\" title=\"${c.title}\" ($ageTag)$tag$sum\n")
+                sb.append("${idx + 1}. id=\"${c.id}\" title=\"${c.title}\" agent=\"${formatAgentLabel(c.agent)}\" ($ageTag)$tag$sum\n")
             }
         }
 
@@ -998,7 +1033,8 @@ object ChatContextBridge {
             _lastActiveChatTitle.value = title
 
             sb.append("\n## Current Conversation Context:\n")
-            sb.append("Conversation title: \"$title\".\n")
+            val activeAgentLabel = conv?.agent?.let { formatAgentLabel(it) } ?: "Unknown"
+            sb.append("Conversation title: \"$title\" (agent: $activeAgentLabel).\n")
 
             val recent = msgs
                 .filter { it.role == MessageRole.USER || it.role == MessageRole.ASSISTANT }
@@ -1028,11 +1064,13 @@ object ChatContextBridge {
         return sb.toString()
     }
 
-    suspend fun createNewChat(): String = startNewChat()
+    suspend fun createNewChat(agent: String? = null): String = startNewChat(agent)
 
-    suspend fun startNewChat(): String = withContext(Dispatchers.Main) {
+    suspend fun startNewChat(agent: String? = null): String = withContext(Dispatchers.Main) {
         val vm = viewModel ?: return@withContext "Could not access chat system."
         try {
+            val requestedAgent = parseAgentKind(agent)
+            val resolvedAgent = if (requestedAgent != null) resolveAdvancedAgent(requestedAgent) else null
             isNewChatDraft = true
             explicitlySelectedChatId = null
             closeOverlaysForChatNavigation()
@@ -1040,14 +1078,59 @@ object ChatContextBridge {
                 id = navCommandSeq.incrementAndGet(),
                 target = AppNavigationRouter.NavTarget.Modal("CLOSE_OVERLAYS", "Chat Screen")
             )
-            vm.startNewChat()
+            if (resolvedAgent != null) {
+                vm.startNewChat(resolvedAgent)
+            } else {
+                vm.startNewChat()
+            }
             _lastActiveChatTitle.value = "New Chat"
             requestViewMode("CHAT")
             requestSwitchToChatTab.value = true
-            "A fresh new chat has been created on screen with welcome suggestion cards."
+            val agentSuffix = resolvedAgent?.let { " with ${formatAgentLabel(it)}" }.orEmpty()
+            "A fresh empty chat$agentSuffix has been created on screen with welcome suggestion cards (no prompt was sent)."
         } catch (e: Exception) {
             "Failed to start new chat: ${e.message}"
         }
+    }
+
+    /**
+     * Detects pure "open new [agent] chat" commands in English/Hinglish/Devanagari
+     * so they open a blank chat cleanly instead of getting sent as the first user prompt or title.
+     */
+    internal fun isPureCreateNewChatCommand(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank() || trimmed.contains('\n') || trimmed.contains('?')) return false
+        val normalized = HindiAsrNormalizer.normalize(trimmed)
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[^\p{L}\p{N}\s_-]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
+        if (normalized.isBlank()) return false
+        val tokens = normalized.split(" ").filter { it.isNotBlank() }
+        if (tokens.size > 10) return false
+        val newWords = setOf("new", "fresh", "blank", "empty", "naya", "nayi", "naye", "नई", "नया", "नये")
+        val chatWords = setOf("chat", "session", "thread", "conversation", "चैट")
+        if (tokens.none { it in newWords } || tokens.none { it in chatWords }) return false
+        val allowedWords = newWords + chatWords + setOf(
+            "open", "create", "start", "make", "launch", "kholo", "khol", "kholdo", "banao", "bana",
+            "shuru", "kar", "karo", "karna", "kardo", "karde", "do", "de", "ek", "a", "an", "the",
+            "please", "pls", "me", "mein", "pe", "par", "with", "ke", "saath", "sath", "wala", "wali",
+            "in", "for", "aura", "app", "खोलो", "खोल", "करो", "कर", "दो", "एक", "बनाओ", "शुरू",
+            "antigravity", "agy", "expert", "codex", "intelligent", "opencode", "claude", "zcode",
+            "dsh", "api", "key", "apikey", "fast", "z", "code"
+        )
+        return tokens.all { it in allowedWords }
+    }
+
+    internal fun extractAgentFromCreateCommand(raw: String): com.example.gemini.domain.model.AgentKind? {
+        val norm = raw.lowercase(Locale.ROOT).replace(Regex("""[^\p{L}\p{N}\s_-]+"""), " ").trim()
+        if (norm.contains("open code") || norm.contains("opencode")) return com.example.gemini.domain.model.AgentKind.OPENCODE
+        if (norm.contains("z code") || norm.contains("zcode")) return com.example.gemini.domain.model.AgentKind.ZCODE
+        if (norm.contains("api key") || norm.contains("apikey")) return com.example.gemini.domain.model.AgentKind.API_KEY
+        for (tok in norm.split(Regex("\\s+"))) {
+            parseAgentKind(tok)?.let { return it }
+        }
+        return null
     }
 
     data class QuestionActionResult(
@@ -1168,6 +1251,13 @@ object ChatContextBridge {
         val vm = viewModel ?: return@withContext "Error: App chat is not connected. Open the chat screen first."
         val cleanPrompt = sanitizeTaskPrompt(prompt)
         if (cleanPrompt.isBlank()) return@withContext "Error: Task prompt cannot be empty."
+
+        // Never send a pure "open new antigravity chat" command as the first user message or title.
+        if (isPureCreateNewChatCommand(cleanPrompt)) {
+            val agentHint = extractAgentFromCreateCommand(cleanPrompt)?.name
+            Log.i(TAG, "Intercepted pure create-new-chat command in startNewChatTask: '$cleanPrompt' (agent=$agentHint)")
+            return@withContext startNewChat(agentHint)
+        }
 
         // Prevent duplicate chats when an existing Website Discovery session awaits confirmation ('haan build karo' / 'build karo')
         val activeDiscoveryId = com.example.gemini.data.website.WebsiteDiscoverySession.activeDiscoveryChatId()
@@ -1331,6 +1421,32 @@ object ChatContextBridge {
         val message: String
     )
 
+    fun parseAgentKind(raw: String?): com.example.gemini.domain.model.AgentKind? {
+        val clean = raw?.trim()?.lowercase(Locale.ROOT)?.replace(Regex("[\\s_-]+"), "") ?: return null
+        if (clean.isBlank()) return null
+        return when (clean) {
+            "antigravity", "agy", "expert" -> com.example.gemini.domain.model.AgentKind.AGY
+            "claude", "deep", "deepmode" -> com.example.gemini.domain.model.AgentKind.CLAUDE
+            "opencode", "fast", "aurafreemodels", "freemodels" -> com.example.gemini.domain.model.AgentKind.OPENCODE
+            "codex", "intelligent" -> com.example.gemini.domain.model.AgentKind.CODEX
+            "zcode" -> com.example.gemini.domain.model.AgentKind.ZCODE
+            "dsh", "openauraide" -> com.example.gemini.domain.model.AgentKind.DSH
+            "apikey", "api" -> com.example.gemini.domain.model.AgentKind.API_KEY
+            else -> com.example.gemini.domain.model.AgentKind.entries.firstOrNull {
+                it.name.equals(raw.trim(), ignoreCase = true) ||
+                    it.tierTitle.equals(raw.trim(), ignoreCase = true)
+            }
+        }
+    }
+
+    fun listAvailableAgentLabels(): List<String> {
+        val enabled = viewModel?.enabledAgents?.value.orEmpty()
+        val list = if (enabled.isNotEmpty()) enabled else com.example.gemini.domain.model.AgentKind.entries.filterNot { it.isLegacy }
+        return list.map { formatAgentLabel(it) }
+    }
+
+    fun isAdvancedAgentStreaming(): Boolean = viewModel?.isStreaming?.value == true
+
     fun resolveAdvancedAgent(
         preferred: com.example.gemini.domain.model.AgentKind? = null
     ): com.example.gemini.domain.model.AgentKind {
@@ -1354,15 +1470,19 @@ object ChatContextBridge {
     }
 
     /**
-     * Dispatches a spoken request from Voice Mode's sticky Advanced Mode directly into a regular
+     * Dispatches a spoken request from Voice Mode's Advanced / Smart Advanced mode directly into a
      * Chat Agent conversation (keeping the user on the Voice screen and keeping ChatCompletionMonitor
      * active so the reply is relayed back in Gemini Live's natural human voice).
+     * Supports optional [preferredModelId] and mid-turn [interruptAndMerge].
      */
     suspend fun sendToAdvancedAgentChat(
         prompt: String,
         existingConvId: String? = null,
         preferredAgent: com.example.gemini.domain.model.AgentKind? = null,
-        forceNew: Boolean = false
+        forceNew: Boolean = false,
+        preferredModelId: String? = null,
+        interruptAndMerge: Boolean = false,
+        previousInstruction: String? = null
     ): AdvancedDispatchResult = withContext(Dispatchers.Main) {
         val vm = viewModel ?: return@withContext AdvancedDispatchResult(
             success = false,
@@ -1370,8 +1490,8 @@ object ChatContextBridge {
             agentLabel = "Agent",
             message = "Error: App chat is not connected yet."
         )
-        val cleanPrompt = sanitizeTaskPrompt(prompt)
-        if (cleanPrompt.isBlank()) {
+        val cleanNewPrompt = sanitizeTaskPrompt(prompt)
+        if (cleanNewPrompt.isBlank()) {
             return@withContext AdvancedDispatchResult(
                 success = false,
                 conversationId = existingConvId,
@@ -1383,8 +1503,26 @@ object ChatContextBridge {
         val chosenAgent = resolveAdvancedAgent(preferredAgent)
         val agentLabel = formatAgentLabel(chosenAgent)
 
+        val didInterruptMerge = interruptAndMerge && vm.isStreaming.value
+        if (didInterruptMerge) {
+            runCatching { vm.stopStreaming() }
+            val stopDeadline = System.currentTimeMillis() + 900L
+            while (vm.isStreaming.value && System.currentTimeMillis() < stopDeadline) {
+                delay(60L)
+            }
+            clearPromptCache()
+        }
+
+        val cleanPrompt = if (didInterruptMerge && !previousInstruction.isNullOrBlank()) {
+            val prev = previousInstruction.trim()
+            if (prev.equals(cleanNewPrompt, ignoreCase = true)) cleanNewPrompt
+            else "$prev\n\n[UPDATED / ADDITIONAL INSTRUCTION]: $cleanNewPrompt"
+        } else {
+            cleanNewPrompt
+        }
+
         val now = System.currentTimeMillis()
-        if (cleanPrompt == lastSentPrompt && (now - lastSentTime < 8_000L)) {
+        if (!didInterruptMerge && cleanPrompt == lastSentPrompt && (now - lastSentTime < 8_000L)) {
             return@withContext AdvancedDispatchResult(
                 success = true,
                 conversationId = existingConvId,
@@ -1398,13 +1536,13 @@ object ChatContextBridge {
                 success = false,
                 conversationId = existingConvId,
                 agentLabel = agentLabel,
-                message = "$agentLabel abhi pichhle task par kaam kar raha hai. Thoda wait karein ya status poochhein."
+                message = "$agentLabel abhi pichhle task par kaam kar raha hai. Interrupt-merge ke liye interrupt_and_merge=true pass karein."
             )
         }
 
         // Answer pending questionnaire in the active advanced chat instead of creating a duplicate turn
         val activePending = findActivePendingQuestion(vm)
-        if (activePending?.toolCall?.questionnaire != null && !forceNew &&
+        if (!didInterruptMerge && activePending?.toolCall?.questionnaire != null && !forceNew &&
             !existingConvId.isNullOrBlank() && vm.currentConversation.value?.id == existingConvId
         ) {
             val ans = answerActiveChatQuestion(cleanPrompt, "submit")
@@ -1420,20 +1558,35 @@ object ChatContextBridge {
         lastSentTime = now
 
         try {
-            val canReuse = !forceNew &&
-                !existingConvId.isNullOrBlank() &&
-                existingConvId != activeVoiceConvId &&
-                vm.allConversations.value.any { it.id == existingConvId }
+            val existingConv = if (!forceNew && !existingConvId.isNullOrBlank() && existingConvId != activeVoiceConvId) {
+                vm.allConversations.value.firstOrNull { it.id == existingConvId }
+            } else null
+            val canReuse = existingConv != null && (preferredAgent == null || existingConv.agent == chosenAgent)
 
-            if (canReuse) {
-                if (vm.currentConversation.value?.id != existingConvId) {
-                    vm.selectConversation(existingConvId)
+            if (canReuse && existingConv != null) {
+                if (vm.currentConversation.value?.id != existingConv.id) {
+                    vm.selectConversation(existingConv.id, existingConv.agent)
                     delay(180L)
                 }
             } else {
                 isNewChatDraft = false
                 vm.startNewChat(chosenAgent)
                 delay(280L)
+            }
+
+            if (!preferredModelId.isNullOrBlank()) {
+                val targetQ = preferredModelId.trim().lowercase(Locale.ROOT)
+                val models = vm.availableModels.value
+                val matchedModel = models.firstOrNull { it.id.equals(preferredModelId.trim(), ignoreCase = true) }
+                    ?: models.firstOrNull { it.displayName.equals(preferredModelId.trim(), ignoreCase = true) }
+                    ?: models.firstOrNull {
+                        it.id.lowercase(Locale.ROOT).contains(targetQ) ||
+                            it.displayName.lowercase(Locale.ROOT).contains(targetQ)
+                    }
+                if (matchedModel != null) {
+                    runCatching { vm.selectModel(matchedModel.id) }
+                    delay(80L)
+                }
             }
 
             // Do NOT switch away from Voice Mode — user stays in Voice Mode and hears the reply in human voice.
@@ -1501,6 +1654,11 @@ object ChatContextBridge {
         val vm = viewModel ?: return@withContext "Error: App chat is not connected."
         val text = sanitizeTaskPrompt(message)
         if (text.isBlank()) return@withContext "Error: Message cannot be empty."
+
+        if (isPureCreateNewChatCommand(text)) {
+            val agentHint = extractAgentFromCreateCommand(text)?.name
+            return@withContext startNewChat(agentHint)
+        }
 
         when (target.trim().uppercase()) {
             "NEW" -> {
@@ -1649,7 +1807,10 @@ object ChatContextBridge {
         results.forEachIndexed { idx, c ->
             val meta = dbById[c.id]
             val dateStr = timeFormat.format(Date(c.updatedAt))
-            sb.append("${idx + 1}. [${c.id}] \"${c.title}\"")
+            val resolvedAgent = parseAgentKind(meta?.agent)?.let {
+                if (allMem.any { m -> m.id == c.id }) c.agent else it
+            } ?: c.agent
+            sb.append("${idx + 1}. [${c.id}] \"${c.title}\" [Agent: ${formatAgentLabel(resolvedAgent)}]")
             val projectLabel = meta?.projectName?.takeIf { it.isNotBlank() }
                 ?: c.workspaceUri.removePrefix("file://").trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
             if (!projectLabel.isNullOrBlank()) {

@@ -174,6 +174,7 @@ class VoiceSessionController(
     private var continuousSpeechDipFrames: Int = 0
     private val continuousPreRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
     private var lastModelAudioEnqueueMs: Long = 0L
+    private var lastModelAudioBurstStartMs: Long = 0L
     // True once barge-in candidate frames were already streamed live during SPEAKING
     // (auto mode), so a later local confirm must not re-send them (duplicate onset).
     private var streamedFramesDuringAssistantTurn: Boolean = false
@@ -189,6 +190,7 @@ class VoiceSessionController(
     private var currentTurnIsNotificationReadout: Boolean = false
     private var bargeInTurnAwaitingTranscript: Boolean = false
     private var bargeInInterruptTimeMs: Long = 0L
+    private var bargeInCapturedSpeechMs: Long = 0L
     private var speakerTurnRejected: Boolean = false
     private var pendingResumeAfterBackchannel: Boolean = false
     private var lastTurnEndedAtMs: Long = 0L
@@ -422,6 +424,8 @@ class VoiceSessionController(
         acousticFilter.reset()
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
+        lastModelAudioBurstStartMs = 0L
+        bargeInCapturedSpeechMs = 0L
         lastUserSpeechEndedAtMs = 0L
         awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
@@ -487,6 +491,8 @@ class VoiceSessionController(
         acousticFilter.reset()
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
+        lastModelAudioBurstStartMs = 0L
+        bargeInCapturedSpeechMs = 0L
         lastUserSpeechEndedAtMs = 0L
         awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
@@ -690,14 +696,15 @@ class VoiceSessionController(
         // Streaming raw room/speakerphone audio during assistant playback causes echo self-interrupts.
         val speakerLockActiveEarly = speakerGate.isEnabled
 
-        // Echo guard for LOCAL barge-in evaluation: ignore self-echo candidates right after audio hits speaker.
+        // Echo guard for LOCAL barge-in evaluation: only cover onset burst (90ms) after playback starts
+        // so sustained mid-turn human speech on loudspeaker is never blocked continuously.
         var suppressLocalBargeEval = false
         if (assistantTalking && !manualControl) {
             val isHeadset = lastRouteInfo?.isHeadsetConnected == true
-            val withinAedp = !isHeadset && (clockMs() - lastModelAudioEnqueueMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
+            val withinAedp = !isHeadset && (clockMs() - lastModelAudioBurstStartMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
             suppressLocalBargeEval = withinAedp &&
                 currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
-                acoustic != null && acoustic.harmonicVoicingRatio < 0.52f
+                acoustic != null && acoustic.harmonicVoicingRatio < 0.36f
         }
 
         val vadDecision = localVadGate.processFrame(
@@ -759,6 +766,9 @@ class VoiceSessionController(
         }
 
         // Not assistant speaking: LISTENING / USER_SPEAKING / PROCESSING
+        if (bargeInTurnAwaitingTranscript && vadDecision.isFrameSpeech) {
+            bargeInCapturedSpeechMs += VoiceConfig.FRAME_DURATION_MS
+        }
         val ws = transport ?: return
         val speakerLockActive = speakerLockActiveEarly
         if (!ws.isManualActivityControl()) {
@@ -892,6 +902,7 @@ class VoiceSessionController(
         currentTurnIsNotificationReadout = false
         bargeInTurnAwaitingTranscript = true
         bargeInInterruptTimeMs = clockMs()
+        bargeInCapturedSpeechMs = (action.capturedFrames.size * VoiceConfig.FRAME_DURATION_MS).toLong()
         ownerVerifiedLeaseExpiresAtMs = 0L
 
         VoiceDiagnostics.logBargeIn("confirmed", "CLASS_C", action.reason)
@@ -934,6 +945,7 @@ class VoiceSessionController(
         if (wasAssistantTalking) {
             bargeInTurnAwaitingTranscript = true
             bargeInInterruptTimeMs = clockMs()
+            bargeInCapturedSpeechMs = 0L
             VoiceDiagnostics.logBargeIn("confirmed", "SERVER_VAD", "server_interrupted_honored")
         }
         if (currentState != VoiceState.IDLE && currentState != VoiceState.USER_SPEAKING) {
@@ -946,7 +958,17 @@ class VoiceSessionController(
         if (speakerTurnRejected) return
 
         val player = audioPlayer ?: return
-        lastModelAudioEnqueueMs = clockMs()
+        val nowAudioMs = clockMs()
+        val gapSinceLastAudioMs = if (lastModelAudioEnqueueMs > 0L) nowAudioMs - lastModelAudioEnqueueMs else Long.MAX_VALUE
+        lastModelAudioEnqueueMs = nowAudioMs
+        if (gapSinceLastAudioMs > 250L || (
+                currentState != VoiceState.SPEAKING &&
+                currentState != VoiceState.NOTIFICATION_READOUT &&
+                currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
+            )
+        ) {
+            lastModelAudioBurstStartMs = nowAudioMs
+        }
         if (awaitingFirstAudioAfterSpeech) {
             awaitingFirstAudioAfterSpeech = false
             if (lastUserSpeechEndedAtMs > 0L) {
@@ -1067,22 +1089,45 @@ class VoiceSessionController(
 
         if (bargeInTurnAwaitingTranscript) {
             bargeInTurnAwaitingTranscript = false
-            val elapsed = (clockMs() - bargeInInterruptTimeMs).coerceAtLeast(0L)
-            val cls = bargeInPolicy.classifyTranscriptOverlap(rawText, elapsed)
+            val wallElapsed = (clockMs() - bargeInInterruptTimeMs).coerceAtLeast(0L)
+            // Use actual captured speech duration instead of WebSocket transcript arrival latency
+            // so a quick "hmm"/"haan" that arrives after 1.3s network jitter stays classified as BACKCHANNEL.
+            val speechDurationMs = if (bargeInCapturedSpeechMs > 0L) {
+                bargeInCapturedSpeechMs
+            } else {
+                minOf(wallElapsed, VoiceConfig.BACKCHANNEL_MAX_DURATION_MS)
+            }
+            bargeInCapturedSpeechMs = 0L
+            val cls = bargeInPolicy.classifyTranscriptOverlap(rawText, speechDurationMs)
             if (cls == BargeInClass.BACKCHANNEL && pendingSpeechTracker.hasUnspokenRemainder()) {
                 pendingResumeAfterBackchannel = true
-                VoiceDiagnostics.logBargeIn("rejected", "BACKCHANNEL", "phrase=$lower")
+                VoiceDiagnostics.logBargeIn("rejected", "BACKCHANNEL", "phrase=$lower speechMs=$speechDurationMs")
             }
         }
     }
 
+    private fun pruneExpiredNotifications(nowMs: Long) {
+        while (notificationQueue.isNotEmpty()) {
+            val head = notificationQueue.first()
+            if (head.enqueuedAtMs > 0L && (nowMs - head.enqueuedAtMs) > VoiceConfig.NOTIF_TTL_MS) {
+                notificationQueue.removeFirst()
+                VoiceDiagnostics.logNotificationEvent("expired", "id=${head.id} ageMs=${nowMs - head.enqueuedAtMs}")
+            } else {
+                break
+            }
+        }
+        VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
+    }
+
     private fun handleEnqueueNotification(task: VoiceNotificationSpeechTask) {
         if (!sessionActive) return
+        val now = clockMs()
+        pruneExpiredNotifications(now)
         // Maintain FIFO bounded capacity
         while (notificationQueue.size >= VoiceConfig.NOTIF_MAX_QUEUE_SIZE) {
             notificationQueue.removeFirst()
         }
-        val queuedTask = if (task.enqueuedAtMs > 0L) task else task.copy(enqueuedAtMs = clockMs())
+        val queuedTask = if (task.enqueuedAtMs > 0L) task else task.copy(enqueuedAtMs = now)
         notificationQueue.addLast(queuedTask)
         VoiceDiagnostics.recordNotificationQueued()
         VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
@@ -1136,6 +1181,9 @@ class VoiceSessionController(
             return
         }
 
+        if (notificationQueue.isNotEmpty()) {
+            pruneExpiredNotifications(now)
+        }
         if (notificationQueue.isNotEmpty()) {
             val nextNotif = notificationQueue.removeFirst()
             val starvation = if (nextNotif.enqueuedAtMs > 0L) (now - nextNotif.enqueuedAtMs).coerceAtLeast(0L) else 0L

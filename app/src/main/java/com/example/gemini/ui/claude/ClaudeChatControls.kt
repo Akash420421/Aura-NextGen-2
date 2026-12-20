@@ -153,6 +153,21 @@ fun ClaudeControlsStrip(
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        // mode: direct tap cycles allowed permission modes
+        val autoSupported = !custom && info?.supportsAutoMode != false
+        val cycleModes = remember(autoSupported) {
+            ClaudeChatBackend.PERMISSION_MODES
+                .filter { (value, _) -> value != "auto" || autoSupported }
+                .map { it.first }
+        }
+        ControlChip(
+            text = "Mode: ${permissionModeLabel(mode)}",
+            icon = permissionModeIcon(mode),
+            color = permissionModeColor(mode),
+            highlighted = mode != "default",
+            onClick = { backend.setPermissionMode(nextCycleOption(cycleModes, mode)) }
+        )
+
         // effort: direct tap cycles Default -> levels -> Default
         val levels = info?.supportedEffortLevels.orEmpty()
         if (levels.isNotEmpty()) {

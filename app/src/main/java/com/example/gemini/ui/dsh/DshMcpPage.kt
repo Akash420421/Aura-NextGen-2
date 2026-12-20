@@ -383,8 +383,9 @@ fun DshMcpPage(backend: com.example.gemini.data.agent.dsh.DshChatBackend, onOpen
                 val isLocal = srv.transport == DSH_MCP_STDIO
                 val where = if (isLocal) (listOf(srv.command) + srv.args).joinToString(" ") else srv.url
                 val offColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                val (srvIcon, srvAccent) = com.example.gemini.ui.opencode.openCodeMcpIconAndAccent(srv.name, DshAccent)
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Hub, null, tint = if (srv.disabled) offColor else DshAccent, modifier = Modifier.size(18.dp))
+                    Icon(srvIcon, null, tint = if (srv.disabled) offColor else srvAccent, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

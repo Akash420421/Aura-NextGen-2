@@ -168,9 +168,9 @@ fun dshApprovalLabel(mode: String): String = when (mode) {
 }
 
 fun dshApprovalDescription(mode: String): String = when (mode) {
-    DshApprovals.FULL -> "Runs everything without asking. Android has no sandbox for it: it can change any file the app can reach."
-    DshApprovals.EDITS -> "File changes run without asking. Commands, web access and MCP tools ask first."
-    else -> "Asks before commands, file changes, web access and MCP tools. Reading and searching files run."
+    DshApprovals.FULL -> "Runs commands and edits without asking."
+    DshApprovals.EDITS -> "Edits run directly; commands & web ask first."
+    else -> "Asks before commands, edits, web & MCP tools."
 }
 
 fun dshApprovalIcon(mode: String): androidx.compose.ui.graphics.vector.ImageVector = when (mode) {
@@ -225,6 +225,13 @@ fun DshControlsStrip(backend: DshChatBackend) {
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            ControlChip(
+                text = "Mode: ${dshApprovalLabel(approvalMode)}",
+                icon = dshApprovalIcon(approvalMode),
+                color = dshApprovalColor(approvalMode),
+                highlighted = approvalMode == DshApprovals.FULL,
+                onClick = { backend.setApprovalMode(com.example.gemini.ui.claude.nextCycleOption(DshApprovals.MODES, approvalMode)) }
+            )
             // Code / Plan: direct tap toggle
             ControlChip(
                 text = if (plan) "Plan" else "Code",

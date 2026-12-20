@@ -86,6 +86,7 @@ import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -1841,7 +1842,7 @@ private fun ChatHistoryItemRow(
         ) {
             if (isSubagent) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                    painter = painterResource(R.drawable.ic_subagent),
                     contentDescription = "Subagent",
                     tint = if (isSelected) textPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                     modifier = Modifier.size(15.dp)

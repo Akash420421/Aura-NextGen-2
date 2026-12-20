@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.example.gemini.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -1337,7 +1339,7 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.CLAUDE,
             section = SettingsSection.CLAUDE,
             title = SettingsSection.CLAUDE.title,
-            icon = Icons.Outlined.AutoAwesome,
+            icon = Icons.Outlined.Code,
             tint = ClaudeAccent,
             value = claudeValue,
             valueColor = claudeColor
@@ -1393,7 +1395,7 @@ private fun AntigravitySettingsMenu(
             ),
             listOf(
                 SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
-                SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
+                SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                     "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
                 SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
             )
@@ -3706,6 +3708,10 @@ private fun McpSubScreen(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    val (srvIcon, srvAccent) = com.example.gemini.ui.opencode.openCodeMcpIconAndAccent(
+                        server.name,
+                        if (isSse) com.example.gemini.theme.AppColors.info else com.example.gemini.theme.AppColors.accentAlt
+                    )
                     // Title and toggle row
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -3715,13 +3721,13 @@ private fun McpSubScreen(
                             modifier = Modifier
                                 .size(32.dp)
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(if (isSse) com.example.gemini.theme.AppColors.info.copy(alpha = 0.12f) else com.example.gemini.theme.AppColors.accentAlt.copy(alpha = 0.12f)),
+                                .background(srvAccent.copy(alpha = 0.12f)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Extension,
+                                imageVector = srvIcon,
                                 contentDescription = null,
-                                tint = if (isSse) com.example.gemini.theme.AppColors.info else com.example.gemini.theme.AppColors.accentAlt,
+                                tint = srvAccent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -7517,12 +7523,20 @@ private fun CommandsSubScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Auto (Turbo)",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isAutoReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Auto (Turbo)",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAutoReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         RadioButton(
                             selected = isAutoReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_TURBO") },
@@ -7532,7 +7546,7 @@ private fun CommandsSubScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Edits and creates documents immediately without asking.",
+                        text = "Applies document edits immediately.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp
@@ -7561,12 +7575,20 @@ private fun CommandsSubScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Always Ask",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (isAlwaysReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.PanTool,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Always Ask",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAlwaysReview) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
                         RadioButton(
                             selected = isAlwaysReview,
                             onClick = { onSetGlobalArtifactReviewMode("ARTIFACT_REVIEW_MODE_ALWAYS") },
@@ -7576,7 +7598,7 @@ private fun CommandsSubScreen(
                     }
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Suspends and requests your approval before saving document edits.",
+                        text = "Asks before saving document edits.",
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         lineHeight = 15.sp
@@ -7609,28 +7631,27 @@ private fun CommandsSubScreen(
             Triple(
                 "DEFAULT",
                 "Default Mode",
-                "Terminal commands require confirmation. Files outside workspace require confirmation."
-            ) to ("" to com.example.gemini.theme.AppColors.accentTeal),
+                "Commands and external file access ask first."
+            ) to Icons.Outlined.Shield,
             Triple(
                 "FULL_MACHINE",
                 "Full Machine Mode",
-                "Terminal commands require confirmation. Full read/write access to all files on device."
-            ) to ("Open Files" to com.example.gemini.theme.AppColors.warning),
+                "Commands ask first. All device files readable."
+            ) to Icons.Outlined.FolderOpen,
             Triple(
                 "TURBO",
                 "Turbo Mode",
-                "Full auto-run: terminal commands execute immediately and all files can be accessed."
-            ) to ("Full Auto" to QuotaGreen),
+                "Runs commands and accesses files immediately."
+            ) to Icons.Outlined.FastForward,
             Triple(
                 "CUSTOM",
                 "Custom Granular Mode",
-                "Configure terminal command execution and external filesystem permissions separately."
-            ) to ("Custom" to com.example.gemini.theme.AppColors.accentAlt)
+                "Set terminal and file permissions separately."
+            ) to Icons.Outlined.Tune
         )
 
-        presets.forEach { (presetInfo, badgeInfo) ->
+        presets.forEach { (presetInfo, presetIcon) ->
             val (presetKey, title, desc) = presetInfo
-            val (badgeText, badgeColor) = badgeInfo
             val isSelected = when (presetKey) {
                 "DEFAULT" -> isDefaultMode
                 "FULL_MACHINE" -> isMachineMode
@@ -7701,6 +7722,13 @@ private fun CommandsSubScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Spacer(modifier = Modifier.width(12.dp))
+                        Icon(
+                            imageVector = presetIcon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                            modifier = Modifier.size(17.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
                         Text(
                             text = title,
                             fontSize = 13.5.sp,
@@ -7708,20 +7736,6 @@ private fun CommandsSubScreen(
                             color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface,
                             modifier = Modifier.weight(1f)
                         )
-                        if (badgeText.isNotBlank()) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = badgeColor.copy(alpha = 0.15f)
-                            ) {
-                                Text(
-                                    text = badgeText,
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = badgeColor,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
                     }
 
                     Spacer(modifier = Modifier.height(4.dp))
@@ -9497,7 +9511,7 @@ private fun AboutSubScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
+                                painter = painterResource(R.drawable.ic_github_mark),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)

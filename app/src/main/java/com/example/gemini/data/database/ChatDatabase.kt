@@ -27,12 +27,13 @@ class ChatDatabase private constructor(context: Context) :
     companion object {
         private const val TAG = "ChatDatabase"
         private const val DATABASE_NAME = "aura_chat.db"
-        private const val DATABASE_VERSION = 3
+        private const val DATABASE_VERSION = 4
 
         private const val TABLE_SESSIONS = "sessions"
         private const val COL_SESSION_ID = "id"
         private const val COL_SESSION_TITLE = "title"
         private const val COL_SESSION_TYPE = "session_type"
+        private const val COL_SESSION_AGENT = "agent"
         private const val COL_CUSTOM_TITLE = "custom_title"
         private const val COL_SESSION_CREATED_AT = "created_at"
         private const val COL_SESSION_UPDATED_AT = "updated_at"
@@ -74,19 +75,26 @@ class ChatDatabase private constructor(context: Context) :
         val updatedAt: Long = System.currentTimeMillis(),
         val lastActiveAt: Long = updatedAt,
         val archived: Boolean = false,
-        val hasCustomTitle: Boolean = false
+        val hasCustomTitle: Boolean = false,
+        val agent: String = "AGY"
     ) {
-        fun toConversation(): Conversation = Conversation(
-            id = id,
-            title = title,
-            createdAt = createdAt,
-            updatedAt = updatedAt,
-            archived = archived,
-            summary = summary.ifBlank { null },
-            workspaceUri = projectPath,
-            sessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(sessionType),
-            hasCustomTitle = hasCustomTitle
-        )
+        fun toConversation(): Conversation {
+            val resolvedAgent = runCatching {
+                com.example.gemini.domain.model.AgentKind.valueOf(agent.trim().uppercase(java.util.Locale.ROOT))
+            }.getOrDefault(com.example.gemini.domain.model.AgentKind.AGY)
+            return Conversation(
+                id = id,
+                title = title,
+                createdAt = createdAt,
+                updatedAt = updatedAt,
+                archived = archived,
+                summary = summary.ifBlank { null },
+                workspaceUri = projectPath,
+                agent = resolvedAgent,
+                sessionType = com.example.gemini.domain.model.SessionClassification.normalizeSessionType(sessionType),
+                hasCustomTitle = hasCustomTitle
+            )
+        }
     }
 
     private val dbScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -112,7 +120,8 @@ class ChatDatabase private constructor(context: Context) :
                 $COL_SESSION_PROJECT_PATH TEXT NOT NULL DEFAULT '',
                 $COL_SESSION_SUMMARY TEXT NOT NULL DEFAULT '',
                 $COL_SESSION_LAST_ACTIVE_AT INTEGER NOT NULL DEFAULT 0,
-                $COL_CUSTOM_TITLE INTEGER NOT NULL DEFAULT 0
+                $COL_CUSTOM_TITLE INTEGER NOT NULL DEFAULT 0,
+                $COL_SESSION_AGENT TEXT NOT NULL DEFAULT 'AGY'
             );
             """.trimIndent()
         )
@@ -178,6 +187,14 @@ class ChatDatabase private constructor(context: Context) :
             }
             Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v$newVersion.")
         }
+        if (oldVersion < 4) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_SESSIONS ADD COLUMN $COL_SESSION_AGENT TEXT NOT NULL DEFAULT 'AGY'")
+            }.onFailure { e ->
+                Log.w(TAG, "v4 migration step skipped/already applied: ${e.message}")
+            }
+            Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v$newVersion (added $COL_SESSION_AGENT).")
+        }
     }
 
     fun reloadSessions() {
@@ -218,7 +235,8 @@ class ChatDatabase private constructor(context: Context) :
             updatedAt = updatedAt,
             lastActiveAt = lastActiveAt,
             archived = safeInt(COL_SESSION_ARCHIVED, 0) == 1,
-            hasCustomTitle = safeInt(COL_CUSTOM_TITLE, 0) == 1
+            hasCustomTitle = safeInt(COL_CUSTOM_TITLE, 0) == 1,
+            agent = safeString(COL_SESSION_AGENT).trim().uppercase(java.util.Locale.ROOT).ifBlank { "AGY" }
         )
     }
 
@@ -289,7 +307,17 @@ class ChatDatabase private constructor(context: Context) :
      * Token-based session search across metadata + stored message bodies (e.g. hints like
      * ["video", "banane"] or ["cat", "image"]), returning up to [limit] matching candidates.
      */
-    suspend fun searchSessionsByTokens(tokens: List<String>, limit: Int = 25): List<SessionMetadata> = withContext(Dispatchers.IO) {
+    suspend fun searchSessionsByTokens(tokens: List<String>, limit: Int = 25): List<SessionMetadata> =
+        searchSessionsByTokensWithHits(tokens, limit).map { it.first }
+
+    /**
+     * Token-based session search across metadata + stored message bodies, ordered by match_hits
+     * first (title/summary bonus + distinct matching messages) and recency second.
+     */
+    suspend fun searchSessionsByTokensWithHits(
+        tokens: List<String>,
+        limit: Int = 25
+    ): List<Pair<SessionMetadata, Int>> = withContext(Dispatchers.IO) {
         val cleanTokens = tokens.map { it.trim() }.filter { it.length >= 2 }.distinct().take(6)
         if (cleanTokens.isEmpty()) return@withContext emptyList()
         val bounded = limit.coerceIn(1, 50)
@@ -312,15 +340,17 @@ class ChatDatabase private constructor(context: Context) :
             LEFT JOIN $TABLE_MESSAGES m ON s.$COL_SESSION_ID = m.$COL_MSG_CONV_ID
             WHERE ${perTokenClauses.joinToString(" OR ")}
             GROUP BY s.$COL_SESSION_ID
-            ORDER BY MAX(s.$COL_SESSION_LAST_ACTIVE_AT, s.$COL_SESSION_UPDATED_AT) DESC
+            ORDER BY match_hits DESC, MAX(s.$COL_SESSION_LAST_ACTIVE_AT, s.$COL_SESSION_UPDATED_AT) DESC
             LIMIT ?
         """.trimIndent()
         args.add(bounded.toString())
-        val list = mutableListOf<SessionMetadata>()
+        val list = mutableListOf<Pair<SessionMetadata, Int>>()
         val cursor = db.rawQuery(sql, args.toTypedArray())
         cursor.use { c ->
+            val hitsIdx = c.getColumnIndex("match_hits")
             while (c.moveToNext()) {
-                list.add(readMetadataFromCursor(c))
+                val hits = if (hitsIdx >= 0 && !c.isNull(hitsIdx)) c.getInt(hitsIdx) else 0
+                list.add(readMetadataFromCursor(c) to hits)
             }
         }
         list
@@ -380,6 +410,7 @@ class ChatDatabase private constructor(context: Context) :
             put(COL_SESSION_SUMMARY, conv.summary?.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty())
             put(COL_SESSION_LAST_ACTIVE_AT, maxOf(conv.updatedAt, existing?.lastActiveAt ?: 0L, now))
             put(COL_CUSTOM_TITLE, if (resolvedCustomTitle) 1 else 0)
+            put(COL_SESSION_AGENT, conv.agent.name)
         }
         db.insertWithOnConflict(TABLE_SESSIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
         reloadSessions()
@@ -394,7 +425,8 @@ class ChatDatabase private constructor(context: Context) :
         projectPath: String? = null,
         summary: String? = null,
         lastActiveAt: Long = System.currentTimeMillis(),
-        customTitle: Boolean? = null
+        customTitle: Boolean? = null,
+        agent: String? = null
     ) = withContext(Dispatchers.IO) {
         if (sessionId.isBlank()) return@withContext
         val existing = getSessionMetadata(sessionId)
@@ -412,6 +444,9 @@ class ChatDatabase private constructor(context: Context) :
             ?: existing?.projectName?.takeIf { it.isNotBlank() }
             ?: resolvedPath.removePrefix("file://").trimEnd('/').substringAfterLast('/').takeIf { it.isNotBlank() }
             ?: ""
+        val resolvedAgent = agent?.trim()?.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
+            ?: existing?.agent?.trim()?.takeIf { it.isNotBlank() }?.uppercase(java.util.Locale.ROOT)
+            ?: "AGY"
         val values = ContentValues().apply {
             put(COL_SESSION_ID, sessionId)
             put(COL_SESSION_TITLE, resolvedTitle)
@@ -425,6 +460,7 @@ class ChatDatabase private constructor(context: Context) :
             put(COL_SESSION_SUMMARY, summary?.takeIf { it.isNotBlank() } ?: existing?.summary.orEmpty())
             put(COL_SESSION_LAST_ACTIVE_AT, lastActiveAt)
             put(COL_CUSTOM_TITLE, if (resolvedCustomTitle) 1 else 0)
+            put(COL_SESSION_AGENT, resolvedAgent)
         }
         db.insertWithOnConflict(TABLE_SESSIONS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
         reloadSessions()

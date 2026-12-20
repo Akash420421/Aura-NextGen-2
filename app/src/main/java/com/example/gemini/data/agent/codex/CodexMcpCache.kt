@@ -81,15 +81,28 @@ object CodexMcpCache {
         return baseList.map { base ->
             if (base.status == "disabled") return@map base
             val st = liveByName[base.name] ?: return@map base
-            val toolsError = (st["toolsError"] as? JsonPrimitive)?.contentOrNull
-            val runtimeStatus = (st["runtimeStatus"] as? JsonPrimitive)?.contentOrNull
-                ?: if (toolsError == null) "connected" else "failed"
+            val toolsError = (st["toolsError"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val authStatus = (st["authStatus"] as? JsonPrimitive)?.contentOrNull
+            val rawRuntime = (st["runtimeStatus"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+            val runtimeStatus = when {
+                toolsError != null -> "failed"
+                rawRuntime == "cancelled" && base.status == "connected" -> "connected"
+                rawRuntime != null -> rawRuntime
+                authStatus == "notLoggedIn" -> "authenticationRequired"
+                else -> "connected"
+            }
             val toolCount = when (val t = st["tools"]) {
                 is JsonObject -> t.size
                 is JsonArray -> t.size
                 else -> base.toolCount
             }
-            base.copy(status = runtimeStatus, error = toolsError, toolCount = toolCount)
+            val mergedError = when {
+                toolsError != null -> toolsError
+                runtimeStatus == "connected" -> null
+                runtimeStatus == "cancelled" && base.status == "connected" -> null
+                else -> base.error
+            }
+            base.copy(status = runtimeStatus, error = mergedError, toolCount = toolCount)
         }
     }
 }

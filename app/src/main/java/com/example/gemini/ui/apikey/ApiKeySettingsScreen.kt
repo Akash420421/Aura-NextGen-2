@@ -25,13 +25,19 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
+import com.example.gemini.R
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
@@ -204,7 +210,7 @@ fun ApiKeySettingsScreen(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                "Connect directly from your phone via HTTPS streaming — no local bridge process required. Keys are encrypted at rest with Android Keystore.",
+                "Direct HTTPS streaming with Keystore-encrypted keys.",
                 fontSize = 12.sp,
                 lineHeight = 16.5.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
@@ -220,7 +226,7 @@ fun ApiKeySettingsScreen(
             ) {
                 Icon(Icons.Outlined.Search, null, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Browse $catalogCountLabel providers (models.dev)", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                Text("Browse $catalogCountLabel providers", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
             }
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
@@ -234,7 +240,7 @@ fun ApiKeySettingsScreen(
             ) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp), tint = DirectApiAccent)
                 Spacer(Modifier.width(6.dp))
-                Text("Add custom OpenAI / Anthropic endpoint", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text("Add custom endpoint", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
             }
         }
 
@@ -259,7 +265,7 @@ fun ApiKeySettingsScreen(
                         color = Color(0xFF1A1A1A)
                     )
                     Text(
-                        "Sign in via OAuth in Claude Code instead of using a paid Anthropic API key",
+                        "Use Claude Code OAuth instead of a paid API key.",
                         fontSize = 11.5.sp,
                         lineHeight = 15.5.sp,
                         color = Color(0xFF6B5344)
@@ -400,32 +406,16 @@ private fun ApiKeyProviderCard(
                     .padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                ProviderBrandBadge(id = provider.id, name = provider.name)
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            provider.name,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-                        ) {
-                            Text(
-                                if (provider.dialect == ApiDialect.ANTHROPIC) "Anthropic" else "OpenAI",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
+                    Text(
+                        provider.name,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Text(
                         provider.baseUrl,
                         fontSize = 11.5.sp,
@@ -725,7 +715,7 @@ private fun ModelsDevCatalogSheet(
                         color = Color(0xFF171717)
                     )
                     Text(
-                        text = "Powered by models.dev · locally cached offline",
+                        text = "Locally cached for offline search",
                         fontSize = 11.5.sp,
                         color = Color(0xFF6B7280)
                     )
@@ -753,22 +743,44 @@ private fun ModelsDevCatalogSheet(
                 )
             }
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Outlined.Search, null, modifier = Modifier.size(18.dp)) },
-                trailingIcon = if (query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Clear", modifier = Modifier.size(16.dp))
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = Color(0xFFF5F5F4),
+                border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Search, null, tint = Color(0xFF6B7280), modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "Search ${catalog.size}+ providers or models",
+                                fontSize = 13.sp,
+                                color = Color(0xFF9CA3AF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.sp, color = Color(0xFF171717)),
+                            cursorBrush = SolidColor(DirectApiAccent),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = Color(0xFF6B7280), modifier = Modifier.size(15.dp))
                         }
                     }
-                } else null,
-                placeholder = { Text("Search ${catalog.size}+ providers or models (e.g. deepseek, groq, qwen)", fontSize = 12.5.sp) },
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
-            )
+                }
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -792,29 +804,17 @@ private fun ModelsDevCatalogSheet(
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            ProviderBrandBadge(id = entry.id, name = entry.name, sizeDp = 30)
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Text(
-                                        text = entry.name,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF111827),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                    Text(
-                                        text = if (entry.dialect == ApiDialect.ANTHROPIC) "Anthropic" else "OpenAI",
-                                        fontSize = 10.sp,
-                                        color = Color(0xFF6B7280),
-                                        maxLines = 1,
-                                        softWrap = false,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(6.dp))
-                                            .background(Color(0xFFE5E7EB))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
+                                Text(
+                                    text = entry.name,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF111827),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                                 val subtitle = buildString {
                                     if (entry.models.isNotEmpty()) append("${entry.models.size} models")
                                     if (entry.baseUrl.isNotBlank()) {
@@ -966,4 +966,43 @@ private fun AddCustomProviderDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+@Composable
+private fun ProviderBrandBadge(id: String, name: String, sizeDp: Int = 36) {
+    val key = "${id.lowercase()} ${name.lowercase()}"
+    val drawableRes = when {
+        "openai" in key || "gpt" in key || "codex" in key -> R.drawable.ic_brand_openai
+        "xai" in key || "grok" in key -> R.drawable.ic_brand_xai
+        "anthropic" in key -> R.drawable.ic_brand_anthropic
+        "claude" in key -> R.drawable.ic_brand_claude
+        "google" in key || "gemini" in key -> R.drawable.ic_brand_gemini
+        "deepseek" in key -> R.drawable.ic_brand_deepseek
+        "python" in key -> R.drawable.ic_brand_python
+        "zcode" in key || "z.ai" in key || "bigmodel" in key || "glm" in key -> R.drawable.ic_brand_zcode
+        else -> null
+    }
+    Box(
+        modifier = Modifier
+            .size(sizeDp.dp)
+            .clip(RoundedCornerShape((sizeDp * 0.28f).dp))
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (drawableRes != null) {
+            Icon(
+                painter = painterResource(drawableRes),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size((sizeDp * 0.56f).dp)
+            )
+        } else {
+            Icon(
+                imageVector = if ("openrouter" in key) Icons.Outlined.Hub else Icons.Outlined.Key,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                modifier = Modifier.size((sizeDp * 0.54f).dp)
+            )
+        }
+    }
 }

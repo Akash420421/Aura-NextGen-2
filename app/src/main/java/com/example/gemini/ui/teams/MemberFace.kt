@@ -6,14 +6,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Shield
-import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material.icons.outlined.SmartToy
+import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -51,8 +51,8 @@ private fun avatarIcon(key: String) = when (key.uppercase()) {
     "BOLT", "MOCHI" -> Icons.Outlined.Bolt
     "SHIELD", "CINDER" -> Icons.Outlined.Shield
     "ROCKET", "MIST" -> Icons.Outlined.RocketLaunch
-    "STAR", "LOTL" -> Icons.Outlined.StarOutline
-    else -> Icons.Outlined.AutoAwesome
+    "STAR", "LOTL" -> Icons.Outlined.WorkspacePremium
+    else -> Icons.Outlined.SmartToy
 }
 
 /** A still face: the member's badge or emoji on its colour. Decoration only for TalkBack. */

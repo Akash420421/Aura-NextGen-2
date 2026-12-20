@@ -54,6 +54,8 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
+enum class VoiceBridgeMode { NORMAL, ADVANCED, SMART_ADVANCED }
+
 /**
  * AuraLiveVoiceManager: Central coordinator for the Part-7-powered Live Voice Engine.
  * Combines:
@@ -83,49 +85,101 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val _lastTranscript = MutableStateFlow("")
     val lastTranscript: StateFlow<String> = _lastTranscript.asStateFlow()
 
-    /** Sticky Advanced Mode: keeps Live Voice listening continuously & speaking in human voice while routing requests to the selected Chat Agent. */
+    /** 3-mode Live Voice bridge state: NORMAL (no dot), ADVANCED (green dot), SMART_ADVANCED (red dot). */
+    private val _voiceBridgeMode = MutableStateFlow(VoiceBridgeMode.NORMAL)
+    val voiceBridgeMode: StateFlow<VoiceBridgeMode> = _voiceBridgeMode.asStateFlow()
+
+    /** Sticky Advanced Mode flag kept in sync with [voiceBridgeMode] for existing callers. */
     private val _advancedMode = MutableStateFlow(false)
     val advancedMode: StateFlow<Boolean> = _advancedMode.asStateFlow()
 
     @Volatile
     private var advancedAgentConvId: String? = null
 
+    @Volatile
+    private var selectedAdvancedAgentOverride: com.example.gemini.domain.model.AgentKind? = null
+
+    @Volatile
+    private var selectedAdvancedModelOverride: String? = null
+
+    @Volatile
+    private var lastAdvancedPrompt: String? = null
+
     fun activeAdvancedAgentLabel(): String =
-        ChatContextBridge.formatAgentLabel(ChatContextBridge.resolveAdvancedAgent())
+        ChatContextBridge.formatAgentLabel(ChatContextBridge.resolveAdvancedAgent(selectedAdvancedAgentOverride))
 
     fun setAdvancedMode(enabled: Boolean, announceToSocket: Boolean = true, source: String = "ui") {
-        val changed = _advancedMode.value != enabled
-        _advancedMode.value = enabled
+        setVoiceBridgeMode(
+            mode = if (enabled) VoiceBridgeMode.ADVANCED else VoiceBridgeMode.NORMAL,
+            announceToSocket = announceToSocket,
+            source = source
+        )
+    }
+
+    fun setVoiceBridgeMode(
+        mode: VoiceBridgeMode,
+        announceToSocket: Boolean = true,
+        source: String = "ui",
+        agent: String? = null,
+        model: String? = null
+    ) {
+        if (!agent.isNullOrBlank()) {
+            selectedAdvancedAgentOverride = ChatContextBridge.parseAgentKind(agent)
+        }
+        if (model != null) {
+            selectedAdvancedModelOverride = model.trim().takeIf { it.isNotBlank() }
+        }
+        if (mode == VoiceBridgeMode.NORMAL) {
+            selectedAdvancedModelOverride = null
+            lastAdvancedPrompt = null
+        }
+        val changed = _voiceBridgeMode.value != mode
+        _voiceBridgeMode.value = mode
+        _advancedMode.value = mode != VoiceBridgeMode.NORMAL
+        if (mode == VoiceBridgeMode.ADVANCED) {
+            proactiveStatusJob?.cancel()
+        }
         val agentLabel = activeAdvancedAgentLabel()
-        Log.i(TAG, "[AdvancedMode] enabled=$enabled (changed=$changed, source=$source, agent=$agentLabel)")
-        _statusText.value = if (enabled) {
-            "Advanced • $agentLabel"
-        } else if (isLive()) {
-            "Listening…"
-        } else {
-            "Tap to Start"
+        Log.i(TAG, "[VoiceBridgeMode] mode=$mode (changed=$changed, source=$source, agent=$agentLabel, model=${selectedAdvancedModelOverride ?: "default"})")
+        _statusText.value = when (mode) {
+            VoiceBridgeMode.ADVANCED -> "Advanced • $agentLabel"
+            VoiceBridgeMode.SMART_ADVANCED -> "Smart • $agentLabel"
+            VoiceBridgeMode.NORMAL -> if (isLive()) "Listening…" else "Tap to Start"
         }
         appContext?.let { ctx ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val msg = if (enabled) "Advanced Mode ON ($agentLabel)" else "Normal Voice Mode"
+                val msg = when (mode) {
+                    VoiceBridgeMode.ADVANCED -> "Advanced Mode ON ($agentLabel)"
+                    VoiceBridgeMode.SMART_ADVANCED -> "Smart Advanced Mode ON ($agentLabel)"
+                    VoiceBridgeMode.NORMAL -> "Normal Voice Mode"
+                }
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
             }
         }
         if (announceToSocket && isLive() && changed) {
-            webSocket?.sendExactDirectiveUpdate(buildAdvancedModeDirective(enabled, agentLabel), turnComplete = true)
+            webSocket?.sendExactDirectiveUpdate(buildVoiceBridgeModeDirective(mode, agentLabel), turnComplete = true)
         }
     }
 
-    private fun buildAdvancedModeDirective(enabled: Boolean, agentLabel: String): String {
-        return if (enabled) {
-            "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now ON (connected to Chat Agent: $agentLabel). " +
-                "RULES FROM NOW ON: (1) Stay listening continuously and silently ignore irrelevant background/side-talk. " +
-                "(2) For EVERY real request, question, coding task, or command, do NOT answer it from your own knowledge — call forward_to_advanced_agent(prompt) immediately. " +
-                "(3) When [ADVANCED_AGENT_REPLY] arrives, read/relay the exact response faithfully in your natural human voice without inventing facts or skipping questions/errors/next steps. " +
-                "Right now confirm in ONE short Hinglish sentence: 'Advanced mode on hai, $agentLabel se connect kar diya.'"
-        } else {
-            "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now OFF. You are back in Normal fast Voice Mode — handle requests directly with your normal fast tools. " +
-                "Confirm in ONE short Hinglish sentence: 'Normal voice mode wapas on ho gaya.'"
+    private fun buildVoiceBridgeModeDirective(mode: VoiceBridgeMode, agentLabel: String): String {
+        val modelLabel = selectedAdvancedModelOverride ?: "default"
+        return when (mode) {
+            VoiceBridgeMode.ADVANCED ->
+                "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now ON (connected to Chat Agent: $agentLabel, model: $modelLabel). " +
+                    "RULES FROM NOW ON: (1) Stay listening continuously and silently ignore irrelevant background/side-talk or 1-2 word noise. " +
+                    "(2) For EVERY real request, question, coding task, or command (except switching voice mode / mute / stop / end call / create_new_chat / open_chat_by_name), do NOT answer from your own knowledge — call forward_to_advanced_agent(prompt) immediately. " +
+                    "(3) After calling forward_to_advanced_agent, stay COMPLETELY SILENT until [ADVANCED_AGENT_REPLY] arrives, then relay the exact response faithfully in natural human voice. " +
+                    "(4) If user interrupts while the agent is busy, call forward_to_advanced_agent(prompt, interrupt_and_merge=true). " +
+                    "Right now confirm briefly in Hinglish: 'Advanced mode on hai — $agentLabel ($modelLabel) se connect hai. Agent ya model change karna ho to batao.'"
+            VoiceBridgeMode.SMART_ADVANCED ->
+                "[SYSTEM_MODE_SWITCH] SMART ADVANCED MODE is now ON (hybrid auto-router -> $agentLabel, model: $modelLabel). " +
+                    "RULES FROM NOW ON: (1) Handle quick native tasks DIRECTLY in Voice (browser open/search/click/scroll/quick fill, simple UI/ADB actions, battery/volume/time, short Q&A) WITHOUT creating chats. " +
+                    "(2) Delegate heavy tasks (coding, terminal/CLI, app/website build, full device inspection, complex multi-step forms) via forward_to_advanced_agent(prompt), reusing the existing thread. " +
+                    "(3) After delegating, stay silent until [ADVANCED_AGENT_REPLY] arrives and relay it faithfully. " +
+                    "Confirm briefly in ONE short Hinglish sentence: 'Smart Advanced mode on hai.'"
+            VoiceBridgeMode.NORMAL ->
+                "[SYSTEM_MODE_SWITCH] NORMAL VOICE MODE is now ON. Handle requests directly with your normal fast tools. " +
+                    "Confirm in ONE short Hinglish sentence: 'Normal voice mode wapas on ho gaya.'"
         }
     }
 
@@ -1199,15 +1253,31 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         sb.append(AuraMemoryV2.getSystemPromptContext(lastUserUtterance))
         sb.append(ChatContextBridge.getActiveChatPromptContext())
-        if (_advancedMode.value) {
-            val agentLabel = activeAdvancedAgentLabel()
-            sb.append("\n### ADVANCED MODE ACTIVE (Sticky Chat Agent Bridge -> $agentLabel)\n")
-            sb.append("- You are currently the natural human-voice front-end for the user's selected Chat Agent ($agentLabel with full provider/model & jarvis_mcp capabilities).\n")
-            sb.append("- Side-talk filter: silently ignore background chatter, noise, incomplete fillers, or speech clearly meant for someone else — do NOT speak and do NOT call forward_to_advanced_agent.\n")
-            sb.append("- MANDATORY ROUTING: For EVERY real user request, question, coding task, research prompt, or command (except switching back to normal mode / mute / stop / end call), do NOT answer from your own knowledge. Call `forward_to_advanced_agent(prompt)` immediately.\n")
-            sb.append("- After calling `forward_to_advanced_agent`, stay COMPLETELY SILENT (do NOT say 'Check kar raha hoon', 'Bhej diya', or any filler) and wait quietly for `[ADVANCED_AGENT_REPLY]`.\n")
-            sb.append("- When `[ADVANCED_AGENT_REPLY]` arrives, relay the exact response faithfully in your natural human voice (preserve questions, options, errors, commands, and next steps).\n")
-            sb.append("- Call `set_advanced_mode(enabled=false)` immediately if the user asks to go back to normal voice mode.\n")
+        when (_voiceBridgeMode.value) {
+            VoiceBridgeMode.ADVANCED -> {
+                val agentLabel = activeAdvancedAgentLabel()
+                val modelLabel = selectedAdvancedModelOverride ?: "default"
+                sb.append("\n### ADVANCED MODE ACTIVE (Direct Relay -> $agentLabel, model: $modelLabel)\n")
+                sb.append("- Side-talk & silence rule: silently ignore background chatter, noise, incomplete fillers, or 1-2 word accidental utterances — do NOT say 'मैं आपकी क्या मदद कर सकता हूं' or call forward_to_advanced_agent.\n")
+                sb.append("- When switching into Advanced Mode, if user has not confirmed agent/model yet, briefly ask which agent (Antigravity, Codex, Aura Free, Open Aura IDE, ZCode, API Key) and optional model before calling set_advanced_mode(mode='advanced', agent=..., model=...).\n")
+                sb.append("- MANDATORY ROUTING: For EVERY real user request, question, coding task, research prompt, or command (except mode switch / mute / stop / end call / create_new_chat / open_chat_by_name), do NOT answer from your own knowledge. Call `forward_to_advanced_agent(prompt)` immediately.\n")
+                sb.append("- If user interrupts mid-turn with a correction or new instruction, call `forward_to_advanced_agent(prompt, interrupt_and_merge=true)`.\n")
+                sb.append("- After calling `forward_to_advanced_agent`, stay COMPLETELY SILENT and wait quietly for `[ADVANCED_AGENT_REPLY]`.\n")
+                sb.append("- When `[ADVANCED_AGENT_REPLY]` arrives, relay the exact response faithfully in natural human voice (preserve questions, options, errors, commands, and next steps).\n")
+                sb.append("- Call `set_advanced_mode(mode='normal')` immediately if user asks to return to normal voice mode.\n")
+            }
+            VoiceBridgeMode.SMART_ADVANCED -> {
+                val agentLabel = activeAdvancedAgentLabel()
+                val modelLabel = selectedAdvancedModelOverride ?: "default"
+                sb.append("\n### SMART ADVANCED MODE ACTIVE (Hybrid Auto-Router -> $agentLabel, model: $modelLabel)\n")
+                sb.append("- Handle fast native tasks DIRECTLY in Voice (browser open/search/click/scroll/quick fill, simple UI/ADB actions, battery/volume/time) WITHOUT spawning a new chat.\n")
+                sb.append("- Delegate heavy tasks (coding, terminal/CLI, app/website builds, full device inspection, complex multi-step forms) via `forward_to_advanced_agent(prompt)` reusing the existing thread.\n")
+                sb.append("- After delegating, stay silent until `[ADVANCED_AGENT_REPLY]` arrives and relay it faithfully.\n")
+                sb.append("- Silently ignore 1-2 word background noise/fillers; do NOT repeat 'मैं आपकी क्या मदद कर सकता हूं?'.\n")
+            }
+            VoiceBridgeMode.NORMAL -> {
+                sb.append("\n- Silence & Anti-Chatter Rule: If user speaks only 1-2 word noise/filler or says 'chup ho ja'/'quiet', stay COMPLETELY silent and do NOT ask 'मैं आपकी क्या मदद कर सकता हूं?'.\n")
+            }
         }
         if (lastCommittedTurnCount > 0) {
             sb.append("\n### Session Continuity\n- Ongoing session (${lastCommittedTurnCount} turns done). Do NOT re-greet the user or repeat 'Hey Akash, bolo'. Answer the next turn directly.\n")
@@ -1248,7 +1318,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             ChatCompletionMonitor.events.collect { event ->
                 if (!isLive()) return@collect
                 val isAdvancedReply = event.id == advancedAgentConvId
-                if (event.id == ChatContextBridge.activeVoiceConvId || (!delegatedChatActiveInSession && !isAdvancedReply)) {
+                if (event.id == ChatContextBridge.activeVoiceConvId) return@collect
+                if (_voiceBridgeMode.value != VoiceBridgeMode.NORMAL) {
+                    if (!isAdvancedReply) return@collect
+                } else if (!delegatedChatActiveInSession && !isAdvancedReply) {
                     return@collect
                 }
                 proactiveStatusJob?.cancel()
@@ -1434,6 +1507,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
      */
     private fun startProactiveTaskProgressMonitor() {
         proactiveStatusJob?.cancel()
+        if (_voiceBridgeMode.value == VoiceBridgeMode.ADVANCED) return
         val currentScope = scope ?: return
         lastAnnouncedStatusHash = 0
         proactiveStatusJob = currentScope.launch(Dispatchers.IO) {
@@ -1650,8 +1724,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     synchronized(assistantTurnBufferLock) {
                         currentAssistantTurnBuffer.clear()
                     }
-                    setAdvancedMode(enabled = true, announceToSocket = true, source = "voice_command")
+                    setVoiceBridgeMode(VoiceBridgeMode.ADVANCED, announceToSocket = true, source = "voice_command")
                     _spokenSentence.value = "Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
+                VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
+                    Log.i(TAG, "[DeterministicCommand] Enabling Smart Advanced Mode for '$completedUserTurn'")
+                    sessionController.flushPlaybackForAction("deterministic_enable_smart_advanced_mode")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    setVoiceBridgeMode(VoiceBridgeMode.SMART_ADVANCED, announceToSocket = true, source = "voice_command")
+                    _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
                 }
@@ -1661,7 +1746,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     synchronized(assistantTurnBufferLock) {
                         currentAssistantTurnBuffer.clear()
                     }
-                    setAdvancedMode(enabled = false, announceToSocket = true, source = "voice_command")
+                    setVoiceBridgeMode(VoiceBridgeMode.NORMAL, announceToSocket = true, source = "voice_command")
                     _spokenSentence.value = "Normal Voice Mode"
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
@@ -2100,9 +2185,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "create_new_chat" -> {
-                    val msg = ChatContextBridge.createNewChat()
+                    val agent = args.optString("agent", "").trim().takeIf { it.isNotBlank() }
+                    val msg = ChatContextBridge.createNewChat(agent = agent)
                     JSONObject().apply {
                         put("status", "success")
+                        if (agent != null) put("agent", agent)
                         put("message", msg)
                     }
                 }
@@ -2370,21 +2457,32 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "set_advanced_mode" -> {
-                    val enabled = args.optBoolean("enabled", true)
+                    val modeStr = args.optString("mode", "").trim().lowercase()
+                    val targetMode = when (modeStr) {
+                        "smart_advanced", "smart", "hybrid" -> VoiceBridgeMode.SMART_ADVANCED
+                        "advanced", "direct" -> VoiceBridgeMode.ADVANCED
+                        "normal", "standard", "off" -> VoiceBridgeMode.NORMAL
+                        else -> if (args.optBoolean("enabled", true)) VoiceBridgeMode.ADVANCED else VoiceBridgeMode.NORMAL
+                    }
+                    val reqAgent = args.optString("agent", "").trim().takeIf { it.isNotBlank() }
+                    val reqModel = args.optString("model", "").trim().takeIf { it.isNotBlank() }
                     // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
-                    setAdvancedMode(enabled = enabled, announceToSocket = false, source = "tool")
+                    setVoiceBridgeMode(targetMode, announceToSocket = false, source = "tool", agent = reqAgent, model = reqModel)
                     val agentLabel = activeAdvancedAgentLabel()
                     JSONObject().apply {
                         put("status", "success")
-                        put("advanced_mode", enabled)
+                        put("mode", targetMode.name.lowercase())
+                        put("advanced_mode", targetMode != VoiceBridgeMode.NORMAL)
                         put("agent", agentLabel)
-                        put("message", buildAdvancedModeDirective(enabled, agentLabel))
+                        selectedAdvancedModelOverride?.let { put("model", it) }
+                        put("message", buildVoiceBridgeModeDirective(targetMode, agentLabel))
                     }
                 }
 
                 "forward_to_advanced_agent" -> {
                     val prompt = args.optString("prompt", "").ifBlank { args.optString("task", "") }.trim()
                     val forceNew = args.optBoolean("new_chat", false)
+                    val interruptAndMerge = args.optBoolean("interrupt_and_merge", false)
                     if (prompt.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Prompt cannot be empty.")
                     } else {
@@ -2392,10 +2490,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             _phase.value = Phase.THINKING
                             _statusText.value = "Sending to ${activeAdvancedAgentLabel()}..."
                         }
+                        val prevPrompt = lastAdvancedPrompt
+                        lastAdvancedPrompt = prompt
                         val res = ChatContextBridge.sendToAdvancedAgentChat(
                             prompt = prompt,
                             existingConvId = advancedAgentConvId,
-                            forceNew = forceNew
+                            preferredAgent = selectedAdvancedAgentOverride,
+                            forceNew = forceNew,
+                            preferredModelId = selectedAdvancedModelOverride,
+                            interruptAndMerge = interruptAndMerge,
+                            previousInstruction = prevPrompt
                         )
                         if (res.success && !res.conversationId.isNullOrBlank()) {
                             advancedAgentConvId = res.conversationId

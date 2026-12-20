@@ -21,9 +21,9 @@ import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.OpenInBrowser
-import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.WarningAmber
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -113,8 +113,8 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
             listOf(
                 row(DshSettingsPage.MCP, Icons.Outlined.Hub, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" }),
                 row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(DshSettingsPage.SKILLS, Icons.Outlined.Psychology),
-                row(DshSettingsPage.PERMISSIONS, Icons.Outlined.WarningAmber, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
+                row(DshSettingsPage.SKILLS, Icons.Outlined.Tune),
+                row(DshSettingsPage.PERMISSIONS, Icons.Outlined.Shield, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
                     if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null),
                 row(DshSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser)
             )
@@ -452,7 +452,6 @@ private fun DshPermissionsPage(backend: DshChatBackend) {
             )
         }
         Spacer(Modifier.height(4.dp))
-        Muted("Open Aura IDE has no sandbox on Android, so the app asks for it: with Ask first, the chat shows Allow / Deny before a command, a file change, web access or an MCP tool runs. Change it per chat with the chip above the input.")
-        Muted("Allow always remembers a tool for that chat only. Subagents cannot ask: what needs your OK goes back to the main chat, which asks you.")
+        Muted("Override per chat from the Mode chip above the input. Subagents route approvals to the parent chat.")
     }
 }

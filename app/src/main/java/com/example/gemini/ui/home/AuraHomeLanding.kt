@@ -302,10 +302,7 @@ fun AuraVoiceWelcome(
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
-    val advancedMode by com.example.gemini.data.live.AuraLiveVoiceManager.advancedMode.collectAsState()
-    val advancedAgentLabel = remember(advancedMode) {
-        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.activeAdvancedAgentLabel() }.getOrDefault("Agent")
-    }
+    val voiceBridgeMode by com.example.gemini.data.live.AuraLiveVoiceManager.voiceBridgeMode.collectAsState()
 
     val greetingName = resolveVoiceDisplayName(userName)
     val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
@@ -358,16 +355,21 @@ fun AuraVoiceWelcome(
                     minFontSizeSp = 12f,
                     fontWeight = FontWeight.Bold
                 )
-                if (advancedMode) {
+                if (voiceBridgeMode != com.example.gemini.data.live.VoiceBridgeMode.NORMAL) {
                     Spacer(Modifier.height(10.dp))
+                    val dotColor = if (voiceBridgeMode == com.example.gemini.data.live.VoiceBridgeMode.SMART_ADVANCED) {
+                        Color(0xFFDC2626)
+                    } else {
+                        Color(0xFF16A34A)
+                    }
                     Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFF16A34A))
+                            .background(dotColor)
                             .clickable {
-                                com.example.gemini.data.live.AuraLiveVoiceManager.setAdvancedMode(
-                                    enabled = false,
+                                com.example.gemini.data.live.AuraLiveVoiceManager.setVoiceBridgeMode(
+                                    mode = com.example.gemini.data.live.VoiceBridgeMode.NORMAL,
                                     announceToSocket = true,
                                     source = "voice_tab_dot"
                                 )

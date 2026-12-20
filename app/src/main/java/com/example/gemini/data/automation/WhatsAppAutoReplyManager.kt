@@ -267,6 +267,7 @@ object WhatsAppAutoReplyManager {
     ) {
         val appCtx = context.applicationContext
         JarvisPreferences.init(appCtx)
+        pruneExpiredPending()
         AuraContactsManager.init(appCtx)
 
         if (!JarvisPreferences.waAutoReplyEnabled.value) return
@@ -473,7 +474,15 @@ object WhatsAppAutoReplyManager {
         }
     }
 
+    private fun pruneExpiredPending(nowMs: Long = System.currentTimeMillis()) {
+        val fresh = _pendingReplies.value.filter { (nowMs - it.arrivedAtMs) <= PENDING_TTL_MS }
+        if (fresh.size != _pendingReplies.value.size) {
+            _pendingReplies.value = fresh
+        }
+    }
+
     fun findPending(queryOrId: String?): PendingWhatsAppReply? {
+        pruneExpiredPending()
         val pending = _pendingReplies.value
         if (pending.isEmpty()) return null
         val q = queryOrId?.trim().orEmpty()
@@ -504,6 +513,7 @@ object WhatsAppAutoReplyManager {
     ): ReplyExecutionResult {
         val appCtx = context.applicationContext
         JarvisPreferences.init(appCtx)
+        pruneExpiredPending()
 
         val cleanQuery = senderOrId?.trim().orEmpty()
         val distinctSenders = _pendingReplies.value
@@ -625,6 +635,10 @@ object WhatsAppAutoReplyManager {
                 status = "sent"
             )
         } else {
+            if (pending != null && result.method != "safety_guard") {
+                // Clear failed pending reply cleanly so confirmation prompts never loop forever.
+                removePendingInternal(appCtx, pending.message.id)
+            }
             appendLog(
                 senderName = result.recipientName,
                 incomingText = pending?.message?.messageText ?: "",
@@ -654,8 +668,9 @@ object WhatsAppAutoReplyManager {
     }
 
     fun getPendingSummaryJson(limit: Int = 5): JSONArray {
-        val arr = JSONArray()
         val now = System.currentTimeMillis()
+        pruneExpiredPending(now)
+        val arr = JSONArray()
         for (item in _pendingReplies.value.take(limit.coerceIn(1, 15))) {
             arr.put(JSONObject().apply {
                 put("id", item.message.id)

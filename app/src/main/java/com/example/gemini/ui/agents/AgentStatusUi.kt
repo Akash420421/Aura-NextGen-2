@@ -26,8 +26,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.RestartAlt
-import androidx.compose.material.icons.outlined.RocketLaunch
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.ui.res.painterResource
+import com.example.gemini.R
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -411,12 +412,12 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
             contentAlignment = Alignment.Center
         ) {
             when (agent) {
-                AgentKind.AGY -> Icon(Icons.Outlined.RocketLaunch, null, tint = accent, modifier = Modifier.size(size * 0.52f))
-                AgentKind.CLAUDE -> Text("✻", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.5f).sp)
-                AgentKind.OPENCODE -> Text("</>", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.3f).sp, maxLines = 1)
-                AgentKind.CODEX -> Text(">_", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.36f).sp, maxLines = 1)
-                AgentKind.DSH -> Text("OA", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
-                AgentKind.ZCODE -> Text("ZC", color = accent, fontWeight = FontWeight.Bold, fontSize = (size.value * 0.34f).sp, maxLines = 1)
+                AgentKind.AGY -> Icon(painterResource(R.drawable.ic_brand_antigravity), null, tint = accent, modifier = Modifier.size(size * 0.56f))
+                AgentKind.CLAUDE -> Icon(painterResource(R.drawable.ic_brand_claude), null, tint = accent, modifier = Modifier.size(size * 0.56f))
+                AgentKind.OPENCODE -> Icon(painterResource(R.drawable.ic_brand_opencode), null, tint = accent, modifier = Modifier.size(size * 0.56f))
+                AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_brand_openai), null, tint = accent, modifier = Modifier.size(size * 0.54f))
+                AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = accent, modifier = Modifier.size(size * 0.56f))
+                AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = accent, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }

@@ -67,7 +67,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
     val waAutoEnabled by P.waAutoReplyEnabled.state.collectAsState()
     val waDirectSaved by P.waDirectSavedContacts.state.collectAsState()
     val waOnlyAllowed by P.waOnlyAllowedContacts.state.collectAsState()
-    val c = com.example.gemini.theme.AppColors
+    val iconInk = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
     val I = androidx.compose.material.icons.Icons.Outlined
     fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, value: String? = null) =
         com.example.gemini.ui.settings.SettingsRowItem(icon, tint, title, value) { onOpen(page) }
@@ -143,14 +143,14 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         }
         listOf(
             listOf(
-                row(JarvisSettingsPage.LIVE_API, I.Key, c.accentTeal, "Gemini Live API", if (liveApiKey.isNotBlank()) "Configured • Ready" else "Enter API Key"),
-                row(JarvisSettingsPage.MEMORY, I.Psychology, c.accentIndigo, "Memory, Rules & Content Studio", "${allMemories.size} facts"),
-                row(JarvisSettingsPage.AUTHORIZATIONS, I.Security, c.danger, "System Authorizations", "13 System Capabilities"),
-                row(JarvisSettingsPage.CONTACTS, I.Contacts, c.accentTeal, "Contacts & Quick Dial", "WhatsApp & Call Nicknames"),
+                row(JarvisSettingsPage.LIVE_API, I.Key, iconInk, "Gemini Live API", if (liveApiKey.isNotBlank()) "Configured • Ready" else "Enter API Key"),
+                row(JarvisSettingsPage.MEMORY, I.BookmarkBorder, iconInk, "Memory, Rules & Content Studio", "${allMemories.size} facts"),
+                row(JarvisSettingsPage.AUTHORIZATIONS, I.Shield, iconInk, "System Authorizations", "13 System Capabilities"),
+                row(JarvisSettingsPage.CONTACTS, I.Contacts, iconInk, "Contacts & Quick Dial", "WhatsApp & Call Nicknames"),
                 row(
                     JarvisSettingsPage.WHATSAPP_AUTO_REPLY,
                     I.MarkChatUnread,
-                    c.accentTeal,
+                    iconInk,
                     "WhatsApp Auto-Reply",
                     when {
                         !waAutoEnabled -> "Off"
@@ -160,9 +160,9 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         else -> "Smart Confirm Mode"
                     }
                 ),
-                row(JarvisSettingsPage.WAKE, I.Hearing, c.accentTeal, "Waking Aura", if (hotword == "phrase") "Wake phrase" else "Button"),
-                row(JarvisSettingsPage.PERSONALITY, I.Face, c.accentPink, "Personality & you"),
-                row(JarvisSettingsPage.SCREEN, I.Visibility, c.info, "Screen & look")
+                row(JarvisSettingsPage.WAKE, I.Hearing, iconInk, "Waking Aura", if (hotword == "phrase") "Wake phrase" else "Button"),
+                row(JarvisSettingsPage.PERSONALITY, I.Tune, iconInk, "Personality & you"),
+                row(JarvisSettingsPage.SCREEN, I.Visibility, iconInk, "Screen & look")
             )
         ).forEach { com.example.gemini.ui.settings.SettingsRowGroup(it, cardBg) }
     }

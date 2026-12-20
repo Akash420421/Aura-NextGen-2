@@ -298,7 +298,7 @@ fun ContextSummarizeAlertBanner(
                     modifier = Modifier.height(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.AutoAwesome,
+                        imageVector = Icons.Outlined.Description,
                         contentDescription = null,
                         modifier = Modifier.size(14.dp)
                     )

@@ -46,7 +46,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.HeadsetMic
@@ -265,7 +265,7 @@ fun ChatInputBar(
 
     // Stream live waveform amplitudes from AGY speech manager when active
     LaunchedEffect(isRecordingAudio, isLiveDictating, recordMode, speechManager) {
-        if ((isRecordingAudio || isLiveDictating) && speechManager != null) {
+        if ((isLiveDictating || (isRecordingAudio && recordMode == AudioRecordMode.TRANSCRIBE)) && speechManager != null) {
             speechManager.latestAmplitude.collect { amp ->
                 if (waveformAmplitudes.size >= 24) {
                     waveformAmplitudes.removeAt(0)
@@ -275,7 +275,7 @@ fun ChatInputBar(
         }
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(speechManager) {
         onDispose {
             try {
                 mediaRecorder?.stop()
@@ -482,6 +482,7 @@ fun ChatInputBar(
                 baseTextBeforeDictation = combined
             },
             onError = { err ->
+                speechManager?.cancelTranscriptionSession()
                 Toast.makeText(context, "Dictation: $err", Toast.LENGTH_SHORT).show()
                 isLiveDictating = false
                 isDictationPaused = false
@@ -554,6 +555,7 @@ fun ChatInputBar(
                 val sep = if (baseTextBeforeDictation.isNotBlank() && !baseTextBeforeDictation.endsWith(" ")) " " else ""
                 val combined = baseTextBeforeDictation + sep + finalText
                 textFieldState.setTextAndPlaceCursorAtEnd(combined)
+                baseTextBeforeDictation = combined
             },
             onError = { err ->
                 Toast.makeText(context, "Transcribe: $err", Toast.LENGTH_SHORT).show()
@@ -1740,7 +1742,7 @@ fun ChatInputBar(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        imageVector = Icons.Outlined.Bolt,
                                         contentDescription = null,
                                         tint = familyColor,
                                         modifier = Modifier.size(13.dp)

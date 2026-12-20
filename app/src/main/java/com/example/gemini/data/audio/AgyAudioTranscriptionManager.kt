@@ -138,15 +138,20 @@ class AgyAudioTranscriptionManager(
                         val hubUrl = getHubUrl()
 
                         if (sid != null) {
-                            // Flush any chunks that accumulated before session was ready
+                            // Flush any chunks off the AudioRecord read thread so frames are never dropped during HTTP latency
+                            val batch = mutableListOf<Pair<Long, ByteArray>>()
                             while (!pendingChunks.isEmpty()) {
-                                val (pSeq, pChunk) = pendingChunks.poll() ?: break
-                                val b64 = Base64.encodeToString(pChunk, Base64.NO_WRAP)
-                                agyHubClient.sendAudioChunk(sid, b64, pSeq, hubUrl)
+                                pendingChunks.poll()?.let { batch.add(it) }
                             }
-                            // Send current chunk
-                            val b64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                            agyHubClient.sendAudioChunk(sid, b64, seq, hubUrl)
+                            batch.add(Pair(seq, chunk))
+                            scope.launch(Dispatchers.IO) {
+                                if (!isRecording.get() && currentSessionId.value != sid) return@launch
+                                for ((pSeq, pChunk) in batch) {
+                                    if (currentSessionId.value != sid) break
+                                    val b64 = Base64.encodeToString(pChunk, Base64.NO_WRAP)
+                                    runCatching { agyHubClient.sendAudioChunk(sid, b64, pSeq, hubUrl) }
+                                }
+                            }
                         } else {
                             pendingChunks.add(Pair(seq, chunk))
                         }

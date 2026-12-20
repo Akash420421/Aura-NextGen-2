@@ -390,3 +390,186 @@ func TestCheckStartPlanStatusUsesBillingBalance(t *testing.T) {
 		t.Fatalf("unexpected headers: auth=%q mid=%q ver=%q ua=%q", gotAuth, gotMid, gotVer, gotUA)
 	}
 }
+
+func TestConfigPermissionsMcpAndPreservesUnknownFields(t *testing.T) {
+	home := t.TempDir()
+	work := t.TempDir()
+	m := NewManager(home, work, "")
+
+	if err := os.MkdirAll(filepath.Dir(m.cliConfigPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.cliConfigPath(), []byte(`{"customKey":{"nested":42}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Update permissions
+	permBody := `{"mode":"guarded","allowed_tools":["Read","Grep"],"disallowed_tools":["Bash"],"auto_approve_high_risk":false,"allow_medium_risk_in_auto":true}`
+	req := httptest.NewRequest(http.MethodPost, "/api/zcode/permissions", bytes.NewBufferString(permBody))
+	rec := httptest.NewRecorder()
+	m.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"mode":"guarded"`) {
+		t.Fatalf("POST /permissions failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// Invalid mode rejected
+	badReq := httptest.NewRequest(http.MethodPost, "/api/zcode/permissions", bytes.NewBufferString(`{"mode":"bogus"}`))
+	badRec := httptest.NewRecorder()
+	m.ServeHTTP(badRec, badReq)
+	if badRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid permission mode, got %d", badRec.Code)
+	}
+
+	// Add stdio + http MCP servers
+	stdioBody := `{"name":"local-fs","type":"stdio","enabled":true,"command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"],"env":{"FOO":"bar"},"isolation":"session"}`
+	req2 := httptest.NewRequest(http.MethodPost, "/api/zcode/mcp", bytes.NewBufferString(stdioBody))
+	rec2 := httptest.NewRecorder()
+	m.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK || !strings.Contains(rec2.Body.String(), `"local-fs"`) {
+		t.Fatalf("POST /mcp stdio failed: code=%d body=%s", rec2.Code, rec2.Body.String())
+	}
+
+	httpBody := `{"name":"remote-api","type":"http","enabled":true,"url":"https://example.com/mcp","headers":{"Authorization":"Bearer x"}}`
+	req3 := httptest.NewRequest(http.MethodPost, "/api/zcode/mcp", bytes.NewBufferString(httpBody))
+	rec3 := httptest.NewRecorder()
+	m.ServeHTTP(rec3, req3)
+	if rec3.Code != http.StatusOK || !strings.Contains(rec3.Body.String(), `"remote-api"`) {
+		t.Fatalf("POST /mcp http failed: code=%d body=%s", rec3.Code, rec3.Body.String())
+	}
+
+	// Toggle MCP off
+	togReq := httptest.NewRequest(http.MethodPost, "/api/zcode/mcp/local-fs/toggle", bytes.NewBufferString(`{"enabled":false}`))
+	togRec := httptest.NewRecorder()
+	m.ServeHTTP(togRec, togReq)
+	if togRec.Code != http.StatusOK || !strings.Contains(togRec.Body.String(), `"enabled":false`) {
+		t.Fatalf("POST /mcp/local-fs/toggle failed: code=%d body=%s", togRec.Code, togRec.Body.String())
+	}
+
+	// Delete remote MCP
+	delReq := httptest.NewRequest(http.MethodDelete, "/api/zcode/mcp/remote-api", nil)
+	delRec := httptest.NewRecorder()
+	m.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK || strings.Contains(delRec.Body.String(), `"remote-api"`) {
+		t.Fatalf("DELETE /mcp/remote-api failed: code=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+
+	// Verify unknown fields preserved on disk
+	raw, err := os.ReadFile(m.cliConfigPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"customKey"`) || !strings.Contains(string(raw), `"nested": 42`) {
+		t.Fatalf("expected unknown fields preserved in config.json, got: %s", string(raw))
+	}
+}
+
+func TestWorkspaceWebAndMultiProvider(t *testing.T) {
+	home := t.TempDir()
+	defaultWork := t.TempDir()
+	customWork := filepath.Join(t.TempDir(), "my-repo")
+	m := NewManager(home, defaultWork, "")
+
+	// Reject relative workspace path
+	relReq := httptest.NewRequest(http.MethodPost, "/api/zcode/workspace", bytes.NewBufferString(`{"workspace_dir":"relative/path"}`))
+	relRec := httptest.NewRecorder()
+	m.ServeHTTP(relRec, relReq)
+	if relRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for relative workspace path, got %d", relRec.Code)
+	}
+
+	// Create and persist custom workspace
+	wsReq := httptest.NewRequest(http.MethodPost, "/api/zcode/workspace", bytes.NewBufferString(`{"workspace_dir":"`+customWork+`","create":true}`))
+	wsRec := httptest.NewRecorder()
+	m.ServeHTTP(wsRec, wsReq)
+	if wsRec.Code != http.StatusOK || m.effectiveWorkspaceDir() != customWork {
+		t.Fatalf("POST /workspace failed: code=%d body=%s eff=%q", wsRec.Code, wsRec.Body.String(), m.effectiveWorkspaceDir())
+	}
+
+	// Web endpoint returns Z.ai portal by default
+	webReq := httptest.NewRequest(http.MethodGet, "/api/zcode/web", nil)
+	webRec := httptest.NewRecorder()
+	m.ServeHTTP(webRec, webReq)
+	if webRec.Code != http.StatusOK || !strings.Contains(webRec.Body.String(), `"local_server":false`) || !strings.Contains(webRec.Body.String(), `https://chat.z.ai`) {
+		t.Fatalf("GET /web unexpected: code=%d body=%s", webRec.Code, webRec.Body.String())
+	}
+
+	// Two custom providers with same name must not collide when provider_id is blank
+	p1 := `{"name":"My Proxy","base_url":"https://a.example.com/v1","api_type":"openai-chat-completions","api_key":"sk-one-123456","models":["m1"]}`
+	p2 := `{"name":"My Proxy","base_url":"https://b.example.com/v1","api_type":"openai-chat-completions","api_key":"sk-two-654321","models":["m2"]}`
+	for _, body := range []string{p1, p2} {
+		rec := httptest.NewRecorder()
+		m.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/zcode/providers", bytes.NewBufferString(body)))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"success":true`) {
+			t.Fatalf("POST /providers failed: code=%d body=%s", rec.Code, rec.Body.String())
+		}
+	}
+	getRec := httptest.NewRecorder()
+	m.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, "/api/zcode/providers", nil))
+	if !strings.Contains(getRec.Body.String(), `"my-proxy"`) || !strings.Contains(getRec.Body.String(), `"my-proxy-2"`) {
+		t.Fatalf("expected unique provider ids my-proxy & my-proxy-2, got: %s", getRec.Body.String())
+	}
+
+	// Toggle provider off
+	togRec := httptest.NewRecorder()
+	m.ServeHTTP(togRec, httptest.NewRequest(http.MethodPost, "/api/zcode/providers/my-proxy-2/toggle", bytes.NewBufferString(`{"enabled":false}`)))
+	if togRec.Code != http.StatusOK || !strings.Contains(togRec.Body.String(), `"enabled":false`) {
+		t.Fatalf("POST /providers/my-proxy-2/toggle failed: code=%d body=%s", togRec.Code, togRec.Body.String())
+	}
+
+	// Edit existing provider with blank api_key preserves original key
+	editBody := `{"provider_id":"my-proxy","name":"My Proxy Edited","base_url":"https://a2.example.com/v1","api_type":"openai-chat-completions","models":["m1","m3"]}`
+	editRec := httptest.NewRecorder()
+	m.ServeHTTP(editRec, httptest.NewRequest(http.MethodPost, "/api/zcode/providers", bytes.NewBufferString(editBody)))
+	if editRec.Code != http.StatusOK || !strings.Contains(editRec.Body.String(), `"success":true`) {
+		t.Fatalf("edit provider failed: code=%d body=%s", editRec.Code, editRec.Body.String())
+	}
+	cfg := m.loadProviderConfig()
+	if cfg.Config.ProviderConfigRules.ProviderRules[0].Config.Access.APIKey != "sk-one-123456" {
+		t.Fatalf("expected blank api_key on edit to preserve existing key")
+	}
+}
+
+func TestRemoveRuntimeKeepOrDeleteSettings(t *testing.T) {
+	home := t.TempDir()
+	m := NewManager(home, t.TempDir(), "")
+	curDir := filepath.Join(m.shareDir(), "current")
+	wrapper := filepath.Join(home, ".local", "bin", "zcode")
+	if err := os.MkdirAll(curDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(wrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(curDir, "zcode.cjs"), []byte("// stub"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(m.cliConfigPath()), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.cliConfigPath(), []byte(`{}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	j := &installJob{Kind: "remove", Running: true}
+	if err := m.removeRuntime(j, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(curDir); !os.IsNotExist(err) {
+		t.Fatalf("expected runtime dir removed")
+	}
+	if _, err := os.Stat(wrapper); !os.IsNotExist(err) {
+		t.Fatalf("expected wrapper removed")
+	}
+	if _, err := os.Stat(m.cliConfigPath()); err != nil {
+		t.Fatalf("expected config.json kept when deleteSettings=false")
+	}
+	if err := m.removeRuntime(j, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.cliConfigPath()); !os.IsNotExist(err) {
+		t.Fatalf("expected config.json removed when deleteSettings=true")
+	}
+}

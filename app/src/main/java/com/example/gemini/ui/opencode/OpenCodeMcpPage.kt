@@ -20,6 +20,8 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.DeveloperMode
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ExpandLess
+import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Hub
 import androidx.compose.material.icons.outlined.Language
@@ -133,6 +135,7 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
     var toggling by remember { mutableStateOf<String?>(null) } // server being turned off or on
     var choosePlugin by remember { mutableStateOf(false) }
     var showReaDialog by remember { mutableStateOf(false) }
+    var presetsExpanded by remember { mutableStateOf(false) }
 
     suspend fun reload() {
         loading = true
@@ -209,15 +212,31 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
             else IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Outlined.Refresh, "Refresh") }
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            "Quick presets", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-            modifier = Modifier.searchableSetting(
-                SettingsSection.OPENCODE_PAGE, "Quick presets", keywords = "add mcp server browser terminal", page = "MCP"
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "Quick presets (${presets.size})", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                modifier = Modifier.searchableSetting(
+                    SettingsSection.OPENCODE_PAGE, "Quick presets", keywords = "add mcp server browser terminal", page = "MCP"
+                )
             )
-        )
-        Spacer(Modifier.height(6.dp))
+            TextButton(onClick = { presetsExpanded = !presetsExpanded }) {
+                Text(if (presetsExpanded) "Collapse" else "Expand", fontSize = 12.sp)
+                Spacer(Modifier.width(2.dp))
+                Icon(
+                    imageVector = if (presetsExpanded) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(4.dp))
+        val visiblePresets = if (presetsExpanded) presets else presets.take(4)
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            presets.chunked(2).forEach { row ->
+            visiblePresets.chunked(2).forEach { row ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     row.forEach { p ->
                         val d = p.draft
@@ -242,6 +261,14 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                     if (row.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
+            if (!presetsExpanded && presets.size > 4) {
+                TextButton(
+                    onClick = { presetsExpanded = true },
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                ) {
+                    Text("Show ${presets.size - 4} more presets", fontSize = 12.sp, color = OpenCodeAccent)
+                }
+            }
         }
     }
 
@@ -262,8 +289,9 @@ fun OpenCodeMcpPage(backend: OpenCodeChatBackend, onOpenRea: () -> Unit = {}, on
                 null -> "Connects with the next chat" to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                 else -> srv.status to MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
             }
+            val (srvIcon, srvAccent) = openCodeMcpIconAndAccent(srv.name, OpenCodeAccent)
             Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.Hub, null, tint = OpenCodeAccent, modifier = Modifier.size(18.dp))
+                Icon(srvIcon, null, tint = srvAccent, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -379,4 +407,23 @@ private fun McpServerDialog(initial: McpDraft, onDismiss: () -> Unit, onSave: (M
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
+}
+
+internal fun openCodeMcpIconAndAccent(name: String, fallback: Color): Pair<ImageVector, Color> {
+    val n = name.lowercase()
+    return when {
+        "developer" in n || "extension_developer" in n -> Icons.Outlined.DeveloperMode to GeminiPurple
+        "browser" in n -> Icons.Outlined.Language to GeminiBlue
+        "lightpanda" in n -> Icons.Outlined.TravelExplore to com.example.gemini.theme.AppColors.accentTeal
+        "terminal" in n -> Icons.Outlined.Terminal to QuotaGreen
+        "android" in n -> Icons.Outlined.PhoneAndroid to com.example.gemini.theme.AppColors.accentTeal
+        "notes" in n -> Icons.Outlined.EditNote to com.example.gemini.theme.AppColors.warning
+        "jarvis" in n -> Icons.Outlined.RecordVoiceOver to com.example.gemini.theme.AppColors.accentTeal
+        "theme" in n -> Icons.Outlined.Palette to com.example.gemini.theme.AppColors.accentAlt
+        "live_data" in n -> Icons.Outlined.Hub to GeminiBlue
+        "aura_control" in n -> Icons.Outlined.EditNote to ClaudeTerracotta
+        "stitch" in n -> Icons.Outlined.Palette to com.example.gemini.theme.AppColors.accentPink
+        "rea" in n -> Icons.Outlined.BugReport to com.example.gemini.theme.AppColors.accentPink
+        else -> Icons.Outlined.Hub to fallback
+    }
 }

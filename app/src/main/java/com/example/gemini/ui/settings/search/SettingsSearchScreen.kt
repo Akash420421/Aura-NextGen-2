@@ -166,7 +166,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.GLOBAL_CONTEXT -> Icons.Outlined.Rule to c.warning
         SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD ->
             Icons.Outlined.WorkspacePremium to GeminiBlue
-        SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> Icons.Outlined.AutoAwesome to ClaudeAccent
+        SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> Icons.Outlined.Code to ClaudeAccent
         SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.CloudQueue to OpenCodeAccent
         SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
         SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
@@ -211,16 +211,17 @@ fun SettingsSearchPill(onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(24.dp))
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(12.dp))
             .background(AppColors.card)
-            .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)), RoundedCornerShape(24.dp))
+            .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 13.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Outlined.Search, null, tint = onSurface.copy(alpha = 0.6f), modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
-        Text("Search settings", fontSize = 15.sp, color = onSurface.copy(alpha = 0.6f))
+        Icon(Icons.Outlined.Search, null, tint = onSurface.copy(alpha = 0.55f), modifier = Modifier.size(17.dp))
+        Spacer(Modifier.width(8.dp))
+        Text("Search settings", fontSize = 13.5.sp, color = onSurface.copy(alpha = 0.55f))
     }
 }
 
@@ -311,19 +312,20 @@ internal fun SettingsSearchScreen(
             Row(
                 Modifier
                     .weight(1f)
-                    .clip(RoundedCornerShape(24.dp))
+                    .heightIn(min = 42.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(AppColors.card)
-                    .border(BorderStroke(1.dp, ClaudeTerracotta.copy(alpha = 0.55f)), RoundedCornerShape(24.dp))
-                    .padding(start = 14.dp, end = 4.dp),
+                    .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.14f)), RoundedCornerShape(12.dp))
+                    .padding(start = 12.dp, end = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Outlined.Search, null, tint = onSurface.copy(alpha = 0.6f), modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(10.dp))
-                Box(Modifier.weight(1f).heightIn(min = 46.dp), contentAlignment = Alignment.CenterStart) {
+                Icon(Icons.Outlined.Search, null, tint = onSurface.copy(alpha = 0.55f), modifier = Modifier.size(17.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f).heightIn(min = 42.dp), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
                             "Search settings",
-                            fontSize = 15.sp,
+                            fontSize = 13.5.sp,
                             color = onSurface.copy(alpha = 0.45f),
                             modifier = Modifier.clearAndSetSemantics { }
                         )
@@ -332,7 +334,7 @@ internal fun SettingsSearchScreen(
                         value = state.query,
                         onValueChange = setQuery,
                         singleLine = true,
-                        textStyle = TextStyle(fontSize = 15.sp, color = onSurface),
+                        textStyle = TextStyle(fontSize = 13.5.sp, color = onSurface),
                         cursorBrush = SolidColor(ClaudeTerracotta),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { hits.firstOrNull()?.let { open(it.entry) } }),

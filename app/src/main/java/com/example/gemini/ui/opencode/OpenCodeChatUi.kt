@@ -174,6 +174,16 @@ fun OpenCodeControlsStrip(
             }
         }
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            val cycleModes = remember {
+                listOf(OpenCodePreferences.MODE_ASK, OpenCodePreferences.MODE_AUTO, OpenCodePreferences.MODE_DEFAULT)
+            }
+            ControlChip(
+                text = "Mode: ${openCodeModeLabel(mode)}",
+                icon = openCodeModeIcon(mode),
+                color = openCodeModeColor(mode),
+                highlighted = mode == OpenCodePreferences.MODE_AUTO,
+                onClick = { backend.setPermissionMode(com.example.gemini.ui.claude.nextCycleOption(cycleModes, mode)) }
+            )
             val name = agents.firstOrNull { it.id == agent }?.name ?: agent
             ControlChip(
                 text = name.replaceFirstChar { it.uppercase() },

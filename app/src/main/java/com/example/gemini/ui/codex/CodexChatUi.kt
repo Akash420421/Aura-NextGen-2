@@ -266,6 +266,13 @@ fun CodexControlsStrip(
                 onClick = { backend.implementPlan() }
             )
             ControlChip(
+                text = "Mode: " + codexModeLabel(mode),
+                icon = codexModeIcon(mode),
+                color = codexModeColor(mode),
+                highlighted = mode == "danger-full-access",
+                onClick = { backend.setPermissionMode(com.example.gemini.ui.claude.nextCycleOption(CodexPreferences.MODES, mode)) }
+            )
+            ControlChip(
                 text = if (plan) "Plan mode" else "Plan",
                 icon = Icons.Outlined.Lightbulb,
                 color = com.example.gemini.theme.AppColors.accentTeal,
@@ -433,10 +440,12 @@ fun CodexModelSheet(backend: CodexChatBackend, onOpenSettings: () -> Unit, onDis
                 com.example.gemini.ui.models.QuotaGroupHeader(title = "All models", accent = CodexAccent, count = own.size, windows = windows)
             } else Spacer(Modifier.height(10.dp))
             if (models.size > 8) {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true,
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) }, placeholder = { Text("Search models") },
-                    shape = RoundedCornerShape(14.dp), modifier = Modifier.fillMaxWidth()
+                CodexCompactInput(
+                    value = query,
+                    onValueChange = { query = it },
+                    leadingIcon = Icons.Outlined.Search,
+                    placeholder = "Search models",
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(8.dp))
             }

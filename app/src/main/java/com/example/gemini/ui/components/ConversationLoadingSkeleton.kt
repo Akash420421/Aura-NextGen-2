@@ -12,7 +12,7 @@ import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.PowerSettingsNew
 import androidx.compose.material.icons.outlined.SmartToy
 import androidx.compose.material3.*
@@ -174,7 +174,7 @@ fun ImageGeneratingSkeletonCard(
             modifier = Modifier.padding(bottom = 8.dp, start = 2.dp)
         ) {
             Icon(
-                imageVector = Icons.Outlined.AutoAwesome,
+                imageVector = Icons.Outlined.Image,
                 contentDescription = null,
                 tint = Color(0xFF2F6FED),
                 modifier = Modifier.size(16.dp)

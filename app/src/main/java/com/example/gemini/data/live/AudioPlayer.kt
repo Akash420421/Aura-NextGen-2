@@ -344,23 +344,14 @@ class AudioPlayer(
     }
 
     /**
-     * Instantly flushes audio playback upon confirmed user barge-in / interruption.
+     * Instantly flushes audio playback upon confirmed user barge-in / interruption
+     * without blocking the voice session actor thread.
      */
     fun flush() {
-        // Brief fade-out first so confirmed barge-in does not click/pop on the speaker.
         duckRampGeneration++
         if (isPlayingState.get()) {
-            val startGain = currentGain
-            val fadeSteps = (VoiceConfig.PLAYBACK_FADE_OUT_MS / 8L).toInt().coerceIn(1, 6)
-            for (step in 1..fadeSteps) {
-                val value = startGain * (1f - step.toFloat() / (fadeSteps + 1).toFloat())
-                applyTrackVolume(value)
-                try {
-                    Thread.sleep(8)
-                } catch (_: InterruptedException) {
-                    break
-                }
-            }
+            // Immediate non-blocking mute before pause/flush avoids both click pop and actor-thread stalls.
+            applyTrackVolume(0f)
         }
         val droppedChunks = audioQueue.size
         audioQueue.clear()

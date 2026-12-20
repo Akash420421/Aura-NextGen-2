@@ -52,10 +52,10 @@ object VoiceConfig {
 
     // --- Local VAD & Ambient Noise Gating ---
     const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
-    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.78f
+    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
     const val MIN_SPEECH_MS_TO_START_TURN = 120L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
-    const val MIN_SPEECH_MS_TO_BARGE_IN = 320L
+    const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
     const val END_OF_SPEECH_SILENCE_MS = 750L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 4.5f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
@@ -74,7 +74,7 @@ object VoiceConfig {
 
     // --- Optional Speaker Verification Gate (Per-Utterance Reset) ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
-    const val SPEAKER_MIN_SEGMENT_MS = 320L
+    const val SPEAKER_MIN_SEGMENT_MS = 260L
     const val OWNER_EARLY_VERIFY_MS = 320L // ~16 frames (EARLY_VERIFICATION_FRAMES parity)
     const val OWNER_VERIFY_WINDOW_MS = 800L // 2-stage: 320ms -> 800ms
     const val OWNER_SESSION_LEASE_MS = 0L // No cross-utterance lease reuse; verify every utterance
@@ -117,6 +117,7 @@ object VoiceConfig {
     const val NOTIF_INTER_ITEM_PAUSE_MS = 500L
     const val NOTIF_USER_QUIET_GAP_MS = 1200L
     const val NOTIF_MAX_QUEUE_SIZE = 32
+    const val NOTIF_TTL_MS = 180_000L
 
     // --- Screen Verification & Action Execution ---
     const val SCREEN_STABILITY_QUIET_MS = 300L

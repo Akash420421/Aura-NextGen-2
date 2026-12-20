@@ -141,12 +141,7 @@ fun CodexSettingsScreen(
         return
     }
     if (page == CodexSettingsPage.SKILLS) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            com.example.gemini.ui.settings.AgentSkillsPanel(AgentKind.CODEX, CodexAccent)
-        }
+        CodexSkillsPage(backend)
         return
     }
     val scope = rememberCoroutineScope()

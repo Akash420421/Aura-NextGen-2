@@ -445,10 +445,15 @@ class GeminiLiveWebSocket(
             // 0f-2. create_new_chat
             put(JSONObject().apply {
                 put("name", "create_new_chat")
-                put("description", "Opens a fresh new chat session inside Aura app with welcome suggestion cards. Call immediately when user asks 'new chat open karo', 'nayi chat shuru karo', 'start a new chat', 'open new chat', or 'fresh chat banao'.")
+                put("description", "Opens a fresh EMPTY chat session inside Aura app with welcome suggestion cards (never sends the command as a prompt or title). Call immediately when user asks 'new chat open karo', 'open new antigravity chat', 'nayi chat shuru karo', 'start a new chat', or 'fresh chat banao'.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
-                    put("properties", JSONObject())
+                    put("properties", JSONObject().apply {
+                        put("agent", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional coding agent for the new empty chat: 'antigravity'/'agy', 'codex', 'opencode', 'dsh', 'zcode', 'claude', or 'api_key'.")
+                        })
+                    })
                 })
             })
 
@@ -462,6 +467,10 @@ class GeminiLiveWebSocket(
                         put("chat_name", JSONObject().apply {
                             put("type", "STRING")
                             put("description", "The chat name, topic, time hint ('10 minute pehle'), media hint ('cat ki image'), or pin reference of the conversation to open.")
+                        })
+                        put("agent", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional agent filter when user specifies which agent owns the chat (e.g. 'agy', 'antigravity', 'codex', 'opencode', 'zcode', 'dsh', 'claude').")
                         })
                         put("stay_in_voice", JSONObject().apply {
                             put("type", "BOOLEAN")
@@ -2414,26 +2423,37 @@ class GeminiLiveWebSocket(
                 })
             })
 
-            // 43k. set_advanced_mode (Toggle sticky Advanced Mode routing to the selected Chat Agent)
+            // 43k. set_advanced_mode (3-mode VoiceBridgeMode: normal, advanced, smart_advanced)
             put(JSONObject().apply {
                 put("name", "set_advanced_mode")
-                put("description", "Switches Voice Mode between Normal (fast Gemini Live) and Advanced Mode (continuous voice front-end for the user's selected Chat Agent/provider/model with jarvis_mcp, speaking every reply back in natural human voice). Call immediately when user asks to switch to/from advanced mode, agent mode, or jarvis mode.")
+                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router: native quick browser/UI/ADB actions directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent). Call when user requests switching voice mode or confirming agent/model.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("enabled", JSONObject().apply {
                             put("type", "BOOLEAN")
-                            put("description", "true to enable Advanced Mode, false to return to Normal Voice Mode.")
+                            put("description", "Legacy flag: true -> 'advanced', false -> 'normal' (ignored when 'mode' is provided).")
+                        })
+                        put("mode", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Target bridge mode: 'normal', 'advanced', or 'smart_advanced'.")
+                        })
+                        put("agent", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional confirmed agent name for advanced/smart_advanced mode (e.g. 'antigravity'/'agy', 'codex', 'opencode', 'dsh', 'zcode', 'claude', 'api_key').")
+                        })
+                        put("model", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional custom model ID or name when user picks a specific model instead of default.")
                         })
                     })
-                    put("required", JSONArray().put("enabled"))
                 })
             })
 
-            // 43l. forward_to_advanced_agent (Route spoken task to the sticky Advanced Mode Chat Agent thread)
+            // 43l. forward_to_advanced_agent (Route spoken task to the Advanced / Smart Advanced Chat Agent thread)
             put(JSONObject().apply {
                 put("name", "forward_to_advanced_agent")
-                put("description", "In Advanced Mode, forwards the user's spoken request/question/coding task directly to the selected Chat Agent thread while keeping the user inside Voice Mode so the response is read back in natural human voice. Do NOT call for background chatter or side-talk.")
+                put("description", "In Advanced mode (all real requests) or Smart Advanced mode (heavy coding/terminal/build/device-inspection/complex multi-step form tasks), forwards the user's request to the selected Chat Agent thread while keeping Voice Mode open. Set interrupt_and_merge=true if the user interrupted an active agent turn with a correction or addition.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -2441,9 +2461,21 @@ class GeminiLiveWebSocket(
                             put("type", "STRING")
                             put("description", "The user's complete spoken request/question faithfully preserved.")
                         })
+                        put("agent", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional explicit agent override if user requested a specific agent.")
+                        })
+                        put("model", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional explicit model ID/name override.")
+                        })
                         put("new_chat", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "Optional. true ONLY if the user explicitly asks to start a brand-new/fresh chat.")
+                        })
+                        put("interrupt_and_merge", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Optional. true when user interrupted an active agent run to add/modify instructions; stops active run, combines previous + new instruction, and resends.")
                         })
                     })
                     put("required", JSONArray().put("prompt"))

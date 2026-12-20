@@ -77,6 +77,7 @@ class ZcodeChatBackend(
 ) : AgentChatBackend {
 
     override val kind: AgentKind = AgentKind.ZCODE
+    fun apiClient(): ZcodeBridgeClient = client
 
     private val _conversations = MutableStateFlow<List<Conversation>>(emptyList())
     override val conversations: StateFlow<List<Conversation>> = _conversations.asStateFlow()

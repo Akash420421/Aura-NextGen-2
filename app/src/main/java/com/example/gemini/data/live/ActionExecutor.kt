@@ -78,16 +78,16 @@ class ActionExecutor(
             return
         }
         val clean = normalizedUtterance.lowercase(Locale.ROOT).trim()
-        if (CONFIRM_YES_REGEX.containsMatchIn(clean)) {
+        if (CONFIRM_NO_REGEX.containsMatchIn(clean)) {
+            pendingHighRiskConfirm = null
+            VoiceDiagnostics.logActionEvent("declined", pending.actionName, "user_declined")
+        } else if (CONFIRM_YES_REGEX.containsMatchIn(clean)) {
             pending.approved = true
             VoiceDiagnostics.logActionEvent(
                 "confirmed",
                 pending.actionName,
                 "recipient=${pending.recipient}"
             )
-        } else if (CONFIRM_NO_REGEX.containsMatchIn(clean)) {
-            pendingHighRiskConfirm = null
-            VoiceDiagnostics.logActionEvent("declined", pending.actionName, "user_declined")
         }
     }
 
@@ -103,14 +103,31 @@ class ActionExecutor(
         }
         if (!pending.approved) return false
         val sameAction = pending.actionName.equals(actionName, ignoreCase = true)
-        val sameRec = recipient.isNullOrBlank() || pending.recipient.equals(recipient.trim(), ignoreCase = true)
-        val sameContent = content.isNullOrBlank() || pending.content.equals(content.trim(), ignoreCase = true)
+        val normPendingRec = normalizeConfirmField(pending.recipient)
+        val normRec = normalizeConfirmField(recipient)
+        val sameRec = normRec.isBlank() || normPendingRec.isBlank() ||
+            normPendingRec == normRec ||
+            (normRec.length >= 3 && normPendingRec.contains(normRec)) ||
+            (normPendingRec.length >= 3 && normRec.contains(normPendingRec))
+        val normPendingContent = normalizeConfirmField(pending.content)
+        val normContent = normalizeConfirmField(content)
+        val sameContent = normContent.isBlank() || normPendingContent.isBlank() ||
+            normPendingContent == normContent ||
+            (normContent.length >= 4 && normPendingContent.contains(normContent)) ||
+            (normPendingContent.length >= 4 && normContent.contains(normPendingContent))
         if (sameAction && sameRec && sameContent) {
             pendingHighRiskConfirm = null
             return true
         }
         return false
     }
+
+    private fun normalizeConfirmField(raw: String?): String =
+        raw.orEmpty()
+            .lowercase(Locale.ROOT)
+            .replace(Regex("""[\"'.,!?]+"""), " ")
+            .replace(Regex("""\s+"""), " ")
+            .trim()
 
     suspend fun execute(
         request: ActionExecutionRequest,
@@ -298,10 +315,10 @@ class ActionExecutor(
 
     companion object {
         private val CONFIRM_YES_REGEX = Regex(
-            """(?iu)\b(?:haan|han|yes|yeah|yep|confirm|confirmed|bhej\s*do|bhejo|kar\s*do|karo|theek\s*hai|ok|okay|send\s*it|delete\s*it)\b"""
+            """(?iu)(?:\b(?:haan|han|ha|yes|yeah|yep|yup|full\s*confirm|confirm|confirmed|accept|accepted|approve|approved|approval|bilkul|sahi\s*hai|bhej\s*do|bhej\s*de|bhejo|kar\s*do|kar\s*de|karo|theek\s*hai|thik\s*hai|ok|okay|go\s*ahead|send\s*it|delete\s*it)\b|हां|हाँ|भेज\s*दो|भेज\s*दे|कन्फर्म|कंफर्म|स्वीकार|अप्रूव|ठीक\s*है|कर\s*दो|बिल्कुल)"""
         )
         private val CONFIRM_NO_REGEX = Regex(
-            """(?iu)\b(?:nahi|no|mat\s*bhejo|mat\s*karo|cancel|ruko|stop)\b"""
+            """(?iu)(?:\b(?:nahi|nahin|no|nope|don't|dont|do\s*not|mat\s*bhejo|mat\s*bhej|mat\s*karo|mat\s*kar|cancel|reject|decline|ruko|stop)\b|नहीं|मत\s*भेजो|मत\s*करो|कैंसल|रद्द|रुको)"""
         )
     }
 }

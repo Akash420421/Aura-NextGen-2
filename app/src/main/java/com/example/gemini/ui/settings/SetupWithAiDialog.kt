@@ -19,7 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material3.Button
@@ -194,7 +194,7 @@ fun SetupWithAiDialog(source: String, agent: AgentKind, reason: String?, onDismi
         ) {
             Column(Modifier.padding(16.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Outlined.Build, null, tint = accent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Set up with AI", fontWeight = FontWeight.Bold, fontSize = 17.sp)
                 }
@@ -279,7 +279,7 @@ private fun copyText(context: Context, text: String): Boolean = SafeClipboard.co
 @Composable
 fun SetupWithAiLink(accent: Color, onClick: () -> Unit) {
     TextButton(onClick = onClick, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
-        Icon(Icons.Outlined.AutoAwesome, null, tint = accent, modifier = Modifier.size(16.dp))
+        Icon(Icons.Outlined.Build, null, tint = accent, modifier = Modifier.size(16.dp))
         Spacer(Modifier.width(6.dp))
         Text("Set up with AI", fontSize = 12.5.sp, color = accent)
     }

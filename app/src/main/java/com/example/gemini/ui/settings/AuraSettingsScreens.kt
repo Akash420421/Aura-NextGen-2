@@ -146,7 +146,7 @@ fun CapabilitiesSubScreen(
                     }
                 }
                 Text(
-                    "Adds ultra-fast headless web reading, DOM extraction, zero-API-key web search, and multi-page research scripts via MCP without disturbing your visible browser.",
+                    "Optional headless web engine for fast search and DOM scraping via MCP.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     color = Color(0xFF525252)
@@ -208,7 +208,7 @@ fun CapabilitiesSubScreen(
                     "Browser, Notes, Device & custom MCP tools"
                 ) { onNavigate(SettingsSection.MCP) },
                 SettingsRowItem(
-                    Icons.Outlined.AutoAwesome,
+                    Icons.Outlined.Tune,
                     com.example.gemini.theme.AppColors.accentAlt,
                     "Skills & Plugins",
                     "Shared agent skills, workflows & marketplace plugins"
@@ -320,7 +320,7 @@ fun ConnectorsSubScreen(
     val c = com.example.gemini.theme.AppColors
     val connectorRows = listOfNotNull(
         SettingsRowItem(Icons.Outlined.Hub, c.info, "MCP Servers", "Browser, Notes, Tools & custom") { onNavigate(SettingsSection.MCP) },
-        SettingsRowItem(Icons.Outlined.AutoAwesome, c.accentAlt, "Skills & Plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
+        SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, "Skills & Plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
         SettingsRowItem(Icons.Outlined.PhoneAndroid, c.accentTeal, "Device Automation", "Tap, read & control apps") { onNavigate(SettingsSection.ANDROID_AUTOMATION) },
         if (isTermux) SettingsRowItem(Icons.Outlined.Code, c.accentIndigo, "GitHub", "Repos & git credentials") { onNavigate(SettingsSection.GITHUB) } else null,
         if (isTermux) SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, "REA · Reverse Engineering", "APK, Flutter & native inspection") { onNavigate(SettingsSection.REA) } else null,
@@ -552,18 +552,21 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
+        Surface(shape = RoundedCornerShape(16.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Local-First Privacy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Outlined.Lock, null, tint = Color(0xFF171717), modifier = Modifier.size(18.dp))
+                    Text("Local-First Privacy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
+                }
                 Text(
-                    "Your chats, custom plugins, persistent memory, workspaces, and API keys stay directly on your device unless you explicitly send a prompt to your chosen AI model.",
+                    "Chats, memory, workspaces, and keys stay on your device unless sent to your chosen model.",
                     fontSize = 13.sp,
-                    lineHeight = 19.sp,
+                    lineHeight = 18.sp,
                     color = Color(0xFF525252)
                 )
                 HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
                 Text(
-                    "• Third-party analytics & Crashlytics telemetry: Disabled\n• Screen frames during speech start: Sent only during active Live Voice sessions\n• Device Automation: Strict on-device Accessibility under your control",
+                    "• Analytics & crash telemetry: Off\n• Live screen frames: Active voice sessions only\n• Automation: On-device Accessibility only",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
                     color = Color(0xFF525252)

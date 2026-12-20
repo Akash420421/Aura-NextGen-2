@@ -46,6 +46,21 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/stop" && r.Method == http.MethodPost:
+		m.Stop()
+		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/web" && r.Method == http.MethodGet:
+		m.handleWeb(w, r)
+	case path == "/config":
+		m.handleConfig(w, r)
+	case path == "/mcp" || strings.HasPrefix(path, "/mcp/"):
+		m.handleMcp(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/mcp"), "/"))
+	case path == "/plugins" || strings.HasPrefix(path, "/plugins/"):
+		m.handlePlugins(w, r, strings.TrimPrefix(strings.TrimPrefix(path, "/plugins"), "/"))
+	case path == "/permissions":
+		m.handlePermissions(w, r)
+	case path == "/workspace":
+		m.handleWorkspace(w, r)
 	case path == "/auth/status" && r.Method == http.MethodGet:
 		m.handleAuthStatus(w, r)
 	case path == "/auth/login" && r.Method == http.MethodPost:
@@ -65,10 +80,20 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	resp := map[string]interface{}{
-		"success":       true,
-		"data_dir":      m.stateRoot(),
-		"termux_native": m.android(),
+		"success":         true,
+		"data_dir":        m.stateRoot(),
+		"cli_config_path": m.cliConfigPath(),
+		"workspace_dir":   m.effectiveWorkspaceDir(),
+		"termux_native":   m.android(),
 	}
+	webURL, consoleURL, _ := m.webURLs()
+	resp["web_url"] = webURL
+	resp["console_url"] = consoleURL
+	m.jobMu.Lock()
+	if m.job != nil {
+		resp["job"] = m.job.snapshot()
+	}
+	m.jobMu.Unlock()
 	node, entry, builtinCfg, err := m.ResolveRuntime()
 	if node != "" {
 		resp["node_binary"] = node

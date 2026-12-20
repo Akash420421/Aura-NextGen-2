@@ -318,7 +318,12 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 	rawEnv := os.Environ()
 	env := make([]string, 0, len(rawEnv)+12)
 	hasTmp := false
-	hasNoProxy := false
+	hasUpperNoProxy := false
+	hasLowerNoProxy := false
+	hasUpperHTTPProxy := false
+	hasUpperHTTPSProxy := false
+	hasLowerHTTPProxy := false
+	hasLowerHTTPSProxy := false
 	var envHTTPProxy, envHTTPSProxy, envAllProxy string
 	for _, e := range rawEnv {
 		k, v, ok := strings.Cut(e, "=")
@@ -336,12 +341,22 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 			if trimmedV == "" {
 				continue
 			}
+			if k == "HTTP_PROXY" {
+				hasUpperHTTPProxy = true
+			} else if k == "http_proxy" {
+				hasLowerHTTPProxy = true
+			}
 			if envHTTPProxy == "" {
 				envHTTPProxy = trimmedV
 			}
 		case "HTTPS_PROXY":
 			if trimmedV == "" {
 				continue
+			}
+			if k == "HTTPS_PROXY" {
+				hasUpperHTTPSProxy = true
+			} else if k == "https_proxy" {
+				hasLowerHTTPSProxy = true
 			}
 			if envHTTPSProxy == "" {
 				envHTTPSProxy = trimmedV
@@ -357,7 +372,11 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 			if trimmedV == "" {
 				continue
 			}
-			hasNoProxy = true
+			if k == "NO_PROXY" {
+				hasUpperNoProxy = true
+			} else if k == "no_proxy" {
+				hasLowerNoProxy = true
+			}
 		}
 		env = append(env, e)
 	}
@@ -375,11 +394,17 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 		chosenProxy = envAllProxy
 	}
 	if chosenProxy != "" {
-		if envHTTPProxy == "" {
+		if !hasUpperHTTPProxy {
 			env = append(env, "HTTP_PROXY="+chosenProxy)
 		}
-		if envHTTPSProxy == "" {
+		if !hasUpperHTTPSProxy {
 			env = append(env, "HTTPS_PROXY="+chosenProxy)
+		}
+		if !hasLowerHTTPProxy {
+			env = append(env, "http_proxy="+chosenProxy)
+		}
+		if !hasLowerHTTPSProxy {
+			env = append(env, "https_proxy="+chosenProxy)
 		}
 	} else if runtime.GOOS == "android" || androiddns.NeedsAndroidProxyForBinary(bin) {
 		// Ensure static musl & bionic Codex/host binaries route via IPv4-first DNS-aware loopback proxy.
@@ -387,30 +412,32 @@ func (m *Manager) command(ctx context.Context, bin string, args ...string) *exec
 			env = append(env, "HTTP_PROXY="+pURL, "HTTPS_PROXY="+pURL, "http_proxy="+pURL, "https_proxy="+pURL)
 		}
 	}
-	if !hasNoProxy {
-		env = append(env, "NO_PROXY=127.0.0.1,localhost,::1", "no_proxy=127.0.0.1,localhost,::1")
-	} else {
-		for i, e := range env {
-			for _, key := range []string{"NO_PROXY=", "no_proxy="} {
-				if strings.HasPrefix(e, key) {
-					val := strings.TrimPrefix(e, key)
-					parts := strings.Split(val, ",")
-					have := map[string]bool{}
-					for _, pt := range parts {
-						have[strings.TrimSpace(pt)] = true
-					}
-					for _, host := range []string{"127.0.0.1", "localhost", "::1"} {
-						if !have[host] {
-							if val != "" {
-								val += ","
-							}
-							val += host
-						}
-					}
-					env[i] = key + val
+	for i, e := range env {
+		for _, key := range []string{"NO_PROXY=", "no_proxy="} {
+			if strings.HasPrefix(e, key) {
+				val := strings.TrimPrefix(e, key)
+				parts := strings.Split(val, ",")
+				have := map[string]bool{}
+				for _, pt := range parts {
+					have[strings.TrimSpace(pt)] = true
 				}
+				for _, host := range []string{"127.0.0.1", "localhost", "::1"} {
+					if !have[host] {
+						if val != "" {
+							val += ","
+						}
+						val += host
+					}
+				}
+				env[i] = key + val
 			}
 		}
+	}
+	if !hasUpperNoProxy {
+		env = append(env, "NO_PROXY=127.0.0.1,localhost,::1")
+	}
+	if !hasLowerNoProxy {
+		env = append(env, "no_proxy=127.0.0.1,localhost,::1")
 	}
 	// Ensure sibling helpers next to codex (e.g. codex-code-mode-host), ~/.local/bin, and Termux prefix/bin are in PATH.
 	extraPathDirs := []string{}

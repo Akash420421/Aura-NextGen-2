@@ -268,7 +268,10 @@ fun CodexMcpPage(backend: CodexChatBackend, onOpenRea: () -> Unit = {}, onOpenRe
                 }
                 val c = srv.config
                 Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Outlined.Hub, null, tint = CodexAccent, modifier = Modifier.size(18.dp))
+                    val matchedPreset = presets.firstOrNull { it.draft?.name?.equals(srv.name, ignoreCase = true) == true }
+                    val srvIcon = matchedPreset?.icon ?: Icons.Outlined.Hub
+                    val srvTint = matchedPreset?.accent ?: CodexAccent
+                    Icon(srvIcon, null, tint = srvTint, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text(srv.name, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

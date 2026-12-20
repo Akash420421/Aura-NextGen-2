@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
@@ -3104,37 +3105,72 @@ fun ChatScreen(
                     }
                 }
 
+                val jumpCfg by com.example.gemini.data.preferences.JumpButtonSetting.config.collectAsState()
+                var jumpBtnIdle by remember { mutableStateOf(false) }
+                LaunchedEffect(showScrollToBottom, listState.isScrollInProgress, jumpCfg.idleDelayMs) {
+                    jumpBtnIdle = false
+                    if (showScrollToBottom && !listState.isScrollInProgress && jumpCfg.idleDelayMs > 0L) {
+                        delay(jumpCfg.idleDelayMs)
+                        jumpBtnIdle = true
+                    }
+                }
+                val jumpAlpha by androidx.compose.animation.core.animateFloatAsState(
+                    targetValue = if (jumpBtnIdle) jumpCfg.idleOpacity else jumpCfg.defaultOpacity,
+                    animationSpec = tween(220),
+                    label = "jump_btn_alpha"
+                )
+                val jumpAlignment = when (jumpCfg.position) {
+                    com.example.gemini.data.preferences.JumpButtonPosition.LEFT -> Alignment.BottomStart
+                    com.example.gemini.data.preferences.JumpButtonPosition.CENTER -> Alignment.BottomCenter
+                    com.example.gemini.data.preferences.JumpButtonPosition.RIGHT -> Alignment.BottomEnd
+                }
+                val jumpBottomBase = if (isAuraHome) {
+                    WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 80.dp
+                } else {
+                    0.dp
+                }
                 AnimatedVisibility(
                     visible = showScrollToBottom,
                     enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150)),
                     exit = fadeOut(animationSpec = tween(150)) + scaleOut(targetScale = 0.8f, animationSpec = tween(150)),
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
+                        .align(jumpAlignment)
                         .padding(
-                            end = 16.dp,
-                            bottom = if (isAuraHome) {
-                                WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 92.dp
-                            } else {
-                                14.dp
-                            }
+                            start = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.LEFT) jumpCfg.sideOffsetDp.dp else 0.dp,
+                            end = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.RIGHT) jumpCfg.sideOffsetDp.dp else 0.dp,
+                            bottom = jumpBottomBase + jumpCfg.bottomOffsetDp.dp
                         )
+                        .graphicsLayer { alpha = jumpAlpha }
                 ) {
                     val isDark = isAppInDarkTheme()
                     Surface(
                         onClick = {
                             scope.launch {
                                 try {
+                                    shouldAutoScroll = true
                                     if (feedItems.isNotEmpty()) {
-                                        val layoutInfo = listState.layoutInfo
-                                        val targetIdx = maxOf(0, layoutInfo.totalItemsCount - 1)
-                                        listState.animateScrollToItem(targetIdx)
-                                        val updatedInfo = listState.layoutInfo
-                                        val lastItem = updatedInfo.visibleItemsInfo.lastOrNull()
-                                        if (lastItem != null) {
-                                            val viewportBottom = updatedInfo.viewportEndOffset - updatedInfo.afterContentPadding
-                                            val remaining = (lastItem.offset + lastItem.size - viewportBottom).toFloat()
-                                            if (remaining > 0f) {
-                                                listState.animateScrollBy(remaining)
+                                        // Multi-pass jump so tall/unmeasured markdown & code items always settle at the true bottom
+                                        repeat(4) { pass ->
+                                            val info = listState.layoutInfo
+                                            val targetIdx = maxOf(0, info.totalItemsCount - 1)
+                                            if (pass == 0) {
+                                                listState.scrollToItem(targetIdx)
+                                            }
+                                            androidx.compose.runtime.withFrameNanos { }
+                                            val updatedInfo = listState.layoutInfo
+                                            val lastIdx = maxOf(0, updatedInfo.totalItemsCount - 1)
+                                            val lastVisible = updatedInfo.visibleItemsInfo.lastOrNull { it.index == lastIdx }
+                                            if (lastVisible == null) {
+                                                listState.scrollToItem(lastIdx)
+                                                androidx.compose.runtime.withFrameNanos { }
+                                            } else {
+                                                val viewportBottom = updatedInfo.viewportEndOffset - updatedInfo.afterContentPadding
+                                                val remaining = (lastVisible.offset + lastVisible.size - viewportBottom).toFloat()
+                                                if (remaining > 1f) {
+                                                    listState.scrollBy(remaining)
+                                                } else {
+                                                    return@launch
+                                                }
                                             }
                                         }
                                     }
@@ -3369,7 +3405,7 @@ fun ChatScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Icon(
-                                            imageVector = if (role.handle == "swarm" || role.handle == "team") Icons.Outlined.AutoAwesome else Icons.Outlined.SmartToy,
+                                            imageVector = if (role.handle == "swarm" || role.handle == "team") Icons.Outlined.Groups else Icons.Outlined.SmartToy,
                                             contentDescription = null,
                                             tint = com.example.gemini.ui.components.OpenCodeAccent,
                                             modifier = Modifier.size(16.dp)

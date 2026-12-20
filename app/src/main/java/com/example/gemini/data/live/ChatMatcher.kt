@@ -21,7 +21,8 @@ object ChatMatcher {
         val isPinned: Boolean = false,
         val isArchived: Boolean = false,
         val isActiveSession: Boolean = false,
-        val agentName: String = "AGY"
+        val agentName: String = "AGY",
+        val matchHits: Int = 0
     )
 
     data class TimeWindowHint(
@@ -64,6 +65,46 @@ object ChatMatcher {
     private val LATEST_TOKENS = setOf(
         "latest", "last", "recent", "newest", "naya", "nayi", "pichla", "pichli"
     )
+
+    private val AGENT_ALIAS_MAP = mapOf(
+        "antigravity" to "AGY",
+        "agy" to "AGY",
+        "expert" to "AGY",
+        "codex" to "CODEX",
+        "intelligent" to "CODEX",
+        "opencode" to "OPENCODE",
+        "claude" to "CLAUDE",
+        "zcode" to "ZCODE",
+        "dsh" to "DSH",
+        "apikey" to "API_KEY",
+        "api_key" to "API_KEY"
+    )
+
+    fun normalizeAgentAlias(raw: String?): String? {
+        val clean = raw?.trim()?.lowercase(Locale.ROOT)?.replace(Regex("[\\s-]+"), "") ?: return null
+        if (clean.isBlank()) return null
+        return AGENT_ALIAS_MAP[clean] ?: when {
+            clean == "apikey" || clean == "api" -> "API_KEY"
+            clean == "opencode" -> "OPENCODE"
+            clean == "zcode" -> "ZCODE"
+            clean == "antigravity" || clean == "agy" -> "AGY"
+            clean == "codex" -> "CODEX"
+            clean == "claude" -> "CLAUDE"
+            clean == "dsh" -> "DSH"
+            else -> null
+        }
+    }
+
+    private fun extractInlineAgentHint(normalizedQuery: String): String? {
+        val tokens = normalizedQuery.split(" ").filter { it.isNotBlank() }
+        if (tokens.contains("open") && tokens.contains("code")) return "OPENCODE"
+        if (tokens.contains("z") && tokens.contains("code")) return "ZCODE"
+        if (tokens.contains("api") && tokens.contains("key")) return "API_KEY"
+        for (tok in tokens) {
+            AGENT_ALIAS_MAP[tok]?.let { return it }
+        }
+        return null
+    }
 
     private val NON_ALNUM_UNICODE = Regex("[^\\p{L}\\p{M}\\p{N}]+")
 
@@ -167,11 +208,24 @@ object ChatMatcher {
     fun findBestMatch(
         rawQuery: String,
         candidates: List<ChatCandidate>,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        agentFilter: String? = null
     ): MatchResult? {
         if (candidates.isEmpty()) return null
         val normalizedQuery = normalizeText(rawQuery)
         if (normalizedQuery.isBlank()) return null
+
+        val explicitAgent = normalizeAgentAlias(agentFilter)
+        val pool = if (explicitAgent != null) {
+            val filtered = candidates.filter {
+                (normalizeAgentAlias(it.agentName) ?: it.agentName.uppercase(Locale.ROOT)) == explicitAgent
+            }
+            if (filtered.isEmpty()) return null
+            filtered
+        } else {
+            candidates
+        }
+        val inlineAgentHint = explicitAgent ?: extractInlineAgentHint(normalizedQuery)
 
         val timeHint = parseTimeWindowHint(rawQuery)
         val rawTokens = tokenizeContent(rawQuery)
@@ -184,6 +238,7 @@ object ChatMatcher {
 
         val contentTokens = rawTokens
             .filterNot { it in PIN_TOKENS || it in LATEST_TOKENS }
+            .filterNot { inlineAgentHint != null && it in AGENT_ALIAS_MAP.keys }
             .let { list ->
                 if (timeHint != null) {
                     list.filterNot { it in TIME_FILLER_TOKENS || it.all(Char::isDigit) }
@@ -191,16 +246,18 @@ object ChatMatcher {
                     list
                 }
             }
-        val expandedTopicTokens = extractTopicTokens(rawQuery).ifEmpty { contentTokens }
+        val expandedTopicTokens = extractTopicTokens(rawQuery)
+            .filterNot { inlineAgentHint != null && it in AGENT_ALIAS_MAP.keys }
+            .ifEmpty { contentTokens }
         val cleanQueryPhrase = contentTokens.joinToString(" ").trim()
         val collapsedQueryPhrase = cleanQueryPhrase.replace(" ", "")
 
         // Pure pinned request ("pinned chat kholo", "jo chat pin hai usko kholo", "top chat kholo")
         if (hasPinIntent && contentTokens.isEmpty()) {
-            val topPinned = candidates
+            val topPinned = pool
                 .filter { it.isPinned && (!it.isArchived || wantsArchived) }
                 .maxByOrNull { it.updatedAt }
-                ?: candidates.filter { it.isPinned }.maxByOrNull { it.updatedAt }
+                ?: pool.filter { it.isPinned }.maxByOrNull { it.updatedAt }
             if (topPinned != null) {
                 return MatchResult(topPinned, 900, "top_pinned")
             }
@@ -208,9 +265,9 @@ object ChatMatcher {
 
         // Pure time-relative request ("10 minute pehle wali chat", "kal wali chat", "thodi der pehle jo baat ki thi")
         if (timeHint != null && contentTokens.isEmpty()) {
-            val nonCurrent = candidates.filter { !it.isActiveSession && (!it.isArchived || wantsArchived) }
-                .ifEmpty { candidates.filter { !it.isArchived || wantsArchived } }
-                .ifEmpty { candidates }
+            val nonCurrent = pool.filter { !it.isActiveSession && (!it.isArchived || wantsArchived) }
+                .ifEmpty { pool.filter { !it.isArchived || wantsArchived } }
+                .ifEmpty { pool }
             val targetTimeMs = nowMs - timeHint.targetAgeMs
             val timeScored = nonCurrent
                 .map { cand ->
@@ -226,13 +283,19 @@ object ChatMatcher {
             }
         }
 
-        // Pure latest/recent request ("last chat kholo", "sabse naya chat kholo")
+        // Pure latest/recent request ("last chat kholo", "sabse naya chat kholo", "latest zcode chat")
         if (hasLatestIntent && contentTokens.isEmpty()) {
-            val latest = candidates
+            val agentScoped = if (inlineAgentHint != null) {
+                pool.filter { (normalizeAgentAlias(it.agentName) ?: it.agentName.uppercase(Locale.ROOT)) == inlineAgentHint }
+                    .ifEmpty { pool }
+            } else {
+                pool
+            }
+            val latest = agentScoped
                 .filter { !it.isActiveSession && (!it.isArchived || wantsArchived) }
                 .maxByOrNull { it.updatedAt }
-                ?: candidates.filter { !it.isArchived || wantsArchived }.maxByOrNull { it.updatedAt }
-                ?: candidates.maxByOrNull { it.updatedAt }
+                ?: agentScoped.filter { !it.isArchived || wantsArchived }.maxByOrNull { it.updatedAt }
+                ?: agentScoped.maxByOrNull { it.updatedAt }
             if (latest != null) {
                 return MatchResult(latest, 850, "latest_recent")
             }
@@ -241,13 +304,13 @@ object ChatMatcher {
         // Exact ID prefix fallback if query looks like an ID
         val trimmedRaw = rawQuery.trim()
         if (trimmedRaw.length >= 6 && !trimmedRaw.contains(" ")) {
-            candidates.firstOrNull { it.id == trimmedRaw || it.id.startsWith(trimmedRaw) }?.let {
+            pool.firstOrNull { it.id == trimmedRaw || it.id.startsWith(trimmedRaw) }?.let {
                 return MatchResult(it, 1100, "exact_id")
             }
         }
 
         var best: MatchResult? = null
-        for (cand in candidates) {
+        for (cand in pool) {
             val normTitle = normalizeText(cand.title)
             val normProject = normalizeText(
                 cand.projectName.ifBlank {
@@ -321,12 +384,13 @@ object ChatMatcher {
                         )
                 }
 
-                if (matchedTitleTokens > 0 || matchedProjTokens > 0 || matchedSummaryTokens > 0 || matchedDigestTokens > 0) {
+                if (matchedTitleTokens > 0 || matchedProjTokens > 0 || matchedSummaryTokens > 0 || matchedDigestTokens > 0 || cand.matchHits > 0) {
                     val ratio = ((matchedTitleTokens + matchedProjTokens + matchedDigestTokens).toFloat() / expandedTopicTokens.size.coerceAtLeast(1).toFloat())
                     val imageBoost = if (wantsImage && cand.hasGeneratedImage) 150 else 0
                     val coreBonus = coreDigestHit * 110
-                    baseScore = matchedTitleTokens * 145 + matchedProjTokens * 90 + matchedSummaryTokens * 70 + matchedDigestTokens * 95 + coreBonus + imageBoost + (ratio * 120).toInt()
-                    reason = if (matchedDigestTokens > 0 || (wantsImage && cand.hasGeneratedImage)) "memory_content_match" else "token_overlap"
+                    val hitBonus = cand.matchHits.coerceIn(0, 12) * 55
+                    baseScore = matchedTitleTokens * 145 + matchedProjTokens * 90 + matchedSummaryTokens * 70 + matchedDigestTokens * 95 + coreBonus + imageBoost + hitBonus + (ratio * 120).toInt()
+                    reason = if (matchedDigestTokens > 0 || cand.matchHits > 0 || (wantsImage && cand.hasGeneratedImage)) "memory_content_match" else "token_overlap"
                 } else if (cleanQueryPhrase.length >= 4 && normTitle.length >= 4) {
                     val sim = similarity(cleanQueryPhrase, normTitle)
                     if (sim >= 0.70f) {
@@ -339,8 +403,23 @@ object ChatMatcher {
                 reason = "generated_image_match"
             }
 
+            if (baseScore == 0 && inlineAgentHint != null && contentTokens.isEmpty()) {
+                val candAgent = normalizeAgentAlias(cand.agentName) ?: cand.agentName.uppercase(Locale.ROOT)
+                if (candAgent == inlineAgentHint) {
+                    baseScore = 620
+                    reason = "agent_filter_match"
+                }
+            }
+
             if (baseScore > 0) {
                 var finalScore = baseScore
+                if (inlineAgentHint != null && explicitAgent == null) {
+                    val candAgent = normalizeAgentAlias(cand.agentName) ?: cand.agentName.uppercase(Locale.ROOT)
+                    finalScore += if (candAgent == inlineAgentHint) 280 else -220
+                }
+                if (cand.matchHits > 0 && reason != "memory_content_match") {
+                    finalScore += cand.matchHits.coerceIn(0, 12) * 45
+                }
                 if (timeHint != null) {
                     val diff = kotlin.math.abs(cand.updatedAt - (nowMs - timeHint.targetAgeMs))
                     if (diff <= timeHint.toleranceMs) finalScore += 140

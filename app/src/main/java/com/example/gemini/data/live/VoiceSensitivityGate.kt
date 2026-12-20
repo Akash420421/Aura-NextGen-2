@@ -50,8 +50,8 @@ object VoiceSensitivityGate {
         val bargeInThreshold = if (hasHeadset) {
             speechThreshold
         } else {
-            val dynamicEchoFloor = (0.125f - level * 0.040f).coerceIn(0.085f, 0.145f)
-            maxOf(speechThreshold + 0.018f, dynamicEchoFloor, lastSpeakerPlaybackAmp * 0.58f)
+            val dynamicEchoFloor = (0.105f - level * 0.035f).coerceIn(0.068f, 0.125f)
+            maxOf(speechThreshold + 0.012f, dynamicEchoFloor, lastSpeakerPlaybackAmp * 0.48f)
         }
         return GateThresholds(
             speechThreshold = speechThreshold,

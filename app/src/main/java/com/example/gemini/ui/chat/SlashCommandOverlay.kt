@@ -20,9 +20,10 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
-import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -52,7 +53,7 @@ private data class SlashGroup(val title: String, val icon: ImageVector, val colo
 private fun groupOf(type: String): SlashGroup = when (type) {
     "app" -> SlashGroup("Opens in the app", Icons.AutoMirrored.Outlined.OpenInNew, AgyAccent)
     "command" -> SlashGroup("Commands", Icons.Outlined.Terminal, ClaudeTerracotta)
-    "custom" -> SlashGroup("Custom commands", Icons.Outlined.AutoAwesome, ClaudeTerracotta)
+    "custom" -> SlashGroup("Custom commands", Icons.Outlined.Code, ClaudeTerracotta)
     "plugin" -> SlashGroup("Custom plugins", Icons.Outlined.Extension, AgyAccent)
     else -> SlashGroup("Skills & plugins", Icons.Outlined.Extension, QuotaGreen)
 }
@@ -132,7 +133,7 @@ private fun SlashRow(item: SlashCommandItem, group: SlashGroup, query: String, r
         ) {
             // Custom Aura AI plugins carry their icon file in path
             if (item.type == "plugin" && item.path.isNotBlank()) com.example.gemini.ui.settings.PluginIcon(item.path, 30.dp)
-            else Icon(if (item.type == "skill" && item.pluginName == null) Icons.Outlined.AutoAwesome else group.icon, null, tint = group.color, modifier = Modifier.size(16.dp))
+            else Icon(if (item.type == "skill" && item.pluginName == null) Icons.Outlined.Tune else group.icon, null, tint = group.color, modifier = Modifier.size(16.dp))
         }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {

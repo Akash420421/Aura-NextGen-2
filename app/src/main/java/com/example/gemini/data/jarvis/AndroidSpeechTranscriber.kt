@@ -78,7 +78,22 @@ class AndroidSpeechTranscriber(
         runCatching { recognizer?.startListening(intent) }
     }
 
+    private var networkErrors = 0
+    private var restartRunnable: Runnable? = null
+
+    private fun scheduleRestart(delayMs: Long, recreate: Boolean = false) {
+        restartRunnable?.let { main.removeCallbacks(it) }
+        val r = Runnable {
+            restartRunnable = null
+            if (!active || paused) return@Runnable
+            if (recreate) begin() else listen()
+        }
+        restartRunnable = r
+        main.postDelayed(r, delayMs)
+    }
+
     private fun destroy() {
+        restartRunnable?.let { main.removeCallbacks(it); restartRunnable = null }
         runCatching { recognizer?.cancel() }
         runCatching { recognizer?.destroy() }
         recognizer = null
@@ -103,11 +118,12 @@ class AndroidSpeechTranscriber(
         }
 
         override fun onResults(results: Bundle?) {
+            networkErrors = 0
             val t = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty().ifBlank { lastPartial }
             lastPartial = ""
             if (t.isNotBlank()) onFinal(t)
-            // the recognizer stops after each sentence: go on
-            main.postDelayed({ listen() }, 150)
+            // the recognizer stops after each sentence: go on without overlapping restarts
+            scheduleRestart(220, recreate = false)
         }
 
         override fun onError(error: Int) {
@@ -117,18 +133,25 @@ class AndroidSpeechTranscriber(
                     val t = lastPartial
                     lastPartial = ""
                     if (t.isNotBlank()) onFinal(t)
-                    main.postDelayed({ listen() }, 250)
+                    scheduleRestart(300, recreate = false)
                 }
-                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> main.postDelayed({ begin() }, 600)
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> scheduleRestart(700, recreate = true)
                 SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> {
                     active = false
+                    destroy()
                     this@AndroidSpeechTranscriber.onError("Microphone permission is missing.")
                 }
                 SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER -> {
-                    this@AndroidSpeechTranscriber.onError("Speech recognition needs a connection right now.")
-                    main.postDelayed({ if (active) begin() }, 2000)
+                    networkErrors++
+                    if (networkErrors >= 2) {
+                        active = false
+                        destroy()
+                        this@AndroidSpeechTranscriber.onError("Speech recognition needs a connection right now.")
+                    } else {
+                        scheduleRestart(1800, recreate = true)
+                    }
                 }
-                else -> main.postDelayed({ if (active) begin() }, 500)
+                else -> scheduleRestart(600, recreate = false)
             }
         }
     }

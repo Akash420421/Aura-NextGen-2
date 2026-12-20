@@ -60,7 +60,10 @@ data class ZcodeStatus(
     val signed_in: Boolean = false,
     val active_provider: String? = null,
     val user: ZcodeUser? = null,
-    val credential_secret_ready: Boolean = false
+    val credential_secret_ready: Boolean = false,
+    val web_url: String? = null,
+    val console_url: String? = null,
+    val workspace_dir: String? = null
 )
 
 @Serializable
@@ -246,6 +249,54 @@ class ZcodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
             throw ZcodeRpcException(env?.error ?: "Failed to start ZCode install ($code)")
         }
         return env?.job
+    }
+
+    suspend fun startCliUpdate(): ZcodeCliJob? {
+        val (code, text) = postJson("/cli/update", buildJsonObject {})
+        val env = runCatching { ZcodeJson.decodeFromString(CliJobEnvelope.serializer(), text) }.getOrNull()
+        if (code !in 200..299 || env?.success == false) {
+            throw ZcodeRpcException(env?.error ?: "Failed to start ZCode update ($code)")
+        }
+        return env?.job
+    }
+
+    suspend fun startCliRemove(deleteSettings: Boolean = false): ZcodeCliJob? {
+        val (code, text) = postJson("/cli/remove", buildJsonObject { put("delete_settings", deleteSettings) })
+        val env = runCatching { ZcodeJson.decodeFromString(CliJobEnvelope.serializer(), text) }.getOrNull()
+        if (code !in 200..299 || env?.success == false) {
+            throw ZcodeRpcException(env?.error ?: "Failed to start ZCode removal ($code)")
+        }
+        return env?.job
+    }
+
+    suspend fun getJsonObj(path: String): JsonObject {
+        val (code, text) = getText(path)
+        val obj = runCatching { ZcodeJson.parseToJsonElement(text).obj() }.getOrNull()
+            ?: throw ZcodeRpcException("Invalid response ($code) from $path")
+        if (code !in 200..299 || obj.bool("success") == false) {
+            throw ZcodeRpcException(obj.str("error") ?: "Request failed ($code)")
+        }
+        return obj
+    }
+
+    suspend fun postJsonObj(path: String, body: JsonObject, timeoutSec: Long = 120): JsonObject {
+        val (code, text) = postJson(path, body, timeoutSec = timeoutSec)
+        val obj = runCatching { ZcodeJson.parseToJsonElement(text).obj() }.getOrNull()
+            ?: throw ZcodeRpcException("Invalid response ($code) from $path")
+        if (code !in 200..299 || obj.bool("success") == false) {
+            throw ZcodeRpcException(obj.str("error") ?: "Request failed ($code)")
+        }
+        return obj
+    }
+
+    suspend fun deleteJsonObj(path: String): JsonObject {
+        val (code, text) = deletePath(path)
+        val obj = runCatching { ZcodeJson.parseToJsonElement(text).obj() }.getOrNull()
+            ?: throw ZcodeRpcException("Invalid response ($code) from $path")
+        if (code !in 200..299 || obj.bool("success") == false) {
+            throw ZcodeRpcException(obj.str("error") ?: "Delete failed ($code)")
+        }
+        return obj
     }
 
     suspend fun cliJob(): ZcodeCliJob? {

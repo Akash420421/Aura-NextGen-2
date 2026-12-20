@@ -3,8 +3,10 @@ package zcode
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
@@ -59,12 +61,21 @@ func (m *Manager) handleInstall(w http.ResponseWriter, r *http.Request, tail str
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "job": j.snapshot()})
 		return
 	}
-	if (tail == "install" || tail == "update") && r.Method == http.MethodPost {
+	if (tail == "install" || tail == "update" || tail == "remove") && r.Method == http.MethodPost {
+		var body struct {
+			DeleteSettings bool `json:"delete_settings"`
+		}
+		if tail == "remove" {
+			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil && err != io.EOF {
+				writeJSON(w, http.StatusBadRequest, map[string]interface{}{"success": false, "error": "expected {\"delete_settings\"?}"})
+				return
+			}
+		}
 		m.jobMu.Lock()
 		if m.job != nil && m.job.Running {
 			j := m.job
 			m.jobMu.Unlock()
-			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "job": j.snapshot()})
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": false, "error": "a ZCode install, update, or remove job is already running", "job": j.snapshot()})
 			return
 		}
 		j := &installJob{Kind: tail, Running: true, Started: time.Now()}
@@ -74,7 +85,12 @@ func (m *Manager) handleInstall(w http.ResponseWriter, r *http.Request, tail str
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 			defer cancel()
-			err := m.installRuntime(ctx, j)
+			var err error
+			if tail == "remove" {
+				err = m.removeRuntime(j, body.DeleteSettings)
+			} else {
+				err = m.installRuntime(ctx, j, tail == "update")
+			}
 			code := 0
 			if err != nil {
 				code = 1
@@ -84,6 +100,7 @@ func (m *Manager) handleInstall(w http.ResponseWriter, r *http.Request, tail str
 			j.Running = false
 			j.ExitCode = &code
 			j.mu.Unlock()
+			m.broadcastState("installed", "")
 		}()
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "job": j.snapshot()})
 		return
@@ -91,7 +108,7 @@ func (m *Manager) handleInstall(w http.ResponseWriter, r *http.Request, tail str
 	writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "unknown zcode cli endpoint"})
 }
 
-func (m *Manager) installRuntime(ctx context.Context, j *installJob) error {
+func (m *Manager) installRuntime(ctx context.Context, j *installJob, forceExtract bool) error {
 	if m.android() && runtime.GOARCH != "arm64" {
 		return fmt.Errorf("ZCode runtime on Android supports arm64 devices only (got %s)", runtime.GOARCH)
 	}
@@ -107,7 +124,7 @@ func (m *Manager) installRuntime(ctx context.Context, j *installJob) error {
 	}
 	j.logf("Using Node.js %s (%s)", m.nodeVersion(node), node)
 
-	if err := m.tryExtractStagedRuntime(j); err != nil {
+	if err := m.tryExtractStagedRuntime(j, forceExtract); err != nil {
 		j.logf("Archive check: %v", err)
 	}
 	if _, entry, _, err := m.ResolveRuntime(); err != nil {
@@ -134,16 +151,63 @@ func (m *Manager) installRuntime(ctx context.Context, j *installJob) error {
 	return nil
 }
 
-func (m *Manager) tryExtractStagedRuntime(j *installJob) error {
+func (m *Manager) removeRuntime(j *installJob, deleteSettings bool) error {
+	j.logf("Stopping ZCode app-server...")
+	m.Stop()
+	if m.HomeDir != "" {
+		for _, p := range []string{
+			filepath.Join(m.shareDir(), "current"),
+			filepath.Join(m.shareDir(), "current.tmp"),
+			filepath.Join(m.HomeDir, ".local", "bin", "zcode"),
+		} {
+			if err := os.RemoveAll(p); err != nil {
+				return err
+			}
+			j.logf("Removed %s", p)
+		}
+	}
+	if deleteSettings {
+		for _, p := range []string{
+			m.providerConfigPath(),
+			m.cliConfigPath(),
+			m.authMetaPath(),
+			m.workspaceMetaPath(),
+		} {
+			if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+				return err
+			}
+			j.logf("Removed %s", p)
+		}
+		m.clearLocalOAuthCredentials()
+		m.clearOAuthTokenCache()
+		j.logf("Removed ZCode settings and provider keys.")
+	} else {
+		j.logf("Kept ZCode chats, settings, and provider keys (~/.zcode).")
+	}
+	m.verMu.Lock()
+	m.version = ""
+	m.verBin = ""
+	m.verMu.Unlock()
+	j.logf("ZCode CLI removed.")
+	return nil
+}
+
+func (m *Manager) tryExtractStagedRuntime(j *installJob, force bool) error {
 	if m.HomeDir == "" {
 		return nil
 	}
 	currentEntry := filepath.Join(m.shareDir(), "current", "zcode.cjs")
 	archive := filepath.Join(m.shareDir(), "zcode-runtime.tar.xz")
-	if isRegularFile(currentEntry) {
+	if isRegularFile(currentEntry) && !force {
 		return nil
 	}
 	if !isRegularFile(archive) {
+		if isRegularFile(currentEntry) {
+			if j != nil {
+				j.logf("No staged update archive found; keeping existing runtime and verifying it.")
+			}
+			return nil
+		}
 		return errors.New("staged zcode-runtime.tar.xz not found")
 	}
 	tarBin, err := exec.LookPath("tar")

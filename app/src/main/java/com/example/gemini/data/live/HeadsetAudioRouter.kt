@@ -296,7 +296,7 @@ class HeadsetAudioRouter(
             var hasBtHeadset = false
             var hasWiredHeadset = false
 
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_ALL)
+            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             for (dev in devices) {
                 when (dev.type) {
                     AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
@@ -314,6 +314,10 @@ class HeadsetAudioRouter(
                     }
                 }
             }
+            if (devices.isEmpty()) {
+                hasBtHeadset = runCatching { audioManager.isBluetoothA2dpOn || audioManager.isBluetoothScoOn }.getOrDefault(false)
+                hasWiredHeadset = runCatching { audioManager.isWiredHeadsetOn }.getOrDefault(false)
+            }
 
             cachedIsHeadsetConnected = hasBtHeadset || hasWiredHeadset
             if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
@@ -321,25 +325,20 @@ class HeadsetAudioRouter(
             }
 
             val newInfo = when {
-                hasBtHeadset -> {
-                    Log.i(TAG, "Bluetooth headset detected ($btName). Routing assistant playback cleanly...")
-                    AudioRouteInfo(AudioRouteType.BLUETOOTH, true, btName.ifBlank { "Bluetooth" })
-                }
-                hasWiredHeadset -> {
-                    Log.i(TAG, "Wired/USB headset detected ($wiredName). Routing assistant playback cleanly...")
-                    AudioRouteInfo(AudioRouteType.WIRED, true, wiredName.ifBlank { "Wired Headset" })
-                }
-                else -> {
-                    Log.i(TAG, "No headset connected. Routing loudspeaker without MODE_IN_COMMUNICATION hold.")
-                    AudioRouteInfo(AudioRouteType.SPEAKER, false, "Loudspeaker")
-                }
+                hasBtHeadset -> AudioRouteInfo(AudioRouteType.BLUETOOTH, true, btName.ifBlank { "Bluetooth" })
+                hasWiredHeadset -> AudioRouteInfo(AudioRouteType.WIRED, true, wiredName.ifBlank { "Wired Headset" })
+                else -> AudioRouteInfo(AudioRouteType.SPEAKER, false, "Loudspeaker")
             }
 
+            val routeChanged = newInfo != cachedRouteInfo
             cachedRouteInfo = newInfo
-            VoiceDiagnostics.updateRouteAndEffects(
-                aecStatus = VoiceDiagnostics.snapshot.value.aecStatus,
-                routeLabel = "${newInfo.routeType.name}(${newInfo.deviceName})"
-            )
+            if (routeChanged) {
+                Log.i(TAG, "Audio route updated -> ${newInfo.routeType.name} (${newInfo.deviceName})")
+                VoiceDiagnostics.updateRouteAndEffects(
+                    aecStatus = VoiceDiagnostics.snapshot.value.aecStatus,
+                    routeLabel = "${newInfo.routeType.name}(${newInfo.deviceName})"
+                )
+            }
             onRouteChanged?.invoke(newInfo)
         } catch (e: Exception) {
             Log.e(TAG, "Error configuring audio routing: ${e.message}", e)

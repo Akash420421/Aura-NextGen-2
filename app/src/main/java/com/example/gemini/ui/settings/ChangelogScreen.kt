@@ -59,7 +59,7 @@ private fun ChangeKind.color(): Color = when (this) {
 }
 
 private fun ChangeKind.icon(): ImageVector = when (this) {
-    ChangeKind.NEW -> Icons.Outlined.AutoAwesome
+    ChangeKind.NEW -> Icons.Outlined.NewReleases
     ChangeKind.FIXED -> Icons.Outlined.Build
     ChangeKind.IMPROVED -> Icons.Outlined.Bolt
     ChangeKind.REMOVED -> Icons.Outlined.RemoveCircleOutline

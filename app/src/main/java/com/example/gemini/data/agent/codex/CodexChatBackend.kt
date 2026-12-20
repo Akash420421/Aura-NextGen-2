@@ -66,6 +66,16 @@ enum class CodexState(val label: String) {
 /** The signed-in account (`account/read`). */
 data class CodexAccount(val type: String, val email: String?, val plan: String?)
 
+/** One skill returned by Codex's own `skills/list`. */
+data class CodexSkillInfo(
+    val name: String,
+    val description: String,
+    val path: String,
+    val scope: String,
+    val enabled: Boolean,
+    val pluginId: String? = null
+)
+
 /** One usage-limit window (`account/rateLimits/read`): share used, its length and when it resets (epoch seconds). */
 data class CodexLimitWindow(val usedPercent: Double, val windowMinutes: Long?, val resetsAt: Long?)
 
@@ -213,6 +223,13 @@ class CodexChatBackend(
     private val _slashCommands = MutableStateFlow(BUILTIN_COMMANDS)
     /** Codex's commands and the skills it has, for the "/" menu of a Codex chat. */
     val slashCommands: StateFlow<List<com.example.gemini.data.remote.SlashCommandItem>> = _slashCommands.asStateFlow()
+    private val _skillsList = MutableStateFlow<List<CodexSkillInfo>>(emptyList())
+    /** Full skill inventory from Codex's own `skills/list` (user, repo, plugin, and system scopes). */
+    val skillsList: StateFlow<List<CodexSkillInfo>> = _skillsList.asStateFlow()
+    private val _skillsLoading = MutableStateFlow(false)
+    val skillsLoading: StateFlow<Boolean> = _skillsLoading.asStateFlow()
+    private val _skillsError = MutableStateFlow<String?>(null)
+    val skillsError: StateFlow<String?> = _skillsError.asStateFlow()
     // skill name → SKILL.md path (a "/name" message is sent as that skill)
     @Volatile private var skillPaths: Map<String, String> = emptyMap()
 
@@ -235,6 +252,7 @@ class CodexChatBackend(
     private val _mcpError = MutableStateFlow<String?>(null)
     val mcpError: StateFlow<String?> = _mcpError.asStateFlow()
     private var mcpProbeJob: Job? = null
+    private var mcpRefreshSeq: Long = 0L
     private var mcpLastRefreshMs: Long = 0L
 
     private val _toasts = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -1396,33 +1414,100 @@ class CodexChatBackend(
     }
 
     private var skillsJob: Job? = null
+    private var skillsRefreshSeq: Long = 0L
+
+    private fun activeCwdPath(): String? =
+        store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX }?.let { workspacePath(it) }
+            ?: com.example.gemini.data.daemon.TermuxDaemonManager.activeProject.value?.path?.removePrefix("file://")?.takeIf { it.startsWith("/") }
 
     /**
-     * Codex's skills (`skills/list`) for the "/" menu: the user's, the plugins' and the open chat's project ones (else the
-     * active project's). [force] makes Codex read the skill folders again (a skill was added, or the menu opened).
+     * Lists plugins from Codex (`plugin/list`), including workspace-scoped marketplaces when a project is active.
+     * Pass [forceRefetch] = true when the user triggers a manual refresh.
+     */
+    suspend fun listPlugins(forceRefetch: Boolean = false): Result<JsonElement> {
+        val cwd = activeCwdPath()
+        return client.rpc("plugin/list", buildJsonObject {
+            cwd?.let { put("cwds", JsonArray(listOf(JsonPrimitive(it)))) }
+            if (forceRefetch) put("forceRefetch", true)
+        }, timeoutMs = 90_000)
+    }
+
+    /**
+     * Codex's skills (`skills/list`) for the "/" menu and Codex Skills screen: user, repo, plugin, and system skills.
+     * [force] makes Codex re-scan the skill folders from disk.
      */
     fun refreshSkills(force: Boolean = true) {
         skillsJob?.cancel()
+        val seq = ++skillsRefreshSeq
         skillsJob = backendScope.launch {
-            val cwd = store.currentConversation.value?.takeIf { it.agent == AgentKind.CODEX }?.let { workspacePath(it) }
-                ?: com.example.gemini.data.daemon.TermuxDaemonManager.activeProject.value?.path?.removePrefix("file://")?.takeIf { it.startsWith("/") }
-            val res = client.rpc("skills/list", buildJsonObject {
-                cwd?.let { put("cwds", JsonArray(listOf(JsonPrimitive(it)))) }
-                if (force) put("forceReload", true)
-            }).getOrNull() ?: return@launch
-            val skills = res.obj().a("data").orEmpty().mapNotNull { it.obj() }.flatMap { e -> e.a("skills").orEmpty().mapNotNull { it.obj() } }
-                .filter { it.str("enabled") != "false" }
-                .distinctBy { it.str("name") }
-            skillPaths = skills.mapNotNull { sk -> sk.str("name")?.let { n -> sk.str("path")?.let { n to it } } }.toMap()
-            _slashCommands.value = BUILTIN_COMMANDS + skills.mapNotNull { sk ->
-                val n = sk.str("name") ?: return@mapNotNull null
-                com.example.gemini.data.remote.SlashCommandItem(
-                    name = n, command = "/$n",
-                    description = sk.str("shortDescription")?.ifBlank { null } ?: sk.str("description").orEmpty(),
-                    type = "skill", argumentHint = "what to do"
-                )
+            _skillsLoading.value = true
+            try {
+                val cwd = activeCwdPath()
+                val res = client.rpc("skills/list", buildJsonObject {
+                    cwd?.let { put("cwds", JsonArray(listOf(JsonPrimitive(it)))) }
+                    if (force) put("forceReload", true)
+                }, timeoutMs = 30_000)
+                if (res.isFailure) {
+                    val err = res.exceptionOrNull()
+                    if (err !is kotlinx.coroutines.CancellationException) {
+                        val msg = err?.message ?: "Could not load Codex skills"
+                        Log.w(TAG, "skills/list failed: $msg")
+                        _skillsError.value = msg
+                    }
+                    return@launch
+                }
+                val entries = res.getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() }
+                val loadErrors = entries.flatMap { e ->
+                    e.a("errors").orEmpty().mapNotNull { errObj ->
+                        val o = errObj.obj()
+                        o.str("message")?.takeIf { it.isNotBlank() }?.let { msg ->
+                            val p = o.str("path")?.substringAfterLast('/')
+                            if (p.isNullOrBlank()) msg else "$p: $msg"
+                        }
+                    }
+                }
+                val allSkills = entries.flatMap { e -> e.a("skills").orEmpty().mapNotNull { it.obj() } }
+                    .distinctBy { (it.str("path").orEmpty()) + "|" + (it.str("name").orEmpty()) }
+                val parsedInfos = allSkills.mapNotNull { sk ->
+                    val name = sk.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    val ui = sk.o("interface")
+                    CodexSkillInfo(
+                        name = name,
+                        description = ui.str("shortDescription")?.ifBlank { null }
+                            ?: sk.str("shortDescription")?.ifBlank { null }
+                            ?: sk.str("description").orEmpty(),
+                        path = sk.str("path").orEmpty(),
+                        scope = sk.str("scope").orEmpty().ifBlank { "user" },
+                        enabled = sk.str("enabled") != "false",
+                        pluginId = sk.str("pluginId")?.takeIf { it.isNotBlank() }
+                    )
+                }.sortedWith(compareBy<CodexSkillInfo> { !it.enabled }.thenBy { it.scope == "system" }.thenBy { it.name.lowercase() })
+                _skillsList.value = parsedInfos
+                _skillsError.value = loadErrors.takeIf { it.isNotEmpty() }?.joinToString(" · ")
+                val enabledSkills = parsedInfos.filter { it.enabled }.distinctBy { it.name }
+                skillPaths = enabledSkills.mapNotNull { sk -> sk.path.takeIf { it.isNotBlank() }?.let { sk.name to it } }.toMap()
+                _slashCommands.value = BUILTIN_COMMANDS + enabledSkills.map { sk ->
+                    com.example.gemini.data.remote.SlashCommandItem(
+                        name = sk.name, command = "/${sk.name}",
+                        description = sk.description,
+                        type = "skill", argumentHint = "what to do"
+                    )
+                }
+            } finally {
+                if (skillsRefreshSeq == seq) _skillsLoading.value = false
             }
         }
+    }
+
+    /** Enables or disables a Codex skill directly via `skills/config/write`, then refreshes the live skill list. */
+    suspend fun setCodexSkillEnabled(name: String? = null, path: String? = null, enabled: Boolean): Result<Unit> = runCatching {
+        if (name.isNullOrBlank() && path.isNullOrBlank()) throw IllegalArgumentException("Skill name or path is required")
+        client.rpc("skills/config/write", buildJsonObject {
+            put("enabled", enabled)
+            path?.takeIf { it.isNotBlank() }?.let { put("path", it) }
+                ?: name?.takeIf { it.isNotBlank() }?.let { put("name", it) }
+        }, timeoutMs = 15_000).getOrThrow()
+        refreshSkills(force = true)
     }
 
     /** Runs a Codex command typed as a message ("/compact", "/review …", "/plan …", "/fork"); false when it is not one. */
@@ -1571,7 +1656,7 @@ class CodexChatBackend(
     /**
      * Non-blocking two-phase MCP refresh:
      * 1) Instant `config/read` updates `_mcpServers` immediately preserving prior status (no `Servers (0)` flicker).
-     * 2) Background `mcpServerStatus/list` (15s timeout) merges live status & tool counts cleanly.
+     * 2) Background paginated `mcpServerStatus/list` (30s timeout per page) merges live status & tool counts cleanly.
      */
     fun refreshMcpServers(includeLiveProbe: Boolean = true, force: Boolean = false) {
         val now = System.currentTimeMillis()
@@ -1579,6 +1664,7 @@ class CodexChatBackend(
             return
         }
         mcpProbeJob?.cancel()
+        val seq = ++mcpRefreshSeq
         mcpProbeJob = backendScope.launch {
             _mcpLoading.value = true
             try {
@@ -1595,38 +1681,59 @@ class CodexChatBackend(
                     saveMcpSnapshot(immediate)
                     mcpLastRefreshMs = System.currentTimeMillis()
                 } else {
-                    cfgRes.exceptionOrNull()?.let { _mcpError.value = it.message }
+                    val err = cfgRes.exceptionOrNull()
+                    if (err !is kotlinx.coroutines.CancellationException && err != null) {
+                        _mcpError.value = err.message ?: "Could not read MCP config"
+                    }
                 }
 
                 if (includeLiveProbe && cfgObj != null) {
-                    val liveParams = buildJsonObject {
-                        put("detail", "toolsAndAuthOnly")
-                        wantedId?.takeIf { it.isNotBlank() }?.let { put("threadId", it) }
-                    }
-                    val liveRes = client.rpc(
-                        "mcpServerStatus/list",
-                        liveParams,
-                        timeoutMs = 15_000
-                    )
-                    val live = liveRes.getOrNull().obj().a("data").orEmpty()
-                    if (live.isNotEmpty()) {
-                        val updated = CodexMcpCache.mergeLiveStatus(_mcpServers.value, live)
-                        _mcpServers.value = updated
-                        saveMcpSnapshot(updated)
-                        mcpLastRefreshMs = System.currentTimeMillis()
+                    val realThreadId = wantedId?.takeIf { !it.startsWith("codex-new-") && it in createdSnapshot() }
+                    val liveRes = fetchMcpStatusPages(realThreadId)
+                    if (liveRes.isSuccess) {
+                        val live = liveRes.getOrNull().orEmpty()
+                        if (live.isNotEmpty()) {
+                            val updated = CodexMcpCache.mergeLiveStatus(_mcpServers.value, live)
+                            _mcpServers.value = updated
+                            saveMcpSnapshot(updated)
+                            mcpLastRefreshMs = System.currentTimeMillis()
+                        }
                     } else {
-                        liveRes.exceptionOrNull()?.let { err ->
-                            android.util.Log.w(TAG, "mcpServerStatus/list failed: ${err.message}")
+                        val err = liveRes.exceptionOrNull()
+                        if (err !is kotlinx.coroutines.CancellationException && err != null) {
+                            Log.w(TAG, "mcpServerStatus/list failed: ${err.message}")
+                            if (force || _mcpServers.value.none { it.status == "connected" }) {
+                                _mcpError.value = "Live status check failed: ${err.message}"
+                            }
                         }
                     }
                 }
             } finally {
-                _mcpLoading.value = false
+                if (mcpRefreshSeq == seq) _mcpLoading.value = false
             }
         }
     }
 
-    /** The MCP servers in Codex's config (`mcp_servers`), with their live state (15s timeout). */
+    private suspend fun fetchMcpStatusPages(threadId: String?): Result<List<JsonElement>> = runCatching {
+        val collected = mutableListOf<JsonElement>()
+        var cursor: String? = null
+        var pages = 0
+        do {
+            val params = buildJsonObject {
+                put("detail", "toolsAndAuthOnly")
+                put("limit", 50)
+                threadId?.takeIf { it.isNotBlank() }?.let { put("threadId", it) }
+                cursor?.takeIf { it.isNotBlank() }?.let { put("cursor", it) }
+            }
+            val page = client.rpc("mcpServerStatus/list", params, timeoutMs = 30_000).getOrThrow().obj()
+            collected.addAll(page.a("data").orEmpty())
+            cursor = page.str("nextCursor")?.takeIf { it.isNotBlank() }
+            pages++
+        } while (cursor != null && pages < 5)
+        collected
+    }
+
+    /** The MCP servers in Codex's config (`mcp_servers`), with their live state (paginated, 30s timeout per page). */
     suspend fun mcpList(): Result<List<McpServer>> = runCatching {
         val cfg = client.rpc("config/read", buildJsonObject { put("includeLayers", false) })
             .getOrThrow().obj().o("config").o("mcp_servers") ?: JsonObject(emptyMap())
@@ -1635,12 +1742,7 @@ class CodexChatBackend(
         _mcpError.value = null
         saveMcpSnapshot(configOnly)
 
-        val live = client.rpc(
-            "mcpServerStatus/list",
-            buildJsonObject { put("detail", "toolsAndAuthOnly") },
-            timeoutMs = 15_000
-        ).getOrNull().obj().a("data").orEmpty()
-
+        val live = fetchMcpStatusPages(null).getOrNull().orEmpty()
         val merged = CodexMcpCache.mergeLiveStatus(configOnly, live)
         _mcpServers.value = merged
         saveMcpSnapshot(merged)
@@ -1662,8 +1764,14 @@ class CodexChatBackend(
             put("edits", JsonArray(listOf(buildJsonObject { put("keyPath", "mcp_servers.$name"); put("value", value); put("mergeStrategy", "replace") })))
             put("reloadUserConfig", true)
         }).getOrThrow()
-        client.rpc("config/mcpServer/reload")
+        val reloadRes = client.rpc("config/mcpServer/reload", timeoutMs = 30_000)
         refreshMcpServers(includeLiveProbe = true, force = true)
+        reloadRes.onFailure { err ->
+            val msg = "Saved to config, but MCP reload failed: ${err.message ?: "unknown error"}"
+            Log.w(TAG, msg)
+            _mcpError.value = msg
+            throw err
+        }
     }
 
     /** Adds (or replaces) a local MCP server (a command Codex starts) for every Codex chat. */
@@ -1688,8 +1796,14 @@ class CodexChatBackend(
     /** Turns server [name] off or on for every Codex chat (`enabled` of its entry in config.toml). */
     suspend fun setMcpEnabled(name: String, enabled: Boolean): Result<Unit> = runCatching {
         writeConfigValue("mcp_servers.$name.enabled", JsonPrimitive(enabled))
-        client.rpc("config/mcpServer/reload")
+        val reloadRes = client.rpc("config/mcpServer/reload", timeoutMs = 30_000)
         refreshMcpServers(includeLiveProbe = true, force = true)
+        reloadRes.onFailure { err ->
+            val msg = "Saved to config, but MCP reload failed: ${err.message ?: "unknown error"}"
+            Log.w(TAG, msg)
+            _mcpError.value = msg
+            throw err
+        }
     }
 
     /** Turns installed plugin [pluginId] (name@marketplace) off or on: `[plugins."<id>"] enabled` in config.toml. */
@@ -1926,6 +2040,38 @@ class CodexChatBackend(
             }
             "thread/started", "thread/archived", "thread/unarchived", "thread/deleted" -> scheduleRefresh()
             "skills/changed" -> refreshSkills(force = false)
+            "mcpServer/startupStatus/updated" -> {
+                val name = p.str("name")?.takeIf { it.isNotBlank() }
+                val rawStatus = p.str("status")
+                if (name != null && rawStatus != null) {
+                    val failureReason = p.str("failureReason")
+                    val errText = p.str("error")?.takeIf { it.isNotBlank() }
+                    var updated = false
+                    val nextList = _mcpServers.value.map { srv ->
+                        if (srv.name != name || srv.status == "disabled") return@map srv
+                        val nextStatus = when (rawStatus) {
+                            "ready" -> "connected"
+                            "starting" -> if (srv.status == "connected") "connected" else "starting"
+                            "failed" -> if (failureReason == "reauthenticationRequired") "authenticationRequired" else "failed"
+                            "cancelled" -> if (srv.status == "connected") "connected" else "cancelled"
+                            else -> srv.status
+                        }
+                        val nextErr = when (nextStatus) {
+                            "connected" -> null
+                            "starting" -> srv.error
+                            else -> errText ?: srv.error
+                        }
+                        if (nextStatus != srv.status || nextErr != srv.error) {
+                            updated = true
+                            srv.copy(status = nextStatus, error = nextErr)
+                        } else srv
+                    }
+                    if (updated) {
+                        _mcpServers.value = nextList
+                        saveMcpSnapshot(nextList)
+                    }
+                }
+            }
             "thread/name/updated" -> if (tid != null) p.str("threadName")?.let { applyTitle(tid, it) }
             "account/rateLimits/updated" -> limitsOf(p.o("rateLimits"))?.let { _rateLimits.value = it }
             "account/updated" -> backendScope.launch { refreshAccount() }
