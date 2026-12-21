@@ -104,12 +104,12 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     /** A cold app-server start can take a while on a phone (the bridge waits up to 45 s). */
     private val client by lazy { bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
 
-    private const val MAX_RPC_RESPONSE_BYTES = 16 * 1024 * 1024
+    private val maxRpcResponseBytes = 16 * 1024 * 1024
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { resp ->
             val contentLen = resp.body?.contentLength() ?: -1L
-            if (contentLen > MAX_RPC_RESPONSE_BYTES) {
+            if (contentLen > maxRpcResponseBytes) {
                 error("Response too large (${contentLen / (1024 * 1024)} MB). Use the lightweight endpoint.")
             }
             val stream = resp.body?.byteStream()
@@ -121,7 +121,7 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
                     val n = stream.read(buf)
                     if (n <= 0) break
                     total += n
-                    if (total > MAX_RPC_RESPONSE_BYTES) {
+                    if (total > maxRpcResponseBytes) {
                         error("Response exceeded 16 MB safety limit.")
                     }
                     out.write(buf, 0, n)
