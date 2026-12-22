@@ -375,7 +375,7 @@ fun aiStudioStatusEntry(
     com.example.gemini.data.agent.aistudio.Status.LOADING -> AgentStatusEntry(
         agent = AgentKind.AI_STUDIO,
         label = "Loading",
-        color = SystemStatus.CHECKING.dotColor,
+        color = SystemStatus.CHECKING_AUTH.dotColor,
         detail = "Loading Google AI Studio Build page…",
         pending = true
     )
@@ -397,7 +397,7 @@ fun aiStudioStatusEntry(
     com.example.gemini.data.agent.aistudio.Status.IDLE -> AgentStatusEntry(
         agent = AgentKind.AI_STUDIO,
         label = "Idle",
-        color = SystemStatus.CHECKING.dotColor,
+        color = SystemStatus.OFFLINE.dotColor,
         detail = "Opens silently when you select AI Studio.",
         action = AgentStatusAction("Settings", onConfigure)
     )
