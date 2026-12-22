@@ -96,6 +96,9 @@ class AiStudioChatBackend(
     private val _isRefreshingModels = MutableStateFlow(false)
     val isRefreshingModels: StateFlow<Boolean> = _isRefreshingModels.asStateFlow()
 
+    private val _isExportingZip = MutableStateFlow(false)
+    val isExportingZip: StateFlow<Boolean> = _isExportingZip.asStateFlow()
+
     val isCurrentChatActivelyRunning: StateFlow<Boolean> = _isStreaming.asStateFlow()
 
     val bridgeState: StateFlow<AiStudioBridgeState> = bridge.state
@@ -222,9 +225,56 @@ class AiStudioChatBackend(
     }
 
     fun selectMode(mode: AiStudioMode) {
-        if (mode.locked) return
         prefs.setSelectedMode(mode)
         bridge.setMode(mode)
+    }
+
+    fun closeOverlays() {
+        bridge.closeOverlays()
+    }
+
+    /** Directly invokes AI Studio's `Code -> Export -> Download as .zip file` flow from Aura's chat bar button. */
+    fun downloadProjectZip() {
+        if (_isExportingZip.value) return
+        val conv = ensureConversation()
+        val now = System.currentTimeMillis()
+        if (_isStreaming.value) stopStreaming()
+        val userMsg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            conversationId = conv.id,
+            role = MessageRole.USER,
+            content = "Download ZIP",
+            createdAt = now
+        )
+        val assistantId = UUID.randomUUID().toString()
+        val assistantMsg = ChatMessage(
+            id = assistantId,
+            conversationId = conv.id,
+            role = MessageRole.ASSISTANT,
+            content = "",
+            thoughtText = "Opening Code tab and triggering Export → Download as .zip file…",
+            isStreaming = true,
+            modelId = prefs.selectedModelId.value,
+            createdAt = now + 1L
+        )
+        activeAssistantMessageId = assistantId
+        activeTurnStartedAt = now
+        activeThoughtStartedAt = now
+        userCancelledActiveTurn = false
+        _conversationError.value = null
+        _messages.value = _messages.value + userMsg + assistantMsg
+        _isStreaming.value = true
+        _isExportingZip.value = true
+        touchConversation(conv, now, isRunning = true)
+        persistToDisk()
+        attentionReporter("working", now, 0L, "", "")
+        scope.launch {
+            try {
+                runLocalDelegation(AiStudioIntent.SOURCE_EXPORT)
+            } finally {
+                _isExportingZip.value = false
+            }
+        }
     }
 
     fun signOut() {
@@ -503,10 +553,8 @@ class AiStudioChatBackend(
     private suspend fun runLocalDelegation(intent: AiStudioIntent) {
         val worker = localWorker
         if (worker == null) {
-            abortActiveAssistant(
-                "Local preview/export worker is not available on this device.",
-                dropEmptyAssistant = true
-            )
+            appendAssistantDelta("Local preview/export worker is not available on this device.")
+            finishActiveAssistant()
             return
         }
         val thoughts = mutableListOf<String>()
@@ -520,17 +568,16 @@ class AiStudioChatBackend(
                 if (intent == AiStudioIntent.LOCAL_PREVIEW)
                     "Delegating live localhost preview to local workspace worker…"
                 else
-                    "Delegating source-code ZIP export to local workspace worker…"
+                    "Exporting project archive via AI Studio Code → Export → Download as .zip file…"
             )
             logStep("Opening Code tab and exporting ZIP archive from AI Studio…")
             val zipRes = bridge.exportProjectZip(exportsDir)
             if (zipRes.isFailure) {
                 val err = zipRes.exceptionOrNull()?.message ?: "Could not export ZIP from AI Studio"
                 logStep("ZIP export failed: $err", done = true)
-                abortActiveAssistant(
-                    "Could not export the AI Studio project ZIP automatically ($err). Open your built website project in AI Studio and try again.",
-                    dropEmptyAssistant = false
-                )
+                val friendly = "Could not export the AI Studio project ZIP automatically ($err). Make sure your built website project is ready in AI Studio and try again."
+                appendAssistantDelta(friendly)
+                abortActiveAssistant(friendly, dropEmptyAssistant = false)
                 return
             }
             val zipFile = zipRes.getOrThrow()
@@ -589,6 +636,7 @@ class AiStudioChatBackend(
         } catch (e: Exception) {
             val msg = e.message ?: "Local worker delegation error"
             logStep("Error: $msg", done = true)
+            appendAssistantDelta("Local export/preview failed: $msg")
             abortActiveAssistant(msg, dropEmptyAssistant = false)
         }
     }

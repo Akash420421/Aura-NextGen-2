@@ -1,8 +1,11 @@
 {
-  "version_code": 289,
-  "version_name": "2.4.49",
+  "version_code": 290,
+  "version_name": "2.4.50",
   "min_supported_version_code": 1,
   "changelog": [
+    "AI Studio Build/Plan mode cleanup: renamed Default mode to Build (selected by default), removed Max mode, and stripped `(Default)` suffix from Gemini Helium model labels",
+    "AI Studio direct Download ZIP button & Export fix: added a `Download ZIP` chip in the chat bar (visible once a website project is open/exportable) that triggers `Code -> Export -> Download as .zip file` directly; fixed `clickExportZipScript()` so it targets `button.export-menu-button` / `Download as .zip file` instead of chat-reply snippet `Download code` buttons",
+    "AI Studio 55 fixes: expanded Hinglish/English intent router (`open in browser`, `iska code de`, `zip banaa kar file de do`), wrote visible error messages into assistant chat content on export failures, opened `button[aria-label='Settings']` sliding panel for Versions / Custom instructions / Integrations (`ms-integration-card` card-click, `ms-settings-versions-panel` spinner wait + inline restore fallback), closed leftover GitHub/Settings overlays, expanded collapsed `activity-summary-toggle` trace steps, preserved markdown/code-block newlines via DOM walker, and read `.using-key-badge` without clobbering cached email",
     "AI Studio Phases 1-4: cleaned chat strip (removed Open AI Studio, Import GitHub and orange warning line), added inline cycling model chip (long-press opens full sheet) and Default / Plan / Max (Locked) mode picker synced to `button.mode-selector-button` / `button.mode-stop`",
     "AI Studio Settings & Auth polish: Sign in/Sign out toggle with cookie/session cleanup, cached Plan & Account reading `.account-switcher-text` + `.navbar-badge` on mobile and desktop (no flicker or missing Pro Trial badge), hidden Build Page URL field, fixed Import from GitHub label, and moved Open AI Studio to the bottom card",
     "AI Studio Persistence, Thinking & Notifications: captures thinking/work steps into ThinkingAccordion, persists messages and thoughts mid-stream and on backgrounding, keeps active turns running when switching chats without hijacking the open chat, and wires completion/error alerts through AttentionHub and AgentNotifier",

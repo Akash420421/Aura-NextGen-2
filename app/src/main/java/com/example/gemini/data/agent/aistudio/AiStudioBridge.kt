@@ -39,7 +39,9 @@ data class AiStudioBridgeState(
     val error: String? = null,
     val currentUrl: String = AiStudioPreferences.DEFAULT_URL,
     /** Non-null when the page is fine but the latest send/reply failed (shown inline in chat). */
-    val turnError: String? = null
+    val turnError: String? = null,
+    /** True when an AI Studio project with Code/Export ZIP controls is currently open. */
+    val hasExportableProject: Boolean = false
 )
 
 /** Abstraction over the hidden WebView tab so `AiStudioBridge` stays decoupled and testable. */
@@ -189,6 +191,7 @@ interface AiStudioClient {
     suspend fun toggleIntegration(index: Int): Result<Unit> = Result.success(Unit)
     suspend fun exportProjectZip(targetDir: java.io.File): Result<java.io.File> =
         Result.failure(IllegalStateException("ZIP export is unavailable"))
+    fun closeOverlays() {}
     fun dispose()
 }
 
@@ -576,7 +579,7 @@ class AiStudioBridge(
                     applyModelIfNeeded(activeTab, selectedModel)
                 }
                 val selectedMode = prefs.selectedMode.value
-                if (!selectedMode.locked && appliedMode != selectedMode) {
+                if (appliedMode != selectedMode) {
                     applyModeBestEffort(activeTab, selectedMode)
                 }
 
@@ -610,7 +613,9 @@ class AiStudioBridge(
                     }
                     if (isAiStudioHost(curUrl) && curUrl != loadedUrl) {
                         loadedUrl = curUrl
-                        _state.value = _state.value.copy(currentUrl = curUrl)
+                        val exportable = driver.evaluateJs(activeTab, AiStudioPageScript.hasExportableProjectScript())
+                            .getOrNull()?.trim() == "true"
+                        _state.value = _state.value.copy(currentUrl = curUrl, hasExportableProject = exportable)
                     }
                     val subRaw = driver.evaluateJs(activeTab, AiStudioPageScript.submitScript()).getOrNull().orEmpty()
                     val subRes = AiStudioPageScript.parseScriptResult(subRaw)
@@ -648,7 +653,9 @@ class AiStudioBridge(
                     }
                     if (isAiStudioHost(curUrl) && curUrl != loadedUrl) {
                         loadedUrl = curUrl
-                        _state.value = _state.value.copy(currentUrl = curUrl)
+                        val exportable = driver.evaluateJs(activeTab, AiStudioPageScript.hasExportableProjectScript())
+                            .getOrNull()?.trim() == "true"
+                        _state.value = _state.value.copy(currentUrl = curUrl, hasExportableProject = exportable)
                     }
 
                     // Landing -> /app/apps/<id> navigations destroy the old document; re-inject capture.
@@ -697,6 +704,9 @@ class AiStudioBridge(
                     }
                 }
                 runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.disarmCaptureScript()) }
+                val exportableAfterTurn = driver.evaluateJs(activeTab, AiStudioPageScript.hasExportableProjectScript())
+                    .getOrNull()?.trim() == "true"
+                _state.value = _state.value.copy(hasExportableProject = exportableAfterTurn)
                 _done.emit(Unit)
             } catch (e: CancellationException) {
                 throw e
@@ -753,7 +763,6 @@ class AiStudioBridge(
     }
 
     override fun setMode(mode: AiStudioMode) {
-        if (mode.locked) return
         prefs.setSelectedMode(mode)
         val activeTab = tabId ?: return
         if (_state.value.status != Status.READY) return
@@ -764,7 +773,6 @@ class AiStudioBridge(
     }
 
     private suspend fun applyModeBestEffort(activeTab: String, mode: AiStudioMode): Boolean {
-        if (mode.locked) return false
         for (attempt in 0 until 4) {
             val raw = driver.evaluateJs(activeTab, AiStudioPageScript.setModeScript(mode.id)).getOrNull().orEmpty()
             val res = AiStudioPageScript.parseScriptResult(raw)
@@ -796,7 +804,8 @@ class AiStudioBridge(
             status = Status.NEEDS_SIGNIN,
             plan = null,
             error = "Signed out of Google AI Studio. Sign in to continue.",
-            turnError = null
+            turnError = null,
+            hasExportableProject = false
         )
     }
 
@@ -900,7 +909,14 @@ class AiStudioBridge(
         delay(800L)
         driver.getTabUrl(activeTab)?.takeIf { isAiStudioHost(it) }?.let { updatedUrl ->
             loadedUrl = updatedUrl
-            _state.value = _state.value.copy(currentUrl = updatedUrl, status = Status.READY, error = null)
+            val exportable = driver.evaluateJs(activeTab, AiStudioPageScript.hasExportableProjectScript())
+                .getOrNull()?.trim() == "true"
+            _state.value = _state.value.copy(
+                currentUrl = updatedUrl,
+                status = Status.READY,
+                error = null,
+                hasExportableProject = exportable
+            )
         }
         Result.success(Unit)
     }
@@ -909,20 +925,52 @@ class AiStudioBridge(
         openImportInBrowser()
     }
 
+    override fun closeOverlays() {
+        val activeTab = tabId ?: return
+        val url = driver.getTabUrl(activeTab) ?: return
+        if (driver.isGoogleSignInUrl(url) || !isAiStudioHost(url)) return
+        scope.launch {
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+        }
+    }
+
+    private suspend fun openSettingsSectionLocked(activeTab: String, section: String): Boolean {
+        for (attempt in 0 until 8) {
+            val raw = driver.evaluateJs(activeTab, AiStudioPageScript.openSettingsPanelScript(section)).getOrNull().orEmpty()
+            val res = AiStudioPageScript.parseScriptResult(raw)
+            if (res.ok) return true
+            if (!res.pending) return false
+            delay(280L)
+        }
+        return false
+    }
+
     override suspend fun loadVersions(): Result<List<AiStudioVersionItem>> = pageMutex.withLock {
         val activeTab = ensureReadyTabForActionLocked()
             ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "Open a project in AI Studio first"))
-        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("versions"))
-        delay(450L)
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+        delay(150L)
+        if (!openSettingsSectionLocked(activeTab, "versions")) {
+            return@withLock Result.failure(IllegalStateException("Open a built website project first to view Versions."))
+        }
+        for (tick in 0 until 16) {
+            val loading = driver.evaluateJs(activeTab, AiStudioPageScript.versionsLoadingScript()).getOrNull()?.trim() == "true"
+            if (!loading) break
+            delay(250L)
+        }
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readVersionsScript()).getOrNull().orEmpty()
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
         Result.success(AiStudioPageScript.parseVersionsJson(raw))
     }
 
     override suspend fun restoreVersion(index: Int): Result<Unit> = pageMutex.withLock {
         val activeTab = tabId ?: return@withLock Result.failure(IllegalStateException("AI Studio tab not ready"))
+        openSettingsSectionLocked(activeTab, "versions")
+        delay(350L)
         val res = AiStudioPageScript.parseScriptResult(
             driver.evaluateJs(activeTab, AiStudioPageScript.restoreVersionScript(index)).getOrNull().orEmpty()
         )
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
         if (res.ok) Result.success(Unit)
         else Result.failure(IllegalStateException(res.error ?: "Failed to restore version"))
     }
@@ -930,10 +978,15 @@ class AiStudioBridge(
     override suspend fun loadInstructions(): Result<String> = pageMutex.withLock {
         val activeTab = ensureReadyTabForActionLocked()
             ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab not ready"))
-        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("instructions"))
-        delay(400L)
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+        delay(150L)
+        if (!openSettingsSectionLocked(activeTab, "instructions")) {
+            return@withLock Result.success(prefs.customInstructions.value)
+        }
+        delay(250L)
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readInstructionsScript()).getOrNull().orEmpty()
         val parsed = AiStudioPageScript.parseInstructionsJson(raw)
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
         if (parsed != null) {
             prefs.setCustomInstructions(parsed)
             Result.success(parsed)
@@ -946,13 +999,17 @@ class AiStudioBridge(
         prefs.setCustomInstructions(text)
         val activeTab = ensureReadyTabForActionLocked()
             ?: return@withLock Result.success(Unit) // Stored locally even before tab connects.
-        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("instructions"))
-        delay(350L)
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+        delay(150L)
+        if (!openSettingsSectionLocked(activeTab, "instructions")) {
+            return@withLock Result.failure(IllegalStateException("Saved locally; open a project to sync instructions to AI Studio."))
+        }
+        delay(250L)
         val res = AiStudioPageScript.parseScriptResult(
             driver.evaluateJs(activeTab, AiStudioPageScript.saveInstructionsScript(text)).getOrNull().orEmpty()
         )
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
         if (res.ok) {
-            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
             Result.success(Unit)
         } else {
             Result.failure(IllegalStateException(res.error ?: "Saved locally; page instructions field was not found"))
@@ -962,14 +1019,21 @@ class AiStudioBridge(
     override suspend fun loadIntegrations(): Result<List<AiStudioIntegrationItem>> = pageMutex.withLock {
         val activeTab = ensureReadyTabForActionLocked()
             ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab not ready"))
-        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("integrations"))
-        delay(450L)
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+        delay(150L)
+        if (!openSettingsSectionLocked(activeTab, "integrations")) {
+            return@withLock Result.failure(IllegalStateException("Open a built website project first to view Integrations."))
+        }
+        delay(350L)
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readIntegrationsScript()).getOrNull().orEmpty()
+        runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
         Result.success(AiStudioPageScript.parseIntegrationsJson(raw))
     }
 
     override suspend fun toggleIntegration(index: Int): Result<Unit> = pageMutex.withLock {
         val activeTab = tabId ?: return@withLock Result.failure(IllegalStateException("AI Studio tab not ready"))
+        openSettingsSectionLocked(activeTab, "integrations")
+        delay(300L)
         val res = AiStudioPageScript.parseScriptResult(
             driver.evaluateJs(activeTab, AiStudioPageScript.toggleIntegrationScript(index)).getOrNull().orEmpty()
         )
@@ -993,25 +1057,37 @@ class AiStudioBridge(
         val activeTab = ensureReadyTabForActionLocked()
             ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab is not ready"))
         try {
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+            delay(150L)
             driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("code"))
-            delay(500L)
+            delay(650L)
             driver.evaluateJs(activeTab, AiStudioPageScript.armZipExportScript())
 
             var clickRaw = driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript()).getOrNull().orEmpty()
             var clickRes = AiStudioPageScript.parseScriptResult(clickRaw)
             if (!clickRes.ok) {
-                // Retry once after waiting for Code toolbar render.
-                delay(450L)
+                delay(500L)
                 clickRaw = driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript()).getOrNull().orEmpty()
                 clickRes = AiStudioPageScript.parseScriptResult(clickRaw)
             }
             if (!clickRes.ok) {
-                return@withLock Result.failure(IllegalStateException(clickRes.error ?: "Download ZIP button not found"))
+                return@withLock Result.failure(IllegalStateException(clickRes.error ?: "Export / Download ZIP button not found"))
             }
-            // If first click only opened an overflow/download menu, click the Download ZIP menu item inside the overlay.
+            // Wait for the Export dropdown overlay and click "Download as .zip file".
             if (clickRaw.contains("\"openedMenu\":true")) {
-                delay(350L)
-                driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript())
+                var clickedItem = false
+                for (attempt in 0 until 6) {
+                    delay(220L)
+                    val itemRaw = driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript()).getOrNull().orEmpty()
+                    val itemRes = AiStudioPageScript.parseScriptResult(itemRaw)
+                    if (itemRes.ok && !itemRaw.contains("\"openedMenu\":true")) {
+                        clickedItem = true
+                        break
+                    }
+                }
+                if (!clickedItem) {
+                    return@withLock Result.failure(IllegalStateException("Could not find 'Download as .zip file' option in Export menu"))
+                }
             }
 
             var meta = AiStudioZipMeta(status = "idle")
@@ -1095,6 +1171,8 @@ class AiStudioBridge(
             Result.failure(e)
         } finally {
             runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.clearZipExportScript()) }
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("preview")) }
         }
     }
 
@@ -1170,11 +1248,21 @@ class AiStudioBridge(
     private suspend fun refreshPlanInternal(activeTab: String): String? {
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readPlanScript()).getOrNull().orEmpty()
         val fresh = AiStudioPageScript.parsePlanJson(raw)
-        val resolved = fresh ?: AiStudioPageScript.sanitizePlan(prefs.cachedPlan.value) ?: _state.value.plan
-        if (fresh != null) {
+        val cached = AiStudioPageScript.sanitizePlan(prefs.cachedPlan.value)
+        // Don't overwrite a richer cached "email · Pro Trial" label with a bare project-page "PRO TRIAL".
+        val resolved = when {
+            fresh != null && fresh.contains("@") -> fresh
+            cached != null && cached.contains("@") -> cached
+            else -> fresh ?: cached ?: _state.value.plan
+        }
+        if (fresh != null && fresh.contains("@")) {
+            prefs.setCachedPlan(fresh)
+        } else if (cached == null && fresh != null) {
             prefs.setCachedPlan(fresh)
         }
-        _state.value = _state.value.copy(plan = resolved)
+        val exportable = driver.evaluateJs(activeTab, AiStudioPageScript.hasExportableProjectScript())
+            .getOrNull()?.trim() == "true"
+        _state.value = _state.value.copy(plan = resolved, hasExportableProject = exportable)
         return resolved
     }
 

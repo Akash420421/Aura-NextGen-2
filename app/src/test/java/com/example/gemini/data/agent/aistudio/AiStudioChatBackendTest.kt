@@ -27,7 +27,7 @@ class AiStudioChatBackendTest {
     private class FakeSettingsStore(
         initialUrl: String = AiStudioPreferences.DEFAULT_URL,
         initialModel: String = AiStudioPreferences.DEFAULT_MODEL_ID,
-        initialMode: AiStudioMode = AiStudioMode.DEFAULT,
+        initialMode: AiStudioMode = AiStudioMode.BUILD,
         initialPlan: String = ""
     ) : AiStudioSettingsStore {
         private val _pageUrl = MutableStateFlow(initialUrl)
@@ -54,7 +54,7 @@ class AiStudioChatBackendTest {
         }
 
         override fun setSelectedMode(mode: AiStudioMode) {
-            _selectedMode.value = if (mode.locked) AiStudioMode.DEFAULT else mode
+            _selectedMode.value = mode
         }
 
         override fun setCachedPlan(plan: String) {
@@ -279,19 +279,24 @@ class AiStudioChatBackendTest {
     }
 
     @Test
-    fun selectMode_updatesPlanAndIgnoresLockedMax() = runTest {
+    fun selectMode_switchesBetweenBuildAndPlanAndMigratesLegacyIds() = runTest {
         val testScope = TestScope(UnconfinedTestDispatcher(testScheduler))
         val client = FakeAiStudioClient(AiStudioBridgeState(status = Status.READY))
         val prefs = FakeSettingsStore()
         val backend = AiStudioChatBackend(client, prefs, testScope.backgroundScope)
 
+        assertEquals(AiStudioMode.BUILD, backend.selectedMode.value)
+        assertEquals(AiStudioMode.BUILD, AiStudioMode.fromId("default"))
+        assertEquals(AiStudioMode.BUILD, AiStudioMode.fromId("max"))
+        assertEquals(listOf(AiStudioMode.BUILD, AiStudioMode.PLAN), AiStudioMode.entries)
+
         backend.selectMode(AiStudioMode.PLAN)
         assertEquals(AiStudioMode.PLAN, backend.selectedMode.value)
         assertEquals(AiStudioMode.PLAN, client.selectedMode)
 
-        backend.selectMode(AiStudioMode.MAX)
-        assertEquals(AiStudioMode.PLAN, backend.selectedMode.value)
-        assertEquals(AiStudioMode.PLAN, client.selectedMode)
+        backend.selectMode(AiStudioMode.BUILD)
+        assertEquals(AiStudioMode.BUILD, backend.selectedMode.value)
+        assertEquals(AiStudioMode.BUILD, client.selectedMode)
     }
 
     @Test
@@ -370,12 +375,41 @@ class AiStudioChatBackendTest {
     fun intentRouter_distinguishesLocalPreviewSourceExportAndNormalBuild() {
         assertEquals(AiStudioIntent.LOCAL_PREVIEW, AiStudioIntentRouter.classify("isko localhost par run karke dikhao"))
         assertEquals(AiStudioIntent.LOCAL_PREVIEW, AiStudioIntentRouter.classify("is site ko local pe chala do"))
+        assertEquals(AiStudioIntent.LOCAL_PREVIEW, AiStudioIntentRouter.classify("open in browser"))
         assertEquals(AiStudioIntent.LOCAL_PREVIEW, AiStudioIntentRouter.classify("show live preview on localhost"))
         assertEquals(AiStudioIntent.LOCAL_PREVIEW, AiStudioIntentRouter.classify("preview dikhao chrome pe"))
         assertEquals(AiStudioIntent.SOURCE_EXPORT, AiStudioIntentRouter.classify("mujhe is puri website ka source code do"))
+        assertEquals(AiStudioIntent.SOURCE_EXPORT, AiStudioIntentRouter.classify("iska code de"))
+        assertEquals(AiStudioIntent.SOURCE_EXPORT, AiStudioIntentRouter.classify("kya Jo code Hai uska Ek zip banaa kar mujhe uski file de do na"))
         assertEquals(AiStudioIntent.SOURCE_EXPORT, AiStudioIntentRouter.classify("download zip file"))
         assertEquals(AiStudioIntent.NORMAL, AiStudioIntentRouter.classify("build a portfolio website with React"))
+        assertEquals(AiStudioIntent.NORMAL, AiStudioIntentRouter.classify("tik tiko game bana jaldi"))
         assertEquals(AiStudioIntent.NORMAL, AiStudioIntentRouter.classify("ek simple hello world HTML website banao"))
+    }
+
+    @Test
+    fun downloadProjectZip_writesVisibleErrorContentWhenExportFails() = runTest {
+        val tmpRoot = java.nio.file.Files.createTempDirectory("aistudio_zip_fail").toFile()
+        try {
+            val testScope = TestScope(UnconfinedTestDispatcher(testScheduler))
+            val worker = object : AiStudioLocalWorker {
+                override fun projectsDir() = java.io.File(tmpRoot, "projects")
+                override fun exportsDir() = java.io.File(tmpRoot, "exports")
+                override suspend fun runPreview(projectDir: String, openInBrowser: Boolean) =
+                    AiStudioPreviewOutcome(false, message = "unused")
+            }
+            val client = FakeAiStudioClient(AiStudioBridgeState(status = Status.READY, hasExportableProject = true))
+            val backend = AiStudioChatBackend(client, FakeSettingsStore(), testScope.backgroundScope, localWorker = worker)
+
+            backend.downloadProjectZip()
+
+            val assistant = backend.messages.value.last()
+            assertTrue("Failure message must be visible in assistant content", assistant.content.contains("Could not export"))
+            assertFalse(backend.isExportingZip.value)
+            assertFalse(backend.isStreaming.value)
+        } finally {
+            tmpRoot.deleteRecursively()
+        }
     }
 
     @Test

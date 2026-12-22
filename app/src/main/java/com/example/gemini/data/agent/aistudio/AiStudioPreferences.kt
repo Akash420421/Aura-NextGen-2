@@ -19,16 +19,17 @@ private val Context.aiStudioDataStore by preferencesDataStore(name = "aistudio_p
 enum class AiStudioMode(
     val id: String,
     val label: String,
-    val subtitle: String,
-    val locked: Boolean = false
+    val subtitle: String
 ) {
-    DEFAULT("default", "Default", "Builds straight away"),
-    PLAN("plan", "Plan", "Plans before building"),
-    MAX("max", "Max", "Locked in AI Studio", locked = true);
+    BUILD("default", "Build", "Builds straight away"),
+    PLAN("plan", "Plan", "Plans before building");
 
     companion object {
-        fun fromId(raw: String?): AiStudioMode =
-            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: DEFAULT
+        fun fromId(raw: String?): AiStudioMode = when (raw?.trim()?.lowercase()) {
+            "plan" -> PLAN
+            "build", "default" -> BUILD
+            else -> BUILD
+        }
     }
 }
 
@@ -60,7 +61,7 @@ class AiStudioPreferences(
     private val _selectedModelId = MutableStateFlow(DEFAULT_MODEL_ID)
     override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
 
-    private val _selectedMode = MutableStateFlow(AiStudioMode.DEFAULT)
+    private val _selectedMode = MutableStateFlow(AiStudioMode.BUILD)
     override val selectedMode: StateFlow<AiStudioMode> = _selectedMode.asStateFlow()
 
     private val _cachedPlan = MutableStateFlow("")
@@ -97,8 +98,7 @@ class AiStudioPreferences(
                             setSelectedModelId(DEFAULT_MODEL_ID)
                         }
                     }
-                    val storedMode = AiStudioMode.fromId(prefs[KEY_MODE])
-                    _selectedMode.value = if (storedMode.locked) AiStudioMode.DEFAULT else storedMode
+                    _selectedMode.value = AiStudioMode.fromId(prefs[KEY_MODE])
                     val storedPlan = AiStudioPageScript.sanitizePlan(prefs[KEY_CACHED_PLAN])
                     if (storedPlan != null) {
                         _cachedPlan.value = storedPlan
@@ -135,12 +135,11 @@ class AiStudioPreferences(
     }
 
     override fun setSelectedMode(mode: AiStudioMode) {
-        val resolved = if (mode.locked) AiStudioMode.DEFAULT else mode
-        _selectedMode.value = resolved
+        _selectedMode.value = mode
         scope.launch {
             runCatching {
                 dataStore.edit { prefs ->
-                    prefs[KEY_MODE] = resolved.id
+                    prefs[KEY_MODE] = mode.id
                 }
             }
         }

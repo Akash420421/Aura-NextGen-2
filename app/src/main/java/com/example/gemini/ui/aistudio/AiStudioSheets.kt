@@ -34,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -96,6 +97,9 @@ fun AiStudioGitHubImportSheet(
     }
 
     LaunchedEffect(Unit) { refresh("") }
+    DisposableEffect(Unit) {
+        onDispose { backend.closeOverlays() }
+    }
 
     val filtered = remember(repos, query) {
         val q = query.trim().lowercase()

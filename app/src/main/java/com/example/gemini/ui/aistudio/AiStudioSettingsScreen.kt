@@ -27,9 +27,9 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
@@ -88,6 +88,7 @@ fun AiStudioControlsStrip(
     val models by backend.availableModels.collectAsState()
     val selectedModelId by backend.selectedModelId.collectAsState()
     val selectedMode by backend.selectedMode.collectAsState()
+    val isExportingZip by backend.isExportingZip.collectAsState()
     val pageUrl by backend.prefs.pageUrl.collectAsState()
 
     var modeMenuOpen by remember { mutableStateOf(false) }
@@ -146,13 +147,13 @@ fun AiStudioControlsStrip(
             }
         )
 
-        // Execution mode popover mirroring AI Studio's Default / Plan / Max (locked) selector.
+        // Execution mode popover (Build / Plan).
         Box {
             ControlChip(
                 text = "Mode: ${selectedMode.label}",
                 icon = Icons.Outlined.Tune,
                 color = AiStudioAccent,
-                highlighted = selectedMode != AiStudioMode.DEFAULT,
+                highlighted = selectedMode != AiStudioMode.BUILD,
                 onClick = { modeMenuOpen = true }
             )
             DropdownMenu(
@@ -162,25 +163,13 @@ fun AiStudioControlsStrip(
                 AiStudioMode.entries.forEach { mode ->
                     val isCurrent = mode == selectedMode
                     DropdownMenuItem(
-                        enabled = !mode.locked,
                         text = {
                             Column {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        text = mode.label,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
-                                    )
-                                    if (mode.locked) {
-                                        Spacer(Modifier.width(6.dp))
-                                        Text(
-                                            text = "Locked",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = AiStudioWarnAmber
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium
+                                )
                                 Text(
                                     text = mode.subtitle,
                                     fontSize = 11.sp,
@@ -189,21 +178,31 @@ fun AiStudioControlsStrip(
                             }
                         },
                         leadingIcon = {
-                            when {
-                                mode.locked -> Icon(Icons.Outlined.Lock, null, modifier = Modifier.size(16.dp))
-                                isCurrent -> Icon(Icons.Outlined.Check, null, tint = AiStudioAccent, modifier = Modifier.size(16.dp))
-                                else -> Spacer(Modifier.size(16.dp))
+                            if (isCurrent) {
+                                Icon(Icons.Outlined.Check, null, tint = AiStudioAccent, modifier = Modifier.size(16.dp))
+                            } else {
+                                Spacer(Modifier.size(16.dp))
                             }
                         },
                         onClick = {
                             modeMenuOpen = false
-                            if (!mode.locked) {
-                                backend.selectMode(mode)
-                            }
+                            backend.selectMode(mode)
                         }
                     )
                 }
             }
+        }
+
+        // Direct in-app Download ZIP button mirroring AI Studio's Code -> Export -> Download as .zip file.
+        // Shown only once a built website project is open / exportable.
+        if (bridgeState.hasExportableProject || isExportingZip) {
+            ControlChip(
+                text = if (isExportingZip) "Saving ZIP…" else "Download ZIP",
+                icon = Icons.Outlined.Download,
+                color = AiStudioAccent,
+                highlighted = isExportingZip,
+                onClick = if (isExportingZip) null else ({ backend.downloadProjectZip() })
+            )
         }
 
         ControlChip(
@@ -445,7 +444,7 @@ fun AiStudioSettingsScreen(
             }
         }
 
-        // Build Mode Card (Default / Plan / Max locked)
+        // Build Mode Card (Build / Plan)
         ClaudeCard {
             Text("Build mode", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
             Spacer(Modifier.height(2.dp))
@@ -461,46 +460,25 @@ fun AiStudioSettingsScreen(
             ) {
                 AiStudioMode.entries.forEach { mode ->
                     val active = mode == selectedMode
-                    val borderColor = when {
-                        active -> AiStudioAccent
-                        mode.locked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
-                    }
+                    val borderColor = if (active) AiStudioAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.14f)
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = when {
-                            active -> AiStudioAccent.copy(alpha = 0.12f)
-                            mode.locked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.04f)
-                            else -> Color.Transparent
-                        },
+                        color = if (active) AiStudioAccent.copy(alpha = 0.12f) else Color.Transparent,
                         border = BorderStroke(if (active) 1.5.dp else 1.dp, borderColor),
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(enabled = !mode.locked) { backend.selectMode(mode) }
+                            .clickable { backend.selectMode(mode) }
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (mode.locked) {
-                                Icon(
-                                    Icons.Outlined.Lock,
-                                    null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                            }
                             Text(
                                 mode.label,
                                 fontSize = 12.sp,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                color = when {
-                                    active -> AiStudioAccent
-                                    mode.locked -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                    else -> MaterialTheme.colorScheme.onSurface
-                                },
+                                color = if (active) AiStudioAccent else MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1
                             )
                         }

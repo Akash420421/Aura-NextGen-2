@@ -16,7 +16,7 @@ class AiStudioPageScriptTest {
         )
         assertEquals(1, models.size)
         assertEquals("gemini-helium", models[0].id)
-        assertEquals("Gemini Helium (default)", models[0].label)
+        assertEquals("Gemini Helium", models[0].label)
     }
 
     @Test
@@ -163,10 +163,10 @@ class AiStudioPageScriptTest {
     }
 
     @Test
-    fun setModeScriptSupportsDefaultAndPlanAndBlocksMax() {
-        val defJs = AiStudioPageScript.setModeScript("default")
-        assertTrue(defJs.contains("\"default\""))
-        assertTrue(defJs.contains("Max mode is locked"))
+    fun setModeScriptMapsBuildToDefaultAndSupportsPlan() {
+        val buildJs = AiStudioPageScript.setModeScript("build")
+        assertTrue(buildJs.contains("\"default\""))
+        assertFalse(buildJs.contains("Max mode is locked"))
         val planJs = AiStudioPageScript.setModeScript("plan")
         assertTrue(planJs.contains("\"plan\""))
     }
@@ -228,8 +228,22 @@ class AiStudioPageScriptTest {
         assertTrue(tabJs.contains("import|copy|download|export|github"))
 
         val exportJs = AiStudioPageScript.clickExportZipScript()
-        assertTrue(exportJs.contains(".cdk-overlay-pane button"))
+        assertTrue(exportJs.contains(".cdk-overlay-pane [role=\"menuitem\"]"))
+        assertTrue(exportJs.contains("export-menu-button"))
         assertTrue(exportJs.contains("openedMenu: true"))
+        assertTrue(exportJs.contains("ms-console-assistant-response"))
+
+        val panelJs = AiStudioPageScript.openSettingsPanelScript("instructions")
+        assertTrue(panelJs.contains("ms-sliding-right-panel-dialog"))
+        assertTrue(panelJs.contains("View or modify system instructions"))
+
+        val intJs = AiStudioPageScript.readIntegrationsScript()
+        assertTrue(intJs.contains("ms-integration-card"))
+
+        val capJs = AiStudioPageScript.captureScript()
+        assertTrue(capJs.contains("activity-summary-toggle"))
+        assertTrue(capJs.contains("ms-activity-trace-list"))
+        assertTrue(capJs.contains("formatBubbleMarkdown"))
 
         val reposJs = AiStudioPageScript.readGitHubReposScript("")
         assertTrue(reposJs.contains("github-import-dialog-panel"))
@@ -243,5 +257,6 @@ class AiStudioPageScriptTest {
         val planJs = AiStudioPageScript.readPlanScript()
         assertTrue(planJs.contains(".account-switcher-text"))
         assertTrue(planJs.contains(".navbar-badge"))
+        assertTrue(planJs.contains(".using-key-badge"))
     }
 }

@@ -79,7 +79,7 @@ object AiStudioPageScript {
      * Used as the offline fallback and until the live selector has been read from the page.
      */
     val staticModels: List<AiStudioModel> = listOf(
-        AiStudioModel(id = "gemini-helium", label = "Gemini Helium (Default)"),
+        AiStudioModel(id = "gemini-helium", label = "Gemini Helium"),
         AiStudioModel(id = "gemini-neon", label = "Gemini Neon (Paid)"),
         AiStudioModel(id = "gemini-hydrogen", label = "Gemini Hydrogen"),
         AiStudioModel(id = "gemini-carbon", label = "Gemini Carbon (Paid)"),
@@ -425,6 +425,80 @@ object AiStudioPageScript {
             }
             return String(clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
           }
+          function formatBubbleMarkdown(el) {
+            if (!el) return '';
+            var rawParts = [];
+            var codeLangHints = { html: 'html', css: 'css', javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', tsx: 'tsx', jsx: 'jsx', json: 'json', python: 'py', bash: 'bash', sh: 'sh', markdown: 'md', yaml: 'yaml', xml: 'xml', svg: 'svg' };
+            function pushText(t) {
+              if (t) rawParts.push(t);
+            }
+            function walk(node) {
+              if (!node) return;
+              if (node.nodeType === 3) {
+                pushText(node.nodeValue || '');
+                return;
+              }
+              if (node.nodeType !== 1) return;
+              var tag = String(node.tagName || '').toLowerCase();
+              var cls = String(node.className || '');
+              if (tag === 'button' || tag === 'svg' || tag === 'style' || tag === 'script') return;
+              if (/material-symbols-outlined|reference-id-button|code-block-header|snippet-actions/i.test(cls)) return;
+              if (tag === 'br') { pushText('\n'); return; }
+              if (tag === 'pre') {
+                var codeEl = node.querySelector ? (node.querySelector('code') || node) : node;
+                var codeText = String(codeEl.textContent || '').replace(/\r\n/g, '\n').replace(/^\n+|\n+${'$'}/g, '');
+                if (!codeText) return;
+                var lang = '';
+                var header = node.previousElementSibling;
+                if (header) {
+                  var hTxt = String(header.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                  var words = hTxt.split(' ');
+                  for (var w = 0; w < words.length; w++) {
+                    if (codeLangHints[words[w]]) { lang = codeLangHints[words[w]]; break; }
+                  }
+                }
+                pushText('\n\n```' + lang + '\n' + codeText + '\n```\n\n');
+                return;
+              }
+              if (tag === 'code' && !(node.closest && node.closest('pre'))) {
+                pushText('`' + String(node.textContent || '') + '`');
+                return;
+              }
+              if (tag === 'a') {
+                var href = String((node.getAttribute && node.getAttribute('href')) || '').trim();
+                var label = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+                if (href && /^https?:/i.test(href) && label && label !== href) {
+                  pushText('[' + label + '](' + href + ')');
+                } else {
+                  pushText(label || href);
+                }
+                return;
+              }
+              if (/^h[1-6]${'$'}/.test(tag)) {
+                var lvl = parseInt(tag.charAt(1), 10) || 3;
+                var hashes = new Array(lvl + 1).join('#');
+                pushText('\n\n' + hashes + ' ');
+                for (var h = 0; h < node.childNodes.length; h++) walk(node.childNodes[h]);
+                pushText('\n\n');
+                return;
+              }
+              if (tag === 'li') {
+                pushText('\n- ');
+                for (var li = 0; li < node.childNodes.length; li++) walk(node.childNodes[li]);
+                return;
+              }
+              var isBlock = (tag === 'p' || tag === 'div' || tag === 'ul' || tag === 'ol' || tag === 'blockquote' || tag === 'section' || tag === 'table' || tag === 'tr');
+              if (isBlock) pushText('\n');
+              for (var c = 0; c < node.childNodes.length; c++) walk(node.childNodes[c]);
+              if (isBlock) pushText('\n');
+            }
+            walk(el);
+            return rawParts.join('')
+              .replace(/\r\n/g, '\n')
+              .replace(/[ \t]+\n/g, '\n')
+              .replace(/\n{3,}/g, '\n\n')
+              .trim();
+          }
           function readNodeText(node) {
             if (!node) return '';
             var tag = String(node.tagName || '').toLowerCase();
@@ -432,13 +506,14 @@ object AiStudioPageScript {
             if (bubbles && bubbles.length > 0) {
               var parts = [];
               for (var i = 0; i < bubbles.length; i++) {
-                var t = String(bubbles[i].innerText || bubbles[i].textContent || '').trim();
+                var t = formatBubbleMarkdown(bubbles[i]);
+                if (!t) t = String(bubbles[i].innerText || bubbles[i].textContent || '').trim();
                 if (t) parts.push(t);
               }
               if (parts.length > 0) return parts.join('\n\n');
             }
             if (tag === 'ms-console-assistant-response') return '';
-            return String(node.innerText || node.textContent || '').trim();
+            return formatBubbleMarkdown(node) || String(node.innerText || node.textContent || '').trim();
           }
           function readNodeError(node) {
             if (!node || !node.querySelector) return '';
@@ -468,6 +543,22 @@ object AiStudioPageScript {
               if (seen[clean]) return;
               seen[clean] = true;
               lines.push(clean);
+            }
+            // Expand AI Studio's collapsed activity summary once so real trace rows render inside DOM.
+            var summaryToggle = node.querySelector('button.activity-summary-toggle');
+            if (summaryToggle) {
+              if (summaryToggle.getAttribute('aria-expanded') === 'false' && !summaryToggle.getAttribute('data-aura-expanded')) {
+                try {
+                  summaryToggle.setAttribute('data-aura-expanded', '1');
+                  summaryToggle.click();
+                } catch (e) {}
+              }
+              var traceLabels = node.querySelectorAll('ms-activity-trace-list .trace-label, .activity-summary-body .trace-label');
+              for (var tl = 0; tl < traceLabels.length && lines.length < 40; tl++) {
+                addLine(cleanText(traceLabels[tl]));
+              }
+              var sumLabel = summaryToggle.querySelector('.activity-summary-label');
+              if (lines.length === 0 && sumLabel) addLine(cleanText(sumLabel));
             }
             var thoughtSelectors = [
               'ms-thought-chunk',
@@ -962,16 +1053,17 @@ object AiStudioPageScript {
         })();
     """.trimIndent()
 
-    /** Best-effort JS helper to switch AI Studio's Build mode popover (`default` or `plan`). */
+    /** Best-effort JS helper to switch AI Studio's Build mode popover (`default`/`build` or `plan`). */
     fun setModeScript(modeId: String): String {
-        val target = jsString(modeId.lowercase())
+        val mapped = when (modeId.lowercase()) {
+            "plan" -> "plan"
+            else -> "default"
+        }
+        val target = jsString(mapped)
         return """
             (function() {
               try {
                 var target = $target;
-                if (target === 'max') {
-                  return JSON.stringify({ ok: false, error: 'Max mode is locked in AI Studio' });
-                }
                 function visible(el) {
                   return !!(el && (el.offsetParent !== null || (el.getClientRects && el.getClientRects().length > 0)));
                 }
@@ -1056,7 +1148,7 @@ object AiStudioPageScript {
             }
             // Prefer exact AI Studio header spans so mobile WebView still captures email + Pro Trial badge.
             var acctSpan = document.querySelector('.account-switcher-text');
-            var badgeSpan = document.querySelector('.navbar-badge, .tier-badge, [class*="plan-badge"]');
+            var badgeSpan = document.querySelector('.navbar-badge, .using-key-badge, .tier-badge, [class*="plan-badge"]');
             if (acctSpan) addPart(acctSpan.textContent || acctSpan.innerText || '');
             if (badgeSpan) addPart(badgeSpan.textContent || badgeSpan.innerText || '');
             if (parts.length > 0) {
@@ -1093,9 +1185,10 @@ object AiStudioPageScript {
                 val id = (obj["id"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                 val label = (obj["label"] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
                 if (id.isEmpty() && label.isEmpty()) return@mapNotNull null
+                val cleanLabel = label.replace(Regex("\\s*\\(default\\)", RegexOption.IGNORE_CASE), "").trim()
                 AiStudioModel(
-                    id = id.ifEmpty { label.lowercase().replace(Regex("[^a-z0-9.\\-_]+"), "-").trim('-') },
-                    label = label.ifEmpty { id }
+                    id = id.ifEmpty { cleanLabel.lowercase().replace(Regex("[^a-z0-9.\\-_]+"), "-").trim('-') },
+                    label = cleanLabel.ifEmpty { id }
                 )
             }
         }.getOrDefault(emptyList())
@@ -1408,27 +1501,121 @@ object AiStudioPageScript {
         """.trimIndent()
     }
 
-    /** Scrapes version history entries from the currently open Versions panel. */
+    /** Returns `true` when an AI Studio project is open with an exportable Code/Export control. */
+    fun hasExportableProjectScript(): String = """
+        (function() {
+          try {
+            var isProjectUrl = /\/app\/apps\/[^/?#]+/.test(String(location.pathname || ''));
+            if (!isProjectUrl) return 'false';
+            var hasExport = !!document.querySelector('button.export-menu-button, button[aria-label="Export options"]');
+            var hasCodeTab = !!document.querySelector('button[role="radio"][aria-label="Code"], button[role="tab"][aria-label="Code"]');
+            return (hasExport || hasCodeTab) ? 'true' : 'false';
+          } catch (e) {
+            return 'false';
+          }
+        })();
+    """.trimIndent()
+
+    /** Opens AI Studio's sliding right `Settings` panel and navigates to `chat`, `versions`, `integrations`, `github`, or `instructions`. */
+    fun openSettingsPanelScript(sectionName: String): String {
+        val targetLit = jsString(sectionName.trim().lowercase())
+        return """
+            (function() {
+              try {
+                var target = $targetLit;
+                function visible(el) {
+                  return !!(el && (el.offsetParent !== null || (el.getClientRects && el.getClientRects().length > 0)));
+                }
+                function clean(el) {
+                  return String((el && (el.innerText || el.textContent)) || '').replace(/\s+/g, ' ').trim().toLowerCase();
+                }
+                var panels = document.querySelectorAll('.cdk-overlay-pane.ms-sliding-right-panel-dialog');
+                if (!panels || panels.length === 0) {
+                  var settingsBtn = document.querySelector('button[aria-label="Settings"]');
+                  if (!settingsBtn) return JSON.stringify({ ok: false, error: 'Settings button not found (open a project first)' });
+                  settingsBtn.click();
+                  return JSON.stringify({ ok: false, pending: true, step: 'opening_settings' });
+                }
+                var panel = panels[0];
+                if (target === 'instructions') {
+                  var instrOpen = document.querySelector('.cdk-overlay-pane.ms-sliding-right-panel-dialog textarea[placeholder*="instruction" i], .cdk-overlay-pane.ms-sliding-right-panel-dialog textarea');
+                  if (instrOpen && visible(instrOpen) && panels.length >= 2) {
+                    return JSON.stringify({ ok: true, section: 'instructions' });
+                  }
+                  var instrBtn = panel.querySelector('button[aria-label="View or modify system instructions"]');
+                  if (instrBtn && visible(instrBtn)) {
+                    instrBtn.click();
+                    return JSON.stringify({ ok: false, pending: true, step: 'opening_instructions' });
+                  }
+                  // Ensure Chat tab is selected inside Settings so Custom instructions button renders.
+                  var chatTabs = panel.querySelectorAll('button, [role="tab"]');
+                  for (var c = 0; c < chatTabs.length; c++) {
+                    if (clean(chatTabs[c]) === 'chat') {
+                      chatTabs[c].click();
+                      return JSON.stringify({ ok: false, pending: true, step: 'opening_chat_tab' });
+                    }
+                  }
+                  return JSON.stringify({ ok: false, error: 'Custom instructions button not found inside Settings' });
+                }
+                var tabBtns = panel.querySelectorAll('button, [role="tab"]');
+                for (var i = 0; i < tabBtns.length; i++) {
+                  var b = tabBtns[i];
+                  if (!visible(b) || b.disabled) continue;
+                  if (clean(b) === target) {
+                    b.click();
+                    return JSON.stringify({ ok: true, section: target });
+                  }
+                }
+                return JSON.stringify({ ok: false, pending: true, error: 'Settings tab not ready: ' + target });
+              } catch (e) {
+                return JSON.stringify({ ok: false, error: String(e && e.message || e) });
+              }
+            })();
+        """.trimIndent()
+    }
+
+    /** Returns `true` while AI Studio's Versions panel spinner is still loading. */
+    fun versionsLoadingScript(): String = """
+        (function() {
+          return document.querySelector('ms-settings-versions-panel .initial-load-spinner') ? 'true' : 'false';
+        })();
+    """.trimIndent()
+
+    /** Scrapes version history entries from `ms-settings-versions-panel`, falling back to inline chat-turn restore markers. */
     fun readVersionsScript(): String = """
         (function() {
           try {
-            var root = document.querySelector('.cdk-overlay-pane, [class*="version-history"], [class*="versions-panel"], main') || document;
-            var nodes = root.querySelectorAll('[class*="version-item"], [class*="history-item"], [role="listitem"], li');
+            var vp = document.querySelector('ms-settings-versions-panel');
             var items = [];
             var seen = {};
-            for (var i = 0; i < nodes.length && items.length < 40; i++) {
-              var n = nodes[i];
-              var text = String(n.innerText || n.textContent || '').replace(/\s+/g, ' ').trim();
-              if (!text || text.length < 2 || text.length > 160) continue;
-              if (!/version|v\d|ago|today|yesterday|am|pm|restor|checkpoint|snapshot|:\d\d/i.test(text)) continue;
-              if (seen[text]) continue;
-              seen[text] = true;
-              var parts = text.split(/\s*[·•\n]\s*/);
-              items.push({
-                label: String(parts[0] || text).trim().slice(0, 80),
-                subtitle: parts.length > 1 ? parts.slice(1).join(' · ').trim().slice(0, 100) : '',
-                index: items.length
-              });
+            if (vp) {
+              var radios = vp.querySelectorAll('mat-radio-button, [role="radio"]');
+              for (var r = 0; r < radios.length && items.length < 40; r++) {
+                var rn = radios[r];
+                var rt = String(rn.innerText || rn.textContent || '').replace(/\s+/g, ' ').trim();
+                if (!rt || seen[rt]) continue;
+                seen[rt] = true;
+                var rparts = rt.split(/\s*[·•\n]\s*/);
+                items.push({
+                  label: String(rparts[0] || rt).trim().slice(0, 80),
+                  subtitle: rparts.length > 1 ? rparts.slice(1).join(' · ').trim().slice(0, 100) : 'App version',
+                  index: items.length
+                });
+              }
+            }
+            if (items.length === 0) {
+              var restoreBtns = document.querySelectorAll('button[aria-label="Restore to this version"]');
+              for (var b = 0; b < restoreBtns.length && items.length < 40; b++) {
+                var turn = restoreBtns[b].closest('.turn');
+                var hdr = turn ? String((turn.querySelector('.turn-header')?.innerText || '')).replace(/\s+/g, ' ').trim() : '';
+                var prev = turn && turn.previousElementSibling ? String(turn.previousElementSibling.innerText || '').replace(/\s+/g, ' ').trim() : '';
+                var lbl = prev ? prev.slice(0, 70) : ('Version ' + (b + 1));
+                items.push({
+                  label: lbl,
+                  subtitle: hdr || 'Checkpoint',
+                  index: b
+                });
+              }
             }
             return JSON.stringify({ ok: true, items: items });
           } catch (e) {
@@ -1437,38 +1624,41 @@ object AiStudioPageScript {
         })();
     """.trimIndent()
 
-    /** Triggers restore on version row [index] inside the open Versions panel. */
+    /** Triggers restore on version row [index] inside `ms-settings-versions-panel` or chat-turn restore buttons. */
     fun restoreVersionScript(index: Int): String = """
         (function() {
           try {
             var targetIdx = $index;
-            var root = document.querySelector('.cdk-overlay-pane, [class*="version-history"], [class*="versions-panel"], main') || document;
-            var nodes = root.querySelectorAll('[class*="version-item"], [class*="history-item"], [role="listitem"], li');
-            var matches = [];
-            for (var i = 0; i < nodes.length; i++) {
-              var n = nodes[i];
-              var text = String(n.innerText || n.textContent || '').replace(/\s+/g, ' ').trim();
-              if (!text || text.length < 2 || text.length > 160) continue;
-              if (!/version|v\d|ago|today|yesterday|am|pm|restor|checkpoint|snapshot|:\d\d/i.test(text)) continue;
-              matches.push(n);
+            var vp = document.querySelector('ms-settings-versions-panel');
+            if (vp) {
+              var radios = vp.querySelectorAll('mat-radio-button, [role="radio"]');
+              if (radios && radios[targetIdx]) {
+                radios[targetIdx].click();
+                var actBtn = vp.querySelector('.versions-actions button');
+                if (actBtn && !actBtn.disabled && actBtn.getAttribute('aria-disabled') !== 'true') {
+                  actBtn.click();
+                }
+                return JSON.stringify({ ok: true, index: targetIdx });
+              }
             }
-            var row = matches[targetIdx];
-            if (!row) return JSON.stringify({ ok: false, error: 'Version entry not found' });
-            var btn = row.querySelector('button[aria-label*="restore" i], button');
-            if (btn) btn.click();
-            else row.click();
-            return JSON.stringify({ ok: true, index: targetIdx });
+            var restoreBtns = document.querySelectorAll('button[aria-label="Restore to this version"]');
+            if (restoreBtns && restoreBtns[targetIdx]) {
+              restoreBtns[targetIdx].click();
+              return JSON.stringify({ ok: true, index: targetIdx });
+            }
+            return JSON.stringify({ ok: false, error: 'Version entry not found' });
           } catch (e) {
             return JSON.stringify({ ok: false, error: String(e && e.message || e) });
           }
         })();
     """.trimIndent()
 
-    /** Reads custom system/project instructions text from the open Instructions panel. */
+    /** Reads custom system/project instructions text from the open Instructions sub-panel. */
     fun readInstructionsScript(): String = """
         (function() {
           try {
             var selectors = [
+              '.cdk-overlay-pane.ms-sliding-right-panel-dialog textarea[placeholder*="instruction" i]',
               'textarea[aria-label*="instruction" i]',
               'textarea[placeholder*="instruction" i]',
               '[class*="instruction"] textarea',
@@ -1476,8 +1666,9 @@ object AiStudioPageScript {
               '[contenteditable="true"][aria-label*="instruction" i]'
             ];
             for (var i = 0; i < selectors.length; i++) {
-              var el = document.querySelector(selectors[i]);
-              if (!el) continue;
+              var els = document.querySelectorAll(selectors[i]);
+              if (!els || els.length === 0) continue;
+              var el = els[els.length - 1];
               var val = el.tagName === 'TEXTAREA' || el.tagName === 'INPUT'
                 ? String(el.value || '')
                 : String(el.innerText || el.textContent || '');
@@ -1490,7 +1681,7 @@ object AiStudioPageScript {
         })();
     """.trimIndent()
 
-    /** Writes custom system/project instructions and triggers Save/Apply when available. */
+    /** Writes custom system/project instructions and clicks `Save changes`. */
     fun saveInstructionsScript(text: String): String {
         val textLit = jsString(text)
         return """
@@ -1498,6 +1689,7 @@ object AiStudioPageScript {
               try {
                 var val = $textLit;
                 var selectors = [
+                  '.cdk-overlay-pane.ms-sliding-right-panel-dialog textarea[placeholder*="instruction" i]',
                   'textarea[aria-label*="instruction" i]',
                   'textarea[placeholder*="instruction" i]',
                   '[class*="instruction"] textarea',
@@ -1506,8 +1698,8 @@ object AiStudioPageScript {
                 ];
                 var el = null;
                 for (var i = 0; i < selectors.length; i++) {
-                  el = document.querySelector(selectors[i]);
-                  if (el) break;
+                  var els = document.querySelectorAll(selectors[i]);
+                  if (els && els.length > 0) { el = els[els.length - 1]; break; }
                 }
                 if (!el) return JSON.stringify({ ok: false, error: 'Instructions input not found on page' });
                 el.focus();
@@ -1522,10 +1714,10 @@ object AiStudioPageScript {
                 el.dispatchEvent(new Event('input', { bubbles: true }));
                 el.dispatchEvent(new Event('change', { bubbles: true }));
                 var saveBtns = document.querySelectorAll('.cdk-overlay-pane button, button[aria-label*="save" i]');
-                for (var j = 0; j < saveBtns.length; j++) {
+                for (var j = saveBtns.length - 1; j >= 0; j--) {
                   var b = saveBtns[j];
                   var bl = String(b.innerText || b.textContent || '').replace(/\s+/g, ' ').trim();
-                  if (/^(save|apply|done|update)${'$'}/i.test(bl) && !b.disabled) {
+                  if (/^(save changes|save|apply|done|update)${'$'}/i.test(bl) && !b.disabled) {
                     b.click();
                     break;
                   }
@@ -1538,25 +1730,23 @@ object AiStudioPageScript {
         """.trimIndent()
     }
 
-    /** Scrapes integration rows (Google Drive, Google Sheets, etc.) from the open Integrations panel. */
+    /** Scrapes integration cards (`ms-integration-card`) from AI Studio's Settings -> Integrations panel. */
     fun readIntegrationsScript(): String = """
         (function() {
           try {
-            var root = document.querySelector('.cdk-overlay-pane, [class*="integrations"], main') || document;
-            var cards = root.querySelectorAll('[class*="integration-card"], [class*="integration-item"], [class*="integration-row"], [role="listitem"]');
+            var cards = document.querySelectorAll('ms-integration-card');
             var items = [];
             var seen = {};
-            for (var i = 0; i < cards.length && items.length < 30; i++) {
+            for (var i = 0; i < cards.length && items.length < 40; i++) {
               var c = cards[i];
-              var text = String(c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
-              if (!text || text.length < 3 || text.length > 220) continue;
-              if (!/google\s*drive|google\s*sheets|gmail|calendar|docs|github|firebase|supabase|connect|integrat/i.test(text)) continue;
-              var titleEl = c.querySelector('h3, h4, .title, [class*="name"]');
-              var name = String((titleEl && titleEl.innerText) || text.split(/\n/)[0] || text).replace(/\s+/g, ' ').trim().slice(0, 60);
+              var titleEl = c.querySelector('.card-title, h3, h4');
+              var descEl = c.querySelector('.card-subtitle, p');
+              var name = String((titleEl && (titleEl.innerText || titleEl.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 60);
               if (!name || seen[name]) continue;
               seen[name] = true;
-              var connected = /\bconnected\b|\benabled\b|\bdisconnect\b/i.test(text) || !!c.querySelector('input[type="checkbox"]:checked, [aria-checked="true"]');
-              var desc = text.replace(name, '').replace(/\b(connect|disconnect|connected|enable|disable|manage)\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 120);
+              var desc = String((descEl && (descEl.innerText || descEl.textContent)) || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+              var rawTxt = String(c.innerText || c.textContent || '');
+              var connected = /\bconnected\b|\benabled\b|\bdisconnect\b/i.test(rawTxt) || !!c.querySelector('input[type="checkbox"]:checked, [aria-checked="true"]');
               items.push({ name: name, description: desc, connected: connected, index: items.length });
             }
             return JSON.stringify({ ok: true, items: items });
@@ -1566,25 +1756,15 @@ object AiStudioPageScript {
         })();
     """.trimIndent()
 
-    /** Clicks Connect / Disconnect / toggle on integration row [index] inside the open Integrations panel. */
+    /** Clicks integration card [index] inside `ms-integration-card` (the whole card div is `role="button"`). */
     fun toggleIntegrationScript(index: Int): String = """
         (function() {
           try {
             var targetIdx = $index;
-            var root = document.querySelector('.cdk-overlay-pane, [class*="integrations"], main') || document;
-            var cards = root.querySelectorAll('[class*="integration-card"], [class*="integration-item"], [class*="integration-row"], [role="listitem"]');
-            var matches = [];
-            for (var i = 0; i < cards.length; i++) {
-              var c = cards[i];
-              var text = String(c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim();
-              if (!text || text.length < 3 || text.length > 220) continue;
-              if (!/google\s*drive|google\s*sheets|gmail|calendar|docs|github|firebase|supabase|connect|integrat/i.test(text)) continue;
-              matches.push(c);
-            }
-            var card = matches[targetIdx];
-            if (!card) return JSON.stringify({ ok: false, error: 'Integration row not found' });
-            var btn = card.querySelector('button, [role="switch"], input[type="checkbox"]');
-            if (!btn) return JSON.stringify({ ok: false, error: 'Integration toggle not found' });
+            var cards = document.querySelectorAll('ms-integration-card');
+            var card = cards[targetIdx];
+            if (!card) return JSON.stringify({ ok: false, error: 'Integration card not found' });
+            var btn = card.querySelector('div.integration-card[role="button"], [role="button"], button, [role="switch"], input[type="checkbox"]') || card;
             btn.click();
             return JSON.stringify({ ok: true, index: targetIdx });
           } catch (e) {
@@ -1666,7 +1846,7 @@ object AiStudioPageScript {
         })();
     """.trimIndent()
 
-    /** Clicks the Code pane's Download ZIP / Export button inside AI Studio. */
+    /** Clicks the Code pane's `Export -> Download as .zip file` control (never chat-reply snippet download buttons). */
     fun clickExportZipScript(): String = """
         (function() {
           try {
@@ -1676,38 +1856,37 @@ object AiStudioPageScript {
             function labelOf(el) {
               return (String(el.innerText || el.textContent || '') + ' ' + String(el.getAttribute('aria-label') || '') + ' ' + String(el.getAttribute('title') || '')).replace(/\s+/g, ' ').trim();
             }
-            var zipRegex = /download\s*(?:app|code|zip|project)|export\s*(?:to\s*)?zip|download\s*as\s*zip/i;
-            // Prioritize an open CDK overlay menu so a second call picks the ZIP menu item instead of closing the menu.
-            var overlayBtns = document.querySelectorAll('.cdk-overlay-pane button, .cdk-overlay-pane a, .cdk-overlay-pane [role="menuitem"]');
+            // Pass 1: click "Download as .zip file" inside an open CDK overlay menu.
+            var overlayBtns = document.querySelectorAll('.cdk-overlay-pane [role="menuitem"], .cdk-overlay-pane button, .cdk-overlay-pane a');
             for (var o = 0; o < overlayBtns.length; o++) {
               var ob = overlayBtns[o];
               if (!visible(ob) || ob.disabled) continue;
               var ol = labelOf(ob);
-              if (zipRegex.test(ol) || /\bzip\b/i.test(ol)) {
+              if (/download\s*as\s*\.?zip|download\s*zip|standard\s*project\s*archive|\.zip\s*file/i.test(ol)) {
                 ob.click();
                 return JSON.stringify({ ok: true, label: ol });
               }
             }
+            // Pass 2: click the Code pane's verified "Export" dropdown trigger (`aria-label="Export options"`).
+            var exportTrigger = document.querySelector('button.export-menu-button, button[aria-label="Export options"]');
+            if (exportTrigger && visible(exportTrigger) && !exportTrigger.disabled) {
+              exportTrigger.click();
+              return JSON.stringify({ ok: true, label: labelOf(exportTrigger), openedMenu: true });
+            }
+            // Pass 3: fallback outside assistant reply bubbles so chat snippet "Download code" is never clicked.
             var btns = document.querySelectorAll('button, a, [role="menuitem"]');
             for (var i = 0; i < btns.length; i++) {
               var b = btns[i];
               if (!visible(b) || b.disabled) continue;
+              if (b.closest && (b.closest('ms-console-assistant-response') || b.closest('.bubble'))) continue;
               var label = labelOf(b);
-              if (zipRegex.test(label)) {
+              if (/download\s*(?:as\s*\.?zip|zip|app|project)|export\s*(?:to\s*)?zip|export\s+options/i.test(label)) {
+                var isMenu = /export\s+options/i.test(label) || b.getAttribute('aria-haspopup') === 'menu';
                 b.click();
-                return JSON.stringify({ ok: true, label: label });
+                return JSON.stringify(isMenu ? { ok: true, label: label, openedMenu: true } : { ok: true, label: label });
               }
             }
-            for (var j = 0; j < btns.length; j++) {
-              var b2 = btns[j];
-              if (!visible(b2) || b2.disabled) continue;
-              var aria2 = String(b2.getAttribute('aria-label') || b2.getAttribute('title') || '').trim();
-              if (/^download${'$'}/i.test(aria2) || /^export${'$'}/i.test(aria2)) {
-                b2.click();
-                return JSON.stringify({ ok: true, label: aria2, openedMenu: true });
-              }
-            }
-            return JSON.stringify({ ok: false, error: 'Download ZIP button not found on AI Studio page' });
+            return JSON.stringify({ ok: false, error: 'Export / Download ZIP button not found on Code tab' });
           } catch (e) {
             return JSON.stringify({ ok: false, error: String(e && e.message || e) });
           }
