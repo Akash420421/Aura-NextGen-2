@@ -89,7 +89,7 @@
     <string name="pick_agent_zcode_name">Open Aura IDE</string>
     <string name="pick_agent_zcode_desc">Fast local &amp; multi-provider coding IDE</string>
     <string name="pick_agent_aistudio_name">AI Studio</string>
-    <string name="pick_agent_aistudio_desc">Google AI Studio Build page via hidden bridge</string>
+    <string name="pick_agent_aistudio_desc">Website projects via Google AI Studio Build (Android apps not supported)</string>
     <string name="pick_agents_state_selected">selected</string>
     <string name="pick_agents_state_unselected">not selected</string>
     <string name="settings_agents_name">Agents</string>

@@ -72,6 +72,10 @@ class AiStudioChatBackendTest {
             return mutableState.value.status == Status.READY
         }
 
+        override suspend fun navigateTo(url: String): Boolean = ensurePage(url)
+
+        override fun openInBrowser() {}
+
         override fun send(text: String) {
             sentPrompts.add(text)
             onSend?.invoke(text)
@@ -163,5 +167,59 @@ class AiStudioChatBackendTest {
 
         backend.retryConnections()
         assertTrue(client.ensureCalls >= 1)
+    }
+
+    @Test
+    fun staleSavedModel_isNormalizedToLiveDefault() = runTest {
+        val testScope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val client = FakeAiStudioClient(AiStudioBridgeState(status = Status.READY))
+        val prefs = FakeSettingsStore(initialModel = "gemini-3-flash")
+        val backend = AiStudioChatBackend(client, prefs, testScope.backgroundScope)
+
+        assertEquals(AiStudioPreferences.DEFAULT_MODEL_ID, backend.selectedModelId.value)
+        assertEquals(AiStudioPreferences.DEFAULT_MODEL_ID, prefs.selectedModelId.value)
+    }
+
+    @Test
+    fun turnError_surfacesInlineErrorAndDropsEmptyAssistant() = runTest {
+        val testScope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val client = FakeAiStudioClient(AiStudioBridgeState(status = Status.READY))
+        val prefs = FakeSettingsStore()
+        val backend = AiStudioChatBackend(client, prefs, testScope.backgroundScope)
+
+        backend.sendMessage("build a portfolio website")
+        assertTrue(backend.isStreaming.value)
+        client.mutableState.value = client.mutableState.value.copy(turnError = "The task was canceled.")
+        client.emitDone()
+
+        assertEquals(1, backend.messages.value.size)
+        assertEquals(MessageRole.USER, backend.messages.value[0].role)
+        assertFalse(backend.isStreaming.value)
+        assertTrue(backend.conversationError.value?.contains("canceled", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun androidProjectRequest_isBlockedWithWebsiteGuidance() = runTest {
+        val testScope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val client = FakeAiStudioClient(AiStudioBridgeState(status = Status.READY))
+        val prefs = FakeSettingsStore()
+        val backend = AiStudioChatBackend(client, prefs, testScope.backgroundScope)
+
+        backend.sendMessage("Android app banao Kotlin aur Gradle ke saath")
+
+        assertTrue(client.sentPrompts.isEmpty())
+        assertEquals(1, backend.messages.value.size)
+        assertEquals(MessageRole.USER, backend.messages.value[0].role)
+        assertFalse(backend.isStreaming.value)
+        assertTrue(backend.conversationError.value?.contains("website projects only", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun projectPolicy_blocksAndroidButAllowsWebsites() {
+        assertTrue(AiStudioProjectPolicy.isAndroidProjectRequest("Build an Android app with Kotlin and Gradle"))
+        assertTrue(AiStudioProjectPolicy.isAndroidProjectRequest("Flutter app for Play Store"))
+        assertFalse(AiStudioProjectPolicy.isAndroidProjectRequest("Build a portfolio website with React"))
+        assertFalse(AiStudioProjectPolicy.isAndroidProjectRequest("Make a website with an Android app style UI"))
+        assertFalse(AiStudioProjectPolicy.isAndroidProjectRequest("Create a todo website"))
     }
 }

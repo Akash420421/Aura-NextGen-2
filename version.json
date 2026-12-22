@@ -1,8 +1,11 @@
 {
-  "version_code": 287,
-  "version_name": "2.4.47",
+  "version_code": 288,
+  "version_name": "2.4.48",
   "min_supported_version_code": 1,
   "changelog": [
+    "AI Studio send/reply fixed for the current Build DOM: contenteditable composer (`div.prompt-textarea`) input via focus/selection + `execCommand('insertText')`, real Angular Send button click (`button.send-button` / `button.build-button`), `sessionStorage` reply baseline preserved across `/app/apps` -> `/app/apps/<id>` navigation, capture re-injection after navigation, and inline error events (`ms-chat-turn-error` / `ms-error-callout`) with empty assistant cleanup",
+    "AI Studio app-UI controls: chat strip now has Open AI Studio, Import from GitHub, Sign in/Reload, Model and Settings chips; Settings screen adds Open AI Studio, Import from GitHub, Reload and a website-only guidance card; empty AI Studio chat shows a website-project welcome with Open/Import buttons and a current model picker/header",
+    "AI Studio website-only guard & migration: blocks clear Android/Kotlin/Gradle/APK/Flutter/React Native requests with guidance to use Expert/Claude/Codex, auto-migrates retired `/app/build` URL to `/app/apps` and retired models (`gemini-2.5-*`, `gemini-3-flash`) to current live models with Gemini Helium default",
     "Added AI Studio agent (`AgentKind.AI_STUDIO`): drives the Google AI Studio Build page (`https://aistudio.google.com/app/build`) inside a hidden in-app WebView tab (`BrowserSessionManager`) with injected JS and streams replies natively inside Aura chat",
     "AI Studio native UI & auth: embedded WebView Google sign-in via `openOAuthTab` (cookies persist inside the app, zero JS injection on `accounts.google.*`), `AiStudioModelSheet` with live picker + static Gemini fallback, `AiStudioSettingsScreen` with editable Build page URL, status chip, and plan/account row; wired across Switcher, Agents setup, Accounts dialog, Chat, and Settings",
     "Fixed Codex Plugins 536 MB OutOfMemoryError crash: added fast disk-backed Go endpoint `GET /api/codex/plugins` (<50 KB) reading `~/.codex/.tmp/plugins` and installed cache directly instead of Codex' 155 MB `plugin/list` RPC; added 16 MB safety cap in `CodexBridgeClient.execute()`",

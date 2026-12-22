@@ -368,7 +368,7 @@ fun aiStudioStatusEntry(
         agent = AgentKind.AI_STUDIO,
         label = "Ready",
         color = ClaudeStatus.READY.dotColor,
-        detail = state.plan?.takeIf { it.isNotBlank() } ?: "Hidden Build-page bridge connected",
+        detail = state.plan?.takeIf { it.isNotBlank() } ?: "Website-project AI Studio Build bridge ready",
         action = AgentStatusAction("Settings", onConfigure),
         isReady = true
     )
@@ -398,7 +398,7 @@ fun aiStudioStatusEntry(
         agent = AgentKind.AI_STUDIO,
         label = "Idle",
         color = SystemStatus.OFFLINE.dotColor,
-        detail = "Opens silently when you select AI Studio.",
+        detail = "Website projects via AI Studio Build",
         action = AgentStatusAction("Settings", onConfigure)
     )
 }

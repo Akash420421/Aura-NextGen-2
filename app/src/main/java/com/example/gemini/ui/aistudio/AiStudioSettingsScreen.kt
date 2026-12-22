@@ -19,11 +19,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Login
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.AccountCircle
+import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Tune
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -73,47 +76,93 @@ fun AiStudioControlsStrip(
     val selectedModelId by backend.selectedModelId.collectAsState()
     val pageUrl by backend.prefs.pageUrl.collectAsState()
 
-    val modelLabel = models.find { it.id == selectedModelId }?.displayName ?: selectedModelId.ifBlank { "Pick model" }
+    val modelLabel = models.find { it.id == selectedModelId }?.displayName
+        ?: models.firstOrNull()?.displayName
+        ?: "Pick model"
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 2.dp)
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        when (bridgeState.status) {
-            Status.NEEDS_SIGNIN -> ControlChip(
-                text = "Sign in",
-                icon = Icons.AutoMirrored.Outlined.Login,
-                color = AiStudioWarnAmber,
-                highlighted = true,
-                onClick = { openAiStudioSignIn(pageUrl, backend) }
+    Column(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ControlChip(
+                text = "Open AI Studio",
+                icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                color = AiStudioAccent,
+                highlighted = false,
+                onClick = { backend.openInBrowser() }
             )
-            Status.ERROR -> ControlChip(
-                text = "Reload page",
-                icon = Icons.Outlined.Refresh,
-                color = MaterialTheme.colorScheme.error,
-                highlighted = true,
-                onClick = { backend.retryConnections() }
+            ControlChip(
+                text = "Import GitHub",
+                icon = Icons.Outlined.Code,
+                color = AiStudioAccent,
+                highlighted = false,
+                onClick = { backend.openImportInBrowser() }
             )
-            else -> Unit
+            when (bridgeState.status) {
+                Status.NEEDS_SIGNIN -> ControlChip(
+                    text = "Sign in",
+                    icon = Icons.AutoMirrored.Outlined.Login,
+                    color = AiStudioWarnAmber,
+                    highlighted = true,
+                    onClick = { openAiStudioSignIn(pageUrl, backend) }
+                )
+                Status.ERROR -> ControlChip(
+                    text = "Reload page",
+                    icon = Icons.Outlined.Refresh,
+                    color = MaterialTheme.colorScheme.error,
+                    highlighted = true,
+                    onClick = { backend.retryConnections() }
+                )
+                Status.LOADING -> ControlChip(
+                    text = "Loading AI Studio…",
+                    icon = Icons.Outlined.Refresh,
+                    color = AiStudioAccent,
+                    highlighted = false,
+                    onClick = null
+                )
+                else -> Unit
+            }
+            ControlChip(
+                text = modelLabel,
+                icon = Icons.Outlined.Tune,
+                color = AiStudioAccent,
+                highlighted = false,
+                onClick = onSelectModel
+            )
+            ControlChip(
+                text = "Settings",
+                icon = Icons.Outlined.Settings,
+                color = AiStudioAccent,
+                highlighted = false,
+                onClick = onOpenSettings
+            )
         }
-        ControlChip(
-            text = modelLabel,
-            icon = Icons.Outlined.Tune,
-            color = AiStudioAccent,
-            highlighted = false,
-            onClick = onSelectModel
-        )
-        ControlChip(
-            text = "Settings",
-            icon = Icons.Outlined.Settings,
-            color = AiStudioAccent,
-            highlighted = false,
-            onClick = onOpenSettings
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Outlined.WarningAmber,
+                contentDescription = null,
+                tint = AiStudioWarnAmber,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                "Website projects only — Android app projects load very slowly or not at all in AI Studio",
+                fontSize = 10.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
     }
 }
 
@@ -157,7 +206,9 @@ fun AiStudioSettingsScreen(
         Status.IDLE -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
     }
     val statusLabel = bridgeState.status.name.replace('_', ' ')
-    val activeModelLabel = models.find { it.id == selectedModelId }?.displayName ?: selectedModelId
+    val activeModelLabel = models.find { it.id == selectedModelId }?.displayName
+        ?: models.firstOrNull()?.displayName
+        ?: selectedModelId.ifBlank { "Choose Gemini model" }
 
     Column(
         modifier = Modifier
@@ -217,7 +268,7 @@ fun AiStudioSettingsScreen(
                     onClick = { openAiStudioSignIn(urlDraft, backend) },
                     shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = AiStudioAccent, contentColor = Color.White),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.AutoMirrored.Outlined.Login, null, modifier = Modifier.size(16.dp))
@@ -225,9 +276,35 @@ fun AiStudioSettingsScreen(
                     Text("Sign in", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
                 OutlinedButton(
+                    onClick = { backend.openInBrowser() },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.AutoMirrored.Outlined.OpenInNew, null, modifier = Modifier.size(16.dp), tint = AiStudioAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Open AI Studio", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { backend.openImportInBrowser() },
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Outlined.Code, null, modifier = Modifier.size(16.dp), tint = AiStudioAccent)
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import from GitHub", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
+                }
+                OutlinedButton(
                     onClick = { backend.retryConnections() },
                     shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Icon(Icons.Outlined.Refresh, null, modifier = Modifier.size(16.dp), tint = AiStudioAccent)
@@ -235,6 +312,22 @@ fun AiStudioSettingsScreen(
                     Text("Reload", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface, maxLines = 1)
                 }
             }
+        }
+
+        // Website-only guidance
+        ClaudeCard {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, null, tint = AiStudioWarnAmber, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(10.dp))
+                Text("Website projects only", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = AiStudioWarnAmber)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                "AI Studio Build is for websites and web apps: start a new site, keep editing it with chat, or import an existing website repo from GitHub. Android app projects (Kotlin/Gradle/APK) load very slowly or not at all in AI Studio — use Expert (Antigravity) or Claude for Android apps.",
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+            )
         }
 
         // Model Picker Row

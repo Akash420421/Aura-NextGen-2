@@ -62,6 +62,9 @@ fun AiStudioModelSheet(
     val bridgeState by backend.bridgeState.collectAsState()
 
     var query by remember { mutableStateOf("") }
+    val effectiveSelected = remember(models, selected) {
+        if (models.any { it.id == selected }) selected else models.firstOrNull()?.id ?: selected
+    }
     val filtered = remember(models, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) models
@@ -87,7 +90,7 @@ fun AiStudioModelSheet(
             AgentSheetHeader(
                 agent = AgentKind.AI_STUDIO,
                 title = "Select AI Studio model",
-                detail = if (models.isNotEmpty()) "${models.size} models" else "Default list",
+                detail = if (models.isNotEmpty()) "${models.size} current models" else "Current models",
                 refreshing = refreshing,
                 onRefresh = { backend.refreshModels() }
             )
@@ -112,6 +115,12 @@ fun AiStudioModelSheet(
                 trailing = bridgeState.status.name.replace('_', ' ')
             )
             Spacer(Modifier.height(6.dp))
+            Text(
+                "Current AI Studio Build models. Retired names (Gemini 2.5 / old 3 Flash) are replaced automatically.",
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                modifier = Modifier.padding(bottom = 4.dp)
+            )
 
             LazyColumn(
                 modifier = Modifier
@@ -120,7 +129,7 @@ fun AiStudioModelSheet(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(filtered, key = { it.id }) { m ->
-                    val isSelected = m.id == selected
+                    val isSelected = m.id == effectiveSelected
                     Surface(
                         shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) AiStudioAccent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,

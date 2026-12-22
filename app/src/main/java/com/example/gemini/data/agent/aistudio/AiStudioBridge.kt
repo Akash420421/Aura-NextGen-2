@@ -1,6 +1,7 @@
 package com.example.gemini.data.agent.aistudio
 
 import android.util.Log
+import com.example.gemini.data.live.ChatContextBridge
 import com.example.gemini.ui.browser.BrowserIdentity
 import com.example.gemini.ui.browser.BrowserSessionManager
 import kotlinx.coroutines.CancellationException
@@ -36,7 +37,9 @@ data class AiStudioBridgeState(
     val models: List<AiStudioModel> = AiStudioPageScript.staticModels,
     val plan: String? = null,
     val error: String? = null,
-    val currentUrl: String = AiStudioPreferences.DEFAULT_URL
+    val currentUrl: String = AiStudioPreferences.DEFAULT_URL,
+    /** Non-null when the page is fine but the latest send/reply failed (shown inline in chat). */
+    val turnError: String? = null
 )
 
 /** Abstraction over the hidden WebView tab so `AiStudioBridge` stays decoupled and testable. */
@@ -47,6 +50,8 @@ interface AiStudioPageDriver {
     fun isTabLoading(tabId: String): Boolean
     fun getTabError(tabId: String): String?
     fun isGoogleSignInUrl(url: String?): Boolean
+    fun navigateTab(tabId: String, url: String): Boolean
+    fun presentTab(tabId: String): Boolean
     suspend fun evaluateJs(tabId: String, script: String): Result<String>
 }
 
@@ -69,15 +74,15 @@ class BrowserTabAiStudioDriver(
     }
 
     override fun getTabUrl(tabId: String): String? {
-        return manager.getTab(tabId)?.url
+        return manager.findTabExact(tabId)?.url
     }
 
     override fun isTabLoading(tabId: String): Boolean {
-        return manager.getTab(tabId)?.isLoading ?: false
+        return manager.findTabExact(tabId)?.isLoading ?: false
     }
 
     override fun getTabError(tabId: String): String? {
-        return manager.getTab(tabId)?.lastError?.description?.takeIf { it.isNotBlank() }
+        return manager.findTabExact(tabId)?.lastError?.description?.takeIf { it.isNotBlank() }
     }
 
     override fun isGoogleSignInUrl(url: String?): Boolean {
@@ -86,10 +91,30 @@ class BrowserTabAiStudioDriver(
             url.contains("accounts.google.", ignoreCase = true)
     }
 
+    override fun navigateTab(tabId: String, url: String): Boolean {
+        val tab = manager.findTabExact(tabId) ?: return false
+        manager.openUrl(url = url, tabId = tab.id, newTab = false, desktopMode = true)
+        return true
+    }
+
+    override fun presentTab(tabId: String): Boolean {
+        val ok = manager.switchTab(tabId)
+        if (ok) {
+            ChatContextBridge.requestViewMode("BROWSER")
+        }
+        return ok
+    }
+
     override suspend fun evaluateJs(tabId: String, script: String): Result<String> {
+        if (manager.findTabExact(tabId) == null) {
+            return Result.failure(IllegalStateException("AI Studio tab was closed"))
+        }
         val currentUrl = getTabUrl(tabId)
         if (isGoogleSignInUrl(currentUrl)) {
             return Result.failure(IllegalStateException("Google sign-in required; JS injection blocked"))
+        }
+        if (currentUrl.isNullOrBlank() || !currentUrl.contains("aistudio.google.com", ignoreCase = true)) {
+            return Result.failure(IllegalStateException("AI Studio page is not active; JS injection skipped"))
         }
         return manager.evaluateJs(tabId, script)
     }
@@ -101,6 +126,10 @@ interface AiStudioClient {
     val deltas: SharedFlow<String>
     val done: SharedFlow<Unit>
     suspend fun ensurePage(url: String = AiStudioPreferences.DEFAULT_URL): Boolean
+    suspend fun navigateTo(url: String): Boolean
+    fun openInBrowser()
+    fun openImportInBrowser() { openInBrowser() }
+    fun returnToLanding() {}
     fun send(text: String)
     fun cancelActiveTurn()
     suspend fun refreshModels(): List<AiStudioModel>
@@ -124,6 +153,7 @@ class AiStudioBridge(
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true }
     private val pageMutex = Mutex()
+    private val modelMutex = Mutex()
 
     private val _state = MutableStateFlow(
         AiStudioBridgeState(currentUrl = prefs.pageUrl.value)
@@ -143,7 +173,13 @@ class AiStudioBridge(
     private var loadedUrl: String? = null
 
     @Volatile
+    private var appliedModelId: String? = null
+
+    @Volatile
     private var activePollJob: Job? = null
+
+    @Volatile
+    private var disarmJob: Job? = null
 
     init {
         scope.launch {
@@ -160,6 +196,10 @@ class AiStudioBridge(
     }
 
     override suspend fun ensurePage(url: String): Boolean = pageMutex.withLock {
+        ensurePageLocked(url)
+    }
+
+    private suspend fun ensurePageLocked(url: String): Boolean {
         val targetUrl = AiStudioPreferences.normalizeUrl(url)
         val existingId = tabId
         val existingUrl = if (existingId != null) driver.getTabUrl(existingId) else null
@@ -170,18 +210,39 @@ class AiStudioBridge(
             loadedUrl = null
         } else if (existingId != null && existingUrl != null) {
             if (driver.isGoogleSignInUrl(existingUrl)) {
-                updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.", url = targetUrl)
-                return@withLock false
+                // The user may have finished signing in through another tab; retry the target URL here.
+                updateStatus(Status.LOADING, error = null, url = targetUrl)
+                if (!driver.navigateTab(existingId, targetUrl)) {
+                    updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed", url = targetUrl)
+                    return false
+                }
+                return waitAndInit(existingId, targetUrl, newlyOpened = false)
+            }
+            if (!isAiStudioHost(existingUrl)) {
+                // The shared tab was navigated elsewhere (e.g. GitHub); bring it back to AI Studio.
+                updateStatus(Status.LOADING, error = null, url = targetUrl)
+                if (!driver.navigateTab(existingId, targetUrl)) {
+                    updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed", url = targetUrl)
+                    return false
+                }
+                return waitAndInit(existingId, targetUrl, newlyOpened = false)
             }
             val tabErr = driver.getTabError(existingId)
-            if (tabErr != null) {
-                updateStatus(Status.ERROR, error = tabErr, url = targetUrl)
-                return@withLock false
+            if (tabErr != null && !driver.isTabLoading(existingId)) {
+                updateStatus(Status.LOADING, error = null, url = targetUrl)
+                driver.navigateTab(existingId, targetUrl)
+                return waitAndInit(existingId, targetUrl, newlyOpened = false)
             }
             if (!driver.isTabLoading(existingId) && installBridgeScripts(existingId)) {
                 updateStatus(Status.READY, error = null, url = targetUrl)
-                return@withLock true
+                return true
             }
+            if (driver.isTabLoading(existingId)) {
+                return waitAndInit(existingId, targetUrl, newlyOpened = false)
+            }
+            updateStatus(Status.LOADING, error = null, url = targetUrl)
+            driver.navigateTab(existingId, targetUrl)
+            return waitAndInit(existingId, targetUrl, newlyOpened = false)
         }
 
         if (tabId != null && existingUrl == null) {
@@ -197,55 +258,77 @@ class AiStudioBridge(
             throw e
         } catch (e: Throwable) {
             updateStatus(Status.ERROR, error = e.message ?: "Failed to open hidden AI Studio tab", url = targetUrl)
-            return@withLock false
+            return false
         }
 
         tabId = newTabId
         loadedUrl = targetUrl
+        appliedModelId = null
+        return waitAndInit(newTabId, targetUrl, newlyOpened = true)
+    }
 
-        // Wait up to 25s for initial page navigation to settle or redirect to Google sign-in.
+    private suspend fun waitAndInit(activeTab: String, targetUrl: String, newlyOpened: Boolean): Boolean {
+        // Wait up to 25s for page navigation to settle or redirect to Google sign-in.
         var settled = false
         for (tick in 0 until 100) {
             delay(250L)
-            val currentUrl = driver.getTabUrl(newTabId)
+            val currentUrl = driver.getTabUrl(activeTab)
             if (currentUrl == null) {
-                tabId = null
-                loadedUrl = null
+                if (tabId == activeTab) {
+                    tabId = null
+                    loadedUrl = null
+                }
                 updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed", url = targetUrl)
-                return@withLock false
+                return false
             }
             if (driver.isGoogleSignInUrl(currentUrl)) {
                 updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.", url = targetUrl)
-                return@withLock false
+                return false
             }
-            val tabErr = driver.getTabError(newTabId)
-            if (tabErr != null && !driver.isTabLoading(newTabId)) {
+            val tabErr = driver.getTabError(activeTab)
+            if (tabErr != null && !driver.isTabLoading(activeTab)) {
                 updateStatus(Status.ERROR, error = tabErr, url = targetUrl)
-                return@withLock false
+                return false
             }
-            if (!driver.isTabLoading(newTabId) && tick >= 2) {
+            if (!driver.isTabLoading(activeTab) && tick >= 2) {
                 settled = true
                 break
             }
         }
 
-        val finalUrl = driver.getTabUrl(newTabId)
+        val finalUrl = driver.getTabUrl(activeTab)
+        if (finalUrl == null) {
+            if (tabId == activeTab) {
+                tabId = null
+                loadedUrl = null
+            }
+            updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed", url = targetUrl)
+            return false
+        }
         if (driver.isGoogleSignInUrl(finalUrl)) {
             updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.", url = targetUrl)
-            return@withLock false
+            return false
         }
-        val finalError = driver.getTabError(newTabId)
+        val finalError = driver.getTabError(activeTab)
         if (finalError != null) {
             updateStatus(Status.ERROR, error = finalError, url = targetUrl)
-            return@withLock false
+            return false
         }
         if (!settled) {
-            updateStatus(Status.ERROR, error = "AI Studio page timed out while loading", url = targetUrl)
-            return@withLock false
+            if (driver.isTabLoading(activeTab)) {
+                updateStatus(Status.ERROR, error = "AI Studio page timed out while loading", url = targetUrl)
+                return false
+            }
+            // Page stopped loading but the loop didn't break (e.g. toggled late); proceed if URL is AI Studio.
         }
 
-        if (!installBridgeScripts(newTabId)) {
-            val statusAfterFail = if (driver.isGoogleSignInUrl(driver.getTabUrl(newTabId))) {
+        if (!isAiStudioHost(finalUrl)) {
+            updateStatus(Status.ERROR, error = "AI Studio page did not open correctly", url = targetUrl)
+            return false
+        }
+
+        if (!installBridgeScripts(activeTab)) {
+            val statusAfterFail = if (driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) {
                 Status.NEEDS_SIGNIN
             } else {
                 Status.ERROR
@@ -259,29 +342,142 @@ class AiStudioBridge(
                 },
                 url = targetUrl
             )
-            return@withLock false
+            return false
         }
 
         updateStatus(Status.READY, error = null, url = targetUrl)
-        refreshModelsInternal(newTabId)
-        refreshPlanInternal(newTabId)
-        true
+        appliedModelId = null
+        refreshModelsInternal(activeTab)
+        refreshPlanInternal(activeTab)
+        return true
+    }
+
+    override suspend fun navigateTo(url: String): Boolean = pageMutex.withLock {
+        val targetUrl = AiStudioPreferences.normalizeUrl(url)
+        val existingId = tabId
+        if (existingId == null || driver.getTabUrl(existingId) == null) {
+            loadedUrl = null
+            return@withLock ensurePageLocked(targetUrl)
+        }
+        appliedModelId = null
+        loadedUrl = targetUrl
+        updateStatus(Status.LOADING, error = null, url = targetUrl)
+        if (!driver.navigateTab(existingId, targetUrl)) {
+            updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed", url = targetUrl)
+            return@withLock false
+        }
+        return@withLock waitAndInit(existingId, targetUrl, newlyOpened = false)
+    }
+
+    override fun openInBrowser() {
+        val existing = tabId
+        if (existing != null && driver.getTabUrl(existing) != null) {
+            driver.presentTab(existing)
+            return
+        }
+        scope.launch {
+            try {
+                ensurePage(prefs.pageUrl.value)
+                tabId?.let { driver.presentTab(it) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                updateStatus(Status.ERROR, error = e.message ?: "Failed to open AI Studio page")
+            }
+        }
+    }
+
+    override fun openImportInBrowser() {
+        scope.launch {
+            try {
+                val target = AiStudioPreferences.DEFAULT_URL
+                val existing = tabId
+                val existingUrl = existing?.let { driver.getTabUrl(it) }
+                val ready = when {
+                    existing != null && existingUrl != null -> {
+                        val current = existingUrl.substringBefore('?').trimEnd('/')
+                        if (current == target.substringBefore('?').trimEnd('/')) {
+                            if (_state.value.status == Status.READY) true else ensurePage(target)
+                        } else {
+                            navigateTo(target)
+                        }
+                    }
+                    else -> ensurePage(target)
+                }
+                val id = tabId
+                if (id != null) driver.presentTab(id)
+                if (!ready || id == null) return@launch
+                var menuOpened = false
+                for (i in 0 until 12) {
+                    val eval = driver.evaluateJs(id, AiStudioPageScript.openImportMenuScript())
+                    if (eval.isSuccess) {
+                        val res = AiStudioPageScript.parseScriptResult(eval.getOrNull().orEmpty())
+                        if (res.ok) {
+                            menuOpened = true
+                            break
+                        }
+                    }
+                    delay(250L)
+                }
+                if (!menuOpened) return@launch
+                for (i in 0 until 12) {
+                    delay(250L)
+                    val eval = driver.evaluateJs(id, AiStudioPageScript.clickImportFromGitHubScript())
+                    if (eval.isFailure) break
+                    val res = AiStudioPageScript.parseScriptResult(eval.getOrNull().orEmpty())
+                    if (res.ok) break
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                updateStatus(Status.ERROR, error = e.message ?: "Failed to open GitHub import")
+            }
+        }
+    }
+
+    override fun returnToLanding() {
+        val id = tabId ?: return
+        val url = driver.getTabUrl(id) ?: return
+        if (driver.isGoogleSignInUrl(url)) return
+        val current = url.substringBefore('?').trimEnd('/')
+        val landing = AiStudioPreferences.LANDING_URL.trimEnd('/')
+        if (current == landing) return
+        scope.launch {
+            try {
+                navigateTo(AiStudioPreferences.LANDING_URL)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+            }
+        }
     }
 
     override fun send(text: String) {
         val clean = text.trim()
         if (clean.isEmpty()) return
-        cancelActiveTurn()
+        activePollJob?.cancel()
+        activePollJob = null
+        _state.value = _state.value.copy(turnError = null)
 
         activePollJob = scope.launch {
             try {
+                disarmJob?.join()
                 val ready = if (_state.value.status == Status.READY && tabId != null) {
                     val curUrl = driver.getTabUrl(tabId!!)
-                    if (driver.isGoogleSignInUrl(curUrl)) {
-                        updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.")
-                        false
-                    } else {
-                        true
+                    when {
+                        driver.isGoogleSignInUrl(curUrl) -> {
+                            updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.")
+                            false
+                        }
+                        curUrl == null -> {
+                            updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed")
+                            false
+                        }
+                        !isAiStudioHost(curUrl) -> {
+                            // The shared tab was navigated elsewhere (e.g. GitHub import); bring it back.
+                            ensurePage(prefs.pageUrl.value)
+                        }
+                        else -> true
                     }
                 } else {
                     ensurePage(prefs.pageUrl.value)
@@ -303,24 +499,63 @@ class AiStudioBridge(
                     return@launch
                 }
 
-                val sendResult = driver.evaluateJs(activeTab, AiStudioPageScript.sendScript(clean))
-                val sendRaw = sendResult.getOrNull()
-                val sendFailure = when {
-                    sendResult.isFailure -> sendResult.exceptionOrNull()?.message ?: "Failed to inject prompt"
-                    sendRaw != null && !parseOkFlag(sendRaw) -> parseErrorMessage(sendRaw) ?: "Failed to submit prompt on AI Studio"
-                    else -> null
+                // Apply the selected model before sending when it changed since the last successful apply.
+                val selectedModel = prefs.selectedModelId.value
+                if (selectedModel.isNotBlank() && appliedModelId != selectedModel) {
+                    applyModelIfNeeded(activeTab, selectedModel)
                 }
-                if (sendFailure != null) {
-                    val needsAuth = driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))
-                    updateStatus(if (needsAuth) Status.NEEDS_SIGNIN else Status.ERROR, error = sendFailure)
+
+                // Step 1: type into the Build composer and arm reply capture.
+                val sendEval = driver.evaluateJs(activeTab, AiStudioPageScript.sendScript(clean))
+                val sendRaw = sendEval.getOrNull()
+                val sendRes = if (sendEval.isFailure) {
+                    AiStudioScriptResult(ok = false, error = sendEval.exceptionOrNull()?.message ?: "Failed to inject prompt")
+                } else {
+                    AiStudioPageScript.parseScriptResult(sendRaw.orEmpty())
+                }
+                if (!sendRes.ok) {
+                    failTurn(sendRes.error ?: "Failed to submit prompt on AI Studio")
+                    _done.emit(Unit)
+                    return@launch
+                }
+
+                // Step 2: wait for Angular to enable Send, then click it.
+                var submitted = false
+                var lastSubmitError: String? = null
+                for (attempt in 0 until 8) {
+                    delay(220L)
+                    val curUrl = driver.getTabUrl(activeTab)
+                    if (curUrl == null) {
+                        updateStatus(Status.ERROR, error = "Hidden AI Studio tab was closed")
+                        break
+                    }
+                    if (driver.isGoogleSignInUrl(curUrl)) {
+                        updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.")
+                        break
+                    }
+                    val subRaw = driver.evaluateJs(activeTab, AiStudioPageScript.submitScript()).getOrNull().orEmpty()
+                    val subRes = AiStudioPageScript.parseScriptResult(subRaw)
+                    if (subRes.ok) {
+                        submitted = true
+                        break
+                    }
+                    lastSubmitError = subRes.error
+                    if (subRes.busy || !subRes.pending) break
+                }
+                if (!submitted) {
+                    if (_state.value.status == Status.READY) {
+                        failTurn(lastSubmitError ?: "Failed to press Send on AI Studio page")
+                    }
                     _done.emit(Unit)
                     return@launch
                 }
 
                 // Poll buffered MutationObserver events from window.__auraAiStudioEvents.
-                val maxTicks = 720 // 720 * 250ms = 180s max turn wait
-                var idleTicks = 0
+                val maxTicks = 1680 // 420s max turn wait (AI Studio builds can take a few minutes)
+                val noOutputLimit = 600 // 150s max wait for the first reply token
                 var sawAnyDelta = false
+                var noOutputTicks = 0
+                var finished = false
                 for (tick in 0 until maxTicks) {
                     delay(250L)
                     val curUrl = driver.getTabUrl(activeTab)
@@ -333,13 +568,23 @@ class AiStudioBridge(
                         break
                     }
 
-                    val batchRaw = driver.evaluateJs(activeTab, AiStudioPageScript.drainEventsScript()).getOrNull().orEmpty()
+                    // Landing -> /app/apps/<id> navigations destroy the old document; re-inject capture.
+                    val alive = driver.evaluateJs(activeTab, AiStudioPageScript.captureAliveScript())
+                        .getOrNull()?.trim() == "true"
+                    if (!alive) {
+                        installBridgeScripts(activeTab)
+                    }
+
+                    val batchRaw = driver.evaluateJs(activeTab, AiStudioPageScript.drainEventsScript())
+                        .getOrNull().orEmpty()
                     val events = AiStudioPageScript.parseEventBatch(batchRaw)
-                    var finished = false
                     for (ev in events) {
-                        if (ev.text.isNotEmpty()) {
+                        if (!ev.error.isNullOrBlank()) {
+                            failTurn(ev.error.trim())
+                            finished = true
+                        } else if (ev.text.isNotEmpty()) {
                             sawAnyDelta = true
-                            idleTicks = 0
+                            noOutputTicks = 0
                             _deltas.emit(ev.text)
                         }
                         if (ev.done) {
@@ -348,21 +593,25 @@ class AiStudioBridge(
                     }
                     if (finished) break
 
-                    idleTicks++
-                    // Avoid hanging forever if the page changed selectors and produced zero output.
-                    if (!sawAnyDelta && idleTicks >= 120) {
-                        updateStatus(Status.ERROR, error = "No response received from AI Studio page")
-                        break
-                    }
-                    if (sawAnyDelta && idleTicks >= 120) {
-                        break
+                    if (!sawAnyDelta) {
+                        noOutputTicks++
+                        if (noOutputTicks >= noOutputLimit) {
+                            failTurn("No response received from AI Studio page")
+                            break
+                        }
                     }
                 }
+                if (!finished) {
+                    if (_state.value.status == Status.READY && _state.value.turnError == null) {
+                        failTurn(if (sawAnyDelta) "AI Studio stopped before finishing the reply." else "AI Studio did not reply in time")
+                    }
+                }
+                runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.disarmCaptureScript()) }
                 _done.emit(Unit)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
-                updateStatus(Status.ERROR, error = e.message ?: "AI Studio bridge error")
+                failTurn(e.message ?: "AI Studio bridge error")
                 _done.emit(Unit)
             }
         }
@@ -371,16 +620,34 @@ class AiStudioBridge(
     override fun cancelActiveTurn() {
         activePollJob?.cancel()
         activePollJob = null
+        val activeTab = tabId ?: return
+        val url = driver.getTabUrl(activeTab) ?: return
+        if (driver.isGoogleSignInUrl(url)) return
+        disarmJob = scope.launch {
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.disarmCaptureScript()) }
+        }
     }
 
     override suspend fun refreshModels(): List<AiStudioModel> {
         val activeTab = tabId
-        if (activeTab == null || driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) {
+        if (activeTab == null || driver.getTabUrl(activeTab) == null || driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) {
             val fallback = AiStudioPageScript.staticModels
             _state.value = _state.value.copy(models = fallback)
             return fallback
         }
-        return refreshModelsInternal(activeTab)
+        // First try any already-open selector, then open the panel and read the live list.
+        var live = readModelsFromPage(activeTab)
+        if (live.isEmpty() && _state.value.status == Status.READY) {
+            if (openModelPanelAndWait(activeTab)) {
+                if (openModelSelectAndWait(activeTab)) {
+                    live = readModelsFromPage(activeTab)
+                }
+                closeModelPanel(activeTab)
+            }
+        }
+        val resolved = live.ifEmpty { AiStudioPageScript.staticModels }
+        _state.value = _state.value.copy(models = resolved)
+        return resolved
     }
 
     override fun setModel(id: String) {
@@ -389,27 +656,40 @@ class AiStudioBridge(
         prefs.setSelectedModelId(clean)
         val activeTab = tabId ?: return
         if (_state.value.status != Status.READY) return
-        if (driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) return
+        if (driver.getTabUrl(activeTab) == null || driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) return
         scope.launch {
-            driver.evaluateJs(activeTab, AiStudioPageScript.setModelScript(clean))
+            applyModelIfNeeded(activeTab, clean)
+        }
+    }
+
+    private suspend fun applyModelIfNeeded(activeTab: String, modelId: String): Boolean = modelMutex.withLock {
+        if (appliedModelId == modelId) return@withLock true
+        if (applyModelToPage(activeTab, modelId)) {
+            appliedModelId = modelId
+            true
+        } else {
+            false
         }
     }
 
     override suspend fun refreshPlan(): String? {
         val activeTab = tabId ?: return null
-        if (driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) return null
+        if (driver.getTabUrl(activeTab) == null || driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) return null
         return refreshPlanInternal(activeTab)
     }
 
     override fun dispose() {
         cancelActiveTurn()
+        disarmJob?.cancel()
+        disarmJob = null
         val id = tabId
         tabId = null
         loadedUrl = null
+        appliedModelId = null
         if (id != null) {
             runCatching { driver.closeTab(id) }
         }
-        updateStatus(Status.IDLE, error = null)
+        _state.value = _state.value.copy(status = Status.IDLE, error = null, turnError = null)
     }
 
     private suspend fun installBridgeScripts(activeTab: String): Boolean {
@@ -420,9 +700,13 @@ class AiStudioBridge(
         return capRes.isSuccess
     }
 
-    private suspend fun refreshModelsInternal(activeTab: String): List<AiStudioModel> {
+    private suspend fun readModelsFromPage(activeTab: String): List<AiStudioModel> {
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.modelsScript()).getOrNull().orEmpty()
-        val parsed = AiStudioPageScript.parseModelsJson(raw)
+        return AiStudioPageScript.parseModelsJson(raw)
+    }
+
+    private suspend fun refreshModelsInternal(activeTab: String): List<AiStudioModel> {
+        val parsed = readModelsFromPage(activeTab)
         val resolved = parsed.ifEmpty { AiStudioPageScript.staticModels }
         _state.value = _state.value.copy(models = resolved)
         return resolved
@@ -435,22 +719,79 @@ class AiStudioBridge(
         return plan
     }
 
-    private fun parseOkFlag(raw: String): Boolean {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return true
-        return runCatching {
-            val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return true
-            obj["ok"]?.jsonPrimitive?.booleanOrNull ?: true
-        }.getOrDefault(true)
+    private suspend fun openModelPanelAndWait(activeTab: String): Boolean {
+        val openRes = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.openModelPanelScript()).getOrNull().orEmpty()
+        )
+        if (!openRes.ok) return false
+        for (i in 0 until 12) {
+            delay(180L)
+            val stateRaw = driver.evaluateJs(activeTab, AiStudioPageScript.modelPanelStateScript()).getOrNull().orEmpty()
+            if (parsePanelState(stateRaw).first) return true
+        }
+        return false
     }
 
-    private fun parseErrorMessage(raw: String): String? {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return null
+    private suspend fun openModelSelectAndWait(activeTab: String): Boolean {
+        val openRes = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.openModelSelectScript()).getOrNull().orEmpty()
+        )
+        if (!openRes.ok) return false
+        for (i in 0 until 12) {
+            delay(180L)
+            val stateRaw = driver.evaluateJs(activeTab, AiStudioPageScript.modelPanelStateScript()).getOrNull().orEmpty()
+            if (parsePanelState(stateRaw).second > 0) return true
+        }
+        return false
+    }
+
+    private suspend fun closeModelPanel(activeTab: String) {
+        runCatching {
+            driver.evaluateJs(activeTab, AiStudioPageScript.closeModelPanelScript())
+            delay(200L)
+        }
+    }
+
+    private suspend fun applyModelToPage(activeTab: String, modelId: String): Boolean {
+        if (!openModelPanelAndWait(activeTab)) {
+            closeModelPanel(activeTab)
+            return false
+        }
+        if (!openModelSelectAndWait(activeTab)) {
+            closeModelPanel(activeTab)
+            return false
+        }
+        val setRes = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.setModelScript(modelId)).getOrNull().orEmpty()
+        )
+        delay(250L)
+        closeModelPanel(activeTab)
+        return setRes.ok
+    }
+
+    private fun parsePanelState(raw: String): Pair<Boolean, Int> {
+        val trimmed = raw.trim().removeSurrounding("\"")
         return runCatching {
-            val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return null
-            obj["error"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-        }.getOrNull()
+            val obj = json.parseToJsonElement(trimmed) as? JsonObject ?: return@runCatching false to 0
+            val panel = obj["panel"]?.jsonPrimitive?.booleanOrNull ?: false
+            val options = obj["options"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0
+            panel to options
+        }.getOrDefault(false to 0)
+    }
+
+    private fun failTurn(message: String) {
+        val id = tabId
+        val needsAuth = id != null && driver.isGoogleSignInUrl(driver.getTabUrl(id))
+        if (needsAuth) {
+            updateStatus(Status.NEEDS_SIGNIN, error = message)
+        } else {
+            _state.value = _state.value.copy(turnError = message)
+        }
+    }
+
+    private fun isAiStudioHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        return url.contains("aistudio.google.com", ignoreCase = true)
     }
 
     private fun updateStatus(status: Status, error: String?, url: String = _state.value.currentUrl) {
@@ -458,7 +799,8 @@ class AiStudioBridge(
         _state.value = _state.value.copy(
             status = status,
             error = error,
-            currentUrl = url
+            currentUrl = url,
+            turnError = if (status == Status.READY) null else _state.value.turnError
         )
         if (prev != status) {
             Log.d(TAG, "status $prev -> $status url=$url error=${error.orEmpty()}")

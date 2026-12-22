@@ -44,11 +44,26 @@ class AiStudioPreferences(
                 .collect { prefs ->
                     val storedUrl = prefs[KEY_PAGE_URL]?.trim()
                     if (!storedUrl.isNullOrEmpty()) {
-                        _pageUrl.value = normalizeUrl(storedUrl)
+                        val normalized = normalizeUrl(storedUrl)
+                        if (isLegacyBuildUrl(normalized)) {
+                            // Old default /app/build is retired; AI Studio Build now lives at /app/apps.
+                            setPageUrl(DEFAULT_URL)
+                        } else {
+                            _pageUrl.value = normalized
+                        }
                     }
                     val storedModel = prefs[KEY_SELECTED_MODEL_ID]?.trim()
                     if (!storedModel.isNullOrEmpty()) {
-                        _selectedModelId.value = storedModel
+                        val known = AiStudioPageScript.staticModels.firstOrNull {
+                            it.id.equals(storedModel, ignoreCase = true) ||
+                                it.label.equals(storedModel, ignoreCase = true)
+                        }
+                        if (known != null) {
+                            _selectedModelId.value = known.id
+                        } else {
+                            // Migrate retired model ids (e.g. gemini-2.5-pro / gemini-3-flash) to the current default.
+                            setSelectedModelId(DEFAULT_MODEL_ID)
+                        }
                     }
                 }
         }
@@ -79,8 +94,9 @@ class AiStudioPreferences(
     }
 
     companion object {
-        const val DEFAULT_URL = "https://aistudio.google.com/app/build"
-        const val DEFAULT_MODEL_ID = "gemini-2.5-pro"
+        const val DEFAULT_URL = "https://aistudio.google.com/app/apps"
+        const val LANDING_URL = "https://aistudio.google.com/app/apps"
+        const val DEFAULT_MODEL_ID = "gemini-helium"
 
         private val KEY_PAGE_URL = stringPreferencesKey("page_url")
         private val KEY_SELECTED_MODEL_ID = stringPreferencesKey("selected_model_id")
@@ -89,6 +105,12 @@ class AiStudioPreferences(
             val trimmed = raw.trim()
             if (trimmed.isEmpty()) return DEFAULT_URL
             return if (trimmed.contains("://")) trimmed else "https://$trimmed"
+        }
+
+        private fun isLegacyBuildUrl(url: String): Boolean {
+            val clean = url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+            return clean == "https://aistudio.google.com/app/build" ||
+                clean == "https://aistudio.google.com/app/prompts/new_chat"
         }
     }
 }

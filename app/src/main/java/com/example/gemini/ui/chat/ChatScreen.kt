@@ -1517,9 +1517,14 @@ fun ChatScreen(
             family = com.example.gemini.domain.model.ModelFamily.OTHER
         )
     } else if (isAiStudioChat) {
-        enabledModels.find { it.id == selectedModelId } ?: AiModel(
-            id = selectedModelId.ifBlank { com.example.gemini.data.agent.aistudio.AiStudioPreferences.DEFAULT_MODEL_ID },
-            displayName = if (selectedModelId.isNotBlank()) selectedModelId else "Gemini 2.5 Pro",
+        val aiStudioModels = aiStudioState.models.ifEmpty { com.example.gemini.data.agent.aistudio.AiStudioPageScript.staticModels }
+        val matched = aiStudioModels.firstOrNull {
+            it.id.equals(selectedModelId, ignoreCase = true) || it.label.equals(selectedModelId, ignoreCase = true)
+        } ?: aiStudioModels.firstOrNull { it.label.contains("default", ignoreCase = true) || it.id.contains("helium", ignoreCase = true) }
+            ?: aiStudioModels.firstOrNull()
+        AiModel(
+            id = matched?.id ?: selectedModelId.ifBlank { com.example.gemini.data.agent.aistudio.AiStudioPreferences.DEFAULT_MODEL_ID },
+            displayName = matched?.label ?: selectedModelId.ifBlank { "Gemini Helium (default)" },
             family = com.example.gemini.domain.model.ModelFamily.GEMINI
         )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
@@ -2789,7 +2794,8 @@ fun ChatScreen(
                                             com.example.gemini.data.agent.aistudio.Status.ERROR -> "AI Studio page error"
                                             else -> "Connect AI Studio"
                                         },
-                                        message = aiStudioEntry?.detail ?: "Sign in once in the embedded browser. After sign-in, AI Studio runs silently in the background.",
+                                        message = (aiStudioEntry?.detail ?: "Sign in once in the embedded browser. After sign-in, AI Studio runs silently in the background.") +
+                                            "\n\nWebsite projects only: AI Studio Build is for websites and web apps. Android app projects (Kotlin/Gradle/APK) load very slowly or not at all — use Expert or Claude for Android apps.",
                                         statusColor = aiStudioEntry?.color,
                                         actionLabel = when (aiStudioState.status) {
                                             com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN -> "Sign in"
@@ -2830,6 +2836,50 @@ fun ChatScreen(
                                     else -> if (isJarvisTextChat) {
                                         com.example.gemini.ui.jarvis.JarvisChatWelcome { example ->
                                             inputState.setTextAndPlaceCursorAtEnd(example)
+                                        }
+                                    } else if (isAiStudioChat) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Language,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(40.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "Start a website project",
+                                            fontSize = 20.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            textAlign = TextAlign.Center
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            text = "Describe the website or web app you want to build and keep editing it with chat, or import an existing website repo from GitHub. AI Studio here is for website projects only — Android app projects (Kotlin/Gradle/APK) load very slowly or not at all, so use Expert or Claude for Android apps.",
+                                            fontSize = 13.sp,
+                                            lineHeight = 18.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.padding(horizontal = 16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            OutlinedButton(
+                                                onClick = { aiStudioBackend.openInBrowser() },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Text("Open AI Studio", fontSize = 12.sp)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { aiStudioBackend.openImportInBrowser() },
+                                                shape = RoundedCornerShape(10.dp),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                            ) {
+                                                Text("Import from GitHub", fontSize = 12.sp)
+                                            }
                                         }
                                     } else if (com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
                                             conv = currentConv,
@@ -3531,6 +3581,71 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    // AI Studio inline error / guard feedback when chat already has messages
+                    AnimatedVisibility(
+                        visible = isAiStudioChat && !auraHomeVoice && !conversationError.isNullOrBlank() && messages.isNotEmpty(),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        val aiStudioError = conversationError.orEmpty()
+                        val needsAiStudioSignIn = aiStudioError.contains("sign in", ignoreCase = true)
+                        val isAiStudioPolicyNote = aiStudioError.contains("website projects only", ignoreCase = true)
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 3.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.ErrorOutline,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = aiStudioError,
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 4,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                TextButton(
+                                    onClick = {
+                                        when {
+                                            needsAiStudioSignIn ->
+                                                com.example.gemini.ui.aistudio.openAiStudioSignIn(aiStudioPageUrl, aiStudioBackend)
+                                            isAiStudioPolicyNote -> aiStudioBackend.dismissError()
+                                            else -> aiStudioBackend.retryConnections()
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text(
+                                        text = when {
+                                            needsAiStudioSignIn -> "Sign in"
+                                            isAiStudioPolicyNote -> "Dismiss"
+                                            else -> "Retry"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Dynamic Bridge / Project / Model Initialization Banner
                     AnimatedVisibility(
                     visible = isAgyChat && !bridgeStatusMessage.isNullOrBlank(),

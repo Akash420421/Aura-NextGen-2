@@ -21,6 +21,28 @@ import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
 
+/** AI Studio Build works reliably for website/web-app projects only. */
+object AiStudioProjectPolicy {
+    private val websiteSignals = Regex(
+        "\\b(?:website|web\\s*site|web\\s*app|webapp|web\\s*page|landing\\s*page|portfolio|blog|html|css|javascript|typescript|react|next\\.?js|vue|angular|tailwind|frontend|e-?commerce\\s*site|web\\s*project)\\b",
+        RegexOption.IGNORE_CASE
+    )
+    private val androidSignals = Regex(
+        "(\\b(?:android|apk|aab|kotlin|gradle|jetpack|android\\s*studio|play\\s*store|react\\s*native|flutter|firebase\\s*android)\\b|एंड्रॉइड|एंडरॉइड)",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun isAndroidProjectRequest(text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        if (websiteSignals.containsMatchIn(clean)) return false
+        return androidSignals.containsMatchIn(clean)
+    }
+
+    const val ANDROID_BLOCK_MESSAGE =
+        "AI Studio in Aura is for website projects only. Android app projects (Kotlin/Gradle/APK) load very slowly or not at all in Google AI Studio. Start a new chat with Expert (Antigravity), Claude, or Codex to build Android apps."
+}
+
 /**
  * `AgentChatBackend` implementation backed by the hidden Google AI Studio Build-page bridge.
  *
@@ -75,9 +97,11 @@ class AiStudioChatBackend(
 
     init {
         loadFromDisk()
+        normalizeSelectedModel(bridge.state.value.models)
         scope.launch {
             bridge.state.collect { st ->
                 _availableModels.value = toAiModels(st.models)
+                normalizeSelectedModel(st.models)
                 when (st.status) {
                     Status.NEEDS_SIGNIN -> {
                         val msg = st.error ?: "Sign in to Google AI Studio in Settings to continue."
@@ -96,7 +120,14 @@ class AiStudioChatBackend(
                         }
                     }
                     Status.READY -> {
-                        if (_conversationError.value?.contains("Sign in", ignoreCase = true) == true ||
+                        val turnErr = st.turnError?.trim()?.takeIf { it.isNotEmpty() }
+                        if (turnErr != null) {
+                            if (_isStreaming.value) {
+                                abortActiveAssistant(turnErr, dropEmptyAssistant = true)
+                            } else if (_currentConversation.value != null) {
+                                _conversationError.value = turnErr
+                            }
+                        } else if (_conversationError.value?.contains("Sign in", ignoreCase = true) == true ||
                             _conversationError.value?.contains("failed to load", ignoreCase = true) == true
                         ) {
                             _conversationError.value = null
@@ -114,7 +145,27 @@ class AiStudioChatBackend(
         }
         scope.launch {
             bridge.done.collect {
+                val st = bridge.state.value
+                val doneErr = st.turnError?.trim()?.takeIf { it.isNotEmpty() }
+                    ?: when (st.status) {
+                        Status.NEEDS_SIGNIN -> st.error?.takeIf { it.isNotBlank() } ?: "Sign in to Google AI Studio to continue."
+                        Status.ERROR -> st.error?.takeIf { it.isNotBlank() } ?: "AI Studio page failed to load. Tap Retry to reload."
+                        else -> null
+                    }
+                if (doneErr != null) {
+                    if (_isStreaming.value) {
+                        abortActiveAssistant(doneErr, dropEmptyAssistant = true)
+                    } else if (_conversationError.value == null) {
+                        _conversationError.value = doneErr
+                    }
+                }
                 finishActiveAssistant()
+            }
+        }
+        // DataStore loads asynchronously; re-normalize if a retired saved model arrives after init.
+        scope.launch {
+            prefs.selectedModelId.collect {
+                normalizeSelectedModel(bridge.state.value.models)
             }
         }
     }
@@ -160,6 +211,22 @@ class AiStudioChatBackend(
 
     fun refreshPlan() {
         scope.launch { bridge.refreshPlan() }
+    }
+
+    fun openInBrowser() {
+        bridge.openInBrowser()
+    }
+
+    fun openImportInBrowser() {
+        bridge.openImportInBrowser()
+    }
+
+    fun returnToLanding() {
+        bridge.returnToLanding()
+    }
+
+    fun dismissError() {
+        _conversationError.value = null
     }
 
     fun setPageUrl(url: String) {
@@ -215,6 +282,9 @@ class AiStudioChatBackend(
         _conversationError.value = null
         _isLoadingConversation.value = false
         persistToDisk()
+        if (bridge.state.value.status == Status.IDLE) {
+            scope.launch { bridge.ensurePage(prefs.pageUrl.value) }
+        }
     }
 
     override fun selectConversation(id: String) {
@@ -245,6 +315,14 @@ class AiStudioChatBackend(
             content = trimmed,
             createdAt = now
         )
+
+        if (AiStudioProjectPolicy.isAndroidProjectRequest(trimmed)) {
+            _messages.value = _messages.value + userMsg
+            _conversationError.value = AiStudioProjectPolicy.ANDROID_BLOCK_MESSAGE
+            touchConversation(conv, now, isRunning = false)
+            persistToDisk()
+            return
+        }
 
         val status = bridge.state.value.status
         if (status == Status.NEEDS_SIGNIN) {
@@ -322,6 +400,30 @@ class AiStudioChatBackend(
         val err = _conversationError.value.orEmpty()
         if (err.contains("timed out", ignoreCase = true) || err.contains("offline", ignoreCase = true)) {
             _conversationError.value = null
+        }
+    }
+
+    private fun normalizeSelectedModel(rawModels: List<AiStudioModel>) {
+        val models = rawModels.ifEmpty { AiStudioPageScript.staticModels }
+        if (models.isEmpty()) return
+        val current = prefs.selectedModelId.value.trim()
+        val matched = models.firstOrNull { it.id.equals(current, ignoreCase = true) }
+            ?: models.firstOrNull { it.label.equals(current, ignoreCase = true) }
+        val chosen = matched
+            ?: models.firstOrNull { it.label.contains("default", ignoreCase = true) || it.id.contains("helium", ignoreCase = true) }
+            ?: models.first()
+        if (current != chosen.id) {
+            prefs.setSelectedModelId(chosen.id)
+        }
+        val active = _currentConversation.value
+        if (active != null && active.modelId != chosen.id) {
+            setActiveConversation(active.copy(modelId = chosen.id, updatedAt = System.currentTimeMillis()))
+            persistToDisk()
+        } else {
+            val stored = _conversations.value.firstOrNull()
+            if (stored != null && stored.modelId != chosen.id) {
+                _conversations.value = listOf(stored.copy(modelId = chosen.id))
+            }
         }
     }
 
