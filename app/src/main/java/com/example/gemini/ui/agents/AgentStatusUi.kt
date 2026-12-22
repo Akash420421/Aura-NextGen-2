@@ -358,6 +358,51 @@ fun apiKeyStatusEntry(
     )
 }
 
+fun aiStudioStatusEntry(
+    state: com.example.gemini.data.agent.aistudio.AiStudioBridgeState,
+    onConfigure: () -> Unit,
+    onSignIn: () -> Unit,
+    onRetry: () -> Unit
+): AgentStatusEntry = when (state.status) {
+    com.example.gemini.data.agent.aistudio.Status.READY -> AgentStatusEntry(
+        agent = AgentKind.AI_STUDIO,
+        label = "Ready",
+        color = ClaudeStatus.READY.dotColor,
+        detail = state.plan?.takeIf { it.isNotBlank() } ?: "Hidden Build-page bridge connected",
+        action = AgentStatusAction("Settings", onConfigure),
+        isReady = true
+    )
+    com.example.gemini.data.agent.aistudio.Status.LOADING -> AgentStatusEntry(
+        agent = AgentKind.AI_STUDIO,
+        label = "Loading",
+        color = SystemStatus.CHECKING.dotColor,
+        detail = "Loading Google AI Studio Build page…",
+        pending = true
+    )
+    com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN -> AgentStatusEntry(
+        agent = AgentKind.AI_STUDIO,
+        label = "Sign in",
+        color = SystemStatus.UNAUTHENTICATED.dotColor,
+        detail = state.error ?: "Sign in to Google AI Studio once in the embedded browser.",
+        action = AgentStatusAction("Sign in", onSignIn),
+        isSignedOut = true
+    )
+    com.example.gemini.data.agent.aistudio.Status.ERROR -> AgentStatusEntry(
+        agent = AgentKind.AI_STUDIO,
+        label = "Error",
+        color = SystemStatus.OFFLINE.dotColor,
+        detail = state.error ?: "AI Studio page failed to load.",
+        action = AgentStatusAction("Retry", onRetry)
+    )
+    com.example.gemini.data.agent.aistudio.Status.IDLE -> AgentStatusEntry(
+        agent = AgentKind.AI_STUDIO,
+        label = "Idle",
+        color = SystemStatus.CHECKING.dotColor,
+        detail = "Opens silently when you select AI Studio.",
+        action = AgentStatusAction("Settings", onConfigure)
+    )
+}
+
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> "Pro"
     "max" -> "Max"
@@ -419,6 +464,7 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = accent, modifier = Modifier.size(size * 0.56f))
                 AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = accent, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
+                AgentKind.AI_STUDIO -> Icon(painterResource(R.drawable.ic_brand_gemini), null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
         if (statusColor != null) {
@@ -505,8 +551,9 @@ fun AgentStatusIndicator(
     val dsh = entries.find { it.agent == AgentKind.DSH }
     val zcode = entries.find { it.agent == AgentKind.ZCODE }
     val apiKey = entries.find { it.agent == AgentKind.API_KEY }
+    val aiStudio = entries.find { it.agent == AgentKind.AI_STUDIO }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, apiKey).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, apiKey, aiStudio).map { it.color }
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center

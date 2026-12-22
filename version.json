@@ -1,8 +1,10 @@
 {
-  "version_code": 286,
-  "version_name": "2.4.46",
+  "version_code": 287,
+  "version_name": "2.4.47",
   "min_supported_version_code": 1,
   "changelog": [
+    "Added AI Studio agent (`AgentKind.AI_STUDIO`): drives the Google AI Studio Build page (`https://aistudio.google.com/app/build`) inside a hidden in-app WebView tab (`BrowserSessionManager`) with injected JS and streams replies natively inside Aura chat",
+    "AI Studio native UI & auth: embedded WebView Google sign-in via `openOAuthTab` (cookies persist inside the app, zero JS injection on `accounts.google.*`), `AiStudioModelSheet` with live picker + static Gemini fallback, `AiStudioSettingsScreen` with editable Build page URL, status chip, and plan/account row; wired across Switcher, Agents setup, Accounts dialog, Chat, and Settings",
     "Fixed Codex Plugins 536 MB OutOfMemoryError crash: added fast disk-backed Go endpoint `GET /api/codex/plugins` (<50 KB) reading `~/.codex/.tmp/plugins` and installed cache directly instead of Codex' 155 MB `plugin/list` RPC; added 16 MB safety cap in `CodexBridgeClient.execute()`",
     "Codex MCP & Plugins UI polish: fixed refresh button arc/clipping glitch with a fixed 40dp box, shortened verbose MCP helper text, replaced leftover tall Marketplace search field with `CodexCompactInput`",
     "Agent renames & geometric icon upgrade: renamed `ZCode` → `Open Aura IDE` with a new geometric IDE hex mark (no plain `Z` letter), renamed `DSH` → `API IDE` (`Add your API key and start your IDE`), kept `API Key` unchanged",

@@ -33,6 +33,7 @@ object MemberHealth {
         val agent = m.agentKind
         val name = agentName(agent)
         if (agent == AgentKind.API_KEY) return Status(false, "API key chats can't be team members", Fix.NONE)
+        if (agent == AgentKind.AI_STUDIO) return Status(false, "AI Studio chats can't be team members yet", Fix.NONE)
         if (agent !in vm.enabledAgents.value) return Status(false, "$name is turned off", Fix.TURN_ON_AGENT)
         com.example.gemini.data.teams.TeamCore.blockedReason(m.id)?.let { why -> return Status(false, why, Fix.PICK_MODEL) }
         when (agent) {
@@ -48,6 +49,7 @@ object MemberHealth {
             AgentKind.ZCODE -> vm.zcodeBackend.chatState.value.let { if (it.isBlocking) return Status(false, "ZCode: ${it.label}", fixOf(it.label)) }
             AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Expert is not reachable", Fix.OPEN_TROUBLESHOOT)
             AgentKind.API_KEY -> {}
+            AgentKind.AI_STUDIO -> {}
         }
         val st = pickModel(vm, m, agent, work)
         // signed out of ChatGPT: only a custom provider's model ("@provider/model") can answer, as in Codex chats
@@ -78,6 +80,7 @@ object MemberHealth {
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
         AgentKind.API_KEY -> emptyList()
+        AgentKind.AI_STUDIO -> vm.aiStudioBackend.availableModels.value
     }
 
     /** The thinking levels the agent offers for [model] (empty: none to choose, e.g. Antigravity and OpenCode). */

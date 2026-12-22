@@ -833,6 +833,7 @@ object JarvisMcp {
         "dsh", "open aura ide", "open aura" -> AgentKind.DSH
         "zcode" -> AgentKind.ZCODE
         "api_key", "apikey", "api" -> AgentKind.API_KEY
+        "ai_studio", "aistudio", "ai studio" -> AgentKind.AI_STUDIO
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
 
@@ -856,7 +857,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.AI_STUDIO -> "AI Studio"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
@@ -1383,6 +1384,7 @@ object JarvisMcp {
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
+        AgentKind.AI_STUDIO -> vm.aiStudioBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
 
@@ -1408,6 +1410,7 @@ object JarvisMcp {
             if ((which == "all" || which == "dsh") && AgentKind.DSH in vm.enabledAgents.value) section("dsh", AgentKind.DSH, vm.dshBackend.selectedModelId.value)
             if ((which == "all" || which == "zcode") && AgentKind.ZCODE in vm.enabledAgents.value) section("zcode", AgentKind.ZCODE, vm.zcodeBackend.selectedModelId.value)
             if ((which == "all" || which == "api_key" || which == "apikey") && AgentKind.API_KEY in vm.enabledAgents.value) section("api_key", AgentKind.API_KEY, vm.directApiBackend.selectedModelId.value)
+            if ((which == "all" || which == "ai_studio" || which == "aistudio") && AgentKind.AI_STUDIO in vm.enabledAgents.value) section("ai_studio", AgentKind.AI_STUDIO, vm.aiStudioBackend.selectedModelId.value)
             put("jarvis_chat_model", JarvisPreferences.modelId.value.ifBlank { "default" })
         })
     }
@@ -1523,7 +1526,7 @@ object JarvisMcp {
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
             Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "api_key", "apikey" -> AgentKind.API_KEY; "ai_studio", "aistudio" -> AgentKind.AI_STUDIO; else -> null }
                 when {
                     a == null -> "Use claude, agy, opencode, codex, dsh, zcode or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."

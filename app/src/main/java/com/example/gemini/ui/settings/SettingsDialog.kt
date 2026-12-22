@@ -140,6 +140,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     ZCODE_PAGE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     API_KEY("API key", "Use your own key with any provider"),
+    AI_STUDIO("AI Studio", "Google AI Studio Build page via hidden bridge"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
     VOICE_DICTATION("Speech & Dictation", "Speed, language & shake-to-wake"),
@@ -360,6 +361,7 @@ fun SettingsDialog(
     /** Opens on this Codex page (e.g. Server & install from an Install button). */
     initialCodexPage: com.example.gemini.ui.codex.CodexSettingsPage? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
+    aiStudio: com.example.gemini.data.agent.aistudio.AiStudioChatBackend? = null,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     initialDshPage: com.example.gemini.ui.dsh.DshSettingsPage? = null,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
@@ -446,6 +448,8 @@ fun SettingsDialog(
                 zcode != null && com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
+            SettingsSection.AI_STUDIO ->
+                aiStudio != null && com.example.gemini.domain.model.AgentKind.AI_STUDIO in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
@@ -456,7 +460,7 @@ fun SettingsDialog(
     }
     var searchIndex by remember { mutableStateOf<SettingsSearchIndex?>(null) }
     val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, dsh, zcode, developerOn) {
+    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, aiStudio, dsh, zcode, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(Dispatchers.Default) {
             runCatching {
                 SettingsSearchData.build(searchAvailable, SettingsSearchData.dynamic(mcpNames))
@@ -649,6 +653,7 @@ fun SettingsDialog(
                         dsh = dsh,
                         zcode = zcode,
                         directApi = directApi,
+                        aiStudio = aiStudio,
                         onSearch = { searchOpen = true },
                         onNavigate = { nav.push(it) }
                     )
@@ -870,7 +875,8 @@ fun SettingsDialog(
                             codex = codex,
                             dsh = dsh,
                             zcode = zcode,
-                            directApi = directApi
+                            directApi = directApi,
+                            aiStudio = aiStudio
                         )
                         com.example.gemini.ui.agents.AgentsSettingsPage(
                             enabled = enabledAgents,
@@ -958,6 +964,9 @@ fun SettingsDialog(
                             backend = directApi,
                             onOpenClaudeCode = { nav.push(SettingsSection.CLAUDE) }
                         )
+                    }
+                    SettingsSection.AI_STUDIO -> if (aiStudio != null) {
+                        com.example.gemini.ui.aistudio.AiStudioSettingsScreen(backend = aiStudio)
                     }
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
                         com.example.gemini.ui.codex.CodexSettingsScreen(
@@ -1148,6 +1157,7 @@ private fun MainSettingsMenu(
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
+    aiStudio: com.example.gemini.data.agent.aistudio.AiStudioChatBackend? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
@@ -1257,7 +1267,8 @@ private fun rememberAgentConfigRows(
     codex: com.example.gemini.data.agent.codex.CodexChatBackend?,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend?,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend?,
-    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?,
+    aiStudio: com.example.gemini.data.agent.aistudio.AiStudioChatBackend? = null
 ): List<com.example.gemini.ui.agents.AgentConfigRow> {
     val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
     val claudeOn = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
@@ -1271,6 +1282,8 @@ private fun rememberAgentConfigRows(
     val zcodeState = zcode?.chatState?.collectAsState()?.value
     val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
     val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
+    val aiStudioOn = com.example.gemini.domain.model.AgentKind.AI_STUDIO in enabledAgents
+    val aiStudioBridgeState = aiStudio?.bridgeState?.collectAsState()?.value
     val activeMcp = mcpServers.count { it.isEnabled }
     val c = com.example.gemini.theme.AppColors
 
@@ -1351,6 +1364,15 @@ private fun rememberAgentConfigRows(
             tint = com.example.gemini.ui.components.DirectApiAccent,
             value = if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
             valueColor = if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
+        ) else null,
+        if (aiStudio != null && aiStudioOn) com.example.gemini.ui.agents.AgentConfigRow(
+            agent = com.example.gemini.domain.model.AgentKind.AI_STUDIO,
+            section = SettingsSection.AI_STUDIO,
+            title = SettingsSection.AI_STUDIO.title,
+            icon = Icons.Outlined.Language,
+            tint = com.example.gemini.ui.components.AiStudioAccent,
+            value = aiStudioBridgeState?.status?.name?.replace('_', ' ') ?: "Idle",
+            valueColor = if (aiStudioBridgeState?.status == com.example.gemini.data.agent.aistudio.Status.READY) QuotaGreen else c.warning
         ) else null
     )
 }

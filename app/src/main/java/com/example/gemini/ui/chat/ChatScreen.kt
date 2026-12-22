@@ -223,8 +223,9 @@ fun ChatScreen(
     val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
     val isDshChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.DSH
     val isZcodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.ZCODE
+    val isAiStudioChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.AI_STUDIO
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat && !isAiStudioChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -252,6 +253,9 @@ fun ChatScreen(
     val zcodePending by zcodeBackend.pendingApprovals.collectAsState()
     val zcodeState by zcodeBackend.chatState.collectAsState()
     val zcodeStatus by zcodeBackend.status.collectAsState()
+    val aiStudioBackend = viewModel.aiStudioBackend
+    val aiStudioState by aiStudioBackend.bridgeState.collectAsState()
+    val aiStudioPageUrl by aiStudioBackend.prefs.pageUrl.collectAsState()
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
@@ -773,7 +777,20 @@ fun ChatScreen(
             onRetry = { zcodeBackend.retryConnections() }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry)
+    val aiStudioEntry = if (com.example.gemini.domain.model.AgentKind.AI_STUDIO in enabledAgents) {
+        com.example.gemini.ui.agents.aiStudioStatusEntry(
+            state = aiStudioState,
+            onConfigure = {
+                overlay.openAiStudioSettings = true
+                overlay.showSettingsDialog = true
+            },
+            onSignIn = {
+                com.example.gemini.ui.aistudio.openAiStudioSignIn(aiStudioPageUrl, aiStudioBackend)
+            },
+            onRetry = { aiStudioBackend.retryConnections() }
+        )
+    } else null
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry, aiStudioEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -919,7 +936,7 @@ fun ChatScreen(
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
     val dshSlashCommands by dshBackend.slashCommands.collectAsState()
     val zcodeSlashCommands by zcodeBackend.slashCommands.collectAsState()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isZcodeChat) zcodeSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isZcodeChat) zcodeSlashCommands else if (isOpenCodeChat || isApiKeyChat || isAiStudioChat) emptyList() else allSlashCommands
 
     val isVoiceChat = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
         conv = currentConv,
@@ -1499,6 +1516,12 @@ fun ChatScreen(
             displayName = if (selectedModelId.isNotBlank()) selectedModelId.substringAfter('/') else "Choose model",
             family = com.example.gemini.domain.model.ModelFamily.OTHER
         )
+    } else if (isAiStudioChat) {
+        enabledModels.find { it.id == selectedModelId } ?: AiModel(
+            id = selectedModelId.ifBlank { com.example.gemini.data.agent.aistudio.AiStudioPreferences.DEFAULT_MODEL_ID },
+            displayName = if (selectedModelId.isNotBlank()) selectedModelId else "Gemini 2.5 Pro",
+            family = com.example.gemini.domain.model.ModelFamily.GEMINI
+        )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
     val currentQuota = quotas.find { it.modelId == selectedModelId }
 
@@ -1683,6 +1706,7 @@ fun ChatScreen(
         apiKeyEntry = apiKeyEntry,
         dshEntry = dshEntry,
         zcodeEntry = zcodeEntry,
+        aiStudioEntry = aiStudioEntry,
         openCodeStatus = openCodeStatus,
         codexStatus = codexStatus,
         dshStatus = dshStatus,
@@ -1693,6 +1717,7 @@ fun ChatScreen(
         isOpenCodeChat = isOpenCodeChat,
         isApiKeyChat = isApiKeyChat,
         isZcodeChat = isZcodeChat,
+        isAiStudioChat = isAiStudioChat,
         isReadOnlyChat = isReadOnlyChat,
         isActivelyRunning = isActivelyRunning,
         isDevModeEnabled = isDevModeEnabled,
@@ -1847,7 +1872,8 @@ fun ChatScreen(
                         codexEmail = codexAccount?.email,
                         dsh = dshEntry,
                         zcode = zcodeEntry,
-                        directApi = apiKeyEntry
+                        directApi = apiKeyEntry,
+                        aiStudio = aiStudioEntry
                     )
                 },
                 claudeActions = remember(viewModel) {
@@ -1858,6 +1884,7 @@ fun ChatScreen(
                             else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
                             else if (viewModel.zcodeBackend.conversations.value.any { it.id == id }) viewModel.loadZcodeMessages(id)
                             else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
+                            else if (viewModel.aiStudioBackend.conversations.value.any { it.id == id }) viewModel.loadAiStudioMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
                         rename = { id, title -> viewModel.renameConversation(id, title) },
@@ -2611,6 +2638,7 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
+                                            com.example.gemini.domain.model.AgentKind.AI_STUDIO -> "AI Studio"
                                         }
                                         com.example.gemini.ui.components.EngineWarmingUpView(agentName = activeWarmAgent)
                                     }
@@ -2623,7 +2651,8 @@ fun ChatScreen(
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
                                 (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) ||
                                 (isZcodeChat && zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.READY) ||
-                                (isApiKeyChat && directApiConfigured.isEmpty())
+                                (isApiKeyChat && directApiConfigured.isEmpty()) ||
+                                (isAiStudioChat && aiStudioState.status != com.example.gemini.data.agent.aistudio.Status.READY)
                             if (isAuraHome && !needsAgentSetup) {
                                 com.example.gemini.ui.home.AuraChatWelcome(
                                     onPromptSelected = { prompt ->
@@ -2751,12 +2780,42 @@ fun ChatScreen(
                                         secondaryLabel = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING) null else "Server logs",
                                         onSecondary = { overlay.showLocalServerOutputDialog = true }
                                     )
+                                } else if (isAiStudioChat && aiStudioState.status != com.example.gemini.data.agent.aistudio.Status.READY) {
+                                    com.example.gemini.ui.agents.AgentSetupPrompt(
+                                        agent = com.example.gemini.domain.model.AgentKind.AI_STUDIO,
+                                        title = when (aiStudioState.status) {
+                                            com.example.gemini.data.agent.aistudio.Status.LOADING -> "Loading AI Studio…"
+                                            com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN -> "Sign in to Google AI Studio"
+                                            com.example.gemini.data.agent.aistudio.Status.ERROR -> "AI Studio page error"
+                                            else -> "Connect AI Studio"
+                                        },
+                                        message = aiStudioEntry?.detail ?: "Sign in once in the embedded browser. After sign-in, AI Studio runs silently in the background.",
+                                        statusColor = aiStudioEntry?.color,
+                                        actionLabel = when (aiStudioState.status) {
+                                            com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN -> "Sign in"
+                                            com.example.gemini.data.agent.aistudio.Status.ERROR -> "Retry"
+                                            com.example.gemini.data.agent.aistudio.Status.IDLE -> "Connect"
+                                            else -> null
+                                        },
+                                        onAction = {
+                                            when (aiStudioState.status) {
+                                                com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN ->
+                                                    com.example.gemini.ui.aistudio.openAiStudioSignIn(aiStudioPageUrl, aiStudioBackend)
+                                                else -> aiStudioBackend.retryConnections()
+                                            }
+                                        },
+                                        secondaryLabel = "AI Studio Settings",
+                                        onSecondary = {
+                                            overlay.openAiStudioSettings = true
+                                            overlay.showSettingsDialog = true
+                                        }
+                                    )
                                 } else if (com.example.gemini.ui.dsh.isDshChatOnScreen() && com.example.gemini.ui.dsh.dshStateOnScreen() != com.example.gemini.data.agent.dsh.DshState.READY) {
                                     com.example.gemini.ui.dsh.DshSetupPromptOnScreen(
                                         entry = agentEntries.firstOrNull { it.agent == com.example.gemini.domain.model.AgentKind.DSH },
                                         onServerLogs = { overlay.showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || isAiStudioChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -3066,7 +3125,7 @@ fun ChatScreen(
                                     if (showWorkingRow) {
                                         item(key = "working_spinner", contentType = "working_spinner") {
                                             com.example.gemini.ui.components.AgentWorkingSpinner(
-                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (isZcodeChat) com.example.gemini.ui.components.ZcodeAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
+                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (isZcodeChat) com.example.gemini.ui.components.ZcodeAccent else if (isAiStudioChat) com.example.gemini.ui.components.AiStudioAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
                                                 compacting = (isClaudeChat && claudeCompacting) || (isAgyChat && agyCompacting),
                                                 // leaves in the frame the reply's footer arrives, which fades in in its place
                                                 modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
@@ -3722,6 +3781,16 @@ fun ChatScreen(
                         }
                     )
                 }
+                if (isAiStudioChat && !auraHomeVoice) {
+                    com.example.gemini.ui.aistudio.AiStudioControlsStrip(
+                        backend = aiStudioBackend,
+                        onSelectModel = { overlay.showModelSelector = true },
+                        onOpenSettings = {
+                            overlay.openAiStudioSettings = true
+                            overlay.showSettingsDialog = true
+                        }
+                    )
+                }
                 if (isZcodeChat && !auraHomeVoice) {
                     com.example.gemini.ui.zcode.ZcodeApprovalPanel(backend = zcodeBackend)
                     if (messages.isNotEmpty() && !serverRestarting) {
@@ -3794,8 +3863,9 @@ fun ChatScreen(
                             else if (isOpenCodeChat) !openCodeState.isBlocking
                             else if (isClaudeChat) !claudeState.isBlocking
                             else if (isApiKeyChat) directApiConfigured.isNotEmpty()
+                            else if (isAiStudioChat) aiStudioState.status != com.example.gemini.data.agent.aistudio.Status.ERROR
                             else systemConnectionState.canSend,
-                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isAiStudioChat) aiStudioState.status != com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
                             com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "Open Aura IDE is not installed yet. See Settings → Open Aura IDE."
                             com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use Open Aura IDE."
@@ -3817,6 +3887,7 @@ fun ChatScreen(
                             com.example.gemini.data.agent.claude.ClaudeStatus.BRIDGE_OUTDATED -> "Restart the local server to use Claude Code."
                             else -> "The local server is offline. Start it to send messages."
                         } else if (isApiKeyChat) "Add an API key in Keys & Endpoints to send messages."
+                        else if (isAiStudioChat) (aiStudioState.error ?: "AI Studio page failed to load. Open AI Studio Settings to reload.")
                         else "Server is offline. Start the server to send messages.",
                         selectedModel = currentModel,
                         quota = currentQuota,

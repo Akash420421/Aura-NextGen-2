@@ -122,6 +122,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         }
         AgentKind.API_KEY -> error("API key chats can't be team members")
         AgentKind.ZCODE -> error("ZCode chats can't be team members yet")
+        AgentKind.AI_STUDIO -> error("AI Studio chats can't be team members yet")
     }
 
     /** Listens to an existing member chat again (after an app restart) with the current [s]. */
@@ -133,6 +134,7 @@ class EngineRunner(private val app: Application, private val scope: CoroutineSco
         AgentKind.AGY -> AgySession(vm, hub, nativeId, AgyHubClient.resolveModelEnum(s.model.ifBlank { vm.agyBackend.selectedModelId.value }))
         AgentKind.API_KEY -> error("API key chats can't be team members")
         AgentKind.ZCODE -> error("ZCode chats can't be team members yet")
+        AgentKind.AI_STUDIO -> error("AI Studio chats can't be team members yet")
     }
 
     /** Agents that only get the persona as a hidden block in the message (no system prompt of their own). */

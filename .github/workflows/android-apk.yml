@@ -88,6 +88,9 @@ jobs:
             --tests "com.example.gemini.data.agent.opencode.OpenCodeFixesTest" \
             --tests "com.example.gemini.ui.browser.BrowserP0AndFeaturesTest" \
             --tests "com.example.gemini.data.agent.zcode.ZcodeProtocolAndTranscriptTest" \
+            --tests "com.example.gemini.domain.model.AgentKindAiStudioTest" \
+            --tests "com.example.gemini.data.agent.aistudio.AiStudioPageScriptTest" \
+            --tests "com.example.gemini.data.agent.aistudio.AiStudioChatBackendTest" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests

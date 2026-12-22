@@ -309,6 +309,7 @@ object JarvisTasks {
                 }
                 id
             }
+            AgentKind.AI_STUDIO -> error("AI Studio chats can't run as background Jarvis tasks yet.")
             AgentKind.AGY -> {
                 val id = UUID.randomUUID().toString()
                 val chosen = modelId?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
@@ -422,6 +423,7 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
+            AgentKind.AI_STUDIO -> return "AI Studio tasks are not supported yet."
         }
         val now = System.currentTimeMillis()
         put(t.copy(state = State.STARTING, turnAt = now, updatedAt = now, progressAt = now, seenRunning = false,
@@ -443,6 +445,7 @@ object JarvisTasks {
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.ZCODE -> (zcodeBackends[t.id] ?: vm.zcodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
+            AgentKind.AI_STUDIO -> vm.aiStudioBackend.stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
         return "Stopped."
@@ -481,6 +484,7 @@ object JarvisTasks {
             AgentKind.DSH -> dshBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.ZCODE -> zcodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
+            AgentKind.AI_STUDIO -> vm.loadAiStudioMessages(t.id)
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
         val text = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content.orEmpty()
@@ -611,6 +615,7 @@ object JarvisTasks {
             vm.codexBackend.conversations.value.any { it.id == t.id && it.isRunning }
         AgentKind.API_KEY -> directApiBackends[t.id]?.isStreaming?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.directApiBackend.isStreaming.value)
+        AgentKind.AI_STUDIO -> vm.currentConversation.value?.id == t.id && vm.aiStudioBackend.isStreaming.value
     }
 
     private fun agyBusy(id: String): Boolean {
@@ -712,6 +717,13 @@ object JarvisTasks {
                 val last = msgs.lastOrNull()
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "API request failed" }
+                sig = "${msgs.size}:${last?.content?.length}"
+            }
+            AgentKind.AI_STUDIO -> {
+                running = vm.aiStudioBackend.isStreaming.value
+                val msgs = vm.aiStudioBackend.messages.value
+                val last = msgs.lastOrNull()
+                error = vm.aiStudioBackend.conversationError.value
                 sig = "${msgs.size}:${last?.content?.length}"
             }
         }

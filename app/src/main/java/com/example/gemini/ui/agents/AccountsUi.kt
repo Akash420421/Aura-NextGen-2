@@ -185,9 +185,10 @@ fun AccountsButton(
     codexEmail: String? = null,
     dsh: AgentStatusEntry? = null,
     zcode: AgentStatusEntry? = null,
-    directApi: AgentStatusEntry? = null
+    directApi: AgentStatusEntry? = null,
+    aiStudio: AgentStatusEntry? = null
 ) {
-    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi)
+    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi, aiStudio)
     val needsSignIn = entries.any { it.isSignedOut }
     Surface(
         onClick = onClick,
@@ -262,7 +263,10 @@ fun AccountsDialog(
     onZcodeSettings: () -> Unit = {},
     directApi: AgentStatusEntry? = null,
     directApiFacts: List<String> = emptyList(),
-    onDirectApiSettings: () -> Unit = {}
+    onDirectApiSettings: () -> Unit = {},
+    aiStudio: AgentStatusEntry? = null,
+    aiStudioFacts: List<String> = emptyList(),
+    onAiStudioSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showSavedAccounts by remember { mutableStateOf(false) }
@@ -442,6 +446,25 @@ fun AccountsDialog(
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 onDirectApiSettings()
+                                onDismiss()
+                            }
+                        )
+                    }
+
+                    aiStudio?.let { entry ->
+                        SlimTierRow(
+                            entry = entry,
+                            avatar = { AccountAvatar(AgentKind.AI_STUDIO, entry, null, size = 38.dp) },
+                            title = "AI Studio",
+                            subtitle = if (entry.isReady) aiStudioFacts.joinToString(" · ").ifBlank { "Hidden bridge ready" }
+                            else entry.detail ?: "Sign in once to Google AI Studio",
+                            actionLabel = if (!entry.isReady) entry.action?.label else null,
+                            onClick = {
+                                if (!entry.isReady && entry.action != null) {
+                                    entry.action.onClick()
+                                } else {
+                                    onAiStudioSettings()
+                                }
                                 onDismiss()
                             }
                         )
