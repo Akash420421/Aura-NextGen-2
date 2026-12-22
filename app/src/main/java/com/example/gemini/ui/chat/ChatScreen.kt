@@ -2794,8 +2794,8 @@ fun ChatScreen(
                                             com.example.gemini.data.agent.aistudio.Status.ERROR -> "AI Studio page error"
                                             else -> "Connect AI Studio"
                                         },
-                                        message = (aiStudioEntry?.detail ?: "Sign in once in the embedded browser. After sign-in, AI Studio runs silently in the background.") +
-                                            "\n\nWebsite projects only: AI Studio Build is for websites and web apps. Android app projects (Kotlin/Gradle/APK) load very slowly or not at all — use Expert or Claude for Android apps.",
+                                        message = (aiStudioEntry?.detail ?: "Sign in once in the embedded browser to run AI Studio inside Aura.") +
+                                            "\nWebsite projects only.",
                                         statusColor = aiStudioEntry?.color,
                                         actionLabel = when (aiStudioState.status) {
                                             com.example.gemini.data.agent.aistudio.Status.NEEDS_SIGNIN -> "Sign in"
@@ -2854,33 +2854,13 @@ fun ChatScreen(
                                         )
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
-                                            text = "Describe the website or web app you want to build and keep editing it with chat, or import an existing website repo from GitHub. AI Studio here is for website projects only — Android app projects (Kotlin/Gradle/APK) load very slowly or not at all, so use Expert or Claude for Android apps.",
+                                            text = "Describe the website or web app you want to build. Website projects only.",
                                             fontSize = 13.sp,
                                             lineHeight = 18.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                                             textAlign = TextAlign.Center,
                                             modifier = Modifier.padding(horizontal = 16.dp)
                                         )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            OutlinedButton(
-                                                onClick = { aiStudioBackend.openInBrowser() },
-                                                shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                                            ) {
-                                                Text("Open AI Studio", fontSize = 12.sp)
-                                            }
-                                            OutlinedButton(
-                                                onClick = { aiStudioBackend.openImportInBrowser() },
-                                                shape = RoundedCornerShape(10.dp),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                                            ) {
-                                                Text("Import from GitHub", fontSize = 12.sp)
-                                            }
-                                        }
                                     } else if (com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
                                             conv = currentConv,
                                             knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),

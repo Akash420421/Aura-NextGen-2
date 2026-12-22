@@ -15,12 +15,35 @@ import kotlinx.coroutines.launch
 
 private val Context.aiStudioDataStore by preferencesDataStore(name = "aistudio_prefs")
 
+/** Execution modes offered by Google AI Studio Build's composer selector. */
+enum class AiStudioMode(
+    val id: String,
+    val label: String,
+    val subtitle: String,
+    val locked: Boolean = false
+) {
+    DEFAULT("default", "Default", "Builds straight away"),
+    PLAN("plan", "Plan", "Plans before building"),
+    MAX("max", "Max", "Locked in AI Studio", locked = true);
+
+    companion object {
+        fun fromId(raw: String?): AiStudioMode =
+            entries.firstOrNull { it.id.equals(raw?.trim(), ignoreCase = true) } ?: DEFAULT
+    }
+}
+
 /** Abstraction over AI Studio settings so unit tests can use an in-memory fake. */
 interface AiStudioSettingsStore {
     val pageUrl: StateFlow<String>
     val selectedModelId: StateFlow<String>
+    val selectedMode: StateFlow<AiStudioMode>
+    val cachedPlan: StateFlow<String>
+    val customInstructions: StateFlow<String>
     fun setPageUrl(url: String)
     fun setSelectedModelId(modelId: String)
+    fun setSelectedMode(mode: AiStudioMode)
+    fun setCachedPlan(plan: String)
+    fun setCustomInstructions(text: String)
 }
 
 /** DataStore-backed preferences for the hidden AI Studio Build-page agent. */
@@ -36,6 +59,15 @@ class AiStudioPreferences(
 
     private val _selectedModelId = MutableStateFlow(DEFAULT_MODEL_ID)
     override val selectedModelId: StateFlow<String> = _selectedModelId.asStateFlow()
+
+    private val _selectedMode = MutableStateFlow(AiStudioMode.DEFAULT)
+    override val selectedMode: StateFlow<AiStudioMode> = _selectedMode.asStateFlow()
+
+    private val _cachedPlan = MutableStateFlow("")
+    override val cachedPlan: StateFlow<String> = _cachedPlan.asStateFlow()
+
+    private val _customInstructions = MutableStateFlow("")
+    override val customInstructions: StateFlow<String> = _customInstructions.asStateFlow()
 
     init {
         scope.launch {
@@ -65,6 +97,15 @@ class AiStudioPreferences(
                             setSelectedModelId(DEFAULT_MODEL_ID)
                         }
                     }
+                    val storedMode = AiStudioMode.fromId(prefs[KEY_MODE])
+                    _selectedMode.value = if (storedMode.locked) AiStudioMode.DEFAULT else storedMode
+                    val storedPlan = AiStudioPageScript.sanitizePlan(prefs[KEY_CACHED_PLAN])
+                    if (storedPlan != null) {
+                        _cachedPlan.value = storedPlan
+                    }
+                    prefs[KEY_CUSTOM_INSTRUCTIONS]?.let { saved ->
+                        _customInstructions.value = saved
+                    }
                 }
         }
     }
@@ -93,6 +134,49 @@ class AiStudioPreferences(
         }
     }
 
+    override fun setSelectedMode(mode: AiStudioMode) {
+        val resolved = if (mode.locked) AiStudioMode.DEFAULT else mode
+        _selectedMode.value = resolved
+        scope.launch {
+            runCatching {
+                dataStore.edit { prefs ->
+                    prefs[KEY_MODE] = resolved.id
+                }
+            }
+        }
+    }
+
+    override fun setCachedPlan(plan: String) {
+        val clean = if (plan.isBlank()) "" else (AiStudioPageScript.sanitizePlan(plan) ?: return)
+        _cachedPlan.value = clean
+        scope.launch {
+            runCatching {
+                dataStore.edit { prefs ->
+                    if (clean.isEmpty()) {
+                        prefs.remove(KEY_CACHED_PLAN)
+                    } else {
+                        prefs[KEY_CACHED_PLAN] = clean
+                    }
+                }
+            }
+        }
+    }
+
+    override fun setCustomInstructions(text: String) {
+        _customInstructions.value = text
+        scope.launch {
+            runCatching {
+                dataStore.edit { prefs ->
+                    if (text.isEmpty()) {
+                        prefs.remove(KEY_CUSTOM_INSTRUCTIONS)
+                    } else {
+                        prefs[KEY_CUSTOM_INSTRUCTIONS] = text
+                    }
+                }
+            }
+        }
+    }
+
     companion object {
         const val DEFAULT_URL = "https://aistudio.google.com/app/apps"
         const val LANDING_URL = "https://aistudio.google.com/app/apps"
@@ -100,6 +184,9 @@ class AiStudioPreferences(
 
         private val KEY_PAGE_URL = stringPreferencesKey("page_url")
         private val KEY_SELECTED_MODEL_ID = stringPreferencesKey("selected_model_id")
+        private val KEY_MODE = stringPreferencesKey("mode")
+        private val KEY_CACHED_PLAN = stringPreferencesKey("cached_plan")
+        private val KEY_CUSTOM_INSTRUCTIONS = stringPreferencesKey("custom_instructions")
 
         fun normalizeUrl(raw: String): String {
             val trimmed = raw.trim()

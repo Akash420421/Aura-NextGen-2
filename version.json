@@ -1,8 +1,13 @@
 {
-  "version_code": 288,
-  "version_name": "2.4.48",
+  "version_code": 289,
+  "version_name": "2.4.49",
   "min_supported_version_code": 1,
   "changelog": [
+    "AI Studio Phases 1-4: cleaned chat strip (removed Open AI Studio, Import GitHub and orange warning line), added inline cycling model chip (long-press opens full sheet) and Default / Plan / Max (Locked) mode picker synced to `button.mode-selector-button` / `button.mode-stop`",
+    "AI Studio Settings & Auth polish: Sign in/Sign out toggle with cookie/session cleanup, cached Plan & Account reading `.account-switcher-text` + `.navbar-badge` on mobile and desktop (no flicker or missing Pro Trial badge), hidden Build Page URL field, fixed Import from GitHub label, and moved Open AI Studio to the bottom card",
+    "AI Studio Persistence, Thinking & Notifications: captures thinking/work steps into ThinkingAccordion, persists messages and thoughts mid-stream and on backgrounding, keeps active turns running when switching chats without hijacking the open chat, and wires completion/error alerts through AttentionHub and AgentNotifier",
+    "AI Studio Zero-Browser-Leak Sheets & File Attach: added native in-app GitHub Import (verified live with `.github-import-dialog-panel` / `.repo-item` / `.repo-name`), Versions, Instructions, and Integrations sheets (OAuth redirects still open for login), plus DataTransfer file upload with `accept`-attribute matching and skipped-attachment toast",
+    "AI Studio Background Delegation: added English/Hinglish intent router (`localhost`, `local pe`, `preview dikhao`, `source code`, `download zip`), safe zip-slip-protected ZIP extractor, blob/URL ZIP export from Code tab with overlay menu priority, HTTP 200/content-type validation, and verified LocalPreviewServerRunner handoff inside the same chat",
     "AI Studio send/reply fixed for the current Build DOM: contenteditable composer (`div.prompt-textarea`) input via focus/selection + `execCommand('insertText')`, real Angular Send button click (`button.send-button` / `button.build-button`), `sessionStorage` reply baseline preserved across `/app/apps` -> `/app/apps/<id>` navigation, capture re-injection after navigation, and inline error events (`ms-chat-turn-error` / `ms-error-callout`) with empty assistant cleanup",
     "AI Studio app-UI controls: chat strip now has Open AI Studio, Import from GitHub, Sign in/Reload, Model and Settings chips; Settings screen adds Open AI Studio, Import from GitHub, Reload and a website-only guidance card; empty AI Studio chat shows a website-project welcome with Open/Import buttons and a current model picker/header",
     "AI Studio website-only guard & migration: blocks clear Android/Kotlin/Gradle/APK/Flutter/React Native requests with guidance to use Expert/Claude/Codex, auto-migrates retired `/app/build` URL to `/app/apps` and retired models (`gemini-2.5-*`, `gemini-3-flash`) to current live models with Gemini Helium default",

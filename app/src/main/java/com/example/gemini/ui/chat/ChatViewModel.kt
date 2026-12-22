@@ -107,7 +107,19 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         prefs = aiStudioPrefs,
         scope = viewModelScope,
         storageFile = java.io.File(application.filesDir, "aistudio_chat.json"),
-        sessionStore = store
+        sessionStore = store,
+        attentionReporter = { state, started, ended, finalText, error ->
+            com.example.gemini.data.attention.AttentionHub.onLocalChatState(
+                agent = AgentKind.AI_STUDIO,
+                id = com.example.gemini.data.agent.aistudio.AiStudioChatBackend.CONVERSATION_ID,
+                state = state,
+                started = started,
+                ended = ended,
+                finalText = finalText,
+                error = error
+            )
+        },
+        localWorker = com.example.gemini.data.agent.aistudio.AndroidAiStudioLocalWorker(application)
     )
 
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
@@ -953,6 +965,31 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun sendNow(content: String) {
+        if (isAiStudioActive) {
+            val rawAtts = _attachments.value.toList()
+            _attachments.value = emptyList()
+            val cleanPrompt = PromptExpansion.expand(content)
+            if (rawAtts.isEmpty()) {
+                aiStudioBackend.sendMessage(cleanPrompt)
+            } else {
+                val app = getApplication<Application>()
+                viewModelScope.launch {
+                    val payloads = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        readAiStudioAttachments(app, rawAtts)
+                    }
+                    if (payloads.size < rawAtts.size) {
+                        val skipped = rawAtts.size - payloads.size
+                        com.example.gemini.ui.components.AppToastHelper.showToast(
+                            "$skipped attachment${if (skipped == 1) "" else "s"} skipped (max 5 MB per file or unreadable).",
+                            com.example.gemini.ui.components.ChatToastType.INFO
+                        )
+                    }
+                    if (payloads.isEmpty() && cleanPrompt.isEmpty()) return@launch
+                    aiStudioBackend.sendMessage(cleanPrompt, payloads)
+                }
+            }
+            return
+        }
         val refs = com.example.gemini.data.files.AttachedFiles.refsOf(_attachments.value)
         val listed = if (currentConversation.value?.isCloud == true) emptyList() else refs
         val typed = PromptExpansion.expand(content)
@@ -1022,6 +1059,46 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 com.example.gemini.data.memory.AgentMemory.contextFor(conv.agent, conv.workspaceUri, content)
             }
             finishMemoryWait(wait, memory)
+        }
+    }
+
+    private fun readAiStudioAttachments(
+        app: Application,
+        attachments: List<com.example.gemini.domain.model.ChatAttachment>
+    ): List<com.example.gemini.data.agent.aistudio.AiStudioFilePayload> {
+        val maxBytes = 5 * 1024 * 1024 // 5 MB per file cap for WebView DataTransfer injection
+        return attachments.mapNotNull { att ->
+            runCatching {
+                val bytes = when {
+                    !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.DEFAULT)
+                    att.path.isNotBlank() && java.io.File(att.path).let { it.exists() && it.isFile && it.length() <= maxBytes } ->
+                        java.io.File(att.path).readBytes()
+                    !att.localUri.isNullOrBlank() -> {
+                        val uri = android.net.Uri.parse(att.localUri)
+                        app.contentResolver.openInputStream(uri)?.use { inp ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(8192)
+                            var total = 0
+                            while (true) {
+                                val n = inp.read(buf)
+                                if (n <= 0) break
+                                total += n
+                                if (total > maxBytes) return@runCatching null
+                                out.write(buf, 0, n)
+                            }
+                            out.toByteArray()
+                        }
+                    }
+                    else -> null
+                } ?: return@runCatching null
+                if (bytes.isEmpty() || bytes.size > maxBytes) return@runCatching null
+                com.example.gemini.data.agent.aistudio.AiStudioFilePayload(
+                    name = att.name.ifBlank { "attachment" },
+                    mimeType = att.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
+                    base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
+                    sizeBytes = bytes.size.toLong()
+                )
+            }.getOrNull()
         }
     }
 

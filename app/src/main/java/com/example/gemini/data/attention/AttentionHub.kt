@@ -126,7 +126,7 @@ object AttentionHub {
                     }
                 }.onFailure { Log.w(TAG, "reading the attention feed failed: ${it.message}") }.getOrNull()
             } ?: return@launch
-            val kept = _chats.value.filterValues { it.agent == AgentKind.AGY }
+            val kept = _chats.value.filterValues { it.agent == AgentKind.AGY || it.agent == AgentKind.AI_STUDIO }
             _chats.value = kept + list.associateBy { it.id }
         }
     }
@@ -175,6 +175,38 @@ object AttentionHub {
             waiting = items, started = o.optLong("started"), ended = o.optLong("ended"),
             final = o.optString("final"), error = o.optString("error"), seq = o.optLong("seq")
         )
+    }
+
+    private var localSeq = 0L
+
+    /** Publishes state for an in-process agent (such as AI Studio) into the shared notification/banner feed. */
+    fun onLocalChatState(
+        agent: AgentKind,
+        id: String,
+        state: String,
+        started: Long = 0L,
+        ended: Long = 0L,
+        finalText: String = "",
+        error: String = ""
+    ) {
+        if (id.isBlank()) return
+        scope.launch {
+            val cur = _chats.value[id]
+            val now = System.currentTimeMillis()
+            val next = ChatState(
+                agent = agent,
+                id = id,
+                state = state,
+                step = if (state == WORKING) Step("plan", if (agent == AgentKind.AI_STUDIO) "Building in AI Studio" else "Working") else null,
+                waiting = emptyList(),
+                started = started.takeIf { it > 0L } ?: cur?.started ?: now,
+                ended = if (state == WORKING) 0L else ended.takeIf { it > 0L } ?: now,
+                final = finalText.take(240),
+                error = error.take(300),
+                seq = ++localSeq
+            )
+            _chats.value = _chats.value + (id to next)
+        }
     }
 
     // ------------------------------------------------------------------ Antigravity (its own chat-list stream)

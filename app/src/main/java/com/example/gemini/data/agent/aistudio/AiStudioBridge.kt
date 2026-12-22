@@ -53,6 +53,7 @@ interface AiStudioPageDriver {
     fun navigateTab(tabId: String, url: String): Boolean
     fun presentTab(tabId: String): Boolean
     suspend fun evaluateJs(tabId: String, script: String): Result<String>
+    fun clearSession() {}
 }
 
 /** Real hidden-tab driver backed by `BrowserSessionManager` with Google sign-in JS guardrails. */
@@ -118,12 +119,50 @@ class BrowserTabAiStudioDriver(
         }
         return manager.evaluateJs(tabId, script)
     }
+
+    override fun clearSession() {
+        val origins = listOf(
+            "https://aistudio.google.com",
+            "https://accounts.google.com",
+            "https://google.com"
+        )
+        runCatching {
+            val cm = android.webkit.CookieManager.getInstance()
+            for (origin in origins) {
+                val raw = cm.getCookie(origin).orEmpty()
+                val host = android.net.Uri.parse(origin).host.orEmpty()
+                raw.split(';').forEach { pair ->
+                    val name = pair.substringBefore('=').trim()
+                    if (name.isNotEmpty()) {
+                        cm.setCookie(origin, "$name=; Max-Age=0; path=/; Secure")
+                        cm.setCookie(origin, "$name=; Max-Age=0; path=/")
+                        if (host.isNotEmpty()) {
+                            cm.setCookie(origin, "$name=; Max-Age=0; domain=.$host; path=/; Secure")
+                            cm.setCookie(origin, "$name=; Max-Age=0; domain=$host; path=/; Secure")
+                        }
+                    }
+                }
+            }
+            cm.flush()
+        }
+        runCatching {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                runCatching {
+                    android.webkit.WebStorage.getInstance().deleteOrigin("https://aistudio.google.com")
+                }
+            }
+        }
+    }
 }
+
+private val emptyThoughtFlow = MutableSharedFlow<AiStudioThoughtUpdate>()
 
 /** Bridge contract consumed by `AiStudioChatBackend` (implemented by `AiStudioBridge` and test fakes). */
 interface AiStudioClient {
     val state: StateFlow<AiStudioBridgeState>
     val deltas: SharedFlow<String>
+    val thoughts: SharedFlow<AiStudioThoughtUpdate>
+        get() = emptyThoughtFlow
     val done: SharedFlow<Unit>
     suspend fun ensurePage(url: String = AiStudioPreferences.DEFAULT_URL): Boolean
     suspend fun navigateTo(url: String): Boolean
@@ -134,7 +173,22 @@ interface AiStudioClient {
     fun cancelActiveTurn()
     suspend fun refreshModels(): List<AiStudioModel>
     fun setModel(id: String)
+    fun setMode(mode: AiStudioMode) {}
     suspend fun refreshPlan(): String?
+    suspend fun signOut() {}
+    suspend fun attachFiles(files: List<AiStudioFilePayload>): Result<Int> = Result.success(0)
+    suspend fun loadGitHubRepos(query: String = ""): Result<Pair<Boolean, List<AiStudioGitHubRepo>>> =
+        Result.success(false to emptyList())
+    suspend fun importGitHubRepo(repo: AiStudioGitHubRepo): Result<Unit> = Result.success(Unit)
+    fun openGitHubOAuthInBrowser() { openImportInBrowser() }
+    suspend fun loadVersions(): Result<List<AiStudioVersionItem>> = Result.success(emptyList())
+    suspend fun restoreVersion(index: Int): Result<Unit> = Result.success(Unit)
+    suspend fun loadInstructions(): Result<String> = Result.success("")
+    suspend fun saveInstructions(text: String): Result<Unit> = Result.success(Unit)
+    suspend fun loadIntegrations(): Result<List<AiStudioIntegrationItem>> = Result.success(emptyList())
+    suspend fun toggleIntegration(index: Int): Result<Unit> = Result.success(Unit)
+    suspend fun exportProjectZip(targetDir: java.io.File): Result<java.io.File> =
+        Result.failure(IllegalStateException("ZIP export is unavailable"))
     fun dispose()
 }
 
@@ -156,12 +210,18 @@ class AiStudioBridge(
     private val modelMutex = Mutex()
 
     private val _state = MutableStateFlow(
-        AiStudioBridgeState(currentUrl = prefs.pageUrl.value)
+        AiStudioBridgeState(
+            currentUrl = prefs.pageUrl.value,
+            plan = AiStudioPageScript.sanitizePlan(prefs.cachedPlan.value)
+        )
     )
     override val state: StateFlow<AiStudioBridgeState> = _state.asStateFlow()
 
     private val _deltas = MutableSharedFlow<String>(extraBufferCapacity = 64)
     override val deltas: SharedFlow<String> = _deltas.asSharedFlow()
+
+    private val _thoughts = MutableSharedFlow<AiStudioThoughtUpdate>(extraBufferCapacity = 64)
+    override val thoughts: SharedFlow<AiStudioThoughtUpdate> = _thoughts.asSharedFlow()
 
     private val _done = MutableSharedFlow<Unit>(extraBufferCapacity = 16)
     override val done: SharedFlow<Unit> = _done.asSharedFlow()
@@ -174,6 +234,9 @@ class AiStudioBridge(
 
     @Volatile
     private var appliedModelId: String? = null
+
+    @Volatile
+    private var appliedMode: AiStudioMode? = null
 
     @Volatile
     private var activePollJob: Job? = null
@@ -190,6 +253,14 @@ class AiStudioBridge(
                     ensurePage(normalized)
                 } else {
                     _state.value = _state.value.copy(currentUrl = normalized)
+                }
+            }
+        }
+        scope.launch {
+            prefs.cachedPlan.collect { cached ->
+                val sanitized = AiStudioPageScript.sanitizePlan(cached)
+                if (sanitized != null && _state.value.plan.isNullOrBlank()) {
+                    _state.value = _state.value.copy(plan = sanitized)
                 }
             }
         }
@@ -499,10 +570,14 @@ class AiStudioBridge(
                     return@launch
                 }
 
-                // Apply the selected model before sending when it changed since the last successful apply.
+                // Apply the selected model/mode before sending when changed since the last successful apply.
                 val selectedModel = prefs.selectedModelId.value
                 if (selectedModel.isNotBlank() && appliedModelId != selectedModel) {
                     applyModelIfNeeded(activeTab, selectedModel)
+                }
+                val selectedMode = prefs.selectedMode.value
+                if (!selectedMode.locked && appliedMode != selectedMode) {
+                    applyModeBestEffort(activeTab, selectedMode)
                 }
 
                 // Step 1: type into the Build composer and arm reply capture.
@@ -532,6 +607,10 @@ class AiStudioBridge(
                     if (driver.isGoogleSignInUrl(curUrl)) {
                         updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.")
                         break
+                    }
+                    if (isAiStudioHost(curUrl) && curUrl != loadedUrl) {
+                        loadedUrl = curUrl
+                        _state.value = _state.value.copy(currentUrl = curUrl)
                     }
                     val subRaw = driver.evaluateJs(activeTab, AiStudioPageScript.submitScript()).getOrNull().orEmpty()
                     val subRes = AiStudioPageScript.parseScriptResult(subRaw)
@@ -567,6 +646,10 @@ class AiStudioBridge(
                         updateStatus(Status.NEEDS_SIGNIN, error = "Sign in to Google AI Studio to continue.")
                         break
                     }
+                    if (isAiStudioHost(curUrl) && curUrl != loadedUrl) {
+                        loadedUrl = curUrl
+                        _state.value = _state.value.copy(currentUrl = curUrl)
+                    }
 
                     // Landing -> /app/apps/<id> navigations destroy the old document; re-inject capture.
                     val alive = driver.evaluateJs(activeTab, AiStudioPageScript.captureAliveScript())
@@ -579,6 +662,13 @@ class AiStudioBridge(
                         .getOrNull().orEmpty()
                     val events = AiStudioPageScript.parseEventBatch(batchRaw)
                     for (ev in events) {
+                        if (ev.thought != null || ev.thoughtDone) {
+                            if (!ev.thought.isNullOrBlank()) {
+                                sawAnyDelta = true
+                                noOutputTicks = 0
+                            }
+                            _thoughts.emit(AiStudioThoughtUpdate(text = ev.thought.orEmpty(), done = ev.thoughtDone))
+                        }
                         if (!ev.error.isNullOrBlank()) {
                             failTurn(ev.error.trim())
                             finished = true
@@ -662,6 +752,370 @@ class AiStudioBridge(
         }
     }
 
+    override fun setMode(mode: AiStudioMode) {
+        if (mode.locked) return
+        prefs.setSelectedMode(mode)
+        val activeTab = tabId ?: return
+        if (_state.value.status != Status.READY) return
+        if (driver.getTabUrl(activeTab) == null || driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) return
+        scope.launch {
+            applyModeBestEffort(activeTab, mode)
+        }
+    }
+
+    private suspend fun applyModeBestEffort(activeTab: String, mode: AiStudioMode): Boolean {
+        if (mode.locked) return false
+        for (attempt in 0 until 4) {
+            val raw = driver.evaluateJs(activeTab, AiStudioPageScript.setModeScript(mode.id)).getOrNull().orEmpty()
+            val res = AiStudioPageScript.parseScriptResult(raw)
+            if (res.ok) {
+                appliedMode = mode
+                return true
+            }
+            if (!res.pending) break
+            delay(250L)
+        }
+        return false
+    }
+
+    override suspend fun signOut() {
+        cancelActiveTurn()
+        disarmJob?.cancel()
+        disarmJob = null
+        val oldTab = tabId
+        tabId = null
+        loadedUrl = null
+        appliedModelId = null
+        appliedMode = null
+        if (oldTab != null) {
+            runCatching { driver.closeTab(oldTab) }
+        }
+        prefs.setCachedPlan("")
+        runCatching { driver.clearSession() }
+        _state.value = _state.value.copy(
+            status = Status.NEEDS_SIGNIN,
+            plan = null,
+            error = "Signed out of Google AI Studio. Sign in to continue.",
+            turnError = null
+        )
+    }
+
+    // ------------------------------------------------------------------ Phase 3: Zero Browser Leak (In-App Sheets & File Upload)
+
+    override suspend fun attachFiles(files: List<AiStudioFilePayload>): Result<Int> {
+        if (files.isEmpty()) return Result.success(0)
+        val activeTab = ensureReadyTabForAction() ?: return Result.failure(
+            IllegalStateException(_state.value.error ?: "AI Studio page is not ready")
+        )
+        var attached = 0
+        var lastError: String? = null
+        for (file in files) {
+            val eval = driver.evaluateJs(
+                activeTab,
+                AiStudioPageScript.attachFileScript(file.name, file.mimeType, file.base64)
+            )
+            if (eval.isFailure) {
+                lastError = eval.exceptionOrNull()?.message ?: "Failed to attach ${file.name}"
+                continue
+            }
+            val res = AiStudioPageScript.parseScriptResult(eval.getOrNull().orEmpty())
+            if (res.ok) attached++ else lastError = res.error ?: "Failed to attach ${file.name}"
+        }
+        return if (attached > 0 || lastError == null) {
+            Result.success(attached)
+        } else {
+            Result.failure(IllegalStateException(lastError))
+        }
+    }
+
+    override suspend fun loadGitHubRepos(query: String): Result<Pair<Boolean, List<AiStudioGitHubRepo>>> =
+        pageMutex.withLock {
+            var activeTab = ensureReadyTabForActionLocked()
+                ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "Sign in to AI Studio first"))
+            // Prefer the active tab so we don't discard an open project; fall back to the landing URL if needed.
+            var menuOpened = false
+            for (i in 0 until 4) {
+                val res = AiStudioPageScript.parseScriptResult(
+                    driver.evaluateJs(activeTab, AiStudioPageScript.openImportMenuScript()).getOrNull().orEmpty()
+                )
+                if (res.ok) { menuOpened = true; break }
+                delay(200L)
+            }
+            if (!menuOpened) {
+                val curUrl = driver.getTabUrl(activeTab).orEmpty()
+                val landing = AiStudioPreferences.DEFAULT_URL
+                if (curUrl.substringBefore('?').trimEnd('/') != landing.substringBefore('?').trimEnd('/')) {
+                    loadedUrl = landing
+                    updateStatus(Status.LOADING, error = null, url = landing)
+                    if (driver.navigateTab(activeTab, landing) && waitAndInit(activeTab, landing, newlyOpened = false)) {
+                        for (i in 0 until 8) {
+                            val res = AiStudioPageScript.parseScriptResult(
+                                driver.evaluateJs(activeTab, AiStudioPageScript.openImportMenuScript()).getOrNull().orEmpty()
+                            )
+                            if (res.ok) { menuOpened = true; break }
+                            delay(220L)
+                        }
+                    } else {
+                        return@withLock Result.failure(IllegalStateException(_state.value.error ?: "Could not open AI Studio import page"))
+                    }
+                }
+            }
+            if (!menuOpened) {
+                return@withLock Result.failure(IllegalStateException("Could not open AI Studio import menu"))
+            }
+            var dialogOpened = false
+            for (i in 0 until 8) {
+                val res = AiStudioPageScript.parseScriptResult(
+                    driver.evaluateJs(activeTab, AiStudioPageScript.clickImportFromGitHubScript()).getOrNull().orEmpty()
+                )
+                if (res.ok) { dialogOpened = true; break }
+                delay(220L)
+            }
+            if (!dialogOpened) {
+                return@withLock Result.failure(IllegalStateException("Import from GitHub option was not found"))
+            }
+            // Wait briefly for repos list to populate inside the hidden dialog.
+            var lastParsed: Pair<Boolean, List<AiStudioGitHubRepo>> = false to emptyList()
+            for (attempt in 0 until 10) {
+                delay(if (attempt == 0) 350L else 250L)
+                val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readGitHubReposScript(query)).getOrNull().orEmpty()
+                val parsed = AiStudioPageScript.parseGitHubReposJson(raw)
+                lastParsed = parsed
+                if (parsed.first || parsed.second.isNotEmpty()) break
+            }
+            Result.success(lastParsed)
+        }
+
+    override suspend fun importGitHubRepo(repo: AiStudioGitHubRepo): Result<Unit> = pageMutex.withLock {
+        val activeTab = tabId ?: return@withLock Result.failure(IllegalStateException("GitHub import dialog is not open"))
+        if (driver.isGoogleSignInUrl(driver.getTabUrl(activeTab))) {
+            return@withLock Result.failure(IllegalStateException("Sign in to Google AI Studio first"))
+        }
+        val res = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.clickGitHubRepoImportScript(repo.name, repo.index)).getOrNull().orEmpty()
+        )
+        if (!res.ok) {
+            return@withLock Result.failure(IllegalStateException(res.error ?: "Failed to import ${repo.name}"))
+        }
+        delay(800L)
+        driver.getTabUrl(activeTab)?.takeIf { isAiStudioHost(it) }?.let { updatedUrl ->
+            loadedUrl = updatedUrl
+            _state.value = _state.value.copy(currentUrl = updatedUrl, status = Status.READY, error = null)
+        }
+        Result.success(Unit)
+    }
+
+    override fun openGitHubOAuthInBrowser() {
+        openImportInBrowser()
+    }
+
+    override suspend fun loadVersions(): Result<List<AiStudioVersionItem>> = pageMutex.withLock {
+        val activeTab = ensureReadyTabForActionLocked()
+            ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "Open a project in AI Studio first"))
+        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("versions"))
+        delay(450L)
+        val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readVersionsScript()).getOrNull().orEmpty()
+        Result.success(AiStudioPageScript.parseVersionsJson(raw))
+    }
+
+    override suspend fun restoreVersion(index: Int): Result<Unit> = pageMutex.withLock {
+        val activeTab = tabId ?: return@withLock Result.failure(IllegalStateException("AI Studio tab not ready"))
+        val res = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.restoreVersionScript(index)).getOrNull().orEmpty()
+        )
+        if (res.ok) Result.success(Unit)
+        else Result.failure(IllegalStateException(res.error ?: "Failed to restore version"))
+    }
+
+    override suspend fun loadInstructions(): Result<String> = pageMutex.withLock {
+        val activeTab = ensureReadyTabForActionLocked()
+            ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab not ready"))
+        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("instructions"))
+        delay(400L)
+        val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readInstructionsScript()).getOrNull().orEmpty()
+        val parsed = AiStudioPageScript.parseInstructionsJson(raw)
+        if (parsed != null) {
+            prefs.setCustomInstructions(parsed)
+            Result.success(parsed)
+        } else {
+            Result.success(prefs.customInstructions.value)
+        }
+    }
+
+    override suspend fun saveInstructions(text: String): Result<Unit> = pageMutex.withLock {
+        prefs.setCustomInstructions(text)
+        val activeTab = ensureReadyTabForActionLocked()
+            ?: return@withLock Result.success(Unit) // Stored locally even before tab connects.
+        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("instructions"))
+        delay(350L)
+        val res = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.saveInstructionsScript(text)).getOrNull().orEmpty()
+        )
+        if (res.ok) {
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.closeOverlayDialogScript()) }
+            Result.success(Unit)
+        } else {
+            Result.failure(IllegalStateException(res.error ?: "Saved locally; page instructions field was not found"))
+        }
+    }
+
+    override suspend fun loadIntegrations(): Result<List<AiStudioIntegrationItem>> = pageMutex.withLock {
+        val activeTab = ensureReadyTabForActionLocked()
+            ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab not ready"))
+        driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("integrations"))
+        delay(450L)
+        val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readIntegrationsScript()).getOrNull().orEmpty()
+        Result.success(AiStudioPageScript.parseIntegrationsJson(raw))
+    }
+
+    override suspend fun toggleIntegration(index: Int): Result<Unit> = pageMutex.withLock {
+        val activeTab = tabId ?: return@withLock Result.failure(IllegalStateException("AI Studio tab not ready"))
+        val res = AiStudioPageScript.parseScriptResult(
+            driver.evaluateJs(activeTab, AiStudioPageScript.toggleIntegrationScript(index)).getOrNull().orEmpty()
+        )
+        if (!res.ok) {
+            return@withLock Result.failure(IllegalStateException(res.error ?: "Could not toggle integration"))
+        }
+        delay(450L)
+        val afterUrl = driver.getTabUrl(activeTab)
+        if (driver.isGoogleSignInUrl(afterUrl) || (!afterUrl.isNullOrBlank() && !isAiStudioHost(afterUrl))) {
+            runCatching { driver.presentTab(activeTab) }
+            return@withLock Result.failure(
+                IllegalStateException("Finish connecting this integration in the OAuth sign-in tab, then refresh.")
+            )
+        }
+        Result.success(Unit)
+    }
+
+    // ------------------------------------------------------------------ Phase 4: Project ZIP Export (supports blob: URLs)
+
+    override suspend fun exportProjectZip(targetDir: java.io.File): Result<java.io.File> = pageMutex.withLock {
+        val activeTab = ensureReadyTabForActionLocked()
+            ?: return@withLock Result.failure(IllegalStateException(_state.value.error ?: "AI Studio tab is not ready"))
+        try {
+            driver.evaluateJs(activeTab, AiStudioPageScript.openProjectTabScript("code"))
+            delay(500L)
+            driver.evaluateJs(activeTab, AiStudioPageScript.armZipExportScript())
+
+            var clickRaw = driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript()).getOrNull().orEmpty()
+            var clickRes = AiStudioPageScript.parseScriptResult(clickRaw)
+            if (!clickRes.ok) {
+                // Retry once after waiting for Code toolbar render.
+                delay(450L)
+                clickRaw = driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript()).getOrNull().orEmpty()
+                clickRes = AiStudioPageScript.parseScriptResult(clickRaw)
+            }
+            if (!clickRes.ok) {
+                return@withLock Result.failure(IllegalStateException(clickRes.error ?: "Download ZIP button not found"))
+            }
+            // If first click only opened an overflow/download menu, click the Download ZIP menu item inside the overlay.
+            if (clickRaw.contains("\"openedMenu\":true")) {
+                delay(350L)
+                driver.evaluateJs(activeTab, AiStudioPageScript.clickExportZipScript())
+            }
+
+            var meta = AiStudioZipMeta(status = "idle")
+            for (tick in 0 until 120) {
+                delay(250L)
+                val raw = driver.evaluateJs(activeTab, AiStudioPageScript.zipExportMetaScript()).getOrNull().orEmpty()
+                meta = AiStudioPageScript.parseZipMetaJson(raw)
+                if (meta.status == "ready" || meta.status == "url" || meta.status == "error") break
+            }
+
+            if (meta.status == "error") {
+                return@withLock Result.failure(IllegalStateException(meta.error ?: "ZIP export failed"))
+            }
+            targetDir.mkdirs()
+            val safeName = meta.fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifBlank { "ai-studio-project.zip" }
+                .let { if (it.endsWith(".zip", ignoreCase = true)) it else "$it.zip" }
+            val outFile = java.io.File(targetDir, safeName)
+
+            when (meta.status) {
+                "ready" -> {
+                    val totalLen = meta.size
+                    if (totalLen <= 0) {
+                        return@withLock Result.failure(IllegalStateException("Exported ZIP was empty"))
+                    }
+                    val chunkSize = 262_144
+                    val b64Builder = StringBuilder(totalLen + 16)
+                    var offset = 0
+                    while (offset < totalLen) {
+                        val chunkRaw = driver.evaluateJs(
+                            activeTab,
+                            AiStudioPageScript.zipExportChunkScript(offset, chunkSize)
+                        ).getOrNull().orEmpty().trim().removeSurrounding("\"")
+                        if (chunkRaw.isEmpty() || chunkRaw == "null") break
+                        b64Builder.append(chunkRaw)
+                        offset += chunkSize
+                    }
+                    val bytes = android.util.Base64.decode(b64Builder.toString(), android.util.Base64.DEFAULT)
+                    outFile.writeBytes(bytes)
+                    Result.success(outFile)
+                }
+                "url" -> {
+                    if (!meta.url.startsWith("https://", ignoreCase = true) && !meta.url.startsWith("http://", ignoreCase = true)) {
+                        return@withLock Result.failure(IllegalStateException("Invalid ZIP download URL"))
+                    }
+                    val downloadErr = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        val conn = (java.net.URL(meta.url).openConnection() as java.net.HttpURLConnection).apply {
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            instanceFollowRedirects = true
+                            val cookie = runCatching { android.webkit.CookieManager.getInstance().getCookie(meta.url) }.getOrNull()
+                            if (!cookie.isNullOrBlank()) setRequestProperty("Cookie", cookie)
+                        }
+                        try {
+                            val code = conn.responseCode
+                            if (code !in 200..299) {
+                                return@withContext "ZIP download returned HTTP $code"
+                            }
+                            val ctype = conn.contentType.orEmpty().lowercase()
+                            if (ctype.contains("text/html")) {
+                                return@withContext "ZIP download returned an HTML page instead of an archive (sign in again and retry)"
+                            }
+                            conn.inputStream.use { inp ->
+                                outFile.outputStream().use { out -> inp.copyTo(out) }
+                            }
+                            null
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }
+                    if (downloadErr != null) {
+                        runCatching { outFile.delete() }
+                        return@withLock Result.failure(IllegalStateException(downloadErr))
+                    }
+                    Result.success(outFile)
+                }
+                else -> Result.failure(IllegalStateException("Timed out waiting for AI Studio ZIP download"))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            Result.failure(e)
+        } finally {
+            runCatching { driver.evaluateJs(activeTab, AiStudioPageScript.clearZipExportScript()) }
+        }
+    }
+
+    private suspend fun ensureReadyTabForAction(): String? = pageMutex.withLock {
+        ensureReadyTabForActionLocked()
+    }
+
+    private suspend fun ensureReadyTabForActionLocked(): String? {
+        val existing = tabId
+        val existingUrl = existing?.let { driver.getTabUrl(it) }
+        if (existing != null && existingUrl != null && isAiStudioHost(existingUrl) && !driver.isGoogleSignInUrl(existingUrl)) {
+            if (_state.value.status == Status.READY) return existing
+            return if (ensurePageLocked(existingUrl)) tabId else null
+        }
+        return ensureReadyTabLocked(prefs.pageUrl.value)
+    }
+
+    private suspend fun ensureReadyTabLocked(url: String): String? {
+        return if (ensurePageLocked(url)) tabId else null
+    }
+
     private suspend fun applyModelIfNeeded(activeTab: String, modelId: String): Boolean = modelMutex.withLock {
         if (appliedModelId == modelId) return@withLock true
         if (applyModelToPage(activeTab, modelId)) {
@@ -686,6 +1140,7 @@ class AiStudioBridge(
         tabId = null
         loadedUrl = null
         appliedModelId = null
+        appliedMode = null
         if (id != null) {
             runCatching { driver.closeTab(id) }
         }
@@ -714,9 +1169,13 @@ class AiStudioBridge(
 
     private suspend fun refreshPlanInternal(activeTab: String): String? {
         val raw = driver.evaluateJs(activeTab, AiStudioPageScript.readPlanScript()).getOrNull().orEmpty()
-        val plan = AiStudioPageScript.parsePlanJson(raw)
-        _state.value = _state.value.copy(plan = plan)
-        return plan
+        val fresh = AiStudioPageScript.parsePlanJson(raw)
+        val resolved = fresh ?: AiStudioPageScript.sanitizePlan(prefs.cachedPlan.value) ?: _state.value.plan
+        if (fresh != null) {
+            prefs.setCachedPlan(fresh)
+        }
+        _state.value = _state.value.copy(plan = resolved)
+        return resolved
     }
 
     private suspend fun openModelPanelAndWait(activeTab: String): Boolean {

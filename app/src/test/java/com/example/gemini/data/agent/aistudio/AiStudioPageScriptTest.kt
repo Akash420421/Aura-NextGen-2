@@ -130,4 +130,118 @@ class AiStudioPageScriptTest {
         val busy = AiStudioPageScript.parseScriptResult("""{"ok":false,"busy":true}""")
         assertTrue(busy.busy)
     }
+
+    @Test
+    fun mapDeltaPayloadParsesThoughtUpdates() {
+        val delta = AiStudioPageScript.mapDeltaPayload(
+            """{"text":"","done":false,"thought":"Created index.html\nUpdated styles.css","thoughtDone":true}"""
+        )
+        assertNotNull(delta)
+        assertEquals("Created index.html\nUpdated styles.css", delta?.thought)
+        assertTrue(delta?.thoughtDone == true)
+        assertFalse(delta?.done == true)
+    }
+
+    @Test
+    fun captureScriptIncludesThoughtHookAndCommentSanitizer() {
+        val js = AiStudioPageScript.captureScript()
+        assertTrue(js.contains("onThought"))
+        assertTrue(js.contains("readNodeThought"))
+        assertTrue(js.contains("sanitizeThoughtLine"))
+        assertTrue(js.contains("ms-thought-chunk"))
+    }
+
+    @Test
+    fun sanitizePlanAndParsePlanJsonDropEmptyGoogleAccountPlaceholder() {
+        assertNull(AiStudioPageScript.sanitizePlan("Google Account: ()"))
+        assertNull(AiStudioPageScript.sanitizePlan("Google Account:"))
+        assertNull(AiStudioPageScript.parsePlanJson("""{"plan":"Google Account: ()"}"""))
+        assertEquals(
+            "user@example.com · PRO TRIAL",
+            AiStudioPageScript.parsePlanJson("""{"plan":"Google Account: () · user@example.com · PRO TRIAL"}""")
+        )
+    }
+
+    @Test
+    fun setModeScriptSupportsDefaultAndPlanAndBlocksMax() {
+        val defJs = AiStudioPageScript.setModeScript("default")
+        assertTrue(defJs.contains("\"default\""))
+        assertTrue(defJs.contains("Max mode is locked"))
+        val planJs = AiStudioPageScript.setModeScript("plan")
+        assertTrue(planJs.contains("\"plan\""))
+    }
+
+    @Test
+    fun parseGitHubReposVersionsInstructionsIntegrationsAndZipMeta() {
+        val (needsAuth, repos) = AiStudioPageScript.parseGitHubReposJson(
+            """{"ok":true,"needsAuth":false,"repos":[{"name":"Akash/site","branch":"main","index":0}]}"""
+        )
+        assertFalse(needsAuth)
+        assertEquals(1, repos.size)
+        assertEquals("Akash/site", repos[0].name)
+        assertEquals("main", repos[0].branch)
+
+        val versions = AiStudioPageScript.parseVersionsJson(
+            """{"ok":true,"items":[{"label":"v2","subtitle":"2m ago","index":0}]}"""
+        )
+        assertEquals(1, versions.size)
+        assertEquals("v2", versions[0].label)
+
+        val instr = AiStudioPageScript.parseInstructionsJson("""{"ok":true,"text":"Use clean responsive CSS"}""")
+        assertEquals("Use clean responsive CSS", instr)
+
+        val integrations = AiStudioPageScript.parseIntegrationsJson(
+            """{"ok":true,"items":[{"name":"Google Drive","description":"Files","connected":true,"index":0}]}"""
+        )
+        assertEquals(1, integrations.size)
+        assertTrue(integrations[0].connected)
+
+        val meta = AiStudioPageScript.parseZipMetaJson(
+            """{"status":"ready","fileName":"my-site.zip","size":1024,"url":"","error":""}"""
+        )
+        assertEquals("ready", meta.status)
+        assertEquals("my-site.zip", meta.fileName)
+        assertEquals(1024, meta.size)
+    }
+
+    @Test
+    fun attachFileAndZipExportScriptsContainRequiredHooks() {
+        val attachJs = AiStudioPageScript.attachFileScript("design.png", "image/png", "YWJj")
+        assertTrue(attachJs.contains("DataTransfer"))
+        assertTrue(attachJs.contains("design.png"))
+        assertTrue(attachJs.contains("input[type=\"file\"]"))
+
+        val armJs = AiStudioPageScript.armZipExportScript()
+        assertTrue(armJs.contains("URL.createObjectURL"))
+        assertTrue(armJs.contains("FileReader"))
+        assertTrue(armJs.contains("__auraZipExport"))
+    }
+
+    @Test
+    fun phase3And4ScriptsGuardCodeTabOverlayZipAndAcceptMatching() {
+        val attachJs = AiStudioPageScript.attachFileScript("style.css", "text/css", "Ym9keXt9")
+        assertTrue(attachJs.contains("matchesAccept"))
+        assertTrue(attachJs.contains("getAttribute('accept')"))
+
+        val tabJs = AiStudioPageScript.openProjectTabScript("code")
+        assertTrue(tabJs.contains("txt === target || aria === target"))
+        assertTrue(tabJs.contains("import|copy|download|export|github"))
+
+        val exportJs = AiStudioPageScript.clickExportZipScript()
+        assertTrue(exportJs.contains(".cdk-overlay-pane button"))
+        assertTrue(exportJs.contains("openedMenu: true"))
+
+        val reposJs = AiStudioPageScript.readGitHubReposScript("")
+        assertTrue(reposJs.contains("github-import-dialog-panel"))
+        assertTrue(reposJs.contains(".repo-item"))
+        assertTrue(reposJs.contains(".repo-name"))
+
+        val modeJs = AiStudioPageScript.setModeScript("plan")
+        assertTrue(modeJs.contains("mode-selector-button"))
+        assertTrue(modeJs.contains("mode-stop"))
+
+        val planJs = AiStudioPageScript.readPlanScript()
+        assertTrue(planJs.contains(".account-switcher-text"))
+        assertTrue(planJs.contains(".navbar-badge"))
+    }
 }
