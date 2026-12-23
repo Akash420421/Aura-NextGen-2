@@ -74,7 +74,7 @@ data class Member(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 ) {
-    val agentKind: AgentKind get() = runCatching { AgentKind.valueOf(agent) }.getOrDefault(AgentKind.CLAUDE)
+    val agentKind: AgentKind get() = AgentKind.fromStoredName(agent) ?: AgentKind.CLAUDE
     val workChoice: ModelChoice get() = work ?: talk
 }
 

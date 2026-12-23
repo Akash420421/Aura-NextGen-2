@@ -79,9 +79,8 @@ class ChatDatabase private constructor(context: Context) :
         val agent: String = "AGY"
     ) {
         fun toConversation(): Conversation {
-            val resolvedAgent = runCatching {
-                com.example.gemini.domain.model.AgentKind.valueOf(agent.trim().uppercase(java.util.Locale.ROOT))
-            }.getOrDefault(com.example.gemini.domain.model.AgentKind.AGY)
+            val resolvedAgent = com.example.gemini.domain.model.AgentKind.fromStoredName(agent)
+                ?: com.example.gemini.domain.model.AgentKind.AGY
             return Conversation(
                 id = id,
                 title = title,

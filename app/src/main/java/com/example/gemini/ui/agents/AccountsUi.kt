@@ -186,9 +186,9 @@ fun AccountsButton(
     dsh: AgentStatusEntry? = null,
     zcode: AgentStatusEntry? = null,
     directApi: AgentStatusEntry? = null,
-    aiStudio: AgentStatusEntry? = null
+    search: AgentStatusEntry? = null
 ) {
-    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi, aiStudio)
+    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi, search)
     val needsSignIn = entries.any { it.isSignedOut }
     Surface(
         onClick = onClick,
@@ -264,9 +264,9 @@ fun AccountsDialog(
     directApi: AgentStatusEntry? = null,
     directApiFacts: List<String> = emptyList(),
     onDirectApiSettings: () -> Unit = {},
-    aiStudio: AgentStatusEntry? = null,
-    aiStudioFacts: List<String> = emptyList(),
-    onAiStudioSettings: () -> Unit = {}
+    search: AgentStatusEntry? = null,
+    searchFacts: List<String> = emptyList(),
+    onSearchSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showSavedAccounts by remember { mutableStateOf(false) }
@@ -451,19 +451,19 @@ fun AccountsDialog(
                         )
                     }
 
-                    aiStudio?.let { entry ->
+                    search?.let { entry ->
                         SlimTierRow(
                             entry = entry,
-                            avatar = { AccountAvatar(AgentKind.AI_STUDIO, entry, null, size = 38.dp) },
-                            title = "AI Studio",
-                            subtitle = if (entry.isReady) aiStudioFacts.joinToString(" · ").ifBlank { "Hidden bridge ready" }
-                            else entry.detail ?: "Sign in once to Google AI Studio",
+                            avatar = { AccountAvatar(AgentKind.SEARCH, entry, null, size = 38.dp) },
+                            title = "Search",
+                            subtitle = if (entry.isReady) searchFacts.joinToString(" · ").ifBlank { "Google AI Mode ready" }
+                            else entry.detail ?: "Sign in once to Google Search AI Mode",
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 if (!entry.isReady && entry.action != null) {
                                     entry.action.onClick()
                                 } else {
-                                    onAiStudioSettings()
+                                    onSearchSettings()
                                 }
                                 onDismiss()
                             }

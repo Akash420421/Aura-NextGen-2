@@ -51,7 +51,7 @@ object JarvisDriver {
                 vm.zcodeBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.API_KEY -> directApi[id]?.isStreaming?.value == true ||
                 (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY && vm.directApiBackend.isStreaming.value)
-            AgentKind.AI_STUDIO -> onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AI_STUDIO && vm.aiStudioBackend.isStreaming.value
+            AgentKind.SEARCH -> onScreen(id) && vm.currentConversation.value?.agent == AgentKind.SEARCH && vm.searchBackend.isStreaming.value
             AgentKind.AGY -> {
                 val c = vm.agyBackend.conversations.value.find { it.id == id }
                 c != null && vm.systemConnectionState.value.isHubOnline && (c.isRunning || c.notFullyIdle)
@@ -69,7 +69,7 @@ object JarvisDriver {
             AgentKind.DSH -> dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
             AgentKind.ZCODE -> zcode.getOrPut(id) { newZcode().also { it.selectConversation(id) } }
             AgentKind.API_KEY -> directApi.getOrPut(id) { newDirectApi().also { it.selectConversation(id) } }
-            AgentKind.AGY, AgentKind.AI_STUDIO -> Unit
+            AgentKind.AGY, AgentKind.SEARCH -> Unit
         }
     }
 
@@ -178,7 +178,7 @@ object JarvisDriver {
                 if (fresh || b.currentConversation.value?.id != id) { b.selectConversation(id); delay(200) }
                 b.sendMessage(text)
             }
-            AgentKind.AI_STUDIO -> vm.aiStudioBackend.sendMessage(text)
+            AgentKind.SEARCH -> vm.searchBackend.sendMessage(text)
         }
     }
 
@@ -199,7 +199,7 @@ object JarvisDriver {
             AgentKind.DSH -> (dsh[id] ?: vm.dshBackend).interrupt(id)
             AgentKind.ZCODE -> (zcode[id] ?: vm.zcodeBackend).interrupt(id)
             AgentKind.API_KEY -> (directApi[id] ?: vm.directApiBackend).stopStreaming()
-            AgentKind.AI_STUDIO -> vm.aiStudioBackend.stopStreaming()
+            AgentKind.SEARCH -> vm.searchBackend.stopStreaming()
             AgentKind.AGY -> hub.cancelCascadeInvocation(id)
         }
     }
@@ -212,7 +212,7 @@ object JarvisDriver {
         AgentKind.DSH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend.messages.value else dsh[id]?.messages?.value
         AgentKind.ZCODE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.ZCODE) vm.zcodeBackend.messages.value else zcode[id]?.messages?.value
         AgentKind.API_KEY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY) vm.directApiBackend.messages.value else directApi[id]?.messages?.value
-        AgentKind.AI_STUDIO -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AI_STUDIO) vm.aiStudioBackend.messages.value else null
+        AgentKind.SEARCH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.SEARCH) vm.searchBackend.messages.value else null
         AgentKind.AGY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AGY) vm.messages.value else null
     }
 

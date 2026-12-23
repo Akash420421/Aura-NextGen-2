@@ -91,6 +91,7 @@ import com.example.gemini.ui.components.DirectApiAccent
 import com.example.gemini.ui.components.DshAccent
 import com.example.gemini.ui.components.LocalTalkBackOn
 import com.example.gemini.ui.components.OpenCodeAccent
+import com.example.gemini.ui.components.SearchAccent
 import com.example.gemini.ui.components.a11yMinTouchTarget
 import com.example.gemini.ui.components.talkBackFocusMark
 import com.example.gemini.ui.settings.SettingsSection
@@ -171,6 +172,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
         SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
         SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> Icons.Outlined.Bolt to ZcodeAccent
+        SettingsSection.SEARCH -> Icons.Outlined.Search to SearchAccent
         SettingsSection.API_KEY -> Icons.Outlined.VpnKey to DirectApiAccent
         SettingsSection.AGY_VOICE -> Icons.Outlined.RecordVoiceOver to GeminiBlue
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo

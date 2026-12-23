@@ -15,7 +15,7 @@ class ClaudePreferences(context: Context) {
     val voiceLanguage: StateFlow<String> = _voiceLanguage.asStateFlow()
 
     private val _newChatAgent = MutableStateFlow(
-        runCatching { AgentKind.valueOf(prefs.getString(KEY_NEW_CHAT_AGENT, AgentKind.AGY.name)!!) }.getOrDefault(AgentKind.AGY)
+        AgentKind.fromStoredName(prefs.getString(KEY_NEW_CHAT_AGENT, AgentKind.AGY.name)) ?: AgentKind.AGY
     )
     val newChatAgent: StateFlow<AgentKind> = _newChatAgent.asStateFlow()
 

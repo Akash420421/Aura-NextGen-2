@@ -117,7 +117,7 @@ object JarvisManagers {
 
     /** The agent a manager's chat runs on. */
     private fun agentOfKey(key: String): AgentKind? =
-        if (key == VOICE) runCatching { AgentKind.valueOf(JarvisPreferences.currentChatAgent.value) }.getOrNull() else of(key).agent
+        if (key == VOICE) AgentKind.fromStoredName(JarvisPreferences.currentChatAgent.value) else of(key).agent
 
     private fun learnSession(session: String?, key: String) {
         if (session.isNullOrBlank() || session in sharedSessions) return
@@ -387,13 +387,13 @@ object JarvisManagers {
             val teams = o.optJSONArray("teams")?.let { a ->
                 (0 until a.length()).mapNotNull { j ->
                     val t = a.getJSONObject(j)
-                    val agent = runCatching { AgentKind.valueOf(t.optString("agent")) }.getOrNull() ?: return@mapNotNull null
+                    val agent = AgentKind.fromStoredName(t.optString("agent")) ?: return@mapNotNull null
                     Team(t.optString("name"), agent, t.optString("model"), t.optString("role"), t.optString("project"))
                 }
             }.orEmpty()
             out[key] = Manager(
                 key = key,
-                agent = o.optString("agent").takeIf { it.isNotBlank() }?.let { runCatching { AgentKind.valueOf(it) }.getOrNull() },
+                agent = AgentKind.fromStoredName(o.optString("agent")),
                 speak = o.optBoolean("speak"),
                 mission = Mission(
                     goal = mo.optString("goal"), doneWhen = mo.optString("done_when"), steps = steps,

@@ -460,7 +460,7 @@ object JarvisPreferences {
 
     /** The agent the user picked for Jarvis, or null when none was picked yet. */
     val agentKind: AgentKind?
-        get() = agent.value.takeIf { it.isNotBlank() }?.let { runCatching { AgentKind.valueOf(it) }.getOrNull() }
+        get() = AgentKind.fromStoredName(agent.value)
 
     fun isJarvisChat(id: String?): Boolean = id != null && id in _chatIds.value
 }

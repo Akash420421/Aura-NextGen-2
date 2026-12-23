@@ -118,7 +118,7 @@ fun TeamsSettingsContent(vm: ChatViewModel, modifier: Modifier = Modifier, onOpe
             }
             val modelCards = company.fresh.keys.filter { ':' in it }.sorted()
             modelCards.forEach { key ->
-                val agent = runCatching { AgentKind.valueOf(key.substringBefore(':')) }.getOrNull()
+                val agent = AgentKind.fromStoredName(key.substringBefore(':'))
                 FreshCardEditor("${agent?.let { MemberHealth.agentName(it) } ?: key.substringBefore(':')} · ${key.substringAfter(':')}",
                     company.fresh[key], onChange = { save(key, it) }, onRemove = { save(key, null) })
             }

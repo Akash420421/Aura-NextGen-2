@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.rounded.Check
@@ -206,11 +207,11 @@ private val ZCODE_AGENT_OPTION = AgentCardOption(
     icon = Icons.Outlined.Bolt
 )
 
-private val AI_STUDIO_AGENT_OPTION = AgentCardOption(
-    agent = AgentKind.AI_STUDIO,
-    nameRes = R.string.pick_agent_aistudio_name,
-    descRes = R.string.pick_agent_aistudio_desc,
-    icon = Icons.Outlined.Language
+private val SEARCH_AGENT_OPTION = AgentCardOption(
+    agent = AgentKind.SEARCH,
+    nameRes = R.string.pick_agent_search_name,
+    descRes = R.string.pick_agent_search_desc,
+    icon = Icons.Outlined.Search
 )
 
 private val LEGACY_AGENT_OPTIONS = listOf(
@@ -243,9 +244,9 @@ fun AgentSelector(
     allowEmpty: Boolean = false
 ) {
     val options = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + AI_STUDIO_AGENT_OPTION + LEGACY_AGENT_OPTIONS
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + SEARCH_AGENT_OPTION + LEGACY_AGENT_OPTIONS
     } else {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + AI_STUDIO_AGENT_OPTION
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + SEARCH_AGENT_OPTION
     }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         options.forEach { option ->
@@ -330,7 +331,7 @@ fun PickAgentsScreen(
         mutableStateOf(initialSelection.filter { it in visibleSet }.map { it.name }.toSet())
     }
     val selected = remember(selectedNames) {
-        selectedNames.mapNotNull { runCatching { AgentKind.valueOf(it) }.getOrNull() }.toSet()
+        selectedNames.mapNotNull { AgentKind.fromStoredName(it) }.toSet()
     }
 
     val safeInsets = WindowInsets.safeDrawing.asPaddingValues()

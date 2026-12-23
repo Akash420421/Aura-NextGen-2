@@ -92,8 +92,8 @@ object TeamAdminTools {
                 put("teams", JSONArray().apply { TeamCore.teams.value.forEach { put(JSONObject().put("id", it.id).put("name", it.name)) } })
             }.toString(2))
             "team_admin_create_member" -> {
-                val agent = runCatching { AgentKind.valueOf(a.optString("agent").uppercase()) }.getOrNull()
-                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY, DSH")
+                val agent = AgentKind.fromStoredName(a.optString("agent"))
+                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY, DSH, ZCODE, SEARCH, API_KEY")
                 TeamCore.createMember(TeamCore.NewMember(
                     name = a.optString("name"), agent = agent, role = a.optString("role"), about = a.optString("about"),
                     model = a.optString("model"), effort = a.optString("effort"), soul = a.optString("soul"),

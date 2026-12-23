@@ -405,7 +405,7 @@ description: Use when a message comes from the Aura AI Jarvis voice mode (hands-
         AgentKind.DSH -> "~/.dsh/skills/$SKILL_NAME"
         AgentKind.ZCODE -> "~/.zcode/skills/$SKILL_NAME"
         AgentKind.API_KEY -> "~/.auraai/skills/$SKILL_NAME"
-        AgentKind.AI_STUDIO -> "~/.auraai/skills/$SKILL_NAME"
+        AgentKind.SEARCH -> "~/.auraai/skills/$SKILL_NAME"
     }
 
     /** Writes the skill file for [agent]. Returns the path on success. */

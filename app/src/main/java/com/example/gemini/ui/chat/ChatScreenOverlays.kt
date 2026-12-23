@@ -189,7 +189,7 @@ class ChatScreenOverlayState(
     var openZcodeSettings by mutableStateOf(false)
     var zcodeSettingsPage by mutableStateOf<com.example.gemini.ui.zcode.ZcodeSettingsPage?>(null)
     var openApiKeySettings by mutableStateOf(false)
-    var openAiStudioSettings by mutableStateOf(false)
+    var openSearchSettings by mutableStateOf(false)
 
     var pendingMessageAction by mutableStateOf<PendingMessageAction?>(null)
     var restoreSheetFor by mutableStateOf<Pair<ChatMessage, com.example.gemini.data.checkpoint.CheckpointSummary>?>(null)
@@ -217,7 +217,7 @@ class ChatScreenOverlayState(
         openCodexSettings = false
         openZcodeSettings = false
         openApiKeySettings = false
-        openAiStudioSettings = false
+        openSearchSettings = false
         claudeSettingsPage = null
         zcodeSettingsPage = null
         showNetworkInspectorDialog = false
@@ -279,7 +279,7 @@ class ChatOverlayContext(
     val apiKeyEntry: AgentStatusEntry?,
     val dshEntry: AgentStatusEntry?,
     val zcodeEntry: AgentStatusEntry? = null,
-    val aiStudioEntry: AgentStatusEntry? = null,
+    val searchEntry: AgentStatusEntry? = null,
     val openCodeStatus: OpenCodeStatus?,
     val codexStatus: CodexStatus?,
     val dshStatus: DshStatus?,
@@ -290,7 +290,7 @@ class ChatOverlayContext(
     val isOpenCodeChat: Boolean,
     val isApiKeyChat: Boolean,
     val isZcodeChat: Boolean = false,
-    val isAiStudioChat: Boolean = false,
+    val isSearchChat: Boolean = false,
     val isReadOnlyChat: Boolean,
     val isActivelyRunning: Boolean,
     val isDevModeEnabled: Boolean,
@@ -457,14 +457,14 @@ private fun ModelAndThinkingSheetsOverlay(
                 overlay.showSettingsDialog = true
             }
         ) { overlay.showModelSelector = false }
-    } else if (overlay.showModelSelector && ctx.isAiStudioChat) {
-        com.example.gemini.ui.aistudio.AiStudioModelSheet(
-            backend = viewModel.aiStudioBackend,
+    } else if (overlay.showModelSelector && ctx.isSearchChat) {
+        com.example.gemini.ui.aimode.SearchModelSheet(
+            backend = viewModel.searchBackend,
+            onDismiss = { overlay.showModelSelector = false },
             onOpenSettings = {
-                overlay.openAiStudioSettings = true
+                overlay.openSearchSettings = true
                 overlay.showSettingsDialog = true
-            },
-            onDismiss = { overlay.showModelSelector = false }
+            }
         )
     } else if (overlay.showModelSelector) {
         ModelSelectorBottomSheet(
@@ -731,7 +731,7 @@ private fun SettingsDialogOverlay(
             codex = viewModel.codexBackend,
             initialCodexPage = overlay.codexSettingsPage,
             directApi = viewModel.directApiBackend,
-            aiStudio = viewModel.aiStudioBackend,
+            search = viewModel.searchBackend,
             dsh = viewModel.dshBackend,
             initialDshPage = com.example.gemini.ui.dsh.DshScreen.settingsPage,
             zcode = viewModel.zcodeBackend,
@@ -741,7 +741,7 @@ private fun SettingsDialogOverlay(
                 else if (overlay.openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
                 else if (overlay.openZcodeSettings) com.example.gemini.ui.settings.SettingsSection.ZCODE
                 else if (overlay.openApiKeySettings) com.example.gemini.ui.settings.SettingsSection.API_KEY
-                else if (overlay.openAiStudioSettings) com.example.gemini.ui.settings.SettingsSection.AI_STUDIO
+                else if (overlay.openSearchSettings) com.example.gemini.ui.settings.SettingsSection.SEARCH
                 else null,
             enabledAgents = enabledAgents,
             isApplyingAgents = isApplyingAgents,
@@ -763,7 +763,7 @@ private fun SettingsDialogOverlay(
                 overlay.openZcodeSettings = false
                 overlay.zcodeSettingsPage = null
                 overlay.openApiKeySettings = false
-                overlay.openAiStudioSettings = false
+                overlay.openSearchSettings = false
                 com.example.gemini.ui.dsh.DshScreen.settingsPage = null
             }
         )
@@ -789,7 +789,7 @@ private fun AccountsDialogOverlay(
     val directApiConfigured by viewModel.directApiBackend.prefs.configuredProviderIds.collectAsState()
     val directApiProviders by viewModel.directApiBackend.prefs.providers.collectAsState()
     val directApiModelCount = viewModel.directApiBackend.availableModels.collectAsState().value.size
-    val aiStudioBridgeState by viewModel.aiStudioBackend.bridgeState.collectAsState()
+    val searchBridgeState by viewModel.searchBackend.bridgeState.collectAsState()
 
     com.example.gemini.ui.agents.AccountsDialog(
         agy = ctx.agyEntry,
@@ -865,14 +865,13 @@ private fun AccountsDialogOverlay(
             overlay.openZcodeSettings = true
             overlay.showSettingsDialog = true
         },
-        aiStudio = ctx.aiStudioEntry,
-        aiStudioFacts = listOfNotNull(
-            aiStudioBridgeState.plan?.takeIf { it.isNotBlank() },
-            aiStudioBridgeState.models.size.takeIf { it > 0 }?.let { "$it models" }
+        search = ctx.searchEntry,
+        searchFacts = listOfNotNull(
+            searchBridgeState.models.size.takeIf { it > 0 }?.let { "$it models" }
         ),
-        onAiStudioSettings = {
+        onSearchSettings = {
             scope.launch { drawerState.close() }
-            overlay.openAiStudioSettings = true
+            overlay.openSearchSettings = true
             overlay.showSettingsDialog = true
         }
     )

@@ -111,7 +111,7 @@ class TeamsDb(context: Context, file: File) : SQLiteOpenHelper(context, file.abs
 
     private fun sessionOf(c: Cursor) = TeamSession(
         id = c.str("id"), memberId = c.str("memberId"),
-        agent = runCatching { AgentKind.valueOf(c.str("agent")) }.getOrDefault(AgentKind.CLAUDE),
+        agent = AgentKind.fromStoredName(c.str("agent")) ?: AgentKind.CLAUDE,
         nativeChatId = c.str("nativeChatId"), place = c.str("place"), chatId = c.strOrNull("chatId"), taskId = c.strOrNull("taskId"),
         title = c.str("title"), listed = c.int("listed") == 1, setupHash = c.str("setupHash"), contextTokens = c.long("contextTokens"),
         lastLifeSeq = c.long("lastLifeSeq"), freshFrom = c.strOrNull("freshFrom"), freshCount = c.int("freshCount"), lastLineSeq = c.long("lastLineSeq"),

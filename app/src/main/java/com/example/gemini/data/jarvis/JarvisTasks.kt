@@ -309,7 +309,7 @@ object JarvisTasks {
                 }
                 id
             }
-            AgentKind.AI_STUDIO -> error("AI Studio chats can't run as background Jarvis tasks yet.")
+            AgentKind.SEARCH -> error("Search chats can't run as background Jarvis tasks yet.")
             AgentKind.AGY -> {
                 val id = UUID.randomUUID().toString()
                 val chosen = modelId?.takeIf { it.isNotBlank() } ?: vm.agyBackend.selectedModelId.value
@@ -423,7 +423,7 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
-            AgentKind.AI_STUDIO -> return "AI Studio tasks are not supported yet."
+            AgentKind.SEARCH -> return "Search tasks are not supported yet."
         }
         val now = System.currentTimeMillis()
         put(t.copy(state = State.STARTING, turnAt = now, updatedAt = now, progressAt = now, seenRunning = false,
@@ -445,7 +445,7 @@ object JarvisTasks {
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.ZCODE -> (zcodeBackends[t.id] ?: vm.zcodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
-            AgentKind.AI_STUDIO -> vm.aiStudioBackend.stopStreaming()
+            AgentKind.SEARCH -> vm.searchBackend.stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
         return "Stopped."
@@ -484,7 +484,7 @@ object JarvisTasks {
             AgentKind.DSH -> dshBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.ZCODE -> zcodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
-            AgentKind.AI_STUDIO -> vm.loadAiStudioMessages(t.id)
+            AgentKind.SEARCH -> vm.loadSearchMessages(t.id)
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
         val text = msgs.lastOrNull { it.role == MessageRole.ASSISTANT && it.content.isNotBlank() }?.content.orEmpty()
@@ -615,7 +615,7 @@ object JarvisTasks {
             vm.codexBackend.conversations.value.any { it.id == t.id && it.isRunning }
         AgentKind.API_KEY -> directApiBackends[t.id]?.isStreaming?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.directApiBackend.isStreaming.value)
-        AgentKind.AI_STUDIO -> vm.currentConversation.value?.id == t.id && vm.aiStudioBackend.isStreaming.value
+        AgentKind.SEARCH -> vm.currentConversation.value?.id == t.id && vm.searchBackend.isStreaming.value
     }
 
     private fun agyBusy(id: String): Boolean {
@@ -719,11 +719,11 @@ object JarvisTasks {
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "API request failed" }
                 sig = "${msgs.size}:${last?.content?.length}"
             }
-            AgentKind.AI_STUDIO -> {
-                running = vm.aiStudioBackend.isStreaming.value
-                val msgs = vm.aiStudioBackend.messages.value
+            AgentKind.SEARCH -> {
+                running = vm.searchBackend.isStreaming.value
+                val msgs = vm.searchBackend.messages.value
                 val last = msgs.lastOrNull()
-                error = vm.aiStudioBackend.conversationError.value
+                error = vm.searchBackend.conversationError.value
                 sig = "${msgs.size}:${last?.content?.length}"
             }
         }
@@ -816,7 +816,7 @@ object JarvisTasks {
             val arr = JSONArray(raw)
             (0 until arr.length()).mapNotNull { i ->
                 val o = arr.getJSONObject(i)
-                val agent = runCatching { AgentKind.valueOf(o.getString("agent")) }.getOrNull() ?: return@mapNotNull null
+                val agent = AgentKind.fromStoredName(o.getString("agent")) ?: return@mapNotNull null
                 val state = runCatching { State.valueOf(o.getString("state")) }.getOrDefault(State.DONE)
                 Task(
                     id = o.getString("id"), agent = agent, title = o.optString("title"), goal = o.optString("goal"),

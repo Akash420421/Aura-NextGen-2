@@ -84,7 +84,7 @@ object TeamNeeds {
                 }
                 "question" -> item.chatId?.let { AttentionHub.answer(it, item.itemId, "answer", answer = text ?: action) }
                 "setup" -> {
-                    val agent = runCatching { com.example.gemini.domain.model.AgentKind.valueOf(item.itemId) }.getOrNull()
+                    val agent = com.example.gemini.domain.model.AgentKind.fromStoredName(item.itemId)
                     if (agent != null) {
                         val co = c.files.readCompany()
                         c.saveCompany(co.copy(globalTools = co.globalTools + (agent.name to if (action == "allow") "allowed" else "declined")))

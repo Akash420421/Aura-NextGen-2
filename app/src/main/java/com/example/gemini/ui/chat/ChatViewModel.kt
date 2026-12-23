@@ -99,27 +99,26 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val zcodePrefs = com.example.gemini.data.agent.zcode.ZcodePreferences(application)
     val zcodeBackend = com.example.gemini.data.agent.zcode.ZcodeChatBackend(application, viewModelScope, store, zcodePrefs)
 
-    /** Google AI Studio: hidden in-app WebView bridge driving the Build page. */
-    val aiStudioPrefs = com.example.gemini.data.agent.aistudio.AiStudioPreferences(application, viewModelScope)
-    val aiStudioBridge = com.example.gemini.data.agent.aistudio.AiStudioBridge(viewModelScope, aiStudioPrefs)
-    val aiStudioBackend = com.example.gemini.data.agent.aistudio.AiStudioChatBackend(
-        bridge = aiStudioBridge,
-        prefs = aiStudioPrefs,
+    /** Google Search AI Mode: hidden in-app desktop WebView bridge (`udm=50`). */
+    val searchPrefs = com.example.gemini.data.agent.aimode.SearchPreferences(application, viewModelScope)
+    val searchBridge = com.example.gemini.data.agent.aimode.SearchBridge(viewModelScope, searchPrefs)
+    val searchBackend = com.example.gemini.data.agent.aimode.SearchChatBackend(
+        bridge = searchBridge,
+        prefs = searchPrefs,
         scope = viewModelScope,
-        storageFile = java.io.File(application.filesDir, "aistudio_chat.json"),
+        storageFile = java.io.File(application.filesDir, "search_chat.json"),
         sessionStore = store,
         attentionReporter = { state, started, ended, finalText, error ->
             com.example.gemini.data.attention.AttentionHub.onLocalChatState(
-                agent = AgentKind.AI_STUDIO,
-                id = com.example.gemini.data.agent.aistudio.AiStudioChatBackend.CONVERSATION_ID,
+                agent = AgentKind.SEARCH,
+                id = com.example.gemini.data.agent.aimode.SearchChatBackend.CONVERSATION_ID,
                 state = state,
                 started = started,
                 ended = ended,
                 finalText = finalText,
                 error = error
             )
-        },
-        localWorker = com.example.gemini.data.agent.aistudio.AndroidAiStudioLocalWorker(application)
+        }
     )
 
     /** Agent of the conversation on screen; chat actions go to that agent's backend. */
@@ -133,7 +132,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val isDirectApiActive get() = store.currentConversation.value?.agent == AgentKind.API_KEY
     private val isDshActive get() = store.currentConversation.value?.agent == AgentKind.DSH
     private val isZcodeActive get() = store.currentConversation.value?.agent == AgentKind.ZCODE
-    private val isAiStudioActive get() = store.currentConversation.value?.agent == AgentKind.AI_STUDIO
+    private val isSearchActive get() = store.currentConversation.value?.agent == AgentKind.SEARCH
 
     /** Agent used for new chats, picked on the empty chat screen (remembered). */
     val newChatAgent: StateFlow<AgentKind> = claudePrefs.newChatAgent
@@ -156,7 +155,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     private val isDirectApiEnabled get() = AgentKind.API_KEY in enabledAgents.value
     private val isDshEnabled get() = AgentKind.DSH in enabledAgents.value
     private val isZcodeEnabled get() = AgentKind.ZCODE in enabledAgents.value
-    private val isAiStudioEnabled get() = AgentKind.AI_STUDIO in enabledAgents.value
+    private val isSearchEnabled get() = AgentKind.SEARCH in enabledAgents.value
 
     /**
      * Applies an agent selection: saves it, starts / stops Claude Code in the app, leaves a chat of a disabled
@@ -180,7 +179,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (AgentKind.API_KEY in agents) directApiBackend.start() else directApiBackend.stop()
         if (AgentKind.DSH in agents) dshBackend.start() else dshBackend.stop()
         if (AgentKind.ZCODE in agents) zcodeBackend.start() else zcodeBackend.stop()
-        if (AgentKind.AI_STUDIO in agents) aiStudioBackend.start() else aiStudioBackend.stop()
+        if (AgentKind.SEARCH in agents) searchBackend.start() else searchBackend.stop()
         val cur = store.currentConversation.value
         if (cur == null || cur.agent !in agents) startNewChat()
         val bridgeFlagsChanged =
@@ -223,7 +222,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         apiKey: StateFlow<T>,
         dsh: StateFlow<T>,
         zcode: StateFlow<T>,
-        aiStudio: StateFlow<T>
+        search: StateFlow<T>
     ): StateFlow<T> =
         combine(
             store.currentConversation,
@@ -231,7 +230,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 combine(agy, claude, openCode, codex, apiKey) { a, c, o, x, k -> listOf(a, c, o, x, k) },
                 dsh,
                 zcode,
-                aiStudio
+                search
             ) { list, d, z, s -> list + d + z + s }
         ) { conv, v ->
             when (conv?.agent) {
@@ -241,7 +240,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.API_KEY -> v[4]
                 AgentKind.DSH -> v[5]
                 AgentKind.ZCODE -> v[6]
-                AgentKind.AI_STUDIO -> v[7]
+                AgentKind.SEARCH -> v[7]
                 else -> v[0]
             }
         }.stateIn(viewModelScope, SharingStarted.Eagerly, agy.value)
@@ -277,8 +276,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in ZCode chats yet", com.example.gemini.ui.components.ChatToastType.INFO)
     }
 
-    private fun aiStudioNotSupported(action: String) {
-        com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in AI Studio chats", com.example.gemini.ui.components.ChatToastType.INFO)
+    private fun searchNotSupported(action: String) {
+        com.example.gemini.ui.components.AppToastHelper.showToast("$action is not available in Search chats", com.example.gemini.ui.components.ChatToastType.INFO)
     }
 
     @Volatile
@@ -342,7 +341,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.API_KEY -> directApiBackend.setWorkspaceOfNewChat(path)
                 AgentKind.DSH -> dshBackend.setWorkspaceOfNewChat(path)
                 AgentKind.ZCODE -> zcodeBackend.setWorkspaceOfNewChat(path)
-                AgentKind.AI_STUDIO -> aiStudioBackend.setWorkspaceOfNewChat(path)
+                AgentKind.SEARCH -> searchBackend.setWorkspaceOfNewChat(path)
                 AgentKind.AGY -> agyBackend.onProjectChanged(path)
             }
         }
@@ -384,12 +383,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     val isConversationsLoading = agyBackend.isConversationsLoading
     val artifacts = agyBackend.artifacts
     val pendingApprovals = agyBackend.pendingApprovals
-    val isStreaming = byAgent(agyBackend.isStreaming, claudeBackend.isStreaming, openCodeBackend.isStreaming, codexBackend.isStreaming, directApiBackend.isStreaming, dshBackend.isStreaming, zcodeBackend.isStreaming, aiStudioBackend.isStreaming)
-    val availableModels = byAgent(agyBackend.availableModels, claudeBackend.availableModels, openCodeBackend.availableModels, codexBackend.availableModels, directApiBackend.availableModels, dshBackend.availableModels, zcodeBackend.availableModels, aiStudioBackend.availableModels)
+    val isStreaming = byAgent(agyBackend.isStreaming, claudeBackend.isStreaming, openCodeBackend.isStreaming, codexBackend.isStreaming, directApiBackend.isStreaming, dshBackend.isStreaming, zcodeBackend.isStreaming, searchBackend.isStreaming)
+    val availableModels = byAgent(agyBackend.availableModels, claudeBackend.availableModels, openCodeBackend.availableModels, codexBackend.availableModels, directApiBackend.availableModels, dshBackend.availableModels, zcodeBackend.availableModels, searchBackend.availableModels)
     val enabledModelIds = agyBackend.enabledModelIds
-    val enabledModels = byAgent(agyBackend.enabledModels, claudeBackend.availableModels, openCodeBackend.availableModels, codexBackend.availableModels, directApiBackend.availableModels, dshBackend.availableModels, zcodeBackend.availableModels, aiStudioBackend.availableModels)
-    val isRefreshingModels = byAgent(agyBackend.isRefreshingModels, claudeBackend.isRefreshingModels, openCodeBackend.isRefreshingModels, codexBackend.isRefreshingModels, directApiRefreshingModels, dshBackend.isRefreshingModels, zcodeBackend.isRefreshingModels, aiStudioBackend.isRefreshingModels)
-    val selectedModelId = byAgent(agyBackend.selectedModelId, claudeBackend.selectedModelId, openCodeBackend.selectedModelId, codexBackend.selectedModelId, directApiBackend.selectedModelId, dshBackend.selectedModelId, zcodeBackend.selectedModelId, aiStudioBackend.selectedModelId)
+    val enabledModels = byAgent(agyBackend.enabledModels, claudeBackend.availableModels, openCodeBackend.availableModels, codexBackend.availableModels, directApiBackend.availableModels, dshBackend.availableModels, zcodeBackend.availableModels, searchBackend.availableModels)
+    val isRefreshingModels = byAgent(agyBackend.isRefreshingModels, claudeBackend.isRefreshingModels, openCodeBackend.isRefreshingModels, codexBackend.isRefreshingModels, directApiRefreshingModels, dshBackend.isRefreshingModels, zcodeBackend.isRefreshingModels, searchBackend.isRefreshingModels)
+    val selectedModelId = byAgent(agyBackend.selectedModelId, claudeBackend.selectedModelId, openCodeBackend.selectedModelId, codexBackend.selectedModelId, directApiBackend.selectedModelId, dshBackend.selectedModelId, zcodeBackend.selectedModelId, searchBackend.selectedModelId)
     val preferredModelName = agyBackend.preferredModelName
     /**
      * Claude's plan limits as the model pill's quota: the 5-hour limit, or the weekly one (the user's choice in the
@@ -436,7 +435,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, codexQuotas, noQuotas, noQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
-    private val agentLoading = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, openCodeBackend.isLoadingConversation, codexBackend.isLoadingConversation, directApiBackend.isLoadingConversation, dshBackend.isLoadingConversation, zcodeBackend.isLoadingConversation, aiStudioBackend.isLoadingConversation)
+    private val agentLoading = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, openCodeBackend.isLoadingConversation, codexBackend.isLoadingConversation, directApiBackend.isLoadingConversation, dshBackend.isLoadingConversation, zcodeBackend.isLoadingConversation, searchBackend.isLoadingConversation)
     fun setModelEnabled(modelId: String, isEnabled: Boolean) = agyBackend.setModelEnabled(modelId, isEnabled)
     fun enableAllModels() = agyBackend.enableAllModels()
     val bridgeStatusMessage = agyBackend.bridgeStatusMessage
@@ -477,7 +476,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         com.example.gemini.data.jarvis.JarvisTasks.anyActive
     ) { agy, claudeTurn, claudeChats, jarvisOrOpenCode, tasks ->
         agy || claudeTurn || claudeChats.any { it.isRunning } || jarvisOrOpenCode || tasks
-    }.combine(combine(dshBackend.isCurrentChatActivelyRunning, dshBackend.conversations, zcodeBackend.isCurrentChatActivelyRunning, zcodeBackend.conversations, aiStudioBackend.isStreaming) { dt, dc, zt, zc, aist -> dt || dc.any { it.isRunning } || zt || zc.any { it.isRunning } || aist }) { work, extra -> work || extra }
+    }.combine(combine(dshBackend.isCurrentChatActivelyRunning, dshBackend.conversations, zcodeBackend.isCurrentChatActivelyRunning, zcodeBackend.conversations, searchBackend.isStreaming) { dt, dc, zt, zc, st -> dt || dc.any { it.isRunning } || zt || zc.any { it.isRunning } || st }) { work, extra -> work || extra }
         .combine(voiceCallActive) { work, call -> work || call }
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -522,7 +521,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val zcodeChats = zcodeBackend.conversations.value.filter { it.isRunning }
             if (zcodeChats.isNotEmpty()) add("ZCode is working in ${names(zcodeChats.map { it.title })}")
             else if (zcodeBackend.isCurrentChatActivelyRunning.value) add("ZCode is replying")
-            if (aiStudioBackend.isStreaming.value) add("AI Studio is replying")
+            if (searchBackend.isStreaming.value) add("Search AI Mode is replying")
             if (tasks) add("A Jarvis task is running")
             if (jarvis) add(
                 when (com.example.gemini.data.jarvis.JarvisPreferences.keepScreenOn.value) {
@@ -533,7 +532,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }.combine(voiceCallActive) { reasons, call -> if (call) listOf("A voice call with Aura AI is on") + reasons else reasons }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
-    val isCurrentChatActivelyRunning = byAgent(agyBackend.isCurrentChatActivelyRunning, claudeBackend.isCurrentChatActivelyRunning, openCodeBackend.isCurrentChatActivelyRunning, codexBackend.isCurrentChatActivelyRunning, directApiBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning, zcodeBackend.isCurrentChatActivelyRunning, aiStudioBackend.isCurrentChatActivelyRunning)
+    val isCurrentChatActivelyRunning = byAgent(agyBackend.isCurrentChatActivelyRunning, claudeBackend.isCurrentChatActivelyRunning, openCodeBackend.isCurrentChatActivelyRunning, codexBackend.isCurrentChatActivelyRunning, directApiBackend.isStreaming, dshBackend.isCurrentChatActivelyRunning, zcodeBackend.isCurrentChatActivelyRunning, searchBackend.isCurrentChatActivelyRunning)
     val isCurrentChatBackgroundActive = byAgent(agyBackend.isCurrentChatBackgroundActive, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse, alwaysFalse)
     val connectionState = agyBackend.connectionState
     fun refreshActiveInstances() = agyBackend.refreshActiveInstances()
@@ -547,7 +546,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDirectApiEnabled) directApiBackend.retryConnections()
         if (isDshEnabled) dshBackend.retryConnections()
         if (isZcodeEnabled) zcodeBackend.retryConnections()
-        if (isAiStudioEnabled) aiStudioBackend.retryConnections()
+        if (isSearchEnabled) searchBackend.retryConnections()
     }
     fun onAppForegrounded() {
         agyBackend.onAppForegrounded()
@@ -563,7 +562,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDirectApiEnabled) directApiBackend.onAppForegrounded()
         if (isDshEnabled) dshBackend.onAppForegrounded()
         if (isZcodeEnabled) zcodeBackend.onAppForegrounded()
-        if (isAiStudioEnabled) aiStudioBackend.onAppForegrounded()
+        if (isSearchEnabled) searchBackend.onAppForegrounded()
     }
     fun onAppBackgrounded() {
         agyBackend.onAppBackgrounded()
@@ -573,7 +572,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDirectApiEnabled) directApiBackend.onAppBackgrounded()
         if (isDshEnabled) dshBackend.onAppBackgrounded()
         if (isZcodeEnabled) zcodeBackend.onAppBackgrounded()
-        if (isAiStudioEnabled) aiStudioBackend.onAppBackgrounded()
+        if (isSearchEnabled) searchBackend.onAppBackgrounded()
     }
     fun onProjectChanged(projectPath: String) = agyBackend.onProjectChanged(projectPath)
     fun onUserStartedTyping() {
@@ -599,7 +598,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 claudeBackend.startNewChat()
             }
             AgentKind.OPENCODE -> {
@@ -609,7 +608,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 openCodeBackend.startNewChat()
             }
             AgentKind.CODEX -> {
@@ -619,7 +618,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 codexBackend.startNewChat()
             }
             AgentKind.API_KEY -> {
@@ -629,7 +628,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 directApiBackend.startNewChat()
             }
             AgentKind.DSH -> {
@@ -639,7 +638,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 directApiBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 dshBackend.startNewChat()
             }
             AgentKind.ZCODE -> {
@@ -649,10 +648,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 directApiBackend.detach()
                 dshBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 zcodeBackend.startNewChat()
             }
-            AgentKind.AI_STUDIO -> {
+            AgentKind.SEARCH -> {
                 agyBackend.detach()
                 claudeBackend.detach()
                 openCodeBackend.detach()
@@ -660,7 +659,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.startNewChat()
+                searchBackend.startNewChat()
             }
             AgentKind.AGY -> {
                 claudeBackend.detach()
@@ -669,7 +668,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 agyBackend.startNewChat()
             }
         }
@@ -698,7 +697,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             directApiBackend.detach()
             dshBackend.detach()
             zcodeBackend.detach()
-            aiStudioBackend.detach()
+            searchBackend.detach()
             val session = com.example.gemini.data.live.VoiceSessionStore.getSession(id)
             if (session != null) {
                 store.currentConversation.value = session.conversation
@@ -714,7 +713,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 claudeBackend.selectConversation(id)
             }
             AgentKind.OPENCODE -> {
@@ -724,7 +723,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 openCodeBackend.selectConversation(id)
             }
             AgentKind.CODEX -> {
@@ -734,7 +733,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 codexBackend.selectConversation(id)
             }
             AgentKind.API_KEY -> {
@@ -744,7 +743,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 directApiBackend.selectConversation(id)
             }
             AgentKind.DSH -> {
@@ -754,7 +753,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 directApiBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 dshBackend.selectConversation(id)
             }
             AgentKind.ZCODE -> {
@@ -764,10 +763,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 codexBackend.detach()
                 directApiBackend.detach()
                 dshBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 zcodeBackend.selectConversation(id)
             }
-            AgentKind.AI_STUDIO -> {
+            AgentKind.SEARCH -> {
                 agyBackend.detach()
                 claudeBackend.detach()
                 openCodeBackend.detach()
@@ -775,7 +774,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.selectConversation(id)
+                searchBackend.selectConversation(id)
             }
             AgentKind.AGY -> {
                 claudeBackend.detach()
@@ -784,7 +783,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 directApiBackend.detach()
                 dshBackend.detach()
                 zcodeBackend.detach()
-                aiStudioBackend.detach()
+                searchBackend.detach()
                 agyBackend.selectConversation(id)
             }
         }
@@ -810,7 +809,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 AgentKind.API_KEY -> directApiBackend.conversations
                 AgentKind.DSH -> dshBackend.conversations
                 AgentKind.ZCODE -> zcodeBackend.conversations
-                AgentKind.AI_STUDIO -> aiStudioBackend.conversations
+                AgentKind.SEARCH -> searchBackend.conversations
             }
             withTimeoutOrNull(if (agent == AgentKind.AGY) 20_000L else 8_000L) { list.first { it.isNotEmpty() } }
             if (currentConversation.value?.id != id) selectConversation(id, agent)
@@ -883,7 +882,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.API_KEY -> directApiBackend.deleteConversation(id)
             AgentKind.DSH -> dshBackend.deleteConversation(id)
             AgentKind.ZCODE -> zcodeBackend.deleteConversation(id)
-            AgentKind.AI_STUDIO -> aiStudioBackend.deleteConversation(id)
+            AgentKind.SEARCH -> searchBackend.deleteConversation(id)
             AgentKind.AGY -> agyBackend.deleteConversation(id)
         }
         // files the app copied for this chat go with it (never the user's own files picked in Files)
@@ -900,8 +899,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     fun forkConversation(id: String) {
         flushMemoryWait()
-        if (agentOf(id) == AgentKind.AI_STUDIO) {
-            aiStudioBackend.forkConversation(id)
+        if (agentOf(id) == AgentKind.SEARCH) {
+            searchBackend.forkConversation(id)
         } else if (agentOf(id) == AgentKind.ZCODE) {
             zcodeBackend.forkConversation(id)
         } else if (agentOf(id) == AgentKind.DSH) {
@@ -944,7 +943,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isDirectApiActive -> directApiBackend.selectModel(modelId)
         isDshActive -> dshBackend.selectModel(modelId)
         isZcodeActive -> zcodeBackend.selectModel(modelId)
-        isAiStudioActive -> aiStudioBackend.selectModel(modelId)
+        isSearchActive -> searchBackend.selectModel(modelId)
         else -> agyBackend.selectModel(modelId)
     }
     /**
@@ -965,28 +964,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun sendNow(content: String) {
-        if (isAiStudioActive) {
-            val rawAtts = _attachments.value.toList()
-            _attachments.value = emptyList()
+        if (isSearchActive) {
+            if (_attachments.value.isNotEmpty()) {
+                _attachments.value = emptyList()
+                com.example.gemini.ui.components.AppToastHelper.showToast(
+                    "Attachments aren't supported in Search yet",
+                    com.example.gemini.ui.components.ChatToastType.INFO
+                )
+            }
             val cleanPrompt = PromptExpansion.expand(content)
-            if (rawAtts.isEmpty()) {
-                aiStudioBackend.sendMessage(cleanPrompt)
-            } else {
-                val app = getApplication<Application>()
-                viewModelScope.launch {
-                    val payloads = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        readAiStudioAttachments(app, rawAtts)
-                    }
-                    if (payloads.size < rawAtts.size) {
-                        val skipped = rawAtts.size - payloads.size
-                        com.example.gemini.ui.components.AppToastHelper.showToast(
-                            "$skipped attachment${if (skipped == 1) "" else "s"} skipped (max 5 MB per file or unreadable).",
-                            com.example.gemini.ui.components.ChatToastType.INFO
-                        )
-                    }
-                    if (payloads.isEmpty() && cleanPrompt.isEmpty()) return@launch
-                    aiStudioBackend.sendMessage(cleanPrompt, payloads)
-                }
+            if (cleanPrompt.isNotBlank()) {
+                searchBackend.sendMessage(cleanPrompt)
             }
             return
         }
@@ -1012,8 +1000,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         // a Jarvis chat on screen: its message carries Jarvis' hidden note (or goes to the voice Jarvis chat as a typed turn)
         val jarvis = com.example.gemini.data.jarvis.JarvisController
         val chatId = currentConversation.value?.id
-        // Website discovery gate: only for coding agents handed off from Voice mode (never API-key / AI Studio chat).
-        val websiteNote = if (isDirectApiActive || isAiStudioActive) null
+        // Website discovery gate: only for coding agents handed off from Voice mode (never API-key / Search chat).
+        val websiteNote = if (isDirectApiActive || isSearchActive) null
             else com.example.gemini.data.website.WebsiteDiscoverySession.directiveFor(chatId, content, messages.value)
         val withWebsite = if (websiteNote != null && !withVol.contains("[WEBSITE DISCOVERY MODE]")) {
             "$websiteNote\n\n$withVol"
@@ -1062,46 +1050,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun readAiStudioAttachments(
-        app: Application,
-        attachments: List<com.example.gemini.domain.model.ChatAttachment>
-    ): List<com.example.gemini.data.agent.aistudio.AiStudioFilePayload> {
-        val maxBytes = 5 * 1024 * 1024 // 5 MB per file cap for WebView DataTransfer injection
-        return attachments.mapNotNull { att ->
-            runCatching {
-                val bytes = when {
-                    !att.base64.isNullOrBlank() -> android.util.Base64.decode(att.base64, android.util.Base64.DEFAULT)
-                    att.path.isNotBlank() && java.io.File(att.path).let { it.exists() && it.isFile && it.length() <= maxBytes } ->
-                        java.io.File(att.path).readBytes()
-                    !att.localUri.isNullOrBlank() -> {
-                        val uri = android.net.Uri.parse(att.localUri)
-                        app.contentResolver.openInputStream(uri)?.use { inp ->
-                            val out = java.io.ByteArrayOutputStream()
-                            val buf = ByteArray(8192)
-                            var total = 0
-                            while (true) {
-                                val n = inp.read(buf)
-                                if (n <= 0) break
-                                total += n
-                                if (total > maxBytes) return@runCatching null
-                                out.write(buf, 0, n)
-                            }
-                            out.toByteArray()
-                        }
-                    }
-                    else -> null
-                } ?: return@runCatching null
-                if (bytes.isEmpty() || bytes.size > maxBytes) return@runCatching null
-                com.example.gemini.data.agent.aistudio.AiStudioFilePayload(
-                    name = att.name.ifBlank { "attachment" },
-                    mimeType = att.mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream",
-                    base64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP),
-                    sizeBytes = bytes.size.toLong()
-                )
-            }.getOrNull()
-        }
-    }
-
     private fun dispatchPrompt(prompt: String) {
         when {
             isClaudeActive -> claudeBackend.sendMessage(prompt)
@@ -1110,7 +1058,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             isDirectApiActive -> directApiBackend.sendMessage(prompt)
             isDshActive -> dshBackend.sendMessage(prompt)
             isZcodeActive -> zcodeBackend.sendMessage(prompt)
-            isAiStudioActive -> aiStudioBackend.sendMessage(prompt)
+            isSearchActive -> searchBackend.sendMessage(prompt)
             else -> agyBackend.sendMessage(prompt)
         }
     }
@@ -1226,7 +1174,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         isDirectApiActive -> directApiBackend.regenerate(messageId)
         isDshActive -> dshBackend.regenerate(messageId)
         isZcodeActive -> zcodeBackend.regenerate(messageId)
-        isAiStudioActive -> aiStudioNotSupported("Regenerating a reply")
+        isSearchActive -> searchNotSupported("Regenerating a reply")
         else -> agyBackend.retryMessage(messageId)
     }
     fun prepareEditMessage(messageId: String): String? {
@@ -1242,8 +1190,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             zcodeNotSupported("Editing a sent message")
             return null
         }
-        if (isAiStudioActive) {
-            aiStudioNotSupported("Editing a sent message")
+        if (isSearchActive) {
+            searchNotSupported("Editing a sent message")
             return null
         }
         if (isCodexActive) {
@@ -1273,7 +1221,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDirectApiActive) directApiNotSupported("Editing a sent message")
         else if (isDshActive) dshNotSupported("Editing a sent message")
         else if (isZcodeActive) zcodeNotSupported("Editing a sent message")
-        else if (isAiStudioActive) aiStudioNotSupported("Editing a sent message")
+        else if (isSearchActive) searchNotSupported("Editing a sent message")
         else if (isCodexActive) codexBackend.editMessage(targetMsg.id, restored)
         else if (isOpenCodeActive) openCodeBackend.editMessage(targetMsg.id, restoreFiles = false, restored)
         else if (isClaudeActive) claudeBackend.editMessage(targetMsg.id, restoreCode = false, restored)
@@ -1294,7 +1242,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val restored: (String) -> Unit = { restart?.invoke(); restoreAttachedFiles(it); onRestored(editableText(it)) }
         if (isDshActive) dshNotSupported("Editing a sent message")
         else if (isZcodeActive) zcodeNotSupported("Editing a sent message")
-        else if (isAiStudioActive) aiStudioNotSupported("Editing a sent message")
+        else if (isSearchActive) searchNotSupported("Editing a sent message")
         else if (isCodexActive) codexBackend.editMessage(targetMsg.id, restored)
         else if (isOpenCodeActive) openCodeBackend.editMessage(targetMsg.id, restoreCode, restored)
         else claudeBackend.editMessage(targetMsg.id, restoreCode, restored)
@@ -1318,8 +1266,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     /** Sidebar export / share of a ZCode chat that is not open. */
     suspend fun loadZcodeMessages(conversationId: String): List<ChatMessage> = zcodeBackend.loadMessages(conversationId)
 
-    /** Sidebar export / share of an AI Studio chat that is not open. */
-    suspend fun loadAiStudioMessages(conversationId: String): List<ChatMessage> = aiStudioBackend.loadMessages(conversationId)
+    /** Sidebar export / share of a Search (AI Mode) chat that is not open. */
+    suspend fun loadSearchMessages(conversationId: String): List<ChatMessage> = searchBackend.loadMessages(conversationId)
 
     fun renameConversation(id: String, title: String) {
         when (agentOf(id)) {
@@ -1329,7 +1277,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.API_KEY -> directApiBackend.renameConversation(id, title)
             AgentKind.DSH -> dshBackend.renameConversation(id, title)
             AgentKind.ZCODE -> zcodeBackend.renameConversation(id, title)
-            AgentKind.AI_STUDIO -> aiStudioBackend.renameConversation(id, title)
+            AgentKind.SEARCH -> searchBackend.renameConversation(id, title)
             AgentKind.AGY -> agyBackend.renameConversation(id, title)
         }
     }
@@ -1343,7 +1291,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             AgentKind.API_KEY -> directApiBackend.setArchived(id, archived)
             AgentKind.DSH -> dshBackend.setArchived(id, archived)
             AgentKind.ZCODE -> zcodeBackend.setArchived(id, archived)
-            AgentKind.AI_STUDIO -> aiStudioBackend.setArchived(id, archived)
+            AgentKind.SEARCH -> searchBackend.setArchived(id, archived)
             AgentKind.AGY -> agyBackend.setArchived(id, archived)
         }
     }
@@ -1361,21 +1309,21 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             isDirectApiActive -> directApiBackend.stopStreaming()
             isDshActive -> dshBackend.stopStreaming()
             isZcodeActive -> zcodeBackend.stopStreaming()
-            isAiStudioActive -> aiStudioBackend.stopStreaming()
+            isSearchActive -> searchBackend.stopStreaming()
             else -> agyBackend.stopStreaming()
         }
     }
 
     /** Messages sent while the agent was working, waiting to be delivered (queued-messages card). */
     val queuedMessages = byAgent(agyBackend.queuedMessages, claudeBackend.queuedMessages, noQueued, codexBackend.queuedMessages, noQueued, dshBackend.queuedMessages, noQueued, noQueued)
-    fun sendQueuedNow(id: String) { if (isDshActive) dshBackend.sendQueuedNow(id) else if (isCodexActive) codexBackend.sendQueuedNow(id) else if (isClaudeActive) claudeBackend.sendQueuedNow(id) else if (!isOpenCodeActive && !isDirectApiActive && !isAiStudioActive) agyBackend.sendQueuedNow(id) }
-    fun deleteQueued(id: String) { if (isDshActive) dshBackend.deleteQueued(id) else if (isCodexActive) codexBackend.deleteQueued(id) else if (!isClaudeActive && !isOpenCodeActive && !isDirectApiActive && !isAiStudioActive) agyBackend.deleteQueued(id) }
+    fun sendQueuedNow(id: String) { if (isDshActive) dshBackend.sendQueuedNow(id) else if (isCodexActive) codexBackend.sendQueuedNow(id) else if (isClaudeActive) claudeBackend.sendQueuedNow(id) else if (!isOpenCodeActive && !isDirectApiActive && !isSearchActive) agyBackend.sendQueuedNow(id) }
+    fun deleteQueued(id: String) { if (isDshActive) dshBackend.deleteQueued(id) else if (isCodexActive) codexBackend.deleteQueued(id) else if (!isClaudeActive && !isOpenCodeActive && !isDirectApiActive && !isSearchActive) agyBackend.deleteQueued(id) }
     fun applyQuotaSummary(summary: com.example.gemini.domain.model.QuotaSummaryResponse) = agyBackend.applyQuotaSummary(summary)
     fun refreshQuotas(force: Boolean = true, showToastFeedback: Boolean = false) {
         if (isDirectApiActive) {
             directApiBackend.retryConnections()
-        } else if (isAiStudioActive) {
-            aiStudioBackend.refreshModels()
+        } else if (isSearchActive) {
+            searchBackend.refreshModels()
         } else if (isDshActive) {
             dshBackend.refreshModels()
         } else if (isZcodeActive) {
@@ -1398,7 +1346,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     fun rejectAllPendingTools(list: List<PendingToolApproval>, reason: String? = null) = if (isDshActive) list.forEach { dshBackend.rejectTool(it.toolCall, reason) } else if (isCodexActive) list.forEach { codexBackend.rejectTool(it.toolCall, reason) } else if (isOpenCodeActive) list.forEach { openCodeBackend.rejectTool(it.toolCall, reason) } else if (isClaudeActive) list.forEach { claudeBackend.rejectTool(it.toolCall, reason) } else agyBackend.rejectAllPendingTools(list, reason)
     fun terminateRunningTerminalTool(toolCall: com.example.gemini.domain.model.ToolCall, messageId: String) = if (isDshActive) dshBackend.stopStreaming() else if (isCodexActive) codexBackend.stopStreaming() else if (isOpenCodeActive) openCodeBackend.stopStreaming() else if (isClaudeActive) claudeBackend.stopStreaming() else agyBackend.terminateRunningTerminalTool(toolCall, messageId)
     fun proceedAfterTermination(toolCall: com.example.gemini.domain.model.ToolCall, messageId: String, userInstructions: String?) {
-        if (isClaudeActive || isOpenCodeActive || isCodexActive || isDirectApiActive || isDshActive || isZcodeActive || isAiStudioActive) {
+        if (isClaudeActive || isOpenCodeActive || isCodexActive || isDirectApiActive || isDshActive || isZcodeActive || isSearchActive) {
             store.terminatedToolDialog.value = null
             return
         }
@@ -1475,7 +1423,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             openCodeBackend.conversations,
             codexBackend.conversations,
             combine(
-                combine(directApiBackend.conversations, dshBackend.conversations, zcodeBackend.conversations, aiStudioBackend.conversations) { a, b, c, d -> listOf(a, b, c, d) },
+                combine(directApiBackend.conversations, dshBackend.conversations, zcodeBackend.conversations, searchBackend.conversations) { a, b, c, d -> listOf(a, b, c, d) },
                 enabledAgents,
                 ::Pair
             )
@@ -1484,12 +1432,12 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             val directApi = extraLists[0]
             val dsh = extraLists[1]
             val zcode = extraLists[2]
-            val aiStudio = extraLists[3]
+            val search = extraLists[3]
             // a disabled agent's chats stay on disk but are not listed
             ((if (AgentKind.AGY in enabled) agy else emptyList()) + (if (AgentKind.CLAUDE in enabled) claude else emptyList()) +
                 (if (AgentKind.OPENCODE in enabled) openCode else emptyList()) + (if (AgentKind.CODEX in enabled) codex else emptyList()) +
                 (if (AgentKind.API_KEY in enabled) directApi else emptyList()) + (if (AgentKind.DSH in enabled) dsh else emptyList()) +
-                (if (AgentKind.ZCODE in enabled) zcode else emptyList()) + (if (AgentKind.AI_STUDIO in enabled) aiStudio else emptyList()))
+                (if (AgentKind.ZCODE in enabled) zcode else emptyList()) + (if (AgentKind.SEARCH in enabled) search else emptyList()))
         },
         com.example.gemini.data.live.VoiceSessionStore.conversations
     ) { agentConvs, voiceConvs ->
@@ -1559,7 +1507,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */
     private val _messages = store.messages
-    private val agentMessages = byAgent(_messages, claudeBackend.messages, openCodeBackend.messages, codexBackend.messages, directApiBackend.messages, dshBackend.messages, zcodeBackend.messages, aiStudioBackend.messages)
+    private val agentMessages = byAgent(_messages, claudeBackend.messages, openCodeBackend.messages, codexBackend.messages, directApiBackend.messages, dshBackend.messages, zcodeBackend.messages, searchBackend.messages)
 
     /**
      * What the chat screen shows, made in one step: its messages and whether it is still loading. Separately, the agent's
@@ -1616,7 +1564,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         AgentKind.API_KEY -> directApiBackend
         AgentKind.DSH -> dshBackend
         AgentKind.ZCODE -> zcodeBackend
-        AgentKind.AI_STUDIO -> aiStudioBackend
+        AgentKind.SEARCH -> searchBackend
         else -> agyBackend
     }
 
@@ -2333,7 +2281,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         _isNetworkConnectedState.value = online
         com.example.gemini.domain.chat.NetworkErrorPolicy.setOnline(online)
         if (online && !wasOnline) {
-            listOf(agyBackend, claudeBackend, openCodeBackend, codexBackend, directApiBackend, dshBackend, zcodeBackend, aiStudioBackend)
+            listOf(agyBackend, claudeBackend, openCodeBackend, codexBackend, directApiBackend, dshBackend, zcodeBackend, searchBackend)
                 .forEach { it.clearTransientNetworkError() }
         }
     }
@@ -2366,7 +2314,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private val _conversationError = store.conversationError
-    private val _rawConversationError: StateFlow<String?> = byAgent(_conversationError, claudeBackend.conversationError, openCodeBackend.conversationError, codexBackend.conversationError, directApiBackend.conversationError, dshBackend.conversationError, zcodeBackend.conversationError, aiStudioBackend.conversationError)
+    private val _rawConversationError: StateFlow<String?> = byAgent(_conversationError, claudeBackend.conversationError, openCodeBackend.conversationError, codexBackend.conversationError, directApiBackend.conversationError, dshBackend.conversationError, zcodeBackend.conversationError, searchBackend.conversationError)
     val conversationError: StateFlow<String?> = kotlinx.coroutines.flow.combine(
         _rawConversationError,
         _isNetworkConnectedState
@@ -2409,9 +2357,9 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         if (isDirectApiEnabled) directApiBackend.start()
         if (isDshEnabled) dshBackend.start()
         if (isZcodeEnabled) zcodeBackend.start()
-        if (isAiStudioEnabled) aiStudioBackend.start()
+        if (isSearchEnabled) searchBackend.start()
         // the first chat follows the new-chat agent (Antigravity's own start-up chat only fills in when it is AGY)
-        if ((isClaudeEnabled || isOpenCodeEnabled || isCodexEnabled || isDirectApiEnabled || isDshEnabled || isZcodeEnabled || isAiStudioEnabled) && (newChatAgent.value != AgentKind.AGY || AgentKind.AGY !in enabledAgents.value)) startNewChat()
+        if ((isClaudeEnabled || isOpenCodeEnabled || isCodexEnabled || isDirectApiEnabled || isDshEnabled || isZcodeEnabled || isSearchEnabled) && (newChatAgent.value != AgentKind.AGY || AgentKind.AGY !in enabledAgents.value)) startNewChat()
         claudeAccount.onAccountChanged = {
             claudeBackend.resetAccountCaches()
             viewModelScope.launch { claudeBackend.refreshSessions() }
@@ -2444,7 +2392,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                     AgentKind.API_KEY -> {}
                     AgentKind.DSH -> dshBackend.refreshSkills()
                     AgentKind.ZCODE -> zcodeBackend.refreshSkills()
-                    AgentKind.AI_STUDIO -> {}
+                    AgentKind.SEARCH -> {}
                 }
             }
         }
@@ -2770,6 +2718,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
             cm?.unregisterNetworkCallback(networkCallback)
         } catch (_: Exception) {}
         agyBackend.dispose()
+        searchBackend.dispose()
     }
 
     private companion object {

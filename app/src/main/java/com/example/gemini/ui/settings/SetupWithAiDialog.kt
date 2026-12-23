@@ -68,7 +68,7 @@ private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.DSH -> "API IDE"
     AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
-    AgentKind.AI_STUDIO -> "AI Studio"
+    AgentKind.SEARCH -> "Search"
 }
 
 private fun agentAccent(agent: AgentKind) = when (agent) {
@@ -79,7 +79,7 @@ private fun agentAccent(agent: AgentKind) = when (agent) {
     AgentKind.DSH -> com.example.gemini.ui.components.DshAccent
     AgentKind.ZCODE -> com.example.gemini.ui.components.ZcodeAccent
     AgentKind.API_KEY -> com.example.gemini.ui.components.DirectApiAccent
-    AgentKind.AI_STUDIO -> com.example.gemini.ui.components.AiStudioAccent
+    AgentKind.SEARCH -> com.example.gemini.ui.components.SearchAccent
 }
 
 /** owner/repo, owner/repo@branch or a GitHub link → a link any agent can open. */
@@ -114,7 +114,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.DSH -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.dsh/skills/<skill-name>/"
         AgentKind.ZCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.zcode/skills/<skill-name>/"
         AgentKind.API_KEY -> "skip skills: direct API chat has none"
-        AgentKind.AI_STUDIO -> "skip skills: AI Studio bridge chat has none"
+        AgentKind.SEARCH -> "skip skills: Search bridge chat has none"
     }
     val plugins = when (agent) {
         AgentKind.CLAUDE -> listOf(
@@ -142,7 +142,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
             "Use `zcode plugins marketplace add <owner/repo>` or install its skills into ~/.zcode/skills/."
         )
         AgentKind.API_KEY -> listOf("Skip plugins: direct API chat has none.")
-        AgentKind.AI_STUDIO -> listOf("Skip plugins: AI Studio bridge chat has none.")
+        AgentKind.SEARCH -> listOf("Skip plugins: Search bridge chat has none.")
     }
     val mcp = when (agent) {
         AgentKind.CLAUDE -> "`claude mcp add --scope user <name> -- <command> [args]`, or `claude mcp add --scope user --transport http <name> <url>`; check with `claude mcp list`"
@@ -152,7 +152,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Aura AI (Settings → Open Aura IDE → MCP servers), with the command or URL to use"
         AgentKind.ZCODE -> "add MCP servers in `~/.zcode/` configuration or via ZCode plugins"
         AgentKind.API_KEY -> "skip MCP servers: direct API chat has no tools"
-        AgentKind.AI_STUDIO -> "skip MCP servers: AI Studio bridge chat has no local MCP tools"
+        AgentKind.SEARCH -> "skip MCP servers: Search bridge chat has no local MCP tools"
     }
     return buildString {
         appendLine("Set up this GitHub repository for ${name}: ${url}")

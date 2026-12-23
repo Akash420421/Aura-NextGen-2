@@ -61,8 +61,18 @@ class AgentPreferences(context: Context) {
 
         private fun default(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.API_KEY
 
-        private fun read(prefs: android.content.SharedPreferences): Set<AgentKind> =
-            AgentKind.entries.filter { prefs.getBoolean(key(it), default(it)) }.toSet().ifEmpty { setOf(AgentKind.AGY) }
+        private fun read(prefs: android.content.SharedPreferences): Set<AgentKind> {
+            val migrated = AgentKind.entries.filter { agent ->
+                val k = key(agent)
+                when {
+                    prefs.contains(k) -> prefs.getBoolean(k, default(agent))
+                    agent == AgentKind.SEARCH && prefs.contains("enabled_ai_studio") ->
+                        prefs.getBoolean("enabled_ai_studio", false)
+                    else -> default(agent)
+                }
+            }.toSet()
+            return migrated.ifEmpty { setOf(AgentKind.AGY) }
+        }
 
         /** The first-launch agent choice was made, read synchronously (the server does not start before it). */
         fun hasChosenSync(context: Context): Boolean =

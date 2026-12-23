@@ -28,6 +28,7 @@ import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PhotoCamera
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
@@ -576,5 +577,5 @@ private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): Imag
     com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
     com.example.gemini.domain.model.AgentKind.ZCODE -> Icons.Outlined.Bolt
     com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
-    com.example.gemini.domain.model.AgentKind.AI_STUDIO -> Icons.Outlined.Language
+    com.example.gemini.domain.model.AgentKind.SEARCH -> Icons.Outlined.Search
 }

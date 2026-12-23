@@ -42,7 +42,7 @@ class AttentionActionReceiver : BroadcastReceiver() {
             return
         }
         val chatId = intent.getStringExtra(EXTRA_CHAT) ?: return
-        val agent = intent.getStringExtra(EXTRA_AGENT)?.let { runCatching { AgentKind.valueOf(it) }.getOrNull() } ?: return
+        val agent = AgentKind.fromStoredName(intent.getStringExtra(EXTRA_AGENT)) ?: return
         val pending = goAsync()
         scope.launch {
             try {
