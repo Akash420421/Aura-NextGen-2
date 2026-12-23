@@ -81,7 +81,7 @@ class SearchPageScriptTest {
         val js = SearchPageScript.sendScript("best \"phones\"\n2026\\test")
         assertTrue(js.contains("textarea.ITIRGe"))
         assertTrue(js.contains("best \\\"phones\\\"\\n2026\\\\test"))
-        assertTrue(js.contains("/sorry/"))
+        assertTrue(js.contains("\\/sorry\\/"))
         assertTrue(js.contains("baselineTurns"))
         assertTrue(js.contains("window.__auraSearchEvents = []"))
     }

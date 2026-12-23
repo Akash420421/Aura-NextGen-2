@@ -45,7 +45,7 @@ class SearchBridgeTest {
         var evalHandler: (String) -> Result<String> = { Result.success("ok") }
 
         override fun openHiddenTab(url: String): String {
-            tabUrl = url
+            if (tabUrl == null) tabUrl = url
             return "tab-1"
         }
         override fun closeTab(tabId: String) { closedTabs.add(tabId); tabUrl = null }
