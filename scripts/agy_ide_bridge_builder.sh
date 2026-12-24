@@ -68,7 +68,7 @@ cp "$PROJECT_ROOT/version.json" "$SERVER_DIR/pkg/buildinfo/version.json"
 
 (
     cd "$SERVER_DIR"
-    CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="-s -w" -o "$OUTPUT_BINARY" main.go
+    CGO_ENABLED=0 GOOS=android GOARCH=arm64 go build -ldflags="-s -w -checklinkname=0" -o "$OUTPUT_BINARY" main.go
 )
 
 END_TIME=$(date +%s%N 2>/dev/null || date +%s)
