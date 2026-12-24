@@ -84,6 +84,18 @@ class SearchPageScriptTest {
         assertTrue(js.contains("\\/sorry\\/"))
         assertTrue(js.contains("baselineTurns"))
         assertTrue(js.contains("window.__auraSearchEvents = []"))
+        assertTrue(js.contains("function isElementVisible(el)"))
+        assertTrue(js.contains("if (isElementVisible(stopBtn))"))
+        assertFalse(js.contains("if (document.querySelector('button[aria-label=\"Stop\"]'))"))
+    }
+
+    @Test
+    fun submitScript_choosesVisibleEnabledSendButtonWithEnterFallback() {
+        val js = SearchPageScript.submitScript()
+        assertTrue(js.contains("document.querySelectorAll('button[aria-label=\"Send\"], button[type=\"submit\"]')"))
+        assertTrue(js.contains("isElementVisible(candidate)"))
+        assertTrue(js.contains("candidate.getAttribute('aria-disabled') !== 'true'"))
+        assertTrue(js.contains("KeyboardEvent('keydown'"))
     }
 
     @Test
@@ -94,6 +106,37 @@ class SearchPageScriptTest {
         assertTrue(js.contains("iframe[src*=\"recaptcha\"]"))
         assertTrue(js.contains("onDelta(delta, replace)"))
         assertTrue(js.contains("isDifferentAfterReload"))
+        assertTrue(js.contains("function isElementVisible(el)"))
+        assertTrue(js.contains("var isBusy = isElementVisible(stopBtn)"))
+        assertTrue(js.contains("unwrapSourceHref"))
+        assertTrue(js.contains("aim-aside-initial-corroboration-container"))
+        assertTrue(js.contains("querySelectorAll('a[href]')"))
+        assertTrue(js.contains("[style*=\"background-image\"]"))
+        assertTrue(js.contains("finishingAt"))
+        assertFalse(js.contains("href^=\"http\""))
+        assertFalse(js.contains("offsetParent"))
+    }
+
+    @Test
+    fun menuAndControlScripts_skipHiddenElements() {
+        assertTrue(SearchPageScript.stopScript().contains("isElementVisible(btn)"))
+        assertTrue(SearchPageScript.newThreadScript().contains("findVisible('button[aria-label=\"New thread\"]"))
+        assertTrue(SearchPageScript.openToolsMenuScript().contains("findVisible('button[aria-label=\"Add files, tools, and select a model\"]"))
+        assertTrue(SearchPageScript.modelsScript().contains("if (!isElementVisible(nodes[i])) continue;"))
+        assertTrue(SearchPageScript.setModelScript("neon").contains("if (!isElementVisible(nodes[i])) continue;"))
+        assertTrue(SearchPageScript.toggleToolScript(SearchTool.NONE).contains("if (!isElementVisible(chips[c])) continue;"))
+        assertTrue(SearchPageScript.toggleToolScript(SearchTool.CREATE_IMAGES).contains("if (!isElementVisible(nodes[i])) continue;"))
+    }
+
+    @Test
+    fun formatSourcesForToolCard_sanitizesBracketsNewlinesAndParentheses() {
+        val out = SearchPageScript.formatSourcesForToolCard(
+            listOf(
+                SearchSource("Docs [v2]\nGuide", "https://example.com/a_(b)"),
+                SearchSource("  ", "https://www.example.org/page")
+            )
+        )
+        assertEquals("[Docs v2 Guide](https://example.com/a_%28b%29)\n[example.org](https://www.example.org/page)", out)
     }
 
     @Test

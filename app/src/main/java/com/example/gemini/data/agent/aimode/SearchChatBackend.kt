@@ -261,6 +261,7 @@ class SearchChatBackend(
             _messages.update { list ->
                 list.map { m ->
                     if (m.id == id) m.copy(
+                        content = appendImageMarkdown(m.content, m.attachments),
                         isStreaming = false,
                         thoughtDurationMs = m.thoughtDurationMs ?: (now - turnStartedMs).coerceAtLeast(0L),
                         toolCalls = m.toolCalls.map { tc -> if (tc.status == "RUNNING") tc.copy(status = "TERMINATED") else tc }
@@ -395,7 +396,8 @@ class SearchChatBackend(
                             this[existingIdx] = this[existingIdx].copy(output = formatted, status = "SUCCESS")
                         }
                     } else {
-                        m.toolCalls + ToolCall(name = "Google Search", toolType = ToolType.SEARCH_WEB, command = "Sources", status = "SUCCESS", output = formatted)
+                        val queryLabel = m.toolCalls.firstOrNull { it.command.isNotBlank() }?.command?.take(80) ?: "Google Search"
+                        m.toolCalls + ToolCall(name = "Google Search", toolType = ToolType.SEARCH_WEB, command = queryLabel, status = "SUCCESS", output = formatted)
                     }
                     m.copy(toolCalls = updatedTools)
                 } else m
@@ -446,8 +448,10 @@ class SearchChatBackend(
                 } else {
                     currentList.map { m ->
                         if (m.id == id) {
-                            finalText = m.content
+                            val finalContent = appendImageMarkdown(m.content, m.attachments)
+                            finalText = finalContent
                             m.copy(
+                                content = finalContent,
                                 isStreaming = false,
                                 thoughtDurationMs = m.thoughtDurationMs ?: (endMs - turnStartedMs).coerceAtLeast(0L),
                                 toolCalls = m.toolCalls.map { tc ->
@@ -470,6 +474,26 @@ class SearchChatBackend(
         _isStreaming.value = false
         _isCurrentChatActivelyRunning.value = false
         persistToDisk(force = true)
+    }
+
+    /** Appends AI Mode generated images as markdown blocks so the normal chat feed renders them as images. */
+    private fun appendImageMarkdown(content: String, attachments: List<ChatAttachment>): String {
+        val blocks = attachments.asSequence()
+            .filter { it.isImage }
+            .mapNotNull { att ->
+                val rawUrl = (att.url?.takeIf { it.isNotBlank() } ?: att.path).trim()
+                if (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://")) return@mapNotNull null
+                val url = rawUrl.replace(" ", "%20").replace("(", "%28").replace(")", "%29")
+                if (content.contains(url) || content.contains(rawUrl)) return@mapNotNull null
+                val alt = att.name.replace(Regex("[\\[\\]\\r\\n]+"), " ").trim().ifBlank { "Image" }
+                "![$alt]($url)"
+            }
+            .distinct()
+            .toList()
+        if (blocks.isEmpty()) return content
+        val base = content.trimEnd()
+        val appended = blocks.joinToString("\n\n")
+        return if (base.isEmpty()) appended else base + "\n\n" + appended
     }
 
     private fun ensureConversation(): Conversation {

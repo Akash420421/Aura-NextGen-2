@@ -208,12 +208,40 @@ object SearchPageScript {
         }
     """.trimIndent()
 
+    /** Shared visibility check so hidden Google template nodes/buttons never block or mislead actions. */
+    private fun elementVisibilityJs(): String = """
+        function isElementVisible(el) {
+          if (!el) return false;
+          if (el.hidden || (el.getAttribute && el.getAttribute('aria-hidden') === 'true')) return false;
+          if (typeof window.getComputedStyle === 'function') {
+            try {
+              var cs = window.getComputedStyle(el);
+              if (cs && (cs.display === 'none' || cs.visibility === 'hidden' || cs.visibility === 'collapse')) return false;
+            } catch (_) {}
+          }
+          var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+          return Boolean(rect && rect.width > 0 && rect.height > 0);
+        }
+    """.trimIndent()
+
+    private fun findVisibleJs(): String = """
+        function findVisible(selector) {
+          var nodes = document.querySelectorAll(selector);
+          for (var i = 0; i < nodes.length; i++) {
+            if (isElementVisible(nodes[i])) return nodes[i];
+          }
+          return null;
+        }
+    """.trimIndent()
+
     /** Fills the AI Mode `<textarea>` composer and records baseline turn count before submit. */
     fun sendScript(prompt: String): String = """
         (function() {
           try {
             ${captchaGuardJs()}
-            if (document.querySelector('button[aria-label="Stop"]')) {
+            ${elementVisibilityJs()}
+            var stopBtn = document.querySelector('button[aria-label="Stop"]');
+            if (isElementVisible(stopBtn)) {
               return JSON.stringify({ ok: false, busy: true, error: 'AI Mode is still replying.' });
             }
             var box = document.querySelector('textarea.ITIRGe') ||
@@ -236,6 +264,10 @@ object SearchPageScript {
             window.__auraSearchState.lastThought = '';
             window.__auraSearchState.sentSources = '';
             window.__auraSearchState.sentImages = '';
+            window.__auraSearchState.finishingAt = 0;
+            window.__auraSearchState.finishText = '';
+            window.__auraSearchState.finishSources = '';
+            window.__auraSearchState.finishImages = '';
             window.__auraSearchState.stableTicks = 0;
             window.__auraSearchState.startedAt = Date.now();
             window.__auraSearchState.turnSeq = (window.__auraSearchState.turnSeq || 0) + 1;
@@ -259,9 +291,17 @@ object SearchPageScript {
         (function() {
           try {
             ${captchaGuardJs()}
-            var btn = document.querySelector('button[aria-label="Send"]') ||
-                      document.querySelector('button[type="submit"]');
-            if (btn && !btn.disabled) {
+            ${elementVisibilityJs()}
+            var candidates = document.querySelectorAll('button[aria-label="Send"], button[type="submit"]');
+            var btn = null;
+            for (var i = 0; i < candidates.length; i++) {
+              var candidate = candidates[i];
+              if (!candidate.disabled && candidate.getAttribute('aria-disabled') !== 'true' && isElementVisible(candidate)) {
+                btn = candidate;
+                break;
+              }
+            }
+            if (btn) {
               btn.click();
               return JSON.stringify({ ok: true });
             }
@@ -291,6 +331,10 @@ object SearchPageScript {
             lastThought: '',
             sentSources: '',
             sentImages: '',
+            finishingAt: 0,
+            finishText: '',
+            finishSources: '',
+            finishImages: '',
             stableTicks: 0,
             startedAt: Date.now(),
             turnSeq: ((window.__auraSearchState && window.__auraSearchState.turnSeq) || 0) + 1
@@ -320,6 +364,39 @@ object SearchPageScript {
                 } catch (_) {}
               }
               return false;
+            }
+
+            ${elementVisibilityJs()}
+
+            function unwrapSourceHref(rawHref) {
+              if (!rawHref) return '';
+              var raw = String(rawHref).trim();
+              if (!raw || raw.charAt(0) === '#' || /^javascript:/i.test(raw)) return '';
+              var u;
+              try {
+                u = new URL(raw, location.href);
+              } catch (_) {
+                return '';
+              }
+              var host = String(u.hostname || '').toLowerCase();
+              var isGoogle = /(^|\.)google\.[a-z]{2,}(\.[a-z]{2,})?$/i.test(host);
+              if (isGoogle && /^\/url\/?$/i.test(String(u.pathname || ''))) {
+                var target = '';
+                try {
+                  target = u.searchParams.get('q') || u.searchParams.get('url') || u.searchParams.get('u') || '';
+                } catch (_) {}
+                if (target) {
+                  if (/^https?:\/\//i.test(target)) {
+                    try { return new URL(target).href; } catch (_) { return target; }
+                  }
+                  if (target.charAt(0) === '/') {
+                    try { return new URL(target, 'https://' + host).href; } catch (_) { return ''; }
+                  }
+                }
+                return '';
+              }
+              if (isGoogle) return '';
+              return u.href;
             }
 
             function extractCleanText(node) {
@@ -381,7 +458,7 @@ object SearchPageScript {
               }
 
               var stopBtn = document.querySelector('button[aria-label="Stop"]');
-              var isBusy = Boolean(stopBtn && stopBtn.offsetParent !== null);
+              var isBusy = isElementVisible(stopBtn);
 
               var rawText = '';
               if (target && (hasNewTurn || turns.length === 0)) {
@@ -413,16 +490,28 @@ object SearchPageScript {
               }
 
               if (target && (hasNewTurn || turns.length === 0) && target.querySelectorAll) {
-                // Source links / citations
+                var scanRoots = [target];
+                var corroboration = document.querySelector('[data-xid="aim-aside-initial-corroboration-container"]');
+                if (corroboration && corroboration !== target) scanRoots.push(corroboration);
+
+                // Source links / citations (including relative clicks and Google /url?q= redirects)
                 var srcMap = {};
                 var srcList = [];
-                target.querySelectorAll('a[href^="http"]').forEach(function(a) {
-                  var href = a.href || '';
-                  if (!href || /google\.[^/]+\/(search|sorry|accounts|preferences|url\?)/i.test(href)) return;
-                  if (srcMap[href]) return;
+                var anchors = [];
+                scanRoots.forEach(function(root) {
+                  if (!root || !root.querySelectorAll) return;
+                  var found = root.querySelectorAll('a[href]');
+                  for (var ai = 0; ai < found.length; ai++) anchors.push(found[ai]);
+                });
+                anchors.forEach(function(a) {
+                  var rawHref = a.href || (a.getAttribute && a.getAttribute('href')) || '';
+                  var href = unwrapSourceHref(rawHref);
+                  if (!href || srcMap[href]) return;
                   srcMap[href] = 1;
-                  var label = String(a.innerText || a.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
-                  if (!label) { try { label = new URL(href).hostname; } catch (_) { label = href; } }
+                  var label = String(a.innerText || a.textContent || (a.getAttribute && (a.getAttribute('aria-label') || a.getAttribute('title'))) || '').replace(/\s+/g, ' ').trim();
+                  if (!label || /^https?:\/\//i.test(label) || /^\d+$/.test(label)) {
+                    try { label = new URL(href).hostname.replace(/^www\./i, ''); } catch (_) { label = href; }
+                  }
                   srcList.push({ title: label.slice(0, 120), url: href });
                 });
                 if (srcList.length > 0) {
@@ -433,19 +522,63 @@ object SearchPageScript {
                   }
                 }
 
-                // Generated images (non-icon large imgs inside the reply turn)
+                // Generated images (non-icon large imgs / lazy srcset / CSS backgrounds inside the reply)
                 var imgs = [];
                 var imgSeen = {};
-                target.querySelectorAll('img[src]').forEach(function(img) {
-                  var src = img.currentSrc || img.src || '';
-                  if (!src || src.indexOf('data:image/gif') === 0) return;
+                function addImage(src, alt, w, h) {
+                  if (!src || !/^https?:\/\//i.test(src)) return;
                   if (/gstatic\.com\/favicon|google\.com\/images\/branding|googleusercontent\.com\/a\//i.test(src)) return;
-                  var w = img.naturalWidth || img.width || 0;
-                  var h = img.naturalHeight || img.height || 0;
                   if (w > 0 && w < 160 && h > 0 && h < 160) return;
                   if (imgSeen[src]) return;
                   imgSeen[src] = 1;
-                  imgs.push({ url: src, alt: String(img.alt || '').slice(0, 120) });
+                  imgs.push({ url: src, alt: String(alt || '').slice(0, 120) });
+                }
+                var imgNodes = [];
+                scanRoots.forEach(function(root) {
+                  if (!root || !root.querySelectorAll) return;
+                  var found = root.querySelectorAll('img');
+                  for (var ii = 0; ii < found.length; ii++) imgNodes.push(found[ii]);
+                });
+                imgNodes.forEach(function(img) {
+                  var src = img.currentSrc || img.src || '';
+                  if (!src && img.getAttribute) src = img.getAttribute('data-src') || img.getAttribute('src') || '';
+                  if (!src && img.srcset) {
+                    var parts = String(img.srcset).split(',');
+                    src = (parts[parts.length - 1] || '').trim().split(/\s+/)[0] || '';
+                  }
+                  if (!src && img.getAttribute) {
+                    var ss = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
+                    if (ss) {
+                      var sp = String(ss).split(',');
+                      src = (sp[sp.length - 1] || '').trim().split(/\s+/)[0] || '';
+                    }
+                  }
+                  if (!src || src.indexOf('data:image/gif') === 0) return;
+                  var w = img.naturalWidth || img.width || 0;
+                  var h = img.naturalHeight || img.height || 0;
+                  if ((!w || !h) && img.getBoundingClientRect) {
+                    try { var rect = img.getBoundingClientRect(); w = w || rect.width || 0; h = h || rect.height || 0; } catch (_) {}
+                  }
+                  addImage(src, img.alt, w, h);
+                });
+                var bgNodes = [];
+                scanRoots.forEach(function(root) {
+                  if (!root || !root.querySelectorAll) return;
+                  var found = root.querySelectorAll('[style*="background-image"]');
+                  for (var bi = 0; bi < found.length; bi++) bgNodes.push(found[bi]);
+                });
+                bgNodes.forEach(function(el) {
+                  var style = String((el.getAttribute && el.getAttribute('style')) || el.style || '');
+                  var match = style.match(/background(?:-image)?\s*:[^;]*url\((['"]?)(https?:\/\/[^)'"]+)\1\)/i);
+                  if (!match) return;
+                  var w = 0;
+                  var h = 0;
+                  if (el.getBoundingClientRect) {
+                    try { var rect = el.getBoundingClientRect(); w = rect.width || 0; h = rect.height || 0; } catch (_) {}
+                  }
+                  if (w === 0 && h === 0) return;
+                  var alt = String((el.getAttribute && (el.getAttribute('aria-label') || el.getAttribute('alt'))) || el.title || '');
+                  addImage(match[2], alt, w, h);
                 });
                 if (imgs.length > 0) {
                   var isig = JSON.stringify(imgs.slice(0, 8));
@@ -457,16 +590,27 @@ object SearchPageScript {
               }
 
               var elapsed = Date.now() - (st.startedAt || Date.now());
-              if (elapsed > 2500 && !isBusy && st.lastText && st.stableTicks >= 4) {
-                st.armed = false;
-                if (st.lastThought) window.__auraSearchBridge.onThought(st.lastThought, true);
-                window.__auraSearchBridge.onDone();
+              var stableNow = elapsed > 2500 && !isBusy && st.lastText && st.stableTicks >= 4;
+              if (stableNow) {
+                if (!st.finishingAt || st.finishText !== st.lastText || st.finishSources !== st.sentSources || st.finishImages !== st.sentImages) {
+                  st.finishingAt = Date.now();
+                  st.finishText = st.lastText;
+                  st.finishSources = st.sentSources;
+                  st.finishImages = st.sentImages;
+                } else if (Date.now() - st.finishingAt >= 900) {
+                  st.armed = false;
+                  st.finishingAt = 0;
+                  if (st.lastThought) window.__auraSearchBridge.onThought(st.lastThought, true);
+                  window.__auraSearchBridge.onDone();
+                }
               } else if (elapsed > 150000) {
                 st.armed = false;
                 if (!st.lastText) {
                   window.__auraSearchBridge.onError('Search response timed out.', false);
                 }
                 window.__auraSearchBridge.onDone();
+              } else if (st.finishingAt) {
+                st.finishingAt = 0;
               }
             }
 
@@ -483,10 +627,12 @@ object SearchPageScript {
     fun stopScript(): String = """
         (function() {
           try {
+            ${elementVisibilityJs()}
             var btn = document.querySelector('button[aria-label="Stop"]');
-            if (btn) btn.click();
+            var clicked = Boolean(btn && isElementVisible(btn));
+            if (clicked) btn.click();
             if (window.__auraSearchState) window.__auraSearchState.armed = false;
-            return JSON.stringify({ ok: Boolean(btn) });
+            return JSON.stringify({ ok: clicked });
           } catch (e) {
             return JSON.stringify({ ok: false, error: String(e && e.message || e) });
           }
@@ -496,7 +642,9 @@ object SearchPageScript {
     fun newThreadScript(): String = """
         (function() {
           try {
-            var btn = document.querySelector('button[aria-label="New thread"], a[aria-label="New thread"]');
+            ${elementVisibilityJs()}
+            ${findVisibleJs()}
+            var btn = findVisible('button[aria-label="New thread"], a[aria-label="New thread"]');
             if (!btn) return JSON.stringify({ ok: false, error: 'New thread button not found' });
             btn.click();
             return JSON.stringify({ ok: true });
@@ -510,7 +658,9 @@ object SearchPageScript {
         (function() {
           try {
             ${captchaGuardJs()}
-            var btn = document.querySelector('button[aria-label="Add files, tools, and select a model"], [role="button"][aria-label*="select a model"]');
+            ${elementVisibilityJs()}
+            ${findVisibleJs()}
+            var btn = findVisible('button[aria-label="Add files, tools, and select a model"], [role="button"][aria-label*="select a model"]');
             if (!btn) return JSON.stringify({ ok: false, error: 'Tools/model menu button not found' });
             btn.click();
             return JSON.stringify({ ok: true });
@@ -523,11 +673,13 @@ object SearchPageScript {
     fun modelsScript(): String = """
         (function() {
           try {
+            ${elementVisibilityJs()}
             var found = [];
             var seen = {};
             var known = ['Hydrogen', 'Helium', 'Neon', 'Carbon'];
             var nodes = document.querySelectorAll('[role="menuitem"], [role="option"], [role="menuitemradio"], button');
             for (var i = 0; i < nodes.length; i++) {
+              if (!isElementVisible(nodes[i])) continue;
               var txt = String(nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' ').trim();
               if (!txt || txt.length > 100) continue;
               for (var k = 0; k < known.length; k++) {
@@ -548,9 +700,11 @@ object SearchPageScript {
     fun setModelScript(modelId: String): String = """
         (function() {
           try {
+            ${elementVisibilityJs()}
             var target = ${jsString(modelId.trim().lowercase())};
             var nodes = document.querySelectorAll('[role="menuitem"], [role="option"], [role="menuitemradio"], button');
             for (var i = 0; i < nodes.length; i++) {
+              if (!isElementVisible(nodes[i])) continue;
               var txt = String(nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
               if (txt && txt.indexOf(target) >= 0 && txt.length < 100) {
                 nodes[i].click();
@@ -567,11 +721,13 @@ object SearchPageScript {
     fun toggleToolScript(tool: SearchTool): String = """
         (function() {
           try {
+            ${elementVisibilityJs()}
             if (${jsString(tool.id)} === 'none') {
               var chips = document.querySelectorAll('[aria-label*="click to remove"]');
               var knownTools = ['create images', 'canvas', 'task agent'];
               var clicked = false;
               for (var c = 0; c < chips.length; c++) {
+                if (!isElementVisible(chips[c])) continue;
                 var al = String(chips[c].getAttribute('aria-label') || '').toLowerCase();
                 for (var k = 0; k < knownTools.length; k++) {
                   if (al.indexOf(knownTools[k]) >= 0) {
@@ -586,6 +742,7 @@ object SearchPageScript {
             var label = ${jsString(tool.menuText.lowercase())};
             var activeEls = document.querySelectorAll('[aria-label*="(active)"]');
             for (var a = 0; a < activeEls.length; a++) {
+              if (!isElementVisible(activeEls[a])) continue;
               var activeLabel = String(activeEls[a].getAttribute('aria-label') || '').toLowerCase();
               if (label && activeLabel.indexOf(label) >= 0) {
                 return JSON.stringify({ ok: true });
@@ -593,6 +750,7 @@ object SearchPageScript {
             }
             var nodes = document.querySelectorAll('[role="menuitem"], [role="option"], button, [role="button"]');
             for (var i = 0; i < nodes.length; i++) {
+              if (!isElementVisible(nodes[i])) continue;
               var txt = String(nodes[i].innerText || nodes[i].textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
               if (txt && txt.indexOf(label) >= 0 && txt.length < 80) {
                 nodes[i].click();
@@ -719,7 +877,18 @@ object SearchPageScript {
     }
 
     fun formatSourcesForToolCard(sources: List<SearchSource>): String =
-        sources.joinToString("\n") { "[${it.title}](${it.url})" }
+        sources.joinToString("\n") { src ->
+            val cleanTitle = src.title
+                .replace(Regex("""[\[\]\r\n]+"""), " ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+                .ifBlank { runCatching { java.net.URI(src.url).host?.removePrefix("www.") }.getOrNull().orEmpty().ifBlank { "Source" } }
+            val cleanUrl = src.url.trim()
+                .replace(" ", "%20")
+                .replace("(", "%28")
+                .replace(")", "%29")
+            "[$cleanTitle]($cleanUrl)"
+        }
 
     private fun unwrapEvalJson(raw: String): String {
         val trimmed = raw.trim()

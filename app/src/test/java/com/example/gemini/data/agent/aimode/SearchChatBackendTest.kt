@@ -103,13 +103,36 @@ class SearchChatBackendTest {
         assertEquals(2, backend.messages.value.size)
         assertEquals(MessageRole.USER, backend.messages.value[0].role)
         val assistant = backend.messages.value[1]
-        assertEquals("Android 16 is officially released.", assistant.content)
+        assertEquals("Android 16 is officially released.\n\n![Android art](https://example.com/a.png)", assistant.content)
         assertEquals("Searching sources...", assistant.thoughtText)
         assertEquals(1, assistant.attachments.size)
         assertFalse(assistant.isStreaming)
         assertFalse(backend.isStreaming.value)
         assertEquals(ToolType.SEARCH_WEB, assistant.toolCalls.first().toolType)
         assertTrue(assistant.toolCalls.first().output.contains("developer.android.com"))
+    }
+
+    @Test
+    fun createImagesTurn_rendersMarkdownImageAndKeepsQueryLabelForSources() = runTest {
+        val scope = TestScope(UnconfinedTestDispatcher(testScheduler))
+        val client = FakeSearchClient(SearchBridgeState(status = SearchStatus.READY))
+        val prefs = FakePrefs().apply { setSelectedTool(SearchTool.CREATE_IMAGES) }
+        val backend = SearchChatBackend(client, prefs, scope.backgroundScope)
+
+        backend.sendMessage("draw a sunset over mountains")
+        client.sourceFlow.tryEmit(SearchSourcesEvent(listOf(SearchSource("Example", "https://example.com/page")), turnId = 1L))
+        client.imageFlow.tryEmit(SearchImagesEvent(listOf(SearchImage("https://example.com/sunset.png", "Sunset")), turnId = 1L))
+        client.doneFlow.tryEmit(1L)
+
+        val assistant = backend.messages.value[1]
+        assertEquals("![Sunset](https://example.com/sunset.png)", assistant.content)
+        assertEquals(2, assistant.toolCalls.size)
+        val imageTool = assistant.toolCalls.first { it.toolType == ToolType.GENERATE_IMAGE }
+        assertEquals(1, imageTool.images.size)
+        val sourceTool = assistant.toolCalls.first { it.toolType == ToolType.SEARCH_WEB }
+        assertEquals("draw a sunset over mountains", sourceTool.command)
+        assertTrue(sourceTool.output.contains("https://example.com/page"))
+        assertFalse(assistant.isStreaming)
     }
 
     @Test
