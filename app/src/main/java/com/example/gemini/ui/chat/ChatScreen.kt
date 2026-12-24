@@ -4115,7 +4115,7 @@ fun ChatScreen(
                         if (!auraHomeVoice) {
                             slashMentionOverlays()
                         }
-                        if (isAuraHome && !auraHomeVoice && visibleMessages.isEmpty()) {
+                        if (isAuraHome && !auraHomeVoice && messages.isEmpty()) {
                             com.example.gemini.ui.home.AuraWorkspaceQuickChips(
                                 isCloudMode = homeCloudOn,
                                 projectLabel = homeProjectLabel,
