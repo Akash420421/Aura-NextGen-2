@@ -1,8 +1,9 @@
 {
-  "version_code": 292,
-  "version_name": "2.4.52",
+  "version_code": 293,
+  "version_name": "2.4.53",
   "min_supported_version_code": 1,
   "changelog": [
+    "Voice calling system (AntiGem v3.0.0-beta.5 port + Codex realtime voice): ported updated AgyVoiceCall and AgyVoiceCallUi with Provider.AGY/CODEX, audio output selector (earpiece/speaker/Bluetooth/headphones), KeepScreenOn helper, retry/error handling, Codex bridge /api/codex/voice/ws & /api/codex/voice/settings + pion/webrtc realtime hooks in Go bridge (voice.go & voice_test.go, go 1.26.12), CodexChatBackend.prepareVoiceCall(), ChatScreen call button enabled for Antigravity & Codex chats, and SettingsDialog Voice calls row restored",
     "Search AI Mode reliability fix: send/submit now ignore Google's hidden template Stop/Send buttons instead of failing with \"AI Mode is still replying.\"; generated images render inline in chat as markdown blocks; sources extraction unwraps Google /url?q= redirects, resolves relative links, scans the corroboration source container with a settle re-scan before finishing; model/tool/menu/stop scripts skip hidden elements; source cards keep the real query label instead of \"Sources\"",
     "Replaced AI Studio agent with Search (Google Search AI Mode `udm=50` hidden WebView bridge): clean `AgentKind.SEARCH` with legacy `AI_STUDIO` / `aistudio_chat.json` migration, `AgentKind.fromStoredName()` across all 15 persisted sites, Turn 2+ isolation, mid-stream rewrite recovery (`replace: true`), reload baseline recovery, synchronous `turnId` filtering across deltas/thoughts/sources/images/done, strict Google host & CAPTCHA guards (`NEEDS_VERIFY`), regional Google cookie + WebStorage cleanup, and unit tests (`AgentKindSearchTest`, `SearchPageScriptTest`, `SearchBridgeTest`, `SearchChatBackendTest`)",
     "AI Studio Build/Plan mode cleanup: renamed Default mode to Build (selected by default), removed Max mode, and stripped `(Default)` suffix from Gemini Helium model labels",

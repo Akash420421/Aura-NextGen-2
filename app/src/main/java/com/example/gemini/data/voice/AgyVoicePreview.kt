@@ -24,6 +24,8 @@ internal fun Request.Builder.agyHubHeaders(): Request.Builder {
     header("User-Agent", "antiGem-Android-Native")
     val token = AgyCsrfManager.instance.token
     header(AuthPreferences.currentFramedHeader, token.ifBlank { "true" })
+    // Connect to PC: VS Code's agy is not patched, it reads the standard header
+    if (token.isNotBlank() && AuthPreferences.pcOverride != null) header("x-codeium-csrf-token", token)
     AuthPreferences.edgeHeader()?.let { (n, v) -> header(n, v) }
     return this
 }
@@ -48,7 +50,7 @@ object AgyVoicePreview {
     private val nextSample = mutableMapOf<String, Int>()
 
     private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
+        OkHttpClient.Builder().proxySelector(com.example.gemini.data.remote.core.LocalDirectProxySelector).connectTimeout(8, TimeUnit.SECONDS).callTimeout(20, TimeUnit.SECONDS).build()
     }
 
     /** Plays [voice] (the next of its samples each time). */

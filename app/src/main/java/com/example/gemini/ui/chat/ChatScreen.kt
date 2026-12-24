@@ -460,8 +460,12 @@ fun ChatScreen(
     val voiceCall by com.example.gemini.data.voice.AgyVoiceCall.state.collectAsState()
     val agyPickedModel by viewModel.agyBackend.selectedModelId.collectAsState()
     val beginVoiceCall: () -> Unit = {
-        val title = currentConv?.title?.takeIf { it.isNotBlank() && it != "New Chat" } ?: "Voice chat"
-        com.example.gemini.data.voice.AgyVoiceCall.start(context, title) { viewModel.agyBackend.prepareVoiceCall() }
+        val title = currentConv?.title?.takeIf { it.isNotBlank() && it != "New Chat" } ?: if (isCodexChat) "Codex voice" else "Voice chat"
+        if (isCodexChat) {
+            com.example.gemini.data.voice.AgyVoiceCall.startCodex(context, title) { codexBackend.prepareVoiceCall() }
+        } else {
+            com.example.gemini.data.voice.AgyVoiceCall.start(context, title) { viewModel.agyBackend.prepareVoiceCall() }
+        }
     }
     val voiceCallPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) beginVoiceCall()
@@ -482,6 +486,15 @@ fun ChatScreen(
         com.example.gemini.data.voice.AgyVoicePreferences.init(context)
         when {
             voiceCall.active -> com.example.gemini.data.voice.AgyVoiceCall.setMinimized(false)
+            isCodexChat -> {
+                if (codexState != com.example.gemini.data.agent.codex.CodexState.READY) {
+                    com.example.gemini.ui.components.AppToastHelper.showToast(
+                        "Connect Codex to start a voice call (Settings → Codex).", com.example.gemini.ui.components.ChatToastType.ERROR
+                    )
+                } else {
+                    callWithMicPermission()
+                }
+            }
             !systemConnectionState.canSend -> com.example.gemini.ui.components.AppToastHelper.showToast(
                 "Start the server to call Antigravity.", com.example.gemini.ui.components.ChatToastType.ERROR
             )
@@ -3922,7 +3935,7 @@ fun ChatScreen(
                         queuedMessages = queuedMessages,
                         onSendQueuedNow = { viewModel.sendQueuedNow(it) },
                         onDeleteQueued = { viewModel.deleteQueued(it) },
-                        onStartVoiceCall = null,
+                        onStartVoiceCall = if (isAgyChat || isCodexChat) onStartVoiceCall else null,
                         onStartVoiceMode = {
                             keyboardController?.hide()
                             focusManager.clearFocus(force = true)

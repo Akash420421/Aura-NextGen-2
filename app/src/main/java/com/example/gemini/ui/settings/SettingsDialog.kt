@@ -451,10 +451,11 @@ fun SettingsDialog(
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
             SettingsSection.AGY_ACCOUNTS, SettingsSection.AGY_PROVIDER, SettingsSection.AGY_CLOUD,
+            SettingsSection.AGY_VOICE,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
-            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS, SettingsSection.AGY_VOICE -> false
+            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS -> false
             else -> true
         }
     }
@@ -1471,6 +1472,7 @@ private fun AntigravitySettingsMenu(
                 SettingsRowItem(Icons.Outlined.Groups, c.accentIndigo, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
                 SettingsRowItem(Icons.Outlined.Key, c.accentAlt, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) },
                 SettingsRowItem(Icons.Outlined.CloudQueue, c.accentTeal, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
+                SettingsRowItem(Icons.Outlined.RecordVoiceOver, c.accentTeal, SettingsSection.AGY_VOICE.title) { onNavigate(SettingsSection.AGY_VOICE) },
                 SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
                 SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                     "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },

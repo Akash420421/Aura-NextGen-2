@@ -295,6 +295,13 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
         // never drop a frame: a lost turn/completed would leave the chat running forever
     }.buffer(Channel.UNLIMITED)
 
+    /** Opens a live two-way Codex voice WebSocket (`/api/codex/voice/ws?threadId=...`) through the bridge. */
+    fun openVoiceWebSocket(threadId: String, listener: WebSocketListener): WebSocket {
+        val q = java.net.URLEncoder.encode(threadId, "UTF-8")
+        val wsUrl = url("/voice/ws?threadId=$q").replaceFirst("http", "ws")
+        return bridge.wsClient.newWebSocket(Request.Builder().url(wsUrl).build(), listener)
+    }
+
     /** Each turn's model, effort, token use and duration (read by the bridge from the thread's record on disk). */
     suspend fun turnsMeta(threadId: String): Result<Map<String, CodexTurnMeta>> = runCatching {
         val o = CodexJson.parseToJsonElement(execute(Request.Builder().url(url("/turns-meta?thread=" + java.net.URLEncoder.encode(threadId, "UTF-8"))).get().build())).obj()

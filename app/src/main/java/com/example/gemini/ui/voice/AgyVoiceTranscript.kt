@@ -1,7 +1,5 @@
 package com.example.gemini.ui.voice
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -102,9 +100,8 @@ fun AgyVoiceTranscriptSheet(record: VoiceChatRecord, onDismiss: () -> Unit) {
                             else -> "${t}Voice: ${l.text}"
                         }
                     }
-                    (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                        .setPrimaryClip(ClipData.newPlainText("Voice transcript", text))
-                    com.example.gemini.ui.components.AppToastHelper.showToast("Transcript copied", com.example.gemini.ui.components.ChatToastType.SUCCESS)
+                    if (com.example.gemini.data.clipboard.SafeClipboard.copy(context, "Voice transcript", text))
+                        com.example.gemini.ui.components.AppToastHelper.showToast("Transcript copied", com.example.gemini.ui.components.ChatToastType.SUCCESS)
                 }) { Text("Copy") }
             }
             Spacer(Modifier.height(12.dp))
