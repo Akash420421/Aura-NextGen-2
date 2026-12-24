@@ -87,7 +87,7 @@ class Phase6ThemeDeclutterAccountSyncTest {
         ThemeManager.select(darkTheme, switchMode = true)
         assertEquals(BuiltInThemes.DARK_DEFAULT, ThemeManager.darkId)
         assertEquals("DARK", ThemeManager.mode())
-        ThemeManager.setPureBlackDark(true)
+        ThemeManager.updatePureBlackDark(true)
         assertTrue(ThemeManager.pureBlackDark)
         ThemeManager.setMode("LIGHT")
         assertFalse(ThemeManager.isDark)

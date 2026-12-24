@@ -289,7 +289,7 @@ internal fun AuraThemePaletteCard(
                     }
                     Switch(
                         checked = pureBlack,
-                        onCheckedChange = { ThemeManager.setPureBlackDark(it) },
+                        onCheckedChange = { ThemeManager.updatePureBlackDark(it) },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = activeAccent,
                             checkedTrackColor = activeAccent.copy(alpha = 0.35f)

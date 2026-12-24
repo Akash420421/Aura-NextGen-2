@@ -181,7 +181,7 @@ object ThemeManager {
         }
     }
 
-    fun setPureBlackDark(enabled: Boolean) {
+    fun updatePureBlackDark(enabled: Boolean) {
         pureBlackDark = enabled
         cachedColors = null
         synchronized(this) { cache.clear() }

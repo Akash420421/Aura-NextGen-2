@@ -143,7 +143,7 @@ object AgyCustomProviderPrefs {
         }.getOrDefault(false)
     }
 
-    fun setEnabled(context: Context, value: Boolean) {
+    fun updateEnabled(context: Context, value: Boolean) {
         init(context)
         runCatching {
             persist(ciphertext, value, providerKind, baseUrl, modelName)
@@ -345,7 +345,7 @@ internal fun AuraAgyProviderPage(
                         checked = enabled,
                         enabled = hasSavedKey || enabled,
                         onCheckedChange = {
-                            AgyCustomProviderPrefs.setEnabled(context, it)
+                            AgyCustomProviderPrefs.updateEnabled(context, it)
                             AppToastHelper.showToast(
                                 if (it) "Custom provider enabled" else "Switched to default account",
                                 ChatToastType.SUCCESS
