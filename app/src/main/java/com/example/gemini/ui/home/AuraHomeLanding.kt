@@ -113,7 +113,12 @@ fun AuraChatWelcome(
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val memories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
     val savedName = remember(memories) { com.example.gemini.data.memory.AuraMemoryV2.getRememberedUserName() }
-    val heading = remember(savedName) { resolveChatWelcomeHeading(savedName) }
+    val displayName = remember(savedName) { resolveVoiceDisplayName(savedName) }
+    val hour = remember { java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY) }
+    val timeGreeting = remember(hour, displayName) {
+        val g = resolveVoiceTimeGreeting(hour)
+        if (g.startsWith("How")) "Hello, $displayName" else "$g, $displayName"
+    }
 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val imeOpen = WindowInsets.ime.getBottom(density) > 0
@@ -125,11 +130,9 @@ fun AuraChatWelcome(
             .imePadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)
-            .padding(top = 56.dp, bottom = if (imeOpen) 84.dp else 96.dp),
+            .padding(top = 56.dp, bottom = if (imeOpen) 110.dp else 136.dp),
         contentAlignment = Alignment.Center
     ) {
-        val showSuggestions = !imeOpen && maxHeight >= 220.dp
-
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
@@ -138,35 +141,49 @@ fun AuraChatWelcome(
                 agentHeader()
                 Spacer(Modifier.height(14.dp))
             }
+            // Akash's custom Aura Logo PNG (crisp directly on OLED black; soft navy contrast badge on pure white)
+            if (isDark) {
+                androidx.compose.foundation.Image(
+                    painter = androidx.compose.ui.res.painterResource(R.drawable.aura_home_logo),
+                    contentDescription = "Aura AI",
+                    modifier = Modifier.size(82.dp)
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(72.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(Color(0xFF0F172A), Color(0xFF1E293B))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    androidx.compose.foundation.Image(
+                        painter = androidx.compose.ui.res.painterResource(R.drawable.aura_home_logo),
+                        contentDescription = "Aura AI",
+                        modifier = Modifier.size(54.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
             Text(
-                heading,
-                color = if (isDark) Color(0xFFEDEDED) else Color(0xFF171717),
-                fontSize = 28.sp,
-                lineHeight = 36.sp,
+                text = timeGreeting,
+                color = if (isDark) Color(0xFFF4F4F5) else Color(0xFF111827),
+                fontSize = 27.sp,
+                lineHeight = 34.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center
             )
-
-            if (showSuggestions) {
-                Spacer(Modifier.height(24.dp))
-                val suggestions = listOf(
-                    "Create a mobile web app",
-                    "Analyze code and fix bugs",
-                    "Design a landing page"
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    suggestions.forEach { prompt ->
-                        AuraSuggestionPillChip(
-                            text = prompt,
-                            isDark = isDark,
-                            onClick = { onPromptSelected(prompt) }
-                        )
-                    }
-                }
-            }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "What should we work on?",
+                color = if (isDark) Color(0xFFA1A1AA) else Color(0xFF6B7280),
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Normal,
+                textAlign = TextAlign.Center
+            )
         }
     }
 }

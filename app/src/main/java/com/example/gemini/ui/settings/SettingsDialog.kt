@@ -613,9 +613,7 @@ fun SettingsDialog(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background.copy(
-                        alpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isDark)
-                    )
+                    containerColor = MaterialTheme.colorScheme.background
                 )
             )
 
@@ -9100,25 +9098,26 @@ private fun AboutSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. App Header & Branding Card
-        Card(
+        // 1. Compact Aura OG 1 Header Card
+        Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
+            color = cardBg,
             border = cardBorder
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 com.example.gemini.ui.components.AppIconImage(
-                    contentDescription = "Aura AI",
+                    contentDescription = "Aura OG 1",
                     modifier = Modifier
-                        .size(64.dp)
+                        .size(48.dp)
                         .graphicsLayer { rotationZ = iconSpin.value }
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(13.dp))
                         .pointerInput(Unit) {
                             detectTapGestures {
                                 val now = android.os.SystemClock.uptimeMillis()
@@ -9136,38 +9135,31 @@ private fun AboutSubScreen(
                             }
                         }
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Aura OG 1",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Personal Mobile AI Assistant & Autonomous Workspace",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                val isSharedBuild = BuildConfig.IS_SHARED_USER_ID
-                val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
-                val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
-                Surface(
-                    onClick = { onVersionTap() },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = variantColor.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
-                ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Text(
-                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $variantBadgeText",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = variantColor,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        text = "Aura OG 1",
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
                     )
+                    val isSharedBuild = BuildConfig.IS_SHARED_USER_ID
+                    val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
+                    val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
+                    Surface(
+                        onClick = { onVersionTap() },
+                        shape = RoundedCornerShape(20.dp),
+                        color = variantColor.copy(alpha = 0.12f),
+                        border = BorderStroke(0.8.dp, variantColor.copy(alpha = 0.3f))
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) · $variantBadgeText",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = variantColor,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }

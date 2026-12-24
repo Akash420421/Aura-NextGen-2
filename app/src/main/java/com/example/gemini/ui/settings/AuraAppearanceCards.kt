@@ -715,9 +715,9 @@ internal fun AuraLiquidGlassCard(
                     )
                     Text(
                         text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                            "Frosted glass surfaces with native blur"
+                            "Frosted accents & native blur preview (keeps lists solid & readable)"
                         else
-                            "Translucent frosted glass fallback",
+                            "Frosted accents fallback (keeps lists solid & readable)",
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )

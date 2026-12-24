@@ -448,57 +448,51 @@ private fun GalleryCard(
                         )
                 )
 
-                // Delete icon overlay (top left)
+                // Delete icon overlay (top left, clean icon without circular bubble)
                 IconButton(
                     onClick = onDelete,
                     modifier = Modifier
                         .align(Alignment.TopStart)
-                        .padding(8.dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .padding(4.dp)
+                        .size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
                         contentDescription = "Delete",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
-                // Quick Fullscreen Icon overlay (top right)
+                // Quick Fullscreen Icon overlay (top right, clean icon without circular bubble)
                 IconButton(
                     onClick = onClick,
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(8.dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .padding(4.dp)
+                        .size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Fullscreen,
                         contentDescription = "Expand",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                // Download icon overlay (bottom right)
+                // Download icon overlay (bottom right, clean icon without circular bubble)
                 IconButton(
                     onClick = onDownload,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(8.dp)
-                        .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
+                        .padding(4.dp)
+                        .size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = "Download",
                         tint = Color.White,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 

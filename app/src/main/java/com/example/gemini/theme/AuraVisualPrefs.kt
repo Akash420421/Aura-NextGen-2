@@ -103,11 +103,14 @@ object AuraVisualPrefs {
         else -> null
     }
 
-    /** Translucent frosted surface alpha adjusted by user blur slider (0..100%). */
+    /**
+     * Frosted surface alpha for floating pills/controls only (NEVER scrolling text drawers),
+     * keeping text crisp and readable even when Liquid Glass is enabled.
+     */
     fun glassSurfaceAlpha(isDark: Boolean): Float {
         if (!liquidGlassEnabled) return 1f
-        val base = if (isDark) 0.78f else 0.84f
-        return (base - (glassBlurPercent / 100f) * 0.24f).coerceIn(0.48f, 0.90f)
+        val base = if (isDark) 0.94f else 0.94f
+        return (base - (glassBlurPercent / 100f) * 0.08f).coerceIn(0.84f, 0.96f)
     }
 
     /**

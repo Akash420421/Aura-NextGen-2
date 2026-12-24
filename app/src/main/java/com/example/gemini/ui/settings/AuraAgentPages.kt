@@ -266,18 +266,19 @@ internal fun AuraAgyAccountPage(
                     }
                 }
 
-                Button(
-                    onClick = onOpenSavedAccounts,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent, contentColor = Color.White),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Manage Saved Accounts", fontWeight = FontWeight.SemiBold)
-                }
+                Text(
+                    text = "Switch accounts anytime to refresh quota automatically.",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
+
+        // Inline Google-style 1-tap saved accounts switcher (NO Upgrade/subscription buttons)
+        com.example.gemini.ui.agents.AgyAccountsCard(
+            entry = entry,
+            auth = auth
+        )
     }
 }
 
