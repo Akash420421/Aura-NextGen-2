@@ -747,6 +747,7 @@ fun ChatHistoryDrawer(
         )
     }
 
+    val isAppDark = com.example.gemini.theme.isAppInDarkTheme()
     val drawerGlassAlpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isAppDark)
     val drawerBg = (if (isAppDark) Color(0xFF0B0B0D) else Color(0xFFF9F9FB)).copy(alpha = drawerGlassAlpha)
     val textPrimary = if (isAppDark) Color(0xFFF4F4F5) else Color(0xFF1A1A1A)
