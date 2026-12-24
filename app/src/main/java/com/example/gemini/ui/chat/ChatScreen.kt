@@ -2041,7 +2041,7 @@ fun ChatScreen(
             )
         }
         MaterialTheme(
-            colorScheme = if (isAuraHome && !isAppDark) androidx.compose.material3.lightColorScheme(
+            colorScheme = if (isAuraHome) androidx.compose.material3.lightColorScheme(
                 primary = Color(0xFF151B2A),
                 onPrimary = Color.White,
                 secondary = Color(0xFF3478D4),
@@ -2050,16 +2050,6 @@ fun ChatScreen(
                 surface = Color.White,
                 onSurface = Color(0xFF171B28),
                 outline = Color(0xFFE1E1E5)
-            ) else if (isAuraHome && isAppDark) androidx.compose.material3.darkColorScheme(
-                primary = MaterialTheme.colorScheme.primary,
-                onPrimary = Color.White,
-                secondary = Color(0xFF60A5FA),
-                background = if (com.example.gemini.theme.ThemeManager.pureBlackDark) Color.Black else Color(0xFF0E0E10),
-                onBackground = Color(0xFFF4F4F5),
-                surface = if (com.example.gemini.theme.ThemeManager.pureBlackDark) Color.Black else Color(0xFF0E0E10),
-                onSurface = Color(0xFFF4F4F5),
-                surfaceVariant = Color(0xFF1B1B1F),
-                outline = Color(0xFF27272A)
             ) else MaterialTheme.colorScheme,
             typography = MaterialTheme.typography,
             shapes = MaterialTheme.shapes
@@ -4065,45 +4055,6 @@ fun ChatScreen(
             }
 
                     // LAYER 3: Floating Bottom Input / Voice Control Overlay (+ `/` and `@` overlays above composer)
-                    var showEnvQuickSheet by remember { mutableStateOf(false) }
-                    var showProjectQuickSheet by remember { mutableStateOf(false) }
-                    val homeCloudOn by com.example.gemini.data.agent.agy.AgyCloud.enabled.collectAsState()
-                    val homeProjectLabel = remember(currentConv?.workspaceUri) {
-                        val uri = currentConv?.workspaceUri.orEmpty()
-                        if (uri.isBlank()) null
-                        else com.example.gemini.data.remote.HostFileUri.name(uri).ifBlank { java.io.File(uri).name }.takeIf { it.isNotBlank() }
-                    }
-
-                    if (showEnvQuickSheet) {
-                        com.example.gemini.ui.home.AuraEnvironmentSheet(
-                            isCloudMode = homeCloudOn,
-                            onSelectCloud = { wantCloud ->
-                                com.example.gemini.data.agent.agy.AgyCloud.setEnabled(wantCloud)
-                                if (!wantCloud) com.example.gemini.data.agent.agy.AgyCloud.select(null)
-                            },
-                            onDismiss = { showEnvQuickSheet = false }
-                        )
-                    }
-                    if (showProjectQuickSheet) {
-                        com.example.gemini.ui.home.AuraProjectQuickSheet(
-                            isCloudMode = homeCloudOn,
-                            onFreshWorkspace = { overlay.showWorkspaceFolderBrowserDialog = true },
-                            onProjectCloned = { clonedPath ->
-                                val item = com.example.gemini.data.daemon.ProjectItem(
-                                    java.io.File(clonedPath).name.ifBlank { clonedPath },
-                                    clonedPath
-                                )
-                                com.example.gemini.data.daemon.TermuxDaemonManager.setActiveProject(item)
-                                viewModel.onProjectChanged(clonedPath)
-                            },
-                            onConnectGitHub = {
-                                overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.GITHUB
-                                overlay.showSettingsDialog = true
-                            },
-                            onDismiss = { showProjectQuickSheet = false }
-                        )
-                    }
-
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -4114,15 +4065,6 @@ fun ChatScreen(
                     ) {
                         if (!auraHomeVoice) {
                             slashMentionOverlays()
-                        }
-                        if (isAuraHome && !auraHomeVoice && messages.isEmpty()) {
-                            com.example.gemini.ui.home.AuraWorkspaceQuickChips(
-                                isCloudMode = homeCloudOn,
-                                projectLabel = homeProjectLabel,
-                                onClickEnvironment = { showEnvQuickSheet = true },
-                                onClickProject = { showProjectQuickSheet = true },
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
                         }
 
                         Box(

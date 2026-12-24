@@ -748,7 +748,8 @@ fun ChatHistoryDrawer(
     }
 
     val isAppDark = com.example.gemini.theme.isAppInDarkTheme()
-    val drawerBg = if (isAppDark) Color(0xFF000000) else Color(0xFFF9F9FB)
+    val drawerGlassAlpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isAppDark)
+    val drawerBg = (if (isAppDark) Color(0xFF0B0B0D) else Color(0xFFF9F9FB)).copy(alpha = drawerGlassAlpha)
     val textPrimary = if (isAppDark) Color(0xFFF4F4F5) else Color(0xFF1A1A1A)
     val textSecondary = if (isAppDark) Color(0xFFA1A1AA) else Color(0xFF8A8A8E)
 
@@ -778,7 +779,7 @@ fun ChatHistoryDrawer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Aura AI",
+                    text = "Aura OG 1",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
@@ -936,7 +937,7 @@ fun ChatHistoryDrawer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                        .padding(start = 6.dp, end = 2.dp, top = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -992,7 +993,7 @@ fun ChatHistoryDrawer(
                     targetValue = selectedTabIndex.toFloat(),
                     animationSpec = androidx.compose.animation.core.spring(
                         dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                        stiffness = 500f
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
                     ),
                     label = "drawer_filter_thumb"
                 )
@@ -1465,23 +1466,20 @@ fun ChatHistoryDrawer(
                                     onSearchQueryChange(it)
                                 },
                                 singleLine = true,
-                                textStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, color = textPrimary),
+                                textStyle = TextStyle(fontSize = 14.sp, color = textPrimary),
                                 cursorBrush = SolidColor(textPrimary),
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusRequester(searchFocus),
                                 decorationBox = { inner ->
-                                    Box(contentAlignment = Alignment.CenterStart) {
-                                        if (searchQuery.isEmpty()) {
-                                            Text(
-                                                text = "Search chats...",
-                                                fontSize = 14.sp,
-                                                lineHeight = 18.sp,
-                                                color = textSecondary.copy(alpha = 0.7f)
-                                            )
-                                        }
-                                        inner()
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search chats...",
+                                            fontSize = 14.sp,
+                                            color = textSecondary.copy(alpha = 0.7f)
+                                        )
                                     }
+                                    inner()
                                 }
                             )
                             IconButton(
@@ -2066,7 +2064,7 @@ private fun ChatHistoryItemRow(
                         Spacer(modifier = Modifier.width(7.dp))
                     }
                     Text(
-                        text = displayName,
+                        text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
                         fontSize = 15.5.sp,
                         fontWeight = if (isSelected || isActivelyRunning) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
@@ -2091,7 +2089,7 @@ private fun ChatHistoryItemRow(
                         }
                     }
                 }
-                if (isActivelyRunning || isScheduledOrBackground || isSelected || isSubagent || relTime.isNotBlank()) {
+                if (isActivelyRunning || isScheduledOrBackground || (!isGenericTitle && (isSelected || relTime.isNotBlank()))) {
                     Row(
                         modifier = if (isPinned) Modifier.padding(start = 20.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically,
@@ -2137,18 +2135,6 @@ private fun ChatHistoryItemRow(
                                 text = relTime,
                                 fontSize = 10.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                maxLines = 1
-                            )
-                        }
-                        if (isSubagent) {
-                            if (relTime.isNotBlank()) {
-                                Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f))
-                            }
-                            Text(
-                                text = "Subagent",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
                                 maxLines = 1
                             )
                         }
@@ -2297,6 +2283,10 @@ private fun ChatHistoryItemRow(
                         )
                     }
                 }
+            )
+            HorizontalDivider(
+                color = menuDiv,
+                modifier = Modifier.padding(vertical = 4.dp)
             )
             com.example.gemini.ui.teams.TeamChatMenuItems(conv = conv, onClose = { menuExpanded = false })
             if (claudeActions != null) {
