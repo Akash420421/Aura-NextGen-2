@@ -10,19 +10,32 @@ object ImageGalleryDeduplicator {
 
     private val IMAGE_EXT_REGEX = Regex(""".*\.(png|jpe?g|webp|gif)(?:\?.*)?$""", RegexOption.IGNORE_CASE)
 
+    private val FRAME_FILE_REGEX = Regex(
+        """^(f_\d{2,}|frame[_\-]?\d+|keyframe[_\-]?\d+|sheet[_\-]?\d+|contact[_\-]?sheet.*|test[_\-]?frame.*|crop[_\-]?\d+|camera_.*|thumb_.*|favicon.*)$""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isExcludedSource(rawUri: String): Boolean {
         val clean = rawUri.trim()
         if (clean.isBlank()) return true
         val lower = clean.lowercase(Locale.ROOT)
         if (lower.contains(".user_uploaded") ||
             lower.contains("/uploads/") ||
+            lower.contains("/scratch/") ||
+            lower.contains("/frames/") ||
+            lower.contains("/video_frames/") ||
+            lower.contains("/keyframes/") ||
+            lower.contains("/.system_generated/") ||
+            lower.contains("/.analyzer_tmp/") ||
+            lower.contains("/tmp/") ||
             lower.contains("tempmediastorage") ||
             lower.contains("/favicon")
         ) {
             return true
         }
         val fileName = clean.removePrefix("file://").substringBefore('?').substringAfterLast('/').lowercase(Locale.ROOT)
-        return fileName.startsWith("camera_") || fileName.startsWith("thumb_") || fileName.startsWith("favicon")
+        val stem = fileName.substringBeforeLast('.')
+        return FRAME_FILE_REGEX.matches(stem)
     }
 
     fun isSupportedImageUri(rawUri: String): Boolean {

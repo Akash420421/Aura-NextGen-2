@@ -46,9 +46,6 @@ val ZcodeAccent = Color(0xFF0891B2)
 /** API Key's color across the app. */
 val DirectApiAccent = Color(0xFFEA580C)
 
-/** Google Search AI Mode's color across the app. */
-val SearchAccent = Color(0xFF1A73E8)
-
 fun AgentKind.label(): String = when (this) {
     AgentKind.AGY -> "Expert"
     AgentKind.CLAUDE -> "Claude"
@@ -57,7 +54,6 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.DSH -> "API IDE"
     AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
-    AgentKind.SEARCH -> "Search"
 }
 
 fun AgentKind.accent(): Color = when (this) {
@@ -68,7 +64,6 @@ fun AgentKind.accent(): Color = when (this) {
     AgentKind.DSH -> DshAccent
     AgentKind.ZCODE -> ZcodeAccent
     AgentKind.API_KEY -> DirectApiAccent
-    AgentKind.SEARCH -> SearchAccent
 }
 
 /**

@@ -359,59 +359,6 @@ fun apiKeyStatusEntry(
     )
 }
 
-fun searchStatusEntry(
-    state: com.example.gemini.data.agent.aimode.SearchBridgeState,
-    onConfigure: () -> Unit,
-    onSignIn: () -> Unit,
-    onRetry: () -> Unit
-): AgentStatusEntry = when (state.status) {
-    com.example.gemini.data.agent.aimode.SearchStatus.READY -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Ready",
-        color = ClaudeStatus.READY.dotColor,
-        detail = "Google Search AI Mode bridge ready",
-        action = AgentStatusAction("Settings", onConfigure),
-        isReady = true
-    )
-    com.example.gemini.data.agent.aimode.SearchStatus.LOADING -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Loading",
-        color = SystemStatus.CHECKING_AUTH.dotColor,
-        detail = "Loading Google Search AI Mode…",
-        pending = true
-    )
-    com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_SIGNIN -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Sign in",
-        color = SystemStatus.UNAUTHENTICATED.dotColor,
-        detail = state.error ?: "Sign in to Google once in the embedded browser.",
-        action = AgentStatusAction("Sign in", onSignIn),
-        isSignedOut = true
-    )
-    com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_VERIFY -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Verify",
-        color = SystemStatus.UNAUTHENTICATED.dotColor,
-        detail = state.error ?: "Google verification (CAPTCHA) required — open in browser to complete.",
-        action = AgentStatusAction("Verify", onSignIn),
-        isSignedOut = true
-    )
-    com.example.gemini.data.agent.aimode.SearchStatus.ERROR -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Error",
-        color = SystemStatus.OFFLINE.dotColor,
-        detail = state.error ?: "Google Search AI Mode failed to load.",
-        action = AgentStatusAction("Retry", onRetry)
-    )
-    com.example.gemini.data.agent.aimode.SearchStatus.IDLE -> AgentStatusEntry(
-        agent = AgentKind.SEARCH,
-        label = "Idle",
-        color = SystemStatus.OFFLINE.dotColor,
-        detail = "Google Search AI Mode via bridge",
-        action = AgentStatusAction("Settings", onConfigure)
-    )
-}
-
 fun claudePlanLabel(raw: String): String = when (raw.lowercase()) {
     "pro" -> "Pro"
     "max" -> "Max"
@@ -473,7 +420,6 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = accent, modifier = Modifier.size(size * 0.56f))
                 AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = accent, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
-                AgentKind.SEARCH -> Icon(Icons.Outlined.Search, null, tint = accent, modifier = Modifier.size(size * 0.52f))
             }
         }
         if (statusColor != null) {
@@ -560,9 +506,8 @@ fun AgentStatusIndicator(
     val dsh = entries.find { it.agent == AgentKind.DSH }
     val zcode = entries.find { it.agent == AgentKind.ZCODE }
     val apiKey = entries.find { it.agent == AgentKind.API_KEY }
-    val search = entries.find { it.agent == AgentKind.SEARCH }
     // one slice per enabled agent
-    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, apiKey, search).map { it.color }
+    val colors = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, apiKey).map { it.color }
     Box(
         modifier = modifier.size(36.dp).clip(CircleShape).clickable { open = true },
         contentAlignment = Alignment.Center

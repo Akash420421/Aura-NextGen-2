@@ -185,10 +185,9 @@ fun AccountsButton(
     codexEmail: String? = null,
     dsh: AgentStatusEntry? = null,
     zcode: AgentStatusEntry? = null,
-    directApi: AgentStatusEntry? = null,
-    search: AgentStatusEntry? = null
+    directApi: AgentStatusEntry? = null
 ) {
-    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi, search)
+    val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi)
     val needsSignIn = entries.any { it.isSignedOut }
     Surface(
         onClick = onClick,
@@ -263,10 +262,7 @@ fun AccountsDialog(
     onZcodeSettings: () -> Unit = {},
     directApi: AgentStatusEntry? = null,
     directApiFacts: List<String> = emptyList(),
-    onDirectApiSettings: () -> Unit = {},
-    search: AgentStatusEntry? = null,
-    searchFacts: List<String> = emptyList(),
-    onSearchSettings: () -> Unit = {}
+    onDirectApiSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var showSavedAccounts by remember { mutableStateOf(false) }
@@ -446,25 +442,6 @@ fun AccountsDialog(
                             actionLabel = if (!entry.isReady) entry.action?.label else null,
                             onClick = {
                                 onDirectApiSettings()
-                                onDismiss()
-                            }
-                        )
-                    }
-
-                    search?.let { entry ->
-                        SlimTierRow(
-                            entry = entry,
-                            avatar = { AccountAvatar(AgentKind.SEARCH, entry, null, size = 38.dp) },
-                            title = "Search",
-                            subtitle = if (entry.isReady) searchFacts.joinToString(" · ").ifBlank { "Google AI Mode ready" }
-                            else entry.detail ?: "Sign in once to Google Search AI Mode",
-                            actionLabel = if (!entry.isReady) entry.action?.label else null,
-                            onClick = {
-                                if (!entry.isReady && entry.action != null) {
-                                    entry.action.onClick()
-                                } else {
-                                    onSearchSettings()
-                                }
                                 onDismiss()
                             }
                         )

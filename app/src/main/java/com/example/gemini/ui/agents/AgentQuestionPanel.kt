@@ -2,6 +2,8 @@ package com.example.gemini.ui.agents
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +14,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,9 +35,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -48,13 +51,22 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,11 +110,18 @@ fun AgentQuestionPanel(
     if (questions.isEmpty()) return
     val accent = question.agent.accent()
 
-    // state survives recomposition but resets for the next question set
+    // state survives recomposition & collapse/expand, resets for the next question set
     val selected = remember(question.toolCall.id) { mutableStateMapOf<String, Set<String>>() }
     val otherOn = remember(question.toolCall.id) { mutableStateMapOf<String, Boolean>() }
     val otherText = remember(question.toolCall.id) { mutableStateMapOf<String, String>() }
     var page by remember(question.toolCall.id) { mutableIntStateOf(0) }
+    var expanded by remember(question.toolCall.id) { mutableStateOf(true) }
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        animationSpec = tween(durationMillis = 180),
+        label = "question_chevron"
+    )
+    val focusManager = LocalFocusManager.current
     val current = questions[page.coerceIn(0, questions.lastIndex)]
 
     fun answered(q: ChoiceQuestion) = selected[q.id].orEmpty().isNotEmpty() || (otherOn[q.id] == true && otherText[q.id].orEmpty().isNotBlank())
@@ -144,53 +163,73 @@ fun AgentQuestionPanel(
                 .fillMaxWidth()
                 .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 14.dp)
         ) {
-            // header (pinned)
+            // header (pinned, tap to collapse/expand without losing answers)
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(accent.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .semantics { stateDescription = if (expanded) "Expanded" else "Collapsed" }
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = if (expanded) "Collapse" else "Expand"
+                        ) {
+                            if (expanded) focusManager.clearFocus()
+                            expanded = !expanded
+                        },
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.HelpOutline,
-                        contentDescription = null,
-                        tint = accent,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "${question.agent.label()} has ${if (questions.size > 1) "${questions.size} questions" else "a question"}",
-                        fontSize = 14.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (questions.size > 1) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
-                            questions.forEachIndexed { i, q ->
-                                Box(
-                                    Modifier
-                                        .padding(end = 4.dp)
-                                        .size(width = if (i == page) 16.dp else 6.dp, height = 6.dp)
-                                        .clip(CircleShape)
-                                        .background(
-                                            when {
-                                                i == page -> accent
-                                                answered(q) -> accent.copy(alpha = 0.45f)
-                                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
-                                            }
-                                        )
+                    Box(
+                        Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(accent.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Outlined.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier
+                                .size(20.dp)
+                                .rotate(chevronRotation)
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "${question.agent.label()} has ${if (questions.size > 1) "${questions.size} questions" else "a question"}",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.semantics { heading() }
+                        )
+                        if (questions.size > 1) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 3.dp)) {
+                                questions.forEachIndexed { i, q ->
+                                    Box(
+                                        Modifier
+                                            .padding(end = 4.dp)
+                                            .size(width = if (i == page) 16.dp else 6.dp, height = 6.dp)
+                                            .clip(CircleShape)
+                                            .background(
+                                                when {
+                                                    i == page -> accent
+                                                    answered(q) -> accent.copy(alpha = 0.45f)
+                                                    else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f)
+                                                }
+                                            )
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "${page + 1} of ${questions.size}",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                                 )
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Text(
-                                "${page + 1} of ${questions.size}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -207,14 +246,20 @@ fun AgentQuestionPanel(
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // scrollable options body (constrained by sheet heightIn so 3rd/4th+ options never clip)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.height(10.dp))
+
+                    // scrollable options body (constrained by sheet heightIn so 3rd/4th+ options never clip)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                    ) {
                 AnimatedContent(
                     targetState = page,
                     transitionSpec = {
@@ -354,6 +399,8 @@ fun AgentQuestionPanel(
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                }
+            }
                 }
             }
         }

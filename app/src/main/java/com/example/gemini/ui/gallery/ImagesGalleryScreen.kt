@@ -130,10 +130,15 @@ fun ImagesGalleryScreen(
             auraCreationFolders.forEach { folder ->
                 if (folder.exists() && folder.isDirectory) {
                     val files = if (folder.name == "brain") {
-                        folder.walkTopDown().maxDepth(5).filter {
-                            it.isFile && it.name.matches(IMAGE_REGEX) &&
-                                !ImageGalleryDeduplicator.isExcludedSource(it.absolutePath)
-                        }.toList()
+                        // Only scan direct artifact images under brain/<convId>/ — never scratch/, .system_generated/, or extracted video frames.
+                        folder.listFiles()
+                            ?.filter { it.isDirectory && !it.name.startsWith(".") }
+                            ?.flatMap { convDir ->
+                                convDir.listFiles()?.filter {
+                                    it.isFile && it.name.matches(IMAGE_REGEX) &&
+                                        !ImageGalleryDeduplicator.isExcludedSource(it.absolutePath)
+                                }.orEmpty()
+                            }.orEmpty()
                     } else {
                         folder.listFiles()?.filter {
                             it.isFile && it.name.matches(IMAGE_REGEX) &&
@@ -166,9 +171,13 @@ fun ImagesGalleryScreen(
                 val time = msg.createdAt
                 msg.toolCalls.forEach { tc ->
                     val out = tc.output.trim()
+                    val isImageGenTool = tc.toolType == ToolType.GENERATE_IMAGE ||
+                        tc.name.contains("generate_image", ignoreCase = true) ||
+                        tc.name.contains("image_gen", ignoreCase = true) ||
+                        tc.name.contains("create_image", ignoreCase = true)
                     if (out.startsWith("data:image/")) {
                         addItem(out, tc.command.ifBlank { "Generated image" }, time)
-                    } else {
+                    } else if (isImageGenTool) {
                         Regex("(/[^\\s\"'<>]+?\\.(png|jpe?g|webp|gif))", RegexOption.IGNORE_CASE).findAll(out).forEach { m ->
                             val p = m.groupValues[1]
                             addItem("file://$p", tc.command.ifBlank { File(p).nameWithoutExtension }, time)

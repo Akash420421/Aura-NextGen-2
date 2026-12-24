@@ -111,7 +111,6 @@ object AgentSkillsClient {
         AgentKind.DSH -> "dsh"
         AgentKind.ZCODE -> "zcode"
         AgentKind.API_KEY -> "api_key"
-        AgentKind.SEARCH -> "search"
     }
 
     private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/agent-skills" + path

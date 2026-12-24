@@ -126,7 +126,7 @@ object AttentionHub {
                     }
                 }.onFailure { Log.w(TAG, "reading the attention feed failed: ${it.message}") }.getOrNull()
             } ?: return@launch
-            val kept = _chats.value.filterValues { it.agent == AgentKind.AGY || it.agent == AgentKind.SEARCH }
+            val kept = _chats.value.filterValues { it.agent == AgentKind.AGY }
             _chats.value = kept + list.associateBy { it.id }
         }
     }
@@ -197,7 +197,7 @@ object AttentionHub {
                 agent = agent,
                 id = id,
                 state = state,
-                step = if (state == WORKING) Step("plan", if (agent == AgentKind.SEARCH) "Searching in Google AI Mode" else "Working") else null,
+                step = if (state == WORKING) Step("plan", "Working") else null,
                 waiting = emptyList(),
                 started = started.takeIf { it > 0L } ?: cur?.started ?: now,
                 ended = if (state == WORKING) 0L else ended.takeIf { it > 0L } ?: now,

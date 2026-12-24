@@ -144,6 +144,7 @@ class ChatScreenOverlayState(
     showLocalTerminalDialogState: MutableState<Boolean>,
     showCustomizeScreenState: MutableState<Boolean>,
     showImagesGalleryScreenState: MutableState<Boolean>,
+    showAbilityScreenState: MutableState<Boolean>,
     val snackbarHostState: SnackbarHostState,
     userSentMessageTriggerState: MutableIntState
 ) {
@@ -151,6 +152,7 @@ class ChatScreenOverlayState(
     var showLocalTerminalDialog by showLocalTerminalDialogState
     var showCustomizeScreen by showCustomizeScreenState
     var showImagesGalleryScreen by showImagesGalleryScreenState
+    var showAbilityScreen by showAbilityScreenState
     var userSentMessageTrigger by userSentMessageTriggerState
 
     var showSettingsDialog by mutableStateOf(false)
@@ -189,7 +191,6 @@ class ChatScreenOverlayState(
     var openZcodeSettings by mutableStateOf(false)
     var zcodeSettingsPage by mutableStateOf<com.example.gemini.ui.zcode.ZcodeSettingsPage?>(null)
     var openApiKeySettings by mutableStateOf(false)
-    var openSearchSettings by mutableStateOf(false)
 
     var pendingMessageAction by mutableStateOf<PendingMessageAction?>(null)
     var restoreSheetFor by mutableStateOf<Pair<ChatMessage, com.example.gemini.data.checkpoint.CheckpointSummary>?>(null)
@@ -208,6 +209,7 @@ class ChatScreenOverlayState(
         requestedSettingsSection = null
         showCustomizeScreen = false
         showImagesGalleryScreen = false
+        showAbilityScreen = false
         showProjectPickerDialog = false
         showAccountsDialog = false
         showModelSelector = false
@@ -217,7 +219,6 @@ class ChatScreenOverlayState(
         openCodexSettings = false
         openZcodeSettings = false
         openApiKeySettings = false
-        openSearchSettings = false
         claudeSettingsPage = null
         zcodeSettingsPage = null
         showNetworkInspectorDialog = false
@@ -248,6 +249,7 @@ fun rememberChatScreenOverlayState(): ChatScreenOverlayState {
     val showLocalTerminalDialogState = rememberSaveable { mutableStateOf(false) }
     val showCustomizeScreenState = rememberSaveable { mutableStateOf(false) }
     val showImagesGalleryScreenState = rememberSaveable { mutableStateOf(false) }
+    val showAbilityScreenState = rememberSaveable { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val userSentMessageTriggerState = remember { mutableIntStateOf(0) }
     return remember {
@@ -256,6 +258,7 @@ fun rememberChatScreenOverlayState(): ChatScreenOverlayState {
             showLocalTerminalDialogState = showLocalTerminalDialogState,
             showCustomizeScreenState = showCustomizeScreenState,
             showImagesGalleryScreenState = showImagesGalleryScreenState,
+            showAbilityScreenState = showAbilityScreenState,
             snackbarHostState = snackbarHostState,
             userSentMessageTriggerState = userSentMessageTriggerState
         )
@@ -279,7 +282,6 @@ class ChatOverlayContext(
     val apiKeyEntry: AgentStatusEntry?,
     val dshEntry: AgentStatusEntry?,
     val zcodeEntry: AgentStatusEntry? = null,
-    val searchEntry: AgentStatusEntry? = null,
     val openCodeStatus: OpenCodeStatus?,
     val codexStatus: CodexStatus?,
     val dshStatus: DshStatus?,
@@ -290,7 +292,6 @@ class ChatOverlayContext(
     val isOpenCodeChat: Boolean,
     val isApiKeyChat: Boolean,
     val isZcodeChat: Boolean = false,
-    val isSearchChat: Boolean = false,
     val isReadOnlyChat: Boolean,
     val isActivelyRunning: Boolean,
     val isDevModeEnabled: Boolean,
@@ -457,15 +458,6 @@ private fun ModelAndThinkingSheetsOverlay(
                 overlay.showSettingsDialog = true
             }
         ) { overlay.showModelSelector = false }
-    } else if (overlay.showModelSelector && ctx.isSearchChat) {
-        com.example.gemini.ui.aimode.SearchModelSheet(
-            backend = viewModel.searchBackend,
-            onDismiss = { overlay.showModelSelector = false },
-            onOpenSettings = {
-                overlay.openSearchSettings = true
-                overlay.showSettingsDialog = true
-            }
-        )
     } else if (overlay.showModelSelector) {
         ModelSelectorBottomSheet(
             selectedModelId = selectedModelId,
@@ -731,7 +723,6 @@ private fun SettingsDialogOverlay(
             codex = viewModel.codexBackend,
             initialCodexPage = overlay.codexSettingsPage,
             directApi = viewModel.directApiBackend,
-            search = viewModel.searchBackend,
             dsh = viewModel.dshBackend,
             initialDshPage = com.example.gemini.ui.dsh.DshScreen.settingsPage,
             zcode = viewModel.zcodeBackend,
@@ -741,7 +732,6 @@ private fun SettingsDialogOverlay(
                 else if (overlay.openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
                 else if (overlay.openZcodeSettings) com.example.gemini.ui.settings.SettingsSection.ZCODE
                 else if (overlay.openApiKeySettings) com.example.gemini.ui.settings.SettingsSection.API_KEY
-                else if (overlay.openSearchSettings) com.example.gemini.ui.settings.SettingsSection.SEARCH
                 else null,
             enabledAgents = enabledAgents,
             isApplyingAgents = isApplyingAgents,
@@ -763,7 +753,6 @@ private fun SettingsDialogOverlay(
                 overlay.openZcodeSettings = false
                 overlay.zcodeSettingsPage = null
                 overlay.openApiKeySettings = false
-                overlay.openSearchSettings = false
                 com.example.gemini.ui.dsh.DshScreen.settingsPage = null
             }
         )
@@ -789,7 +778,6 @@ private fun AccountsDialogOverlay(
     val directApiConfigured by viewModel.directApiBackend.prefs.configuredProviderIds.collectAsState()
     val directApiProviders by viewModel.directApiBackend.prefs.providers.collectAsState()
     val directApiModelCount = viewModel.directApiBackend.availableModels.collectAsState().value.size
-    val searchBridgeState by viewModel.searchBackend.bridgeState.collectAsState()
 
     com.example.gemini.ui.agents.AccountsDialog(
         agy = ctx.agyEntry,
@@ -863,15 +851,6 @@ private fun AccountsDialogOverlay(
         onZcodeSettings = {
             scope.launch { drawerState.close() }
             overlay.openZcodeSettings = true
-            overlay.showSettingsDialog = true
-        },
-        search = ctx.searchEntry,
-        searchFacts = listOfNotNull(
-            searchBridgeState.models.size.takeIf { it > 0 }?.let { "$it models" }
-        ),
-        onSearchSettings = {
-            scope.launch { drawerState.close() }
-            overlay.openSearchSettings = true
             overlay.showSettingsDialog = true
         }
     )
@@ -1774,6 +1753,77 @@ private fun BoxScope.FloatingOverlaysAndScreens(
         com.example.gemini.ui.gallery.ImagesGalleryScreen(
             messages = ctx.messages,
             onBack = { overlay.showImagesGalleryScreen = false }
+        )
+    }
+
+    if (overlay.showAbilityScreen) {
+        val enabledAgents by viewModel.enabledAgents.collectAsState()
+        val mcpServers by viewModel.mcpServers.collectAsState()
+        com.example.gemini.ui.ability.AbilityScreen(
+            enabledAgents = enabledAgents,
+            mcpServers = mcpServers,
+            onBack = { overlay.showAbilityScreen = false },
+            onOpenMcpSettings = { agent ->
+                overlay.showAbilityScreen = false
+                when (agent) {
+                    com.example.gemini.domain.model.AgentKind.CLAUDE -> {
+                        overlay.claudeSettingsPage = com.example.gemini.ui.claude.ClaudeSettingsPage.MCP
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> {
+                        overlay.openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.MCP
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.CODEX -> {
+                        overlay.codexSettingsPage = com.example.gemini.ui.codex.CodexSettingsPage.MCP
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.ZCODE -> {
+                        overlay.zcodeSettingsPage = com.example.gemini.ui.zcode.ZcodeSettingsPage.MCP
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.DSH -> {
+                        com.example.gemini.ui.dsh.openDshSettings(com.example.gemini.ui.dsh.DshSettingsPage.MCP)
+                    }
+                    else -> {
+                        overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.MCP
+                        overlay.showSettingsDialog = true
+                    }
+                }
+            },
+            onOpenSkillsSettings = { agent ->
+                overlay.showAbilityScreen = false
+                when (agent) {
+                    com.example.gemini.domain.model.AgentKind.CLAUDE -> {
+                        overlay.claudeSettingsPage = com.example.gemini.ui.claude.ClaudeSettingsPage.SKILLS
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.OPENCODE -> {
+                        overlay.openCodeSettingsPage = com.example.gemini.ui.opencode.OpenCodeSettingsPage.SKILLS
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.CODEX -> {
+                        overlay.codexSettingsPage = com.example.gemini.ui.codex.CodexSettingsPage.SKILLS
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.ZCODE -> {
+                        overlay.zcodeSettingsPage = com.example.gemini.ui.zcode.ZcodeSettingsPage.SKILLS
+                        overlay.showSettingsDialog = true
+                    }
+                    com.example.gemini.domain.model.AgentKind.DSH -> {
+                        com.example.gemini.ui.dsh.openDshSettings(com.example.gemini.ui.dsh.DshSettingsPage.SKILLS)
+                    }
+                    else -> {
+                        overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.SKILLS_PLUGINS
+                        overlay.showSettingsDialog = true
+                    }
+                }
+            },
+            onOpenConnectorsSettings = {
+                overlay.showAbilityScreen = false
+                overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.CONNECTORS
+                overlay.showSettingsDialog = true
+            }
         )
     }
     if (pcConnectEnabled) com.example.gemini.ui.pc.PcUnreachablePrompt()

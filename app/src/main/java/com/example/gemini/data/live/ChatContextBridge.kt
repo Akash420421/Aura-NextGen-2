@@ -500,7 +500,6 @@ object ChatContextBridge {
                         com.example.gemini.domain.model.AgentKind.API_KEY -> vm.loadDirectApiMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.DSH -> vm.loadDshMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.ZCODE -> vm.loadZcodeMessages(conv.id)
-                        com.example.gemini.domain.model.AgentKind.SEARCH -> vm.loadSearchMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.AGY -> emptyList()
                     }
             }.getOrDefault(emptyList())
@@ -1433,7 +1432,6 @@ object ChatContextBridge {
             "zcode" -> com.example.gemini.domain.model.AgentKind.ZCODE
             "dsh", "openauraide" -> com.example.gemini.domain.model.AgentKind.DSH
             "apikey", "api" -> com.example.gemini.domain.model.AgentKind.API_KEY
-            "search", "google search", "ai mode", "aimode", "aistudio", "ai_studio", "ai studio" -> com.example.gemini.domain.model.AgentKind.SEARCH
             else -> com.example.gemini.domain.model.AgentKind.entries.firstOrNull {
                 it.name.equals(raw.trim(), ignoreCase = true) ||
                     it.tierTitle.equals(raw.trim(), ignoreCase = true)
@@ -1469,7 +1467,6 @@ object ChatContextBridge {
         com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
         com.example.gemini.domain.model.AgentKind.DSH -> "DSH"
         com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
-        com.example.gemini.domain.model.AgentKind.SEARCH -> "Search"
     }
 
     /**

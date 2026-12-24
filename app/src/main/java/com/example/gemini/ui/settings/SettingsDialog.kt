@@ -125,8 +125,11 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     DATA_PROTECTION("Data Loss Protection", "Uninstall shield & App Info clear data protection"),
     PROJECT_CHECKPOINTS("Project checkpoints", "Go back to before any chat edit on git projects"),
     COMMANDS("Commands & Permissions", "Auto-run policy, sandbox mode, and tool approvals"),
-    ANTIGRAVITY("Expert", "Tools, skills & plugins, commands & permissions"),
-    AGY_CLI("Accounts list", "Manage signed-in accounts"),
+    ANTIGRAVITY("Your Agent", "Account, updates, cloud, permissions & MCP"),
+    AGY_CLI("Updates", "Check & update your agent CLI"),
+    AGY_ACCOUNT("Your Account", "Active account & sign-in status"),
+    AGY_ACCOUNTS("Saved Accounts", "Switch between saved logins"),
+    AGY_PROVIDER("Custom Provider", "Use your own Gemini or OpenAI-compatible key"),
     AGY_CLOUD("Cloud sessions", "Cloud workspaces and remote execution"),
     AGY_VOICE("Voice calls", "The voice call tile and shortcut"),
     CLAUDE("Legacy Agent", "Account, models, permissions, MCP, plugins & memory"),
@@ -140,7 +143,6 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     ZCODE_PAGE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     API_KEY("API key", "Use your own key with any provider"),
-    SEARCH("Search", "Google Search AI Mode via hidden bridge"),
     CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
     CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
     VOICE_DICTATION("Speech & Dictation", "Speed, language & shake-to-wake"),
@@ -206,7 +208,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
 
     /** Where Back goes from this section. */
     val parent: SettingsSection get() = when (this) {
-        AGY_CLI, AGY_CLOUD, AGY_VOICE, MCP, SKILLS_PLUGINS, COMMANDS -> ANTIGRAVITY
+        AGY_CLI, AGY_ACCOUNT, AGY_ACCOUNTS, AGY_PROVIDER, AGY_CLOUD, AGY_VOICE, MCP, SKILLS_PLUGINS, COMMANDS -> ANTIGRAVITY
         CLAUDE_PAGE -> CLAUDE
         OPENCODE_PAGE -> OPENCODE
         CODEX_PAGE -> CODEX
@@ -361,7 +363,6 @@ fun SettingsDialog(
     /** Opens on this Codex page (e.g. Server & install from an Install button). */
     initialCodexPage: com.example.gemini.ui.codex.CodexSettingsPage? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
-    search: com.example.gemini.data.agent.aimode.SearchChatBackend? = null,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     initialDshPage: com.example.gemini.ui.dsh.DshSettingsPage? = null,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
@@ -448,9 +449,8 @@ fun SettingsDialog(
                 zcode != null && com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
-            SettingsSection.SEARCH ->
-                search != null && com.example.gemini.domain.model.AgentKind.SEARCH in enabledAgents
-            SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD,
+            SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
+            SettingsSection.AGY_ACCOUNTS, SettingsSection.AGY_PROVIDER, SettingsSection.AGY_CLOUD,
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
@@ -460,7 +460,7 @@ fun SettingsDialog(
     }
     var searchIndex by remember { mutableStateOf<SettingsSearchIndex?>(null) }
     val mcpNames = mcpServers.map { it.name }
-    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, search, dsh, zcode, developerOn) {
+    LaunchedEffect(enabledAgents, mcpNames, claude, openCode, codex, directApi, dsh, zcode, developerOn) {
         searchIndex = kotlinx.coroutines.withContext(Dispatchers.Default) {
             runCatching {
                 SettingsSearchData.build(searchAvailable, SettingsSearchData.dynamic(mcpNames))
@@ -562,7 +562,11 @@ fun SettingsDialog(
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
                     val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
                     val isZcodePage = currentSection == SettingsSection.ZCODE_PAGE && zcode != null
-                    Column {
+                    val isCenteredTitle = currentSection == SettingsSection.ANTIGRAVITY
+                    Column(
+                        modifier = if (isCenteredTitle) Modifier.fillMaxWidth() else Modifier,
+                        horizontalAlignment = if (isCenteredTitle) Alignment.CenterHorizontally else Alignment.Start
+                    ) {
                         Text(
                             text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
                                 else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "Open Aura IDE · ${dshPage.title}" else if (isZcodePage) "ZCode · ${zcodePage.title}" else currentSection.title,
@@ -594,7 +598,7 @@ fun SettingsDialog(
                     }
                 },
                 actions = {
-                    if (currentSection != SettingsSection.MAIN) {
+                    if (currentSection != SettingsSection.MAIN && currentSection != SettingsSection.ANTIGRAVITY) {
                         IconButton(onClick = { searchOpen = true }) {
                             Icon(Icons.Outlined.Search, "Search settings", tint = MaterialTheme.colorScheme.onSurface)
                         }
@@ -609,7 +613,9 @@ fun SettingsDialog(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
+                    containerColor = MaterialTheme.colorScheme.background.copy(
+                        alpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isDark)
+                    )
                 )
             )
 
@@ -653,7 +659,6 @@ fun SettingsDialog(
                         dsh = dsh,
                         zcode = zcode,
                         directApi = directApi,
-                        search = search,
                         onSearch = { searchOpen = true },
                         onNavigate = { nav.push(it) }
                     )
@@ -875,8 +880,7 @@ fun SettingsDialog(
                             codex = codex,
                             dsh = dsh,
                             zcode = zcode,
-                            directApi = directApi,
-                            search = search
+                            directApi = directApi
                         )
                         com.example.gemini.ui.agents.AgentsSettingsPage(
                             enabled = enabledAgents,
@@ -921,6 +925,7 @@ fun SettingsDialog(
                         allSkills = allSkills,
                         installedPlugins = installedPlugins,
                         commandAutoExecutionPolicy = commandAutoExecutionPolicy,
+                        agyAuth = agyAuth,
                         cardBg = cardBg,
                         onNavigate = { nav.push(it) }
                     )
@@ -929,8 +934,24 @@ fun SettingsDialog(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         com.example.gemini.ui.agents.AgyCliCard()
+                    }
+                    SettingsSection.AGY_ACCOUNT -> AuraAgyAccountPage(
+                        entry = agyStatus,
+                        auth = agyAuth,
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onOpenSavedAccounts = { nav.push(SettingsSection.AGY_ACCOUNTS) }
+                    )
+                    SettingsSection.AGY_ACCOUNTS -> Column(
+                        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         com.example.gemini.ui.agents.AgyAccountsCard(agyStatus, agyAuth)
                     }
+                    SettingsSection.AGY_PROVIDER -> AuraAgyProviderPage(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder
+                    )
                     SettingsSection.AGY_CLOUD -> Column(
                         Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)
                     ) {
@@ -964,9 +985,6 @@ fun SettingsDialog(
                             backend = directApi,
                             onOpenClaudeCode = { nav.push(SettingsSection.CLAUDE) }
                         )
-                    }
-                    SettingsSection.SEARCH -> if (search != null) {
-                        com.example.gemini.ui.aimode.SearchSettingsScreen(backend = search)
                     }
                     SettingsSection.CODEX_PAGE -> if (codex != null) {
                         com.example.gemini.ui.codex.CodexSettingsScreen(
@@ -1066,7 +1084,8 @@ fun SettingsDialog(
                     SettingsSection.ABOUT -> AboutSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenChangelog = { nav.push(SettingsSection.CHANGELOG) }
+                        onOpenChangelog = { nav.push(SettingsSection.CHANGELOG) },
+                        onOpenTroubleshoot = { nav.push(SettingsSection.TROUBLESHOOT) }
                     )
                     SettingsSection.CHANGELOG -> ChangelogScreen(
                         cardBg = cardBg,
@@ -1157,7 +1176,6 @@ private fun MainSettingsMenu(
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend? = null,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
     directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend? = null,
-    search: com.example.gemini.data.agent.aimode.SearchChatBackend? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
     onSearch: (() -> Unit)? = null,
     onNavigate: (SettingsSection) -> Unit
@@ -1211,7 +1229,12 @@ private fun MainSettingsMenu(
     SettingsCategorizedList(
         scrollState = scrollState,
         cardBg = cardBg,
-        headerContent = onSearch?.let { open -> { SettingsSearchPill(open) } },
+        headerContent = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AuraBrandHeaderCard(onClick = { onNavigate(SettingsSection.ABOUT) })
+                onSearch?.let { open -> SettingsSearchPill(open) }
+            }
+        },
         categories = listOf(
             SettingsCategoryGroup(
                 title = "Account",
@@ -1267,8 +1290,7 @@ private fun rememberAgentConfigRows(
     codex: com.example.gemini.data.agent.codex.CodexChatBackend?,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend?,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend?,
-    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?,
-    search: com.example.gemini.data.agent.aimode.SearchChatBackend? = null
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?
 ): List<com.example.gemini.ui.agents.AgentConfigRow> {
     val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
     val claudeOn = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
@@ -1282,8 +1304,6 @@ private fun rememberAgentConfigRows(
     val zcodeState = zcode?.chatState?.collectAsState()?.value
     val directApiOn = com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
     val directApiConfigured = directApi?.prefs?.configuredProviderIds?.collectAsState()?.value.orEmpty()
-    val searchOn = com.example.gemini.domain.model.AgentKind.SEARCH in enabledAgents
-    val searchBridgeState = search?.bridgeState?.collectAsState()?.value
     val activeMcp = mcpServers.count { it.isEnabled }
     val c = com.example.gemini.theme.AppColors
 
@@ -1364,15 +1384,6 @@ private fun rememberAgentConfigRows(
             tint = com.example.gemini.ui.components.DirectApiAccent,
             value = if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
             valueColor = if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
-        ) else null,
-        if (search != null && searchOn) com.example.gemini.ui.agents.AgentConfigRow(
-            agent = com.example.gemini.domain.model.AgentKind.SEARCH,
-            section = SettingsSection.SEARCH,
-            title = SettingsSection.SEARCH.title,
-            icon = Icons.Outlined.Search,
-            tint = com.example.gemini.ui.components.SearchAccent,
-            value = searchBridgeState?.status?.name?.replace('_', ' ') ?: "Idle",
-            valueColor = if (searchBridgeState?.status == com.example.gemini.data.agent.aimode.SearchStatus.READY) QuotaGreen else c.warning
         ) else null
     )
 }
@@ -1384,10 +1395,13 @@ private fun AntigravitySettingsMenu(
     allSkills: List<com.example.gemini.data.remote.dto.SkillDefinitionDto>,
     installedPlugins: List<com.example.gemini.data.remote.dto.InstalledPluginDto>,
     commandAutoExecutionPolicy: String,
+    agyAuth: com.example.gemini.data.remote.AgyHubClient.AgyAuthInfo,
     cardBg: Color,
     onNavigate: (SettingsSection) -> Unit
 ) {
     val c = com.example.gemini.theme.AppColors
+    val context = LocalContext.current
+    LaunchedEffect(context) { AgyCustomProviderPrefs.init(context) }
     val activeMcp = mcpServers.count { it.isEnabled }
     val (mcpValue, mcpColor) = when {
         mcpServers.isEmpty() -> "None" to null
@@ -1399,7 +1413,6 @@ private fun AntigravitySettingsMenu(
         commandAutoExecutionPolicy.contains("AUTO", ignoreCase = true) -> "Smart safety" to c.accentTeal
         else -> "Ask first" to c.warning
     }
-    // the CLI row shows the installed version (like Claude Code's Account & CLI row)
     val cli by com.example.gemini.data.remote.BridgeInfo.agyCli.collectAsState()
     LaunchedEffect(Unit) { if (cli == null) com.example.gemini.data.remote.BridgeInfo.refreshAgyCli() }
     val (cliValue, cliColor) = when {
@@ -1407,21 +1420,64 @@ private fun AntigravitySettingsMenu(
         cli!!.installed -> cli!!.version.ifBlank { "Installed" } to QuotaGreen
         else -> "Not installed" to c.warning
     }
+    val accountLabel = agyAuth.email.ifBlank { if (agyAuth.isLoggedIn) "Signed in" else "Sign in" }
+    val accountColor = if (agyAuth.isLoggedIn) QuotaGreen else c.warning
+    val customProviderOn = AgyCustomProviderPrefs.enabled
     val cloudOn by com.example.gemini.data.agent.agy.AgyCloud.enabled.collectAsState()
-    SettingsRowList(
-        cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                SettingsRowItem(Icons.Outlined.AccountCircle, GeminiBlue, "Accounts list", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) }
-            ),
-            listOf(
-                SettingsRowItem(Icons.Outlined.Hub, GeminiBlue, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) },
+    val agentAccent = com.example.gemini.ui.components.ClaudeAccent
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .bouncyVerticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // Centered Aura identity badge (NO third-party brand logos)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.padding(top = 4.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(Color.White)
+            ) {
+                com.example.gemini.ui.components.AppIconImage(
+                    contentDescription = "Your Agent",
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Text(
+                text = "Your Agent",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = "Aura OG 1 · Primary workspace agent",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        SettingsRowGroup(
+            cardBg = cardBg,
+            items = listOf(
+                SettingsRowItem(Icons.Outlined.Refresh, agentAccent, "Updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                SettingsRowItem(Icons.Outlined.AccountCircle, agentAccent, "Your Account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
+                SettingsRowItem(Icons.Outlined.Groups, c.accentIndigo, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
+                SettingsRowItem(Icons.Outlined.Key, c.accentAlt, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) },
+                SettingsRowItem(Icons.Outlined.CloudQueue, c.accentTeal, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
+                SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
                 SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
                     "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-                SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) }
+                SettingsRowItem(Icons.Outlined.Hub, c.info, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) }
             )
         )
-    )
+    }
 }
 
 /** Settings → Termux Support: the features that work with Termux companion apps (they need the Shared UID build). */
@@ -1984,86 +2040,34 @@ private fun AppearanceSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // App text size: menus, lists and dialogs (restarts the screen cleanly when applied)
-        val appFontScale = com.example.gemini.theme.LocalAppFontScale.current
-        var pendingAppFontScale by remember(appFontScale) { mutableFloatStateOf(appFontScale) }
-        Column(
+        // Theme & Colors (pure white light / pure black dark preview + accent swatches)
+        AuraThemePaletteCard(cardBg = cardBg, cardBorder = cardBorder)
+
+        // Text Size: App | Chat sliding tabs, live preview, slider, Reset & Apply
+        Box(
             Modifier.searchableSetting(
                 SettingsSection.APPEARANCE,
                 "App text size",
-                hint = "Settings, lists, menus and dialogs (chat messages have their own slider)",
-                keywords = "font zoom scale bigger smaller"
+                hint = "Settings, lists, menus, dialogs and chat message scaling",
+                keywords = "font zoom scale bigger smaller chat text"
             )
         ) {
-            Text(
-                text = "App Text Size (${(pendingAppFontScale * 100).roundToInt()}%)",
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
+            AuraTextSizeCard(
+                chatFontScale = chatFontScale,
+                cardBg = cardBg,
+                cardBorder = cardBorder,
+                onSetChatFontScale = onSetChatFontScale,
+                onApplyAppFontScale = onApplyAppFontScale
             )
-            Text(
-                text = "Settings, lists, menus and dialogs (chat messages have their own scale)",
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-            )
-        }
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = cardBorder
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("A", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Slider(
-                        value = pendingAppFontScale,
-                        onValueChange = { pendingAppFontScale = (it * 20).roundToInt() / 20f },
-                        valueRange = com.example.gemini.theme.AppFontScale.MIN..com.example.gemini.theme.AppFontScale.MAX,
-                        steps = 10,
-                        modifier = Modifier.weight(1f),
-                        colors = SliderDefaults.colors(
-                            thumbColor = ClaudeTerracotta,
-                            activeTrackColor = ClaudeTerracotta
-                        )
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Text("A", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "This is how the app's text will look.",
-                    fontSize = (14f * pendingAppFontScale / appFontScale).sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextButton(
-                        onClick = { pendingAppFontScale = 1f },
-                        enabled = pendingAppFontScale != 1f
-                    ) {
-                        Text("Reset", color = if (pendingAppFontScale != 1f) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-                    }
-                    Button(
-                        onClick = { onApplyAppFontScale(pendingAppFontScale) },
-                        enabled = pendingAppFontScale != appFontScale,
-                        colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta, contentColor = Color.White)
-                    ) {
-                        Text("Apply")
-                    }
-                }
-            }
         }
 
-        // Group Chats By Workspace Switch (Chat Text Scaling slider hidden; Voice control stays active)
+        // Custom Fonts (.ttf / .otf import with live preview)
+        AuraCustomFontCard(cardBg = cardBg, cardBorder = cardBorder)
+
+        // Liquid Glass / Glassmorphism toggle, blur slider & sunset preview
+        AuraLiquidGlassCard(cardBg = cardBg, cardBorder = cardBorder)
+
+        // Group Chats By Workspace Switch
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = cardBg,
@@ -3281,8 +3285,7 @@ private fun McpSubScreen(
     var showCascadeCatalogDialog by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<com.example.gemini.domain.model.McpServerSpec?>(null) }
     var serverToDelete by remember { mutableStateOf<String?>(null) }
-    var expandedTools by remember { mutableStateOf(setOf<String>()) }
-    var expandedErrors by remember { mutableStateOf(setOf<String>()) }
+    var serverForDetails by remember { mutableStateOf<com.example.gemini.domain.model.McpServerState?>(null) }
 
     // Auto-dismiss status toast after 3.5 seconds
     LaunchedEffect(statusMessage) {
@@ -3698,353 +3701,204 @@ private fun McpSubScreen(
             }
             }
         } else {
-            // Server Cards (lazy for smooth scrolling without upfront recomposition lag)
-            items(mcpServers, key = { it.name }, contentType = { "mcp_server" }) { server ->
-            val isExpanded = expandedTools.contains(server.name)
-            val isErrorExpanded = expandedErrors.contains(server.name)
-            val isSse = server.spec?.serverUrl?.isNotBlank() == true
-
-            val statusColor = when {
-                !server.isEnabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
-                server.status.contains("RUNNING", ignoreCase = true) || server.status.contains("OK", ignoreCase = true) || server.tools.isNotEmpty() -> QuotaGreen
-                server.status.contains("ERROR", ignoreCase = true) || !server.error.isNullOrBlank() -> Color.Red
-                else -> com.example.gemini.theme.AppColors.warning
-            }
-            val statusLabel = when {
-                !server.isEnabled -> "Disabled"
-                server.status.contains("RUNNING", ignoreCase = true) || server.status.contains("OK", ignoreCase = true) || server.tools.isNotEmpty() -> "Ready"
-                server.status.contains("ERROR", ignoreCase = true) || !server.error.isNullOrBlank() -> "Error"
-                else -> server.status.removePrefix("MCP_SERVER_STATUS_").lowercase().replaceFirstChar { it.uppercase() }
-            }
-
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = cardBg),
-                border = cardBorder
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    val (srvIcon, srvAccent) = com.example.gemini.ui.opencode.openCodeMcpIconAndAccent(
-                        server.name,
-                        if (isSse) com.example.gemini.theme.AppColors.info else com.example.gemini.theme.AppColors.accentAlt
-                    )
-                    // Title and toggle row
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(srvAccent.copy(alpha = 0.12f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = srvIcon,
-                                contentDescription = null,
-                                tint = srvAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.width(10.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = server.name,
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                // Transport badge
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = if (isSse) com.example.gemini.theme.AppColors.info.copy(alpha = 0.15f) else com.example.gemini.theme.AppColors.accentAlt.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = if (isSse) "SSE" else "Stdio",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSse) com.example.gemini.theme.AppColors.info else com.example.gemini.theme.AppColors.accentAlt,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-
-                                // Status badge
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = statusColor.copy(alpha = 0.15f)
-                                ) {
-                                    Text(
-                                        text = statusLabel,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = statusColor,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        Switch(
-                            checked = server.isEnabled,
-                            onCheckedChange = { onToggleServer(server.name, it) },
-                            colors = SwitchDefaults.colors(checkedThumbColor = ClaudeTerracotta, checkedTrackColor = ClaudeTerracotta.copy(alpha = 0.4f))
-                        )
-                    }
-
-                    // Command or URL info
-                    val cmdText = if (isSse) {
-                        server.spec?.serverUrl ?: ""
-                    } else {
-                        val baseCmd = server.spec?.command ?: ""
-                        val argsJoined = server.spec?.args?.joinToString(" ") ?: ""
-                        "$baseCmd $argsJoined".trim()
-                    }
-                    if (cmdText.isNotBlank()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-                        ) {
-                            Text(
-                                text = if (isSse) "URL: $cmdText" else "> $cmdText",
-                                fontSize = 11.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
-
-                    if (isSse && !server.spec?.headers.isNullOrEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(6.dp),
-                            color = com.example.gemini.theme.AppColors.info.copy(alpha = 0.08f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Key,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = com.example.gemini.theme.AppColors.info
-                                )
-                                Text(
-                                    text = "Headers: ${server.spec!!.headers.keys.joinToString(", ")}",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = com.example.gemini.theme.AppColors.info
-                                )
-                            }
-                        }
-                    } else if (!isSse && !server.spec?.cwd.isNullOrBlank()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Folder,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(12.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                )
-                                Text(
-                                    text = "cwd: ${server.spec!!.cwd}",
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                                )
-                            }
-                        }
-                    }
-
-                    // Error banner
-                    if (!server.error.isNullOrBlank()) {
-                        val (cleanMcpSummary, hasMcpTrace) = remember(server.error) {
-                            com.example.gemini.domain.chat.ErrorMessageHumanizer.humanizeMcpError(server.error)
-                        }
-                        Surface(
+            // Compact 2-column grid for Configured Servers (matches Quick Presets density)
+            item(key = "mcp_configured_grid", contentType = "configured_grid") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    mcpServers.chunked(2).forEach { pair ->
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(enabled = hasMcpTrace) {
-                                    expandedErrors = if (isErrorExpanded) expandedErrors - server.name else expandedErrors + server.name
-                                },
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color.Red.copy(alpha = 0.08f),
-                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.25f))
+                                .height(IntrinsicSize.Min),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Column(modifier = Modifier.padding(8.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Icon(imageVector = Icons.Default.Warning, contentDescription = null, tint = Color.Red, modifier = Modifier.size(14.dp))
-                                        Text("Connection Issue", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.Red)
-                                    }
-                                    if (hasMcpTrace) {
-                                        Icon(
-                                            imageVector = if (isErrorExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            contentDescription = null,
-                                            tint = Color.Red,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                    }
+                            pair.forEach { server ->
+                                val isSse = server.spec?.serverUrl?.isNotBlank() == true
+                                val statusColor = when {
+                                    !server.isEnabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                    server.status.contains("RUNNING", ignoreCase = true) ||
+                                        server.status.contains("OK", ignoreCase = true) ||
+                                        server.tools.isNotEmpty() -> QuotaGreen
+                                    server.status.contains("ERROR", ignoreCase = true) ||
+                                        !server.error.isNullOrBlank() -> Color.Red
+                                    else -> com.example.gemini.theme.AppColors.warning
                                 }
-                                Text(
-                                    text = if (isErrorExpanded) server.error else cleanMcpSummary,
-                                    fontSize = 11.5.sp,
-                                    fontFamily = if (isErrorExpanded) FontFamily.Monospace else FontFamily.Default,
-                                    color = Color(0xFFB91C1C),
-                                    maxLines = if (isErrorExpanded) 12 else 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(top = 4.dp)
+                                val (srvIcon, srvAccent) = com.example.gemini.ui.opencode.openCodeMcpIconAndAccent(
+                                    server.name,
+                                    if (isSse) com.example.gemini.theme.AppColors.info else com.example.gemini.theme.AppColors.accentAlt
                                 )
-                            }
-                        }
-                    }
-
-                    // Discovered tools accordion
-                    if (server.tools.isNotEmpty()) {
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    expandedTools = if (isExpanded) expandedTools - server.name else expandedTools + server.name
-                                },
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        Icon(imageVector = Icons.Default.Build, contentDescription = null, tint = ClaudeTerracotta, modifier = Modifier.size(14.dp))
-                                        Text(
-                                            text = "${server.tools.size} Discovered Tool${if (server.tools.size > 1) "s" else ""}",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    Icon(
-                                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                val isThisRefreshing = isRefreshing && (refreshingServerName == server.name)
+                                val cmdText = if (isSse) {
+                                    server.spec?.serverUrl ?: ""
+                                } else {
+                                    "${server.spec?.command ?: ""} ${server.spec?.args?.joinToString(" ") ?: ""}".trim()
                                 }
-
-                                if (isExpanded) {
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                                    server.tools.forEach { tool ->
-                                        Column(modifier = Modifier.padding(vertical = 4.dp)) {
-                                            Text(
-                                                text = tool.name,
-                                                fontSize = 12.sp,
-                                                fontFamily = FontFamily.Monospace,
-                                                fontWeight = FontWeight.Bold,
-                                                color = ClaudeTerracotta
+                                Surface(
+                                    onClick = { serverForDetails = server },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight(),
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = cardBg,
+                                    border = cardBorder
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(11.dp),
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(28.dp)
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(srvAccent.copy(alpha = 0.12f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = srvIcon,
+                                                    contentDescription = null,
+                                                    tint = srvAccent,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            Spacer(Modifier.weight(1f))
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(statusColor)
                                             )
-                                            if (tool.description.isNotBlank()) {
+                                            Spacer(Modifier.width(6.dp))
+                                            Switch(
+                                                checked = server.isEnabled,
+                                                onCheckedChange = { onToggleServer(server.name, it) },
+                                                modifier = Modifier.graphicsLayer { scaleX = 0.72f; scaleY = 0.72f },
+                                                colors = SwitchDefaults.colors(
+                                                    checkedThumbColor = ClaudeTerracotta,
+                                                    checkedTrackColor = ClaudeTerracotta.copy(alpha = 0.4f)
+                                                )
+                                            )
+                                        }
+                                        Text(
+                                            text = server.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Row(
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = srvAccent.copy(alpha = 0.14f)
+                                            ) {
                                                 Text(
-                                                    text = tool.description,
-                                                    fontSize = 11.5.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                                    modifier = Modifier.padding(top = 2.dp)
+                                                    text = if (isSse) "SSE" else "Stdio",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = srvAccent,
+                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = if (!server.error.isNullOrBlank()) "Error" else "${server.tools.size} tools",
+                                                fontSize = 10.sp,
+                                                color = if (!server.error.isNullOrBlank()) Color.Red else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        if (cmdText.isNotBlank()) {
+                                            Text(
+                                                text = cmdText,
+                                                fontSize = 10.5.sp,
+                                                fontFamily = FontFamily.Monospace,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                        Spacer(Modifier.weight(1f))
+                                        HorizontalDivider(
+                                            thickness = 0.6.dp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                                        )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            IconButton(
+                                                onClick = { serverForDetails = server },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Outlined.Info,
+                                                    contentDescription = "Details",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { onRefreshServer(server.name) },
+                                                enabled = !isRefreshing && !isLoading,
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                if (isThisRefreshing) {
+                                                    CircularProgressIndicator(
+                                                        modifier = Modifier.size(13.dp),
+                                                        strokeWidth = 1.5.dp,
+                                                        color = ClaudeTerracotta
+                                                    )
+                                                } else {
+                                                    Icon(
+                                                        Icons.Default.Refresh,
+                                                        contentDescription = "Refresh",
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                            }
+                                            IconButton(
+                                                onClick = {
+                                                    serverToEdit = server.spec ?: com.example.gemini.domain.model.McpServerSpec(serverName = server.name)
+                                                    showDialog = true
+                                                },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Edit,
+                                                    contentDescription = "Edit",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                                    modifier = Modifier.size(15.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { serverToDelete = server.name },
+                                                modifier = Modifier.size(34.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Default.Delete,
+                                                    contentDescription = "Remove",
+                                                    tint = Color.Red.copy(alpha = 0.85f),
+                                                    modifier = Modifier.size(15.dp)
                                                 )
                                             }
                                         }
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    // Card Action buttons
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        val isThisRefreshing = isRefreshing && (refreshingServerName == server.name)
-                        TextButton(
-                            onClick = { onRefreshServer(server.name) },
-                            enabled = !isRefreshing && !isLoading,
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            if (isThisRefreshing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
-                                    strokeWidth = 1.5.dp,
-                                    color = ClaudeTerracotta
-                                )
-                            } else {
-                                Icon(imageVector = Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(14.dp))
-                            }
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (isThisRefreshing) "Testing..." else "Refresh", fontSize = 12.sp)
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        TextButton(
-                            onClick = {
-                                serverToEdit = server.spec ?: com.example.gemini.domain.model.McpServerSpec(serverName = server.name)
-                                showDialog = true
-                            },
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Edit", fontSize = 12.sp)
-                        }
-
-                        Spacer(modifier = Modifier.width(4.dp))
-
-                        TextButton(
-                            onClick = { serverToDelete = server.name },
-                            colors = ButtonDefaults.textButtonColors(contentColor = Color.Red),
-                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                        ) {
-                            Icon(imageVector = Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(14.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Remove", fontSize = 12.sp)
+                            if (pair.size == 1) Spacer(Modifier.weight(1f))
                         }
                     }
                 }
-            }
             }
         }
     }
@@ -4100,6 +3954,87 @@ private fun McpSubScreen(
         }
     }
 }
+
+    // Server Details Dialog (tools, endpoint, headers/cwd, error trace)
+    serverForDetails?.let { detailServer ->
+        val isSse = detailServer.spec?.serverUrl?.isNotBlank() == true
+        val endpoint = if (isSse) detailServer.spec?.serverUrl.orEmpty()
+            else "${detailServer.spec?.command.orEmpty()} ${detailServer.spec?.args?.joinToString(" ").orEmpty()}".trim()
+        AlertDialog(
+            onDismissRequest = { serverForDetails = null },
+            title = {
+                Text(detailServer.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "${if (isSse) "SSE" else "Stdio"} · ${if (detailServer.isEnabled) "Enabled" else "Disabled"} · ${detailServer.tools.size} tools",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (endpoint.isNotBlank()) {
+                        Text(
+                            text = endpoint,
+                            fontSize = 11.5.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                        )
+                    }
+                    if (!detailServer.spec?.headers.isNullOrEmpty()) {
+                        Text(
+                            text = "Headers: ${detailServer.spec!!.headers.keys.joinToString(", ")}",
+                            fontSize = 11.sp,
+                            color = com.example.gemini.theme.AppColors.info
+                        )
+                    }
+                    if (!detailServer.spec?.cwd.isNullOrBlank()) {
+                        Text(
+                            text = "cwd: ${detailServer.spec!!.cwd}",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (!detailServer.error.isNullOrBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color.Red.copy(alpha = 0.08f),
+                            border = BorderStroke(1.dp, Color.Red.copy(alpha = 0.25f))
+                        ) {
+                            Text(
+                                text = detailServer.error,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = Color(0xFFB91C1C),
+                                modifier = Modifier.padding(8.dp)
+                            )
+                        }
+                    }
+                    if (detailServer.tools.isNotEmpty()) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        Text("Discovered Tools", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        detailServer.tools.forEach { tool ->
+                            Column(modifier = Modifier.padding(vertical = 2.dp)) {
+                                Text(tool.name, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold, color = ClaudeTerracotta)
+                                if (tool.description.isNotBlank()) {
+                                    Text(tool.description, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { serverForDetails = null }) {
+                    Text("Close", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
 
     // Delete confirmation dialog
     if (serverToDelete != null) {
@@ -9106,7 +9041,8 @@ private fun DiagnosticsSubScreen(
 private fun AboutSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke,
-    onOpenChangelog: () -> Unit = {}
+    onOpenChangelog: () -> Unit = {},
+    onOpenTroubleshoot: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -9202,7 +9138,7 @@ private fun AboutSubScreen(
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Text(
-                    text = "Aura AI",
+                    text = "Aura OG 1",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -9238,6 +9174,55 @@ private fun AboutSubScreen(
 
         // What's new: this version's changes, opens the full timeline
         WhatsNewCard(cardBg = cardBg, cardBorder = cardBorder, onClick = onOpenChangelog)
+
+        // Troubleshoot & Support shortcut
+        Surface(
+            onClick = onOpenTroubleshoot,
+            shape = RoundedCornerShape(14.dp),
+            color = cardBg,
+            border = cardBorder,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(com.example.gemini.theme.AppColors.warning.copy(alpha = 0.14f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.HealthAndSafety,
+                        contentDescription = null,
+                        tint = com.example.gemini.theme.AppColors.warning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Troubleshoot & Support",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Diagnostics, server checks & recovery",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
 
         // 2. Package & Environment Details
         Card(

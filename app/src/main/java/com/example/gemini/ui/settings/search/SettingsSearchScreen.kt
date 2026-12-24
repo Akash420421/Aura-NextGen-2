@@ -91,7 +91,6 @@ import com.example.gemini.ui.components.DirectApiAccent
 import com.example.gemini.ui.components.DshAccent
 import com.example.gemini.ui.components.LocalTalkBackOn
 import com.example.gemini.ui.components.OpenCodeAccent
-import com.example.gemini.ui.components.SearchAccent
 import com.example.gemini.ui.components.a11yMinTouchTarget
 import com.example.gemini.ui.components.talkBackFocusMark
 import com.example.gemini.ui.settings.SettingsSection
@@ -165,14 +164,14 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.PRIVACY -> Icons.Outlined.Lock to c.info
         SettingsSection.AGENT_MEMORY, SettingsSection.AGENT_HISTORY -> Icons.Outlined.Memory to c.accentIndigo
         SettingsSection.GLOBAL_CONTEXT -> Icons.Outlined.Rule to c.warning
-        SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_CLOUD ->
+        SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
+        SettingsSection.AGY_ACCOUNTS, SettingsSection.AGY_PROVIDER, SettingsSection.AGY_CLOUD ->
             Icons.Outlined.WorkspacePremium to GeminiBlue
         SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> Icons.Outlined.Code to ClaudeAccent
         SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.CloudQueue to OpenCodeAccent
         SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
         SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
         SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> Icons.Outlined.Bolt to ZcodeAccent
-        SettingsSection.SEARCH -> Icons.Outlined.Search to SearchAccent
         SettingsSection.API_KEY -> Icons.Outlined.VpnKey to DirectApiAccent
         SettingsSection.AGY_VOICE -> Icons.Outlined.RecordVoiceOver to GeminiBlue
         SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo

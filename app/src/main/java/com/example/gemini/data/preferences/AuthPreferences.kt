@@ -376,8 +376,8 @@ class AuthPreferences(private val context: Context) {
             MIRRORED_BOOLEANS.forEach { k -> (saved[k.name] as? Boolean)?.let { prefs[k] = it } }
             MIRRORED_INTS.forEach { k -> (saved[k.name] as? Int)?.let { prefs[k] = it } }
             MIRRORED_FLOATS.forEach { k -> (saved[k.name] as? Float)?.let { prefs[k] = it } }
-            // Keep Aura AI Light Porcelain theme lock after recovery
-            prefs[APP_THEME_MODE] = "LIGHT"
+            // Preserve saved theme mode (LIGHT / DARK / SYSTEM) across recovery
+            prefs[APP_THEME_MODE] = sync.getString(APP_THEME_MODE.name, "LIGHT") ?: "LIGHT"
             val toolsInstalled = runCatching {
                 com.example.gemini.data.local.LocalEnvironmentManager.isInstalled(ctx)
             }.getOrDefault(false)

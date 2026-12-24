@@ -179,10 +179,14 @@ class MainActivity : SafeComponentActivity() {
         runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
 
         setContent {
-            val themeMode = "LIGHT"
-            val useDarkTheme = false
-            // the startup splash follows the app's permanent Light Porcelain theme
-            LaunchedEffect(Unit) { com.example.gemini.theme.ThemeManager.syncSystemNightMode(themeMode) }
+            val themeMode = com.example.gemini.theme.ThemeManager.modeState
+            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val useDarkTheme = when (themeMode.uppercase()) {
+                "DARK" -> true
+                "LIGHT" -> false
+                else -> systemDark
+            }
+            LaunchedEffect(themeMode) { com.example.gemini.theme.ThemeManager.syncSystemNightMode(themeMode) }
 
             val requestedMode by chatViewModel.requestedViewMode.collectAsState()
             val initialViewMode = remember {
@@ -346,7 +350,7 @@ class MainActivity : SafeComponentActivity() {
                 com.example.gemini.theme.LocalAppFontScale provides appFontScale,
                 com.example.gemini.ui.components.LocalTalkBackOn provides talkBackOnRoot
             ) {
-            GeminiTheme(darkTheme = false) {
+            GeminiTheme(darkTheme = useDarkTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background

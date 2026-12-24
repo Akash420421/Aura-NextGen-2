@@ -93,7 +93,7 @@ object TeamAdminTools {
             }.toString(2))
             "team_admin_create_member" -> {
                 val agent = AgentKind.fromStoredName(a.optString("agent"))
-                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY, DSH, ZCODE, SEARCH, API_KEY")
+                    ?: return TeamTools.refuse("agent must be one of CLAUDE, CODEX, OPENCODE, AGY, DSH, ZCODE, API_KEY")
                 TeamCore.createMember(TeamCore.NewMember(
                     name = a.optString("name"), agent = agent, role = a.optString("role"), about = a.optString("about"),
                     model = a.optString("model"), effort = a.optString("effort"), soul = a.optString("soul"),

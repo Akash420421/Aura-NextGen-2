@@ -108,7 +108,9 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
             .onFailure { CrashLogger.recordNonFatal(this, "InlineMediaStore.init", it) }
         runCatching { com.example.gemini.theme.ThemeTerminal.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "ThemeTerminal.init", it) }
-        // permanent Light Porcelain theme before the first screen draws
+        // Load custom fonts, accent swatch & Liquid Glass prefs, then theme before frame 1
+        runCatching { com.example.gemini.theme.AuraVisualPrefs.init(this) }
+            .onFailure { CrashLogger.recordNonFatal(this, "AuraVisualPrefs.init", it) }
         runCatching { com.example.gemini.theme.ThemeManager.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "ThemeManager.init", it) }
         runCatching { UpdateCheckWorker.schedule(this) }

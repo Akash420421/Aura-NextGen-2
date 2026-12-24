@@ -1969,6 +1969,18 @@ class TrajectoryEngine(
                         questions = askQuestions,
                         description = meta?.tool_action?.takeIf { it != titleText }
                     )
+                } else {
+                    val rawJson = argsMap["questions"]
+                        ?: argsMap["ask_question"]
+                        ?: meta?.tool_call?.arguments_json
+                        ?: ""
+                    if (rawJson.isNotBlank()) {
+                        questionnaire = ChoiceQuestionnaire.fromJson(
+                            title = titleText,
+                            rawJson = rawJson,
+                            description = meta?.tool_action?.takeIf { it != titleText }
+                        )
+                    }
                 }
                 command = titleText
 

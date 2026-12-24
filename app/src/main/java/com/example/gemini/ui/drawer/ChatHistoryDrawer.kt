@@ -76,6 +76,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -139,6 +140,7 @@ fun ChatHistoryDrawer(
     onNewChat: () -> Unit,
     onDeleteConversation: (String) -> Unit,
     onForkConversation: (String) -> Unit = {},
+    onForkConversationToAgent: (id: String, title: String, fromAgent: com.example.gemini.domain.model.AgentKind, targetAgent: com.example.gemini.domain.model.AgentKind) -> Unit = { id, _, _, _ -> onForkConversation(id) },
     onTerminateInstance: (String) -> Unit = {},
     onSearchQueryChange: (String) -> Unit = {},
     onOpenSettings: () -> Unit,
@@ -163,6 +165,7 @@ fun ChatHistoryDrawer(
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = emptySet(),
     onOpenImages: (() -> Unit)? = null,
     onOpenCustomize: (() -> Unit)? = null,
+    onOpenAbility: (() -> Unit)? = null,
     onOpenProjects: (() -> Unit)? = null,
     onOpenTasks: (() -> Unit)? = null,
     onOpenPlugins: (() -> Unit)? = null,
@@ -180,16 +183,8 @@ fun ChatHistoryDrawer(
     var showSigningInProgressDialog by remember { mutableStateOf(false) }
     var showExitConfirmDialog by remember { mutableStateOf(false) }
     var conversationToDelete by remember { mutableStateOf<Conversation?>(null) }
+    var conversationToFork by remember { mutableStateOf<Conversation?>(null) }
     var isInitialGracePeriod by remember { mutableStateOf(true) }
-    var isMoreExpanded by remember { mutableStateOf(false) }
-    val moreChevronRotation by animateFloatAsState(
-        targetValue = if (isMoreExpanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 200),
-        label = "more_chevron_rotation"
-    )
-    LaunchedEffect(isOpen) {
-        if (!isOpen) isMoreExpanded = false
-    }
 
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(3500)
@@ -291,11 +286,18 @@ fun ChatHistoryDrawer(
     // Conversations whose parent is present in the tab-filtered set appear nested beneath it instead of
     // duplicated here; orphaned subagents (whose parent is absent) and cycle roots remain visible.
     val topLevelChats = remember(filtered, pinnedIds, activeTabFilter, archivedIds) {
+        val voiceIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds()
+        val activeVoiceId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+        fun isVoiceChat(c: Conversation) = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+            conv = c,
+            knownVoiceSessionIds = voiceIds,
+            activeVoiceConvId = activeVoiceId
+        )
         val tabMatches = when (activeTabFilter) {
-            DrawerTabFilter.ALL -> filtered.filter { it.id !in archivedIds && !it.archived }
+            DrawerTabFilter.ALL -> filtered.filter { it.id !in archivedIds && !it.archived && !isVoiceChat(it) }
             DrawerTabFilter.PIN -> filtered.filter { it.id in pinnedIds && it.id !in archivedIds && !it.archived }
             DrawerTabFilter.PROJECT -> filtered.filter {
-                it.id !in archivedIds && !it.archived && (
+                it.id !in archivedIds && !it.archived && !isVoiceChat(it) && (
                     it.workspaceUri.isNotBlank() ||
                     it.cloudProjectId != null ||
                     it.title.contains("project", ignoreCase = true) ||
@@ -303,13 +305,7 @@ fun ChatHistoryDrawer(
                 )
             }
             DrawerTabFilter.VOICE -> filtered.filter {
-                it.id !in archivedIds && !it.archived && (
-                    com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
-                        conv = it,
-                        knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
-                        activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
-                    )
-                )
+                it.id !in archivedIds && !it.archived && isVoiceChat(it)
             }
             DrawerTabFilter.ARCHIVE -> filtered.filter { it.id in archivedIds || it.archived }
         }
@@ -751,9 +747,10 @@ fun ChatHistoryDrawer(
         )
     }
 
-    val drawerBg = Color(0xFFF9F9FB)
-    val textPrimary = Color(0xFF1A1A1A)
-    val textSecondary = Color(0xFF8A8A8E)
+    val drawerGlassAlpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isAppDark)
+    val drawerBg = (if (isAppDark) Color(0xFF0B0B0D) else Color(0xFFF9F9FB)).copy(alpha = drawerGlassAlpha)
+    val textPrimary = if (isAppDark) Color(0xFFF4F4F5) else Color(0xFF1A1A1A)
+    val textSecondary = if (isAppDark) Color(0xFFA1A1AA) else Color(0xFF8A8A8E)
 
     ModalDrawerSheet(
         modifier = modifier
@@ -781,7 +778,7 @@ fun ChatHistoryDrawer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Aura AI",
+                    text = "Aura OG 1",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
@@ -790,125 +787,71 @@ fun ChatHistoryDrawer(
                     maxLines = 1,
                     modifier = Modifier.weight(1f)
                 )
-
-                SoftElevatedBox(
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
-                    backgroundColor = Color.White,
-                    elevation = 3.dp,
-                    onClick = {
-                        isSearchActive = !isSearchActive
-                        if (!isSearchActive) {
-                            searchQuery = ""
-                            onSearchQueryChange("")
-                        }
-                    }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "Search",
-                        tint = textPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
             }
 
-            // Compact Top Navigation Menu (Images, Customize, More -> Projects, Plugins, Voice Setting; Tasks hidden)
-            Column(
+            // Single grouped navigation card (AntiGem v3 style): Images | Task Schedule | Ability
+            val cardSurface = if (isAppDark) Color(0xFF1F1F23) else Color.White
+            val cardBorder = if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)
+            val dividerColor = if (isAppDark) Color(0x18FFFFFF) else Color(0x0E000000)
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(18.dp),
+                color = cardSurface,
+                border = BorderStroke(0.8.dp, cardBorder),
+                shadowElevation = if (isAppDark) 0.dp else 1.dp
             ) {
-                SidebarNavigationRow(
-                    icon = Icons.Outlined.PhotoLibrary,
-                    label = "Images",
-                    textColor = textPrimary,
-                    onClick = { onOpenImages?.invoke() }
-                )
-                SidebarNavigationRow(
-                    icon = Icons.Outlined.Tune,
-                    label = "Customize",
-                    textColor = textPrimary,
-                    onClick = { onOpenCustomize?.invoke() }
-                )
-                if (onOpenTeams != null) {
-                    SidebarNavigationRow(
-                        icon = Icons.Outlined.Groups,
-                        label = "Teams",
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    SidebarGroupedRow(
+                        icon = Icons.Outlined.PhotoLibrary,
+                        label = "Images",
                         textColor = textPrimary,
-                        onClick = { onOpenTeams.invoke() }
+                        onClick = { onOpenImages?.invoke() }
                     )
-                }
-                SidebarNavigationRow(
-                    icon = Icons.Rounded.MoreHoriz,
-                    label = "More",
-                    textColor = textPrimary,
-                    trailingContent = {
-                        Icon(
-                            imageVector = Icons.Default.KeyboardArrowDown,
-                            contentDescription = if (isMoreExpanded) "Collapse" else "Expand",
-                            tint = textSecondary,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .rotate(moreChevronRotation)
-                        )
-                    },
-                    onClick = { isMoreExpanded = !isMoreExpanded }
-                )
-                AnimatedVisibility(
-                    visible = isMoreExpanded,
-                    enter = expandVertically(tween(180)) + fadeIn(tween(180)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(180))
-                ) {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        SidebarNavigationRow(
-                            icon = Icons.Outlined.FolderOpen,
-                            label = "Projects",
-                            textColor = textPrimary,
-                            onClick = { onOpenProjects?.invoke() }
-                        )
-                        SidebarNavigationRow(
-                            icon = Icons.Outlined.Extension,
-                            label = "Plugins",
-                            textColor = textPrimary,
-                            onClick = { onOpenPlugins?.invoke() }
-                        )
-                        SidebarNavigationRow(
-                            icon = Icons.Outlined.RecordVoiceOver,
-                            label = "Voice Setting",
-                            textColor = textPrimary,
-                            onClick = { onOpenVoiceSettings?.invoke() }
-                        )
-                    }
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = dividerColor,
+                        modifier = Modifier.padding(start = 52.dp, end = 14.dp)
+                    )
+                    SidebarGroupedRow(
+                        icon = Icons.Outlined.Schedule,
+                        label = "Task Schedule",
+                        textColor = textPrimary,
+                        onClick = { onOpenTasks?.invoke() }
+                    )
+                    HorizontalDivider(
+                        thickness = 0.6.dp,
+                        color = dividerColor,
+                        modifier = Modifier.padding(start = 52.dp, end = 14.dp)
+                    )
+                    SidebarGroupedRow(
+                        icon = Icons.Outlined.Extension,
+                        label = "Ability",
+                        textColor = textPrimary,
+                        onClick = { (onOpenAbility ?: onOpenPlugins)?.invoke() }
+                    )
                 }
             }
 
-            // ---------------- search field: only after tapping the header's search icon ----------------
+            // ---------------- search field focus requester (bar lives in footer) ----------------
             val searchFocus = remember { androidx.compose.ui.focus.FocusRequester() }
             LaunchedEffect(isSearchActive) {
                 if (isSearchActive) runCatching { delay(120); searchFocus.requestFocus() }
             }
             AnimatedVisibility(
-                visible = isSearchActive || searchQuery.isNotBlank(),
+                visible = searchQuery.isNotBlank() && !isSearchActive,
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                    border = BorderStroke(
-                        1.dp,
-                        if (searchQuery.isNotBlank()) textPrimary.copy(alpha = 0.35f)
-                        else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
-                    ),
+                    border = BorderStroke(1.dp, textPrimary.copy(alpha = 0.25f)),
                     modifier = Modifier
-                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .padding(horizontal = 14.dp, vertical = 6.dp)
                         .fillMaxWidth()
-                        .height(42.dp)
+                        .height(38.dp)
                 ) {
                     Row(
                         modifier = Modifier
@@ -919,8 +862,8 @@ fun ChatHistoryDrawer(
                         Icon(
                             imageVector = Icons.Default.Search,
                             contentDescription = null,
-                            tint = if (searchQuery.isNotBlank()) textPrimary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.size(18.dp)
+                            tint = textPrimary,
+                            modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         BasicTextField(
@@ -1018,41 +961,84 @@ fun ChatHistoryDrawer(
             // breathing room between the header and the list
             Spacer(modifier = Modifier.height(10.dp))
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 2.dp)
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                val tabItems = listOf(
+            // Smooth sliding segmented filter bar (dull off-white container + pure white bold active capsule)
+            val tabItems = remember {
+                listOf(
                     DrawerTabFilter.ALL to "All",
                     DrawerTabFilter.PIN to "Pin",
                     DrawerTabFilter.PROJECT to "Project",
                     DrawerTabFilter.VOICE to "Voice"
                 )
-                tabItems.forEach { (cat, label) ->
-                    val selected = activeTabFilter == cat
-                    val accent = MaterialTheme.colorScheme.onSurface
-                    Text(
-                        text = label,
-                        fontSize = 12.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+            }
+            val selectedTabIndex = tabItems.indexOfFirst { it.first == activeTabFilter }.coerceAtLeast(0)
+            val isArchiveMode = activeTabFilter == DrawerTabFilter.ARCHIVE
+            val pillTrackBg = if (isAppDark) Color(0xFF232327) else Color(0xFFEDEDEF)
+            val pillThumbBg = if (isAppDark) Color(0xFF3A3A40) else Color.White
+            val pillActiveFg = if (isAppDark) Color.White else Color(0xFF111111)
+            val pillInactiveFg = if (isAppDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 4.dp)
+                    .height(36.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(pillTrackBg)
+                    .border(0.6.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x0D000000), RoundedCornerShape(14.dp))
+                    .padding(3.dp)
+            ) {
+                val segWidth = maxWidth / tabItems.size
+                val segWidthPx = with(androidx.compose.ui.platform.LocalDensity.current) { segWidth.toPx() }
+                val thumbPos by animateFloatAsState(
+                    targetValue = selectedTabIndex.toFloat(),
+                    animationSpec = androidx.compose.animation.core.spring(
+                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                    ),
+                    label = "drawer_filter_thumb"
+                )
+                if (!isArchiveMode) {
+                    Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (selected) accent.copy(alpha = 0.14f) else Color.Transparent)
-                            .clickable {
-                                activeTabFilter = cat
-                                if (cat == DrawerTabFilter.ARCHIVE) {
-                                    onToggleShowArchived(true)
-                                } else if (showArchived) {
-                                    onToggleShowArchived(false)
-                                }
-                            }
-                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .graphicsLayer { translationX = thumbPos * segWidthPx }
+                            .width(segWidth)
+                            .fillMaxHeight()
+                            .shadow(
+                                elevation = if (isAppDark) 0.dp else 2.dp,
+                                shape = RoundedCornerShape(11.dp),
+                                spotColor = Color(0x22000000)
+                            )
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(pillThumbBg)
                     )
+                }
+                Row(modifier = Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                    tabItems.forEach { (cat, label) ->
+                        val selected = !isArchiveMode && activeTabFilter == cat
+                        val fg by androidx.compose.animation.animateColorAsState(
+                            targetValue = if (selected) pillActiveFg else pillInactiveFg,
+                            animationSpec = tween(160),
+                            label = "drawer_filter_fg_$label"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(11.dp))
+                                .clickable {
+                                    activeTabFilter = cat
+                                    if (showArchived) onToggleShowArchived(false)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = fg,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
@@ -1164,8 +1150,8 @@ fun ChatHistoryDrawer(
                                     .height(44.dp)
                                     .padding(horizontal = 4.dp),
                                 shape = RoundedCornerShape(22.dp),
-                                backgroundColor = Color.White,
-                                elevation = 3.dp,
+                                backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                                elevation = if (isAppDark) 0.dp else 3.dp,
                                 onClick = onRetry
                             ) {
                                 Text(
@@ -1258,7 +1244,10 @@ fun ChatHistoryDrawer(
                                             )
                                             onSelectConversation(conv.id)
                                         },
-                                        onForkConversation = onForkConversation,
+                                        onForkConversation = { id ->
+                                            val target = conversations.find { it.id == id } ?: conv
+                                            conversationToFork = target
+                                        },
                                         onRequestDelete = { conversationToDelete = it },
                                         claudeActions = claudeActions,
                                         onTerminateInstance = { inst, title ->
@@ -1374,7 +1363,10 @@ fun ChatHistoryDrawer(
                                                 )
                                                 onSelectConversation(conv.id)
                                             },
-                                            onForkConversation = onForkConversation,
+                                            onForkConversation = { id ->
+                                            val target = conversations.find { it.id == id } ?: conv
+                                            conversationToFork = target
+                                        },
                                             onRequestDelete = { conversationToDelete = it },
                                             claudeActions = claudeActions,
                                             onTerminateInstance = { inst, title ->
@@ -1432,54 +1424,146 @@ fun ChatHistoryDrawer(
                 )
             }
 
-            // Bottom Footer: Settings gear on left, Accounts button + overflow menu on right
+            // Bottom Footer: smoothly expands Search inline without overlapping Settings / Accounts / Overflow
             var showOverflowMenu by remember { mutableStateOf(false) }
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // 48dp circular Settings gear button with soft elevation
-                SoftElevatedBox(
-                    modifier = Modifier.size(48.dp),
-                    shape = CircleShape,
-                    backgroundColor = Color.White,
-                    elevation = 3.dp,
-                    onClick = { onOpenSettings() }
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = "Settings",
-                        tint = textPrimary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                // Real accounts button in the center
-                if (accountsButton != null) {
-                    accountsButton()
+                if (isSearchActive) {
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = if (isAppDark) Color(0xFF232327) else Color.White,
+                        border = BorderStroke(0.8.dp, if (isAppDark) Color(0x28FFFFFF) else Color(0x16000000)),
+                        shadowElevation = if (isAppDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            BasicTextField(
+                                value = searchQuery,
+                                onValueChange = {
+                                    searchQuery = it
+                                    onSearchQueryChange(it)
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(fontSize = 14.sp, color = textPrimary),
+                                cursorBrush = SolidColor(textPrimary),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .focusRequester(searchFocus),
+                                decorationBox = { inner ->
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search chats...",
+                                            fontSize = 14.sp,
+                                            color = textSecondary.copy(alpha = 0.7f)
+                                        )
+                                    }
+                                    inner()
+                                }
+                            )
+                            IconButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    onSearchQueryChange("")
+                                    isSearchActive = false
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close search",
+                                    tint = textSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
                 } else {
-                    Spacer(modifier = Modifier.width(48.dp))
+                    // Settings gear
+                    SoftElevatedBox(
+                        modifier = Modifier.size(46.dp),
+                        shape = CircleShape,
+                        backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                        elevation = if (isAppDark) 0.dp else 3.dp,
+                        onClick = { onOpenSettings() }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = "Settings",
+                            tint = textPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+
+                    // Compact Search trigger pill (expands smoothly across the footer on tap)
+                    Surface(
+                        onClick = { isSearchActive = true },
+                        shape = RoundedCornerShape(23.dp),
+                        color = if (isAppDark) Color(0xFF232327) else Color.White,
+                        border = BorderStroke(0.6.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)),
+                        shadowElevation = if (isAppDark) 0.dp else 2.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = "Search chats",
+                                tint = textSecondary,
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = "Search",
+                                fontSize = 14.sp,
+                                color = textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
 
-                // 48dp circular 3-dots overflow button with soft elevation on the right
+                // 3-dots overflow menu on right
                 Box(contentAlignment = Alignment.Center) {
                     SoftElevatedBox(
-                        modifier = Modifier.size(48.dp),
+                        modifier = Modifier.size(46.dp),
                         shape = CircleShape,
-                        backgroundColor = Color.White,
-                        elevation = 3.dp,
+                        backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                        elevation = if (isAppDark) 0.dp else 3.dp,
                         onClick = { showOverflowMenu = true }
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreVert,
                             contentDescription = "More Options",
                             tint = textPrimary,
-                            modifier = Modifier.size(24.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
 
@@ -1488,7 +1572,7 @@ fun ChatHistoryDrawer(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = Color.White,
+                            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
                             tonalElevation = 6.dp,
                             modifier = Modifier.widthIn(min = 220.dp)
                         ) {
@@ -1532,7 +1616,26 @@ fun ChatHistoryDrawer(
                                 modifier = Modifier.padding(vertical = 4.dp)
                             )
 
-                            // 2. Archived Chats Toggle
+                            // 2. Teams (accessible cleanly from overflow since top card holds Images / Task Schedule / Ability)
+                            if (onOpenTeams != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Teams", fontSize = 14.sp, color = textPrimary) },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Groups,
+                                            contentDescription = null,
+                                            tint = textPrimary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        onOpenTeams.invoke()
+                                    }
+                                )
+                            }
+
+                            // 3. Archived Chats Toggle
                             val isArchiveActive = activeTabFilter == DrawerTabFilter.ARCHIVE || showArchived
                             DropdownMenuItem(
                                 text = {
@@ -1619,6 +1722,92 @@ fun ChatHistoryDrawer(
                     currentConversationId = currentConversationId,
                     onSelectConversation = onSelectConversation,
                     onDismiss = { showFullSearchDialog = false }
+                )
+            }
+
+            conversationToFork?.let { source ->
+                val targets = remember(enabledAgents, source.agent) {
+                    val base = if (enabledAgents.isNotEmpty()) enabledAgents else com.example.gemini.domain.model.AgentKind.entries.toSet()
+                    com.example.gemini.domain.model.AgentKind.entries.filter {
+                        it in base && (!it.isLegacy || it == source.agent)
+                    }
+                }
+                AlertDialog(
+                    onDismissRequest = { conversationToFork = null },
+                    containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
+                    shape = RoundedCornerShape(22.dp),
+                    title = {
+                        Column {
+                            Text(
+                                text = "Fork Conversation",
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textPrimary
+                            )
+                            Text(
+                                text = "Continue this session on the same or another agent if quota runs out.",
+                                fontSize = 12.sp,
+                                color = textSecondary
+                            )
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            targets.forEach { target ->
+                                val same = target == source.agent
+                                Surface(
+                                    onClick = {
+                                        val picked = target
+                                        val src = source
+                                        conversationToFork = null
+                                        onForkConversationToAgent(src.id, src.title, src.agent, picked)
+                                    },
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (same) textPrimary.copy(alpha = 0.06f) else Color.Transparent,
+                                    border = BorderStroke(0.8.dp, if (isAppDark) Color(0x28FFFFFF) else Color(0x16000000))
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(target.accent())
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = target.tierTitle,
+                                                fontSize = 14.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = textPrimary
+                                            )
+                                            Text(
+                                                text = if (same) "Duplicate chat on same agent" else "Hand over session context to ${target.tierTitle}",
+                                                fontSize = 11.5.sp,
+                                                color = textSecondary
+                                            )
+                                        }
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                                            contentDescription = null,
+                                            tint = target.accent(),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { conversationToFork = null }) {
+                            Text("Cancel", color = textSecondary)
+                        }
+                    }
                 )
             }
         }
@@ -1734,7 +1923,7 @@ private fun ChatHistoryItemRow(
         var newTitle by remember { mutableStateOf(conv.title) }
         AlertDialog(
             onDismissRequest = { showRename = false },
-            containerColor = Color.White,
+            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
             shape = RoundedCornerShape(22.dp),
             tonalElevation = 6.dp,
             title = {
@@ -1742,7 +1931,7 @@ private fun ChatHistoryItemRow(
                     text = "Rename chat",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF1A1A1A)
+                    color = textPrimary
                 )
             },
             text = {
@@ -1754,11 +1943,11 @@ private fun ChatHistoryItemRow(
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
                             focusedBorderColor = Color(0xFF2F6FED),
-                            unfocusedBorderColor = Color(0x1F000000),
-                            focusedContainerColor = Color(0xFFF8F7FA),
-                            unfocusedContainerColor = Color(0xFFF8F7FA),
-                            focusedTextColor = Color(0xFF1A1A1A),
-                            unfocusedTextColor = Color(0xFF1A1A1A)
+                            unfocusedBorderColor = if (isAppDark) Color(0x33FFFFFF) else Color(0x1F000000),
+                            focusedContainerColor = if (isAppDark) Color(0xFF2A2A30) else Color(0xFFF8F7FA),
+                            unfocusedContainerColor = if (isAppDark) Color(0xFF2A2A30) else Color(0xFFF8F7FA),
+                            focusedTextColor = textPrimary,
+                            unfocusedTextColor = textPrimary
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1774,8 +1963,8 @@ private fun ChatHistoryItemRow(
                     },
                     enabled = newTitle.isNotBlank(),
                     shape = RoundedCornerShape(14.dp),
-                    color = if (newTitle.isNotBlank()) Color(0xFF2F6FED) else Color(0xFFE5E5EA),
-                    shadowElevation = if (newTitle.isNotBlank()) 2.dp else 0.dp
+                    color = if (newTitle.isNotBlank()) Color(0xFF2F6FED) else (if (isAppDark) Color(0xFF333338) else Color(0xFFE5E5EA)),
+                    shadowElevation = if (newTitle.isNotBlank() && !isAppDark) 2.dp else 0.dp
                 ) {
                     Text(
                         "Save",
@@ -1790,8 +1979,8 @@ private fun ChatHistoryItemRow(
                 Surface(
                     onClick = { showRename = false },
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF2F1F5),
-                    border = BorderStroke(1.dp, Color(0x0A000000)),
+                    color = if (isAppDark) Color(0xFF2A2A30) else Color(0xFFF2F1F5),
+                    border = BorderStroke(1.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x0A000000)),
                     modifier = Modifier.padding(end = 6.dp)
                 ) {
                     Text(
@@ -1864,10 +2053,19 @@ private fun ChatHistoryItemRow(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                     }
+                    if (statusDotColor != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(statusDotColor)
+                        )
+                        Spacer(modifier = Modifier.width(7.dp))
+                    }
                     Text(
                         text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
                         fontSize = 15.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        fontWeight = if (isSelected || isActivelyRunning) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         color = textPrimary,
@@ -1890,21 +2088,45 @@ private fun ChatHistoryItemRow(
                         }
                     }
                 }
-                if (!isGenericTitle && (isSelected || relTime.isNotBlank())) {
+                if (isActivelyRunning || isScheduledOrBackground || (!isGenericTitle && (isSelected || relTime.isNotBlank()))) {
                     Row(
                         modifier = if (isPinned) Modifier.padding(start = 20.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
-                        if (isSelected) {
-                            Text(
-                                text = "Active",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textPrimary
-                            )
-                            if (relTime.isNotBlank()) {
-                                Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                        when {
+                            isActivelyRunning -> {
+                                Text(
+                                    text = "Running",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.gemini.theme.AppColors.success
+                                )
+                                if (relTime.isNotBlank()) {
+                                    Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                                }
+                            }
+                            isScheduledOrBackground -> {
+                                Text(
+                                    text = "Background",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = com.example.gemini.theme.AppColors.warning
+                                )
+                                if (relTime.isNotBlank()) {
+                                    Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                                }
+                            }
+                            isSelected -> {
+                                Text(
+                                    text = "Active",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = textPrimary
+                                )
+                                if (relTime.isNotBlank()) {
+                                    Text("·", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f))
+                                }
                             }
                         }
                         if (relTime.isNotBlank()) {
@@ -1962,19 +2184,21 @@ private fun ChatHistoryItemRow(
             onDismissRequest = { menuExpanded = false },
             offset = androidx.compose.ui.unit.DpOffset(x = 16.dp, y = 0.dp),
             shape = RoundedCornerShape(18.dp),
-            containerColor = Color.White,
+            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
-            border = BorderStroke(1.dp, Color(0x0F000000)),
+            shadowElevation = if (isAppDark) 0.dp else 8.dp,
+                            border = BorderStroke(1.dp, if (isAppDark) Color(0x24FFFFFF) else Color(0x0F000000)),
             modifier = Modifier.widthIn(min = 210.dp)
         ) {
+            val menuMuted = if (isAppDark) Color(0xFFA1A1AA) else Color(0xFF6E6E73)
+            val menuDiv = if (isAppDark) Color(0x18FFFFFF) else Color(0x0F000000)
             DropdownMenuItem(
-                text = { Text(if (isPinned) "Unpin" else "Pin to Top", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
+                text = { Text(if (isPinned) "Unpin" else "Pin to Top", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = SleekPinIcon,
                         contentDescription = null,
-                        tint = if (isPinned) Color(0xFF2F6FED) else Color(0xFF6E6E73),
+                        tint = if (isPinned) Color(0xFF2F6FED) else menuMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 },
@@ -1985,12 +2209,12 @@ private fun ChatHistoryItemRow(
             )
             if (claudeActions != null) {
                 DropdownMenuItem(
-                    text = { Text("Rename", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
+                    text = { Text("Rename", fontSize = 13.5.sp, color = textPrimary) },
                     leadingIcon = {
                         Icon(
                             imageVector = Icons.Outlined.Edit,
                             contentDescription = null,
-                            tint = Color(0xFF6E6E73),
+                            tint = menuMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -2001,14 +2225,14 @@ private fun ChatHistoryItemRow(
                 )
             }
             HorizontalDivider(
-                color = Color(0x0F000000),
+                color = menuDiv,
                 modifier = Modifier.padding(vertical = 4.dp)
             )
             DropdownMenuItem(
-                text = { Text("Export Markdown (.md)", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
+                text = { Text("Fork Conversation", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.Description,
+                        imageVector = Icons.AutoMirrored.Filled.CallSplit,
                         contentDescription = null,
                         tint = GeminiBlue,
                         modifier = Modifier.size(18.dp)
@@ -2016,26 +2240,32 @@ private fun ChatHistoryItemRow(
                 },
                 onClick = {
                     menuExpanded = false
-                    com.example.gemini.ui.components.AppToastHelper.showToast("Exporting Markdown...", com.example.gemini.ui.components.ChatToastType.INFO)
-                    scope.launch(Dispatchers.IO) {
-                        ConversationExportHelper.exportConversation(
-                            context = context,
-                            conversationId = conv.id,
-                            title = conv.title,
-                            activeMessages = if (isAgentConv) claudeActions?.loadMessages?.invoke(conv.id) else null,
-                            format = ConversationExportHelper.ExportFormat.MARKDOWN,
-                            snackbarHostState = snackbarHostState
-                        )
-                    }
+                    onForkConversation(conv.id)
                 }
             )
             DropdownMenuItem(
-                text = { Text("Share", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
+                text = { Text("Copy Conversation ID", fontSize = 13.5.sp, color = textPrimary) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        tint = menuMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    clipboardManager.setText(AnnotatedString(conv.id))
+                    AppToastHelper.showToast("Conversation ID copied", ChatToastType.SUCCESS)
+                }
+            )
+            DropdownMenuItem(
+                text = { Text("Share", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
                         imageVector = Icons.Outlined.Share,
                         contentDescription = null,
-                        tint = Color(0xFF6E6E73),
+                        tint = menuMuted,
                         modifier = Modifier.size(18.dp)
                     )
                 },
@@ -2054,18 +2284,18 @@ private fun ChatHistoryItemRow(
                 }
             )
             HorizontalDivider(
-                color = Color(0x0F000000),
+                color = menuDiv,
                 modifier = Modifier.padding(vertical = 4.dp)
             )
             com.example.gemini.ui.teams.TeamChatMenuItems(conv = conv, onClose = { menuExpanded = false })
             if (claudeActions != null) {
                 DropdownMenuItem(
-                    text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = Color(0xFF1A1A1A)) },
+                    text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = textPrimary) },
                     leadingIcon = {
                         Icon(
                             imageVector = if (conv.archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                             contentDescription = null,
-                            tint = Color(0xFF6E6E73),
+                            tint = menuMuted,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -2108,7 +2338,7 @@ fun SearchChatsDialog(
     onSelectConversation: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
-    val textPrimary = Color(0xFF1A1A1A)
+    val textPrimary = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFF4F4F5) else Color(0xFF1A1A1A)
     var query by remember { mutableStateOf("") }
     var selectedTimeFilter by remember { mutableStateOf("All") }
     var selectedWorkspaceFilter by remember { mutableStateOf("All") }
@@ -2618,14 +2848,15 @@ fun SidebarNavigationRow(
     trailingContent: (@Composable () -> Unit)? = null,
     onClick: () -> Unit
 ) {
+    val navIsDark = com.example.gemini.theme.isAppInDarkTheme()
     SoftElevatedBox(
         modifier = modifier
             .fillMaxWidth()
             .height(44.dp)
             .padding(horizontal = 16.dp),
         shape = RoundedCornerShape(14.dp),
-        backgroundColor = Color.White,
-        elevation = 2.dp,
+        backgroundColor = if (navIsDark) Color(0xFF1F1F23) else Color.White,
+        elevation = if (navIsDark) 0.dp else 2.dp,
         onClick = onClick
     ) {
         Row(
@@ -2637,7 +2868,7 @@ fun SidebarNavigationRow(
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = Color(0xFF1A1A1A),
+                tint = textColor,
                 modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.width(14.dp))
@@ -2654,6 +2885,41 @@ fun SidebarNavigationRow(
                 trailingContent()
             }
         }
+    }
+}
+
+@Composable
+private fun SidebarGroupedRow(
+    icon: ImageVector,
+    label: String,
+    textColor: Color,
+    trailingContent: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = textColor,
+            modifier = Modifier.size(21.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        trailingContent?.invoke()
     }
 }
 

@@ -80,13 +80,17 @@ class Phase6ThemeDeclutterAccountSyncTest {
     }
 
     @Test
-    fun `theme manager locks Light Porcelain permanently even when dark theme selected`() {
+    fun `theme manager switches between light dark and pure black cleanly`() {
         val darkTheme = BuiltInThemes.default(dark = true)
         ThemeManager.setEffectiveDark(true)
+        assertTrue(ThemeManager.isDark)
         ThemeManager.select(darkTheme, switchMode = true)
+        assertEquals(BuiltInThemes.DARK_DEFAULT, ThemeManager.darkId)
+        assertEquals("DARK", ThemeManager.mode())
+        ThemeManager.setPureBlackDark(true)
+        assertTrue(ThemeManager.pureBlackDark)
+        ThemeManager.setMode("LIGHT")
         assertFalse(ThemeManager.isDark)
-        assertEquals(BuiltInThemes.LIGHT_DEFAULT, ThemeManager.lightId)
         assertEquals("LIGHT", ThemeManager.mode())
-        assertEquals("Porcelain", ThemeManager.current.name)
     }
 }

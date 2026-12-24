@@ -27,7 +27,7 @@ class ChatDatabase private constructor(context: Context) :
     companion object {
         private const val TAG = "ChatDatabase"
         private const val DATABASE_NAME = "aura_chat.db"
-        private const val DATABASE_VERSION = 4
+        private const val DATABASE_VERSION = 5
 
         private const val TABLE_SESSIONS = "sessions"
         private const val COL_SESSION_ID = "id"
@@ -193,6 +193,20 @@ class ChatDatabase private constructor(context: Context) :
                 Log.w(TAG, "v4 migration step skipped/already applied: ${e.message}")
             }
             Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v$newVersion (added $COL_SESSION_AGENT).")
+        }
+        if (oldVersion < 5) {
+            val removedAgents = "'SEARCH', 'AI_STUDIO', 'AISTUDIO'"
+            runCatching {
+                db.execSQL(
+                    "DELETE FROM $TABLE_MESSAGES WHERE $COL_MSG_CONV_ID IN (SELECT $COL_SESSION_ID FROM $TABLE_SESSIONS WHERE UPPER($COL_SESSION_AGENT) IN ($removedAgents) OR $COL_SESSION_ID IN ('search-main', 'aistudio-main'))"
+                )
+                db.execSQL(
+                    "DELETE FROM $TABLE_SESSIONS WHERE UPPER($COL_SESSION_AGENT) IN ($removedAgents) OR $COL_SESSION_ID IN ('search-main', 'aistudio-main')"
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "v5 removed-agent cleanup skipped: ${e.message}")
+            }
+            Log.i(TAG, "ChatDatabase migrated cleanly from v$oldVersion to v$newVersion (purged SEARCH/AI_STUDIO sessions).")
         }
     }
 

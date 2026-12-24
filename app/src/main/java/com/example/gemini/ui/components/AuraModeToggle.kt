@@ -38,19 +38,22 @@ fun AuraModeToggle(
     modifier: Modifier = Modifier
 ) {
     val isChat = currentMode == "chat"
-    val containerBg = Color(0xFFE4E6EB)
-    val thumbBg = Color(0xFFFFFFFF)
-    val activeTextColor = Color(0xFF111827)
-    val inactiveTextColor = Color(0xFF6B7280)
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val glassAlpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isDark)
+    val containerBg = if (isDark) Color(0xFF1F1F23).copy(alpha = glassAlpha) else Color(0xFFECEEF2).copy(alpha = glassAlpha)
+    val thumbBg = if (isDark) Color(0xFF34343B) else Color(0xFFFFFFFF)
+    val activeTextColor = if (isDark) Color(0xFFFFFFFF) else Color(0xFF0F172A)
+    val inactiveTextColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF64748B)
+    val trackBorder = if (isDark) Color(0x24FFFFFF) else Color(0xFFE0E3E8)
 
     BoxWithConstraints(
         modifier = modifier
             .width(136.dp)
             .height(34.dp)
-            .shadow(elevation = 3.dp, shape = RoundedCornerShape(50))
+            .shadow(elevation = if (isDark) 0.dp else 2.dp, shape = RoundedCornerShape(50), spotColor = Color(0x1A000000))
             .clip(RoundedCornerShape(50))
             .background(containerBg)
-            .border(BorderStroke(0.5.dp, Color(0xFFD8DADF)), RoundedCornerShape(50))
+            .border(BorderStroke(0.6.dp, trackBorder), RoundedCornerShape(50))
             .padding(3.dp)
     ) {
         val tabWidth = maxWidth / 2

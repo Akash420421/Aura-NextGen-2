@@ -207,13 +207,6 @@ private val ZCODE_AGENT_OPTION = AgentCardOption(
     icon = Icons.Outlined.Bolt
 )
 
-private val SEARCH_AGENT_OPTION = AgentCardOption(
-    agent = AgentKind.SEARCH,
-    nameRes = R.string.pick_agent_search_name,
-    descRes = R.string.pick_agent_search_desc,
-    icon = Icons.Outlined.Search
-)
-
 private val LEGACY_AGENT_OPTIONS = listOf(
     AgentCardOption(
         agent = AgentKind.CLAUDE,
@@ -244,62 +237,81 @@ fun AgentSelector(
     allowEmpty: Boolean = false
 ) {
     val options = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + SEARCH_AGENT_OPTION + LEGACY_AGENT_OPTIONS
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + LEGACY_AGENT_OPTIONS
     } else {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + SEARCH_AGENT_OPTION
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION
     }
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        options.forEach { option ->
-            val title = stringResource(option.nameRes)
-            val desc = stringResource(option.descRes)
-            val isOn = option.agent in selected
-            val accent = option.agent.accent()
-            Surface(
-                onClick = {
-                    val next = if (isOn) selected - option.agent else selected + option.agent
-                    if (allowEmpty || next.isNotEmpty()) onSelect(next)
-                },
-                shape = RoundedCornerShape(16.dp),
-                color = if (isOn) accent.copy(alpha = 0.08f) else MaterialTheme.colorScheme.surface,
-                border = BorderStroke(
-                    if (isOn) 1.5.dp else 1.dp,
-                    if (isOn) accent.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
-                ),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AgentMark(option.agent, size = 40.dp)
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            desc,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Box(
-                        Modifier
-                            .size(22.dp)
-                            .clip(CircleShape)
-                            .background(if (isOn) MaterialTheme.colorScheme.onSurface else Color.Transparent)
-                            .border(
-                                width = 1.5.dp,
-                                color = if (isOn) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.24f),
-                                shape = CircleShape
-                            ),
-                        contentAlignment = Alignment.Center
+    val cardShape = RoundedCornerShape(18.dp)
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                options.forEachIndexed { idx, option ->
+                    val title = stringResource(option.nameRes)
+                    val desc = stringResource(option.descRes)
+                    val isOn = option.agent in selected
+                    val accent = option.agent.accent()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(role = Role.Checkbox) {
+                                val next = if (isOn) selected - option.agent else selected + option.agent
+                                if (allowEmpty || next.isNotEmpty()) onSelect(next)
+                            }
+                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        if (isOn) {
-                            Icon(
-                                imageVector = Icons.Rounded.Check,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.surface,
-                                modifier = Modifier.size(13.dp)
+                        AgentMark(option.agent, size = 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                title,
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1
+                            )
+                            Text(
+                                desc,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                maxLines = 2
                             )
                         }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            Modifier
+                                .size(22.dp)
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isOn) accent else Color.Transparent)
+                                .border(
+                                    width = 1.5.dp,
+                                    color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(7.dp)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (isOn) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Check,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (idx < options.lastIndex) {
+                        androidx.compose.material3.HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
+                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                        )
                     }
                 }
             }

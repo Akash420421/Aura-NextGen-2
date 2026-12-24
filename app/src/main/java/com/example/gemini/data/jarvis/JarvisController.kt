@@ -611,7 +611,6 @@ object JarvisController {
         AgentKind.DSH -> "Open Aura IDE"
         AgentKind.ZCODE -> "ZCode"
         AgentKind.API_KEY -> "API Key"
-        AgentKind.SEARCH -> "Search"
         null -> "the agent"
     }
 
@@ -1624,7 +1623,6 @@ object JarvisController {
                 AgentKind.DSH -> sendDsh(prompt)
                 AgentKind.ZCODE -> sendZcode(prompt)
                 AgentKind.API_KEY -> sendDirectApi(prompt)
-                AgentKind.SEARCH -> error("Search is not supported as a Jarvis voice backend yet.")
             }
         } catch (e: Exception) {
             // the saved Jarvis chat was deleted: start a new one and send this message there (once)
@@ -1947,7 +1945,6 @@ object JarvisController {
                     jarvisDirectApi.selectModel(modelId)
                 }
             }
-            AgentKind.SEARCH -> vm.searchBackend.selectModel(modelId)
         }
     }
 
@@ -1980,7 +1977,6 @@ object JarvisController {
         AgentKind.OPENCODE -> Result.failure(IllegalArgumentException(
             "OpenCode chats have no effort setting in the app. Pick the model with model / jarvis_set_model."))
         AgentKind.API_KEY -> Result.failure(IllegalArgumentException("API Key chats have no separate effort setting."))
-        AgentKind.SEARCH -> Result.failure(IllegalArgumentException("Search chats have no separate effort setting."))
     }
 
     suspend fun setChatEffort(id: String, kind: AgentKind, level: String?): String? {
@@ -2040,7 +2036,7 @@ object JarvisController {
                 if (chosen !in levels) return "This chat's model supports these levels: ${levels.joinToString()}."
                 b.selectThoughtLevel(chosen)
             }
-            AgentKind.AGY, AgentKind.OPENCODE, AgentKind.API_KEY, AgentKind.SEARCH -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
+            AgentKind.AGY, AgentKind.OPENCODE, AgentKind.API_KEY -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
         }
         return null
     }
@@ -2074,10 +2070,6 @@ object JarvisController {
                 }
                 "Stopped."
             }
-            AgentKind.SEARCH -> {
-                vm.searchBackend.stopStreaming()
-                "Stopped."
-            }
         }
     }
 
@@ -2097,7 +2089,6 @@ object JarvisController {
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
                 AgentKind.ZCODE -> vm.zcodeBackend.loadMessages(id)
                 AgentKind.API_KEY -> vm.directApiBackend.loadMessages(id)
-                AgentKind.SEARCH -> vm.loadSearchMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()
                     com.example.gemini.domain.chat.TrajectoryEngine().ingestStepsDirect(steps, id)
@@ -2539,7 +2530,6 @@ object JarvisController {
             AgentKind.DSH -> dshPerms(vm.dshBackend, "screen")
             AgentKind.ZCODE -> zcodePerms(vm.zcodeBackend, "screen")
             AgentKind.API_KEY -> emptyList()
-            AgentKind.SEARCH -> emptyList()
             else -> agyPerms()
         }
         // the chat on screen counts as a task's (or a Jarvis text chat's) when it is one

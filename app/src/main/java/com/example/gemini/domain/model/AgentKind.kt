@@ -12,29 +12,32 @@ enum class AgentKind(
     CODEX("Intelligent", "Precision logic & verification"),
     DSH("API IDE", "Add your API key and start your IDE"),
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
-    SEARCH("Search", "Google Search AI Mode via bridge"),
     API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys");
 
     companion object {
-        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, ZCODE, SEARCH, API_KEY)
+        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, ZCODE, API_KEY)
 
-        /** Parses a persisted agent name, migrating legacy `"AI_STUDIO"` rows cleanly to [SEARCH]. */
+        /** Parses a persisted agent name, returning null for blank or removed agent names. */
         fun fromStoredName(raw: String?): AgentKind? {
             val norm = raw?.trim()?.uppercase().orEmpty()
             if (norm.isEmpty()) return null
-            if (norm == "AI_STUDIO" || norm == "AISTUDIO") return SEARCH
             return entries.firstOrNull { it.name == norm }
         }
 
         /**
          * Dynamic list of agents for the `+` switcher sheet.
-         * Any future [AgentKind] entry added in app updates automatically appears here.
+         * Unchecked/disabled agents are omitted when [enabled] is non-empty.
          */
         fun switcherOptions(
             current: AgentKind,
-            showLegacy: Boolean = false
+            showLegacy: Boolean = false,
+            enabled: Set<AgentKind>? = null
         ): List<AgentKind> {
-            val visible = entries.filter { !it.isLegacy || showLegacy || it == current }
+            val visible = entries.filter { kind ->
+                val legacyAllowed = !kind.isLegacy || showLegacy || kind == current
+                val enabledAllowed = enabled == null || enabled.isEmpty() || kind in enabled
+                legacyAllowed && enabledAllowed
+            }
             return PREFERRED_SWITCHER_ORDER.filter { it in visible } +
                 visible.filter { it !in PREFERRED_SWITCHER_ORDER }
         }

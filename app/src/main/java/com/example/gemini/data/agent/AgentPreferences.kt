@@ -64,14 +64,17 @@ class AgentPreferences(context: Context) {
         private fun read(prefs: android.content.SharedPreferences): Set<AgentKind> {
             val migrated = AgentKind.entries.filter { agent ->
                 val k = key(agent)
-                when {
-                    prefs.contains(k) -> prefs.getBoolean(k, default(agent))
-                    agent == AgentKind.SEARCH && prefs.contains("enabled_ai_studio") ->
-                        prefs.getBoolean("enabled_ai_studio", false)
-                    else -> default(agent)
-                }
+                if (prefs.contains(k)) prefs.getBoolean(k, default(agent)) else default(agent)
             }.toSet()
             return migrated.ifEmpty { setOf(AgentKind.AGY) }
+        }
+
+        /** Clears persisted enable flags for removed agents (Google Search AI Mode / AI Studio). */
+        fun clearRemovedAgents(context: Context) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            if (prefs.contains("enabled_search") || prefs.contains("enabled_ai_studio")) {
+                prefs.edit().remove("enabled_search").remove("enabled_ai_studio").apply()
+            }
         }
 
         /** The first-launch agent choice was made, read synchronously (the server does not start before it). */

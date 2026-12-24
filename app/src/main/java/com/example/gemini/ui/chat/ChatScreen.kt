@@ -223,9 +223,8 @@ fun ChatScreen(
     val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
     val isDshChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.DSH
     val isZcodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.ZCODE
-    val isSearchChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.SEARCH
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat && !isSearchChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -253,9 +252,6 @@ fun ChatScreen(
     val zcodePending by zcodeBackend.pendingApprovals.collectAsState()
     val zcodeState by zcodeBackend.chatState.collectAsState()
     val zcodeStatus by zcodeBackend.status.collectAsState()
-    val searchBackend = viewModel.searchBackend
-    val searchState by searchBackend.bridgeState.collectAsState()
-    val searchPageUrl by searchBackend.prefs.pageUrl.collectAsState()
     LaunchedEffect(Unit) {
         codexBackend.toasts.collect {
             com.example.gemini.ui.components.AppToastHelper.showToast(it, com.example.gemini.ui.components.ChatToastType.INFO)
@@ -362,7 +358,7 @@ fun ChatScreen(
     val view = androidx.compose.ui.platform.LocalView.current
     val isDrawerOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open
 
-    DisposableEffect(isAuraHome, isAppDark, overlay.showCustomizeScreen, overlay.showImagesGalleryScreen) {
+    DisposableEffect(isAuraHome, isAppDark, overlay.showCustomizeScreen, overlay.showImagesGalleryScreen, overlay.showAbilityScreen) {
         val window = (context as? Activity)?.window
         if (window != null && !view.isInEditMode) {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
@@ -371,8 +367,8 @@ fun ChatScreen(
             window.navigationBarColor = android.graphics.Color.TRANSPARENT
             androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
             val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, view)
-            insetsController.isAppearanceLightStatusBars = true
-            insetsController.isAppearanceLightNavigationBars = true
+            insetsController.isAppearanceLightStatusBars = !isAppDark
+            insetsController.isAppearanceLightNavigationBars = !isAppDark
         }
         onDispose {}
     }
@@ -777,20 +773,7 @@ fun ChatScreen(
             onRetry = { zcodeBackend.retryConnections() }
         )
     } else null
-    val searchEntry = if (com.example.gemini.domain.model.AgentKind.SEARCH in enabledAgents) {
-        com.example.gemini.ui.agents.searchStatusEntry(
-            state = searchState,
-            onConfigure = {
-                overlay.openSearchSettings = true
-                overlay.showSettingsDialog = true
-            },
-            onSignIn = {
-                com.example.gemini.ui.aimode.openSearchSignIn(searchPageUrl, searchBackend)
-            },
-            onRetry = { searchBackend.retryConnections() }
-        )
-    } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry, searchEntry)
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry)
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -936,7 +919,7 @@ fun ChatScreen(
     val codexSlashCommands by codexBackend.slashCommands.collectAsState()
     val dshSlashCommands by dshBackend.slashCommands.collectAsState()
     val zcodeSlashCommands by zcodeBackend.slashCommands.collectAsState()
-    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isZcodeChat) zcodeSlashCommands else if (isOpenCodeChat || isApiKeyChat || isSearchChat) emptyList() else allSlashCommands
+    val effectiveSlashCommands = if (isClaudeChat) claudeSlashCommands else if (isCodexChat) codexSlashCommands else if (isDshChat) dshSlashCommands else if (isZcodeChat) zcodeSlashCommands else if (isOpenCodeChat || isApiKeyChat) emptyList() else allSlashCommands
 
     val isVoiceChat = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
         conv = currentConv,
@@ -1065,8 +1048,9 @@ fun ChatScreen(
                         overlay.showProjectPickerDialog = true
                     }
                     "THEMES_PANEL" -> {
-                        // Permanent Light Porcelain theme is locked; theme switcher panel disabled
                         auraHomeVoice = false
+                        overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.APPEARANCE
+                        overlay.showSettingsDialog = true
                     }
                     "ACCOUNTS" -> {
                         auraHomeVoice = false
@@ -1516,16 +1500,6 @@ fun ChatScreen(
             displayName = if (selectedModelId.isNotBlank()) selectedModelId.substringAfter('/') else "Choose model",
             family = com.example.gemini.domain.model.ModelFamily.OTHER
         )
-    } else if (isSearchChat) {
-        val searchModels = searchState.models.ifEmpty { com.example.gemini.data.agent.aimode.SearchPageScript.staticModels }
-        val matched = searchModels.firstOrNull {
-            it.id.equals(selectedModelId, ignoreCase = true) || it.label.equals(selectedModelId, ignoreCase = true)
-        } ?: searchModels.firstOrNull()
-        AiModel(
-            id = matched?.id ?: selectedModelId.ifBlank { com.example.gemini.data.agent.aimode.SearchPreferences.DEFAULT_MODEL_ID },
-            displayName = matched?.label ?: selectedModelId.ifBlank { "Hydrogen (Default)" },
-            family = com.example.gemini.domain.model.ModelFamily.GEMINI
-        )
     } else AiModel.findInList(enabledModels, selectedModelId, preferredModelName)
     val currentQuota = quotas.find { it.modelId == selectedModelId }
 
@@ -1710,7 +1684,6 @@ fun ChatScreen(
         apiKeyEntry = apiKeyEntry,
         dshEntry = dshEntry,
         zcodeEntry = zcodeEntry,
-        searchEntry = searchEntry,
         openCodeStatus = openCodeStatus,
         codexStatus = codexStatus,
         dshStatus = dshStatus,
@@ -1721,7 +1694,6 @@ fun ChatScreen(
         isOpenCodeChat = isOpenCodeChat,
         isApiKeyChat = isApiKeyChat,
         isZcodeChat = isZcodeChat,
-        isSearchChat = isSearchChat,
         isReadOnlyChat = isReadOnlyChat,
         isActivelyRunning = isActivelyRunning,
         isDevModeEnabled = isDevModeEnabled,
@@ -1810,6 +1782,11 @@ fun ChatScreen(
                     viewModel.forkConversation(id)
                     scope.launch { drawerState.close() }
                 },
+                onForkConversationToAgent = { id, title, fromAgent, targetAgent ->
+                    conversationBackStack.clear()
+                    viewModel.forkConversationToAgent(id, title, fromAgent, targetAgent)
+                    scope.launch { drawerState.close() }
+                },
                 onTerminateInstance = { id ->
                     viewModel.terminateInstance(id)
                 },
@@ -1841,6 +1818,10 @@ fun ChatScreen(
                 onOpenCustomize = {
                     scope.launch { drawerState.close() }
                     overlay.showCustomizeScreen = true
+                },
+                onOpenAbility = {
+                    scope.launch { drawerState.close() }
+                    overlay.showAbilityScreen = true
                 },
                 onOpenProjects = {
                     scope.launch { drawerState.close() }
@@ -1876,8 +1857,7 @@ fun ChatScreen(
                         codexEmail = codexAccount?.email,
                         dsh = dshEntry,
                         zcode = zcodeEntry,
-                        directApi = apiKeyEntry,
-                        search = searchEntry
+                        directApi = apiKeyEntry
                     )
                 },
                 claudeActions = remember(viewModel) {
@@ -1888,7 +1868,6 @@ fun ChatScreen(
                             else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
                             else if (viewModel.zcodeBackend.conversations.value.any { it.id == id }) viewModel.loadZcodeMessages(id)
                             else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
-                            else if (viewModel.searchBackend.conversations.value.any { it.id == id }) viewModel.loadSearchMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
                         rename = { id, title -> viewModel.renameConversation(id, title) },
@@ -2450,7 +2429,7 @@ fun ChatScreen(
             containerColor = MaterialTheme.colorScheme.background,
             contentWindowInsets = if (isAuraHome) WindowInsets(0, 0, 0, 0) else WindowInsets.statusBars
         ) { paddingValues ->
-            val pendingQuestion = remember(messages, isClaudeChat, isOpenCodeChat, isCodexChat) {
+            val pendingQuestion = remember(messages, currentConv?.agent, isClaudeChat, isOpenCodeChat, isCodexChat, isDshChat, isZcodeChat) {
                 com.example.gemini.ui.agents.findPendingQuestion(
                     currentConv?.agent ?: com.example.gemini.domain.model.AgentKind.AGY,
                     messages
@@ -2642,7 +2621,6 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
-                                            com.example.gemini.domain.model.AgentKind.SEARCH -> "Search"
                                         }
                                         com.example.gemini.ui.components.EngineWarmingUpView(agentName = activeWarmAgent)
                                     }
@@ -2655,8 +2633,7 @@ fun ChatScreen(
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
                                 (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) ||
                                 (isZcodeChat && zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.READY) ||
-                                (isApiKeyChat && directApiConfigured.isEmpty()) ||
-                                (isSearchChat && searchState.status != com.example.gemini.data.agent.aimode.SearchStatus.READY)
+                                (isApiKeyChat && directApiConfigured.isEmpty())
                             if (isAuraHome && !needsAgentSetup) {
                                 com.example.gemini.ui.home.AuraChatWelcome(
                                     onPromptSelected = { prompt ->
@@ -2784,45 +2761,12 @@ fun ChatScreen(
                                         secondaryLabel = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING) null else "Server logs",
                                         onSecondary = { overlay.showLocalServerOutputDialog = true }
                                     )
-                                } else if (isSearchChat && searchState.status != com.example.gemini.data.agent.aimode.SearchStatus.READY) {
-                                    com.example.gemini.ui.agents.AgentSetupPrompt(
-                                        agent = com.example.gemini.domain.model.AgentKind.SEARCH,
-                                        title = when (searchState.status) {
-                                            com.example.gemini.data.agent.aimode.SearchStatus.LOADING -> "Loading Search AI Mode…"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_SIGNIN -> "Sign in to Google Search"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_VERIFY -> "Verify Google Search in browser"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.ERROR -> "Search page error"
-                                            else -> "Connect Google Search AI Mode"
-                                        },
-                                        message = searchEntry?.detail ?: "Sign in once in the embedded browser to run Google Search AI Mode inside Aura.",
-                                        statusColor = searchEntry?.color,
-                                        actionLabel = when (searchState.status) {
-                                            com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_SIGNIN -> "Sign in"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_VERIFY -> "Verify"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.ERROR -> "Retry"
-                                            com.example.gemini.data.agent.aimode.SearchStatus.IDLE -> "Connect"
-                                            else -> null
-                                        },
-                                        onAction = {
-                                            when (searchState.status) {
-                                                com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_SIGNIN,
-                                                com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_VERIFY ->
-                                                    com.example.gemini.ui.aimode.openSearchSignIn(searchPageUrl, searchBackend)
-                                                else -> searchBackend.retryConnections()
-                                            }
-                                        },
-                                        secondaryLabel = "Search Settings",
-                                        onSecondary = {
-                                            overlay.openSearchSettings = true
-                                            overlay.showSettingsDialog = true
-                                        }
-                                    )
                                 } else if (com.example.gemini.ui.dsh.isDshChatOnScreen() && com.example.gemini.ui.dsh.dshStateOnScreen() != com.example.gemini.data.agent.dsh.DshState.READY) {
                                     com.example.gemini.ui.dsh.DshSetupPromptOnScreen(
                                         entry = agentEntries.firstOrNull { it.agent == com.example.gemini.domain.model.AgentKind.DSH },
                                         onServerLogs = { overlay.showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || isSearchChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -2838,30 +2782,6 @@ fun ChatScreen(
                                         com.example.gemini.ui.jarvis.JarvisChatWelcome { example ->
                                             inputState.setTextAndPlaceCursorAtEnd(example)
                                         }
-                                    } else if (isSearchChat) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Search,
-                                            contentDescription = null,
-                                            tint = com.example.gemini.ui.components.SearchAccent,
-                                            modifier = Modifier.size(40.dp)
-                                        )
-                                        Spacer(modifier = Modifier.height(12.dp))
-                                        Text(
-                                            text = "Ask Google Search AI Mode",
-                                            fontSize = 20.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            textAlign = TextAlign.Center
-                                        )
-                                        Spacer(modifier = Modifier.height(6.dp))
-                                        Text(
-                                            text = "Search with sources, Create images, or open Canvas right inside Aura.",
-                                            fontSize = 13.sp,
-                                            lineHeight = 18.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                            textAlign = TextAlign.Center,
-                                            modifier = Modifier.padding(horizontal = 16.dp)
-                                        )
                                     } else if (com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
                                             conv = currentConv,
                                             knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
@@ -2949,9 +2869,10 @@ fun ChatScreen(
                             navBottomPadding + 132.dp
                         }
 
+                        val hasDockedQuestionPanel = pendingQuestion != null && !auraHomeVoice
                         CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalDensity provides customDensity,
-                            com.example.gemini.ui.components.LocalQuestionPanelActive provides true,
+                            com.example.gemini.ui.components.LocalQuestionPanelActive provides hasDockedQuestionPanel,
                             com.example.gemini.ui.components.LocalChatWebViewCache provides chatWebViewCache
                         ) {
                                 val chatBounce = com.example.gemini.ui.components.rememberBouncyLazyScroll(listState)
@@ -3156,7 +3077,7 @@ fun ChatScreen(
                                     if (showWorkingRow) {
                                         item(key = "working_spinner", contentType = "working_spinner") {
                                             com.example.gemini.ui.components.AgentWorkingSpinner(
-                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (isZcodeChat) com.example.gemini.ui.components.ZcodeAccent else if (isSearchChat) com.example.gemini.ui.components.SearchAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
+                                                color = if (isClaudeChat) com.example.gemini.ui.components.ClaudeAccent else if (isOpenCodeChat) com.example.gemini.ui.components.OpenCodeAccent else if (isCodexChat) com.example.gemini.ui.components.CodexAccent else if (isZcodeChat) com.example.gemini.ui.components.ZcodeAccent else if (com.example.gemini.ui.dsh.isDshChatOnScreen()) com.example.gemini.ui.components.DshAccent else com.example.gemini.ui.components.AgyAccent,
                                                 compacting = (isClaudeChat && claudeCompacting) || (isAgyChat && agyCompacting),
                                                 // leaves in the frame the reply's footer arrives, which fades in in its place
                                                 modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = null, fadeOutSpec = null)
@@ -3179,6 +3100,7 @@ fun ChatScreen(
                     isDrawerOpen,
                     overlay.showCustomizeScreen,
                     overlay.showImagesGalleryScreen,
+                    overlay.showAbilityScreen,
                     pendingQuestion
                 ) {
                     derivedStateOf {
@@ -3191,6 +3113,7 @@ fun ChatScreen(
                             !isDrawerOpen &&
                             !overlay.showCustomizeScreen &&
                             !overlay.showImagesGalleryScreen &&
+                            !overlay.showAbilityScreen &&
                             pendingQuestion == null
                     }
                 }
@@ -3562,70 +3485,6 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Search (AI Mode) inline error / guard feedback when chat already has messages
-                    AnimatedVisibility(
-                        visible = isSearchChat && !auraHomeVoice && !conversationError.isNullOrBlank() && messages.isNotEmpty(),
-                        enter = fadeIn() + expandVertically(),
-                        exit = fadeOut() + shrinkVertically()
-                    ) {
-                        val searchErr = conversationError.orEmpty()
-                        val needsSearchAuth = searchErr.contains("sign in", ignoreCase = true)
-                        val needsSearchVerify = searchErr.contains("captcha", ignoreCase = true) || searchErr.contains("verify", ignoreCase = true)
-                        Surface(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 3.dp),
-                            shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ErrorOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = searchErr,
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 4,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                TextButton(
-                                    onClick = {
-                                        when {
-                                            needsSearchAuth || needsSearchVerify ->
-                                                com.example.gemini.ui.aimode.openSearchSignIn(searchPageUrl, searchBackend)
-                                            else -> searchBackend.retryConnections()
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text(
-                                        text = when {
-                                            needsSearchAuth -> "Sign in"
-                                            needsSearchVerify -> "Verify"
-                                            else -> "Retry"
-                                        },
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                        }
-                    }
-
                     // Dynamic Bridge / Project / Model Initialization Banner
                     AnimatedVisibility(
                     visible = isAgyChat && !bridgeStatusMessage.isNullOrBlank(),
@@ -3876,16 +3735,6 @@ fun ChatScreen(
                         }
                     )
                 }
-                if (isSearchChat && !auraHomeVoice) {
-                    com.example.gemini.ui.aimode.SearchControlsStrip(
-                        backend = searchBackend,
-                        onOpenModelSheet = { overlay.showModelSelector = true },
-                        onOpenSettings = {
-                            overlay.openSearchSettings = true
-                            overlay.showSettingsDialog = true
-                        }
-                    )
-                }
                 if (isZcodeChat && !auraHomeVoice) {
                     com.example.gemini.ui.zcode.ZcodeApprovalPanel(backend = zcodeBackend)
                     if (messages.isNotEmpty() && !serverRestarting) {
@@ -3958,9 +3807,8 @@ fun ChatScreen(
                             else if (isOpenCodeChat) !openCodeState.isBlocking
                             else if (isClaudeChat) !claudeState.isBlocking
                             else if (isApiKeyChat) directApiConfigured.isNotEmpty()
-                            else if (isSearchChat) searchState.status != com.example.gemini.data.agent.aimode.SearchStatus.ERROR
                             else systemConnectionState.canSend,
-                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isSearchChat) (searchState.status != com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_SIGNIN && searchState.status != com.example.gemini.data.agent.aimode.SearchStatus.NEEDS_VERIFY) else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
                             com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "Open Aura IDE is not installed yet. See Settings → Open Aura IDE."
                             com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use Open Aura IDE."
@@ -3982,7 +3830,6 @@ fun ChatScreen(
                             com.example.gemini.data.agent.claude.ClaudeStatus.BRIDGE_OUTDATED -> "Restart the local server to use Claude Code."
                             else -> "The local server is offline. Start it to send messages."
                         } else if (isApiKeyChat) "Add an API key in Keys & Endpoints to send messages."
-                        else if (isSearchChat) (searchState.error ?: "Google Search AI Mode failed to load. Open Search Settings to reload.")
                         else "Server is offline. Start the server to send messages.",
                         selectedModel = currentModel,
                         quota = currentQuota,
@@ -4260,7 +4107,10 @@ fun ChatScreen(
                         visible = pendingQuestion != null && !auraHomeVoice,
                         enter = slideInVertically { it } + fadeIn(),
                         exit = slideOutVertically { it } + fadeOut(),
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                     ) {
                         pendingQuestion?.let { q ->
                             com.example.gemini.ui.agents.AgentQuestionPanel(
@@ -4295,7 +4145,10 @@ fun ChatScreen(
                         visible = pendingQuestion != null && !auraHomeVoice,
                         enter = slideInVertically { it } + fadeIn(),
                         exit = slideOutVertically { it } + fadeOut(),
-                        modifier = Modifier.align(Alignment.BottomCenter)
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .windowInsetsPadding(WindowInsets.imeAnimationTarget)
                     ) {
                         pendingQuestion?.let { q ->
                             com.example.gemini.ui.agents.AgentQuestionPanel(

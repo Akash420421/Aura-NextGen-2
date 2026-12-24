@@ -833,7 +833,6 @@ object JarvisMcp {
         "dsh", "open aura ide", "open aura" -> AgentKind.DSH
         "zcode" -> AgentKind.ZCODE
         "api_key", "apikey", "api" -> AgentKind.API_KEY
-        "search", "ai_mode", "aimode", "ai_studio", "aistudio", "ai studio" -> AgentKind.SEARCH
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
 
@@ -857,7 +856,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.SEARCH -> "Search"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
@@ -1384,7 +1383,6 @@ object JarvisMcp {
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
-        AgentKind.SEARCH -> vm.searchBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
 
@@ -1410,7 +1408,6 @@ object JarvisMcp {
             if ((which == "all" || which == "dsh") && AgentKind.DSH in vm.enabledAgents.value) section("dsh", AgentKind.DSH, vm.dshBackend.selectedModelId.value)
             if ((which == "all" || which == "zcode") && AgentKind.ZCODE in vm.enabledAgents.value) section("zcode", AgentKind.ZCODE, vm.zcodeBackend.selectedModelId.value)
             if ((which == "all" || which == "api_key" || which == "apikey") && AgentKind.API_KEY in vm.enabledAgents.value) section("api_key", AgentKind.API_KEY, vm.directApiBackend.selectedModelId.value)
-            if ((which == "all" || which == "search" || which == "ai_mode" || which == "ai_studio" || which == "aistudio") && AgentKind.SEARCH in vm.enabledAgents.value) section("search", AgentKind.SEARCH, vm.searchBackend.selectedModelId.value)
             put("jarvis_chat_model", JarvisPreferences.modelId.value.ifBlank { "default" })
         })
     }
@@ -1513,22 +1510,34 @@ object JarvisMcp {
     private val settings: List<Setting> by lazy {
         listOf(
             // ---- app (only when the user allowed it)
-            Setting("theme_mode", "Permanent Light Porcelain theme is locked.", "LIGHT", false,
-                get = { "LIGHT" },
-                set = { "Permanent Light Porcelain theme is locked." }),
-            Setting("theme", "Permanent Light Porcelain theme is locked.", "antigem_light", false,
-                get = { "${com.example.gemini.theme.ThemeManager.current.id} (${com.example.gemini.theme.ThemeManager.current.name}, light)" },
-                set = { "Permanent Light Porcelain theme is locked." }),
+            Setting("theme_mode", "App theme mode", "LIGHT|DARK|SYSTEM", false,
+                get = { com.example.gemini.theme.ThemeManager.mode() },
+                set = { v ->
+                    val norm = v.trim().uppercase()
+                    if (norm in setOf("LIGHT", "DARK", "SYSTEM", "AUTO")) {
+                        com.example.gemini.theme.ThemeManager.setMode(norm)
+                        null
+                    } else "Use LIGHT, DARK, or SYSTEM."
+                }),
+            Setting("theme", "Active theme", "id or name", false,
+                get = { "${com.example.gemini.theme.ThemeManager.current.id} (${com.example.gemini.theme.ThemeManager.current.name})" },
+                set = { v ->
+                    val found = com.example.gemini.theme.ThemeManager.find(v)
+                    if (found != null) {
+                        com.example.gemini.theme.ThemeManager.select(found, switchMode = true)
+                        null
+                    } else "Theme not found."
+                }),
             Setting("chat_font_scale", "Chat text size", "0.8-1.6", false, get = { vm.chatFontScale.first() }, set = { v ->
                 v.trim().removeSuffix("x").toFloatOrNull()?.let { vm.setChatFontScale(it.coerceIn(0.8f, 1.6f)); null } ?: "Not a number."
             }),
             bool("group_chats_by_workspace", "Group the chat list by project", false, { vm.groupChatsByWorkspace.value }, { vm.setGroupChatsByWorkspace(it) }),
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
-            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|search|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "search", "ai_mode", "aimode", "ai_studio", "aistudio" -> AgentKind.SEARCH; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+            Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
-                    a == null -> "Use claude, agy, opencode, codex, dsh, zcode, search or api_key."
+                    a == null -> "Use claude, agy, opencode, codex, dsh, zcode or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."
                     else -> { vm.setNewChatAgent(a); null }
                 }

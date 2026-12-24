@@ -36,6 +36,12 @@ object ThemeManager {
         private set
     var darkId by mutableStateOf(BuiltInThemes.DARK_DEFAULT)
         private set
+    /** Active theme mode: "LIGHT" (pure white), "DARK" (pure black), or "SYSTEM". */
+    var modeState by mutableStateOf("LIGHT")
+        private set
+    /** Use true AMOLED pure black (#000000) surfaces when dark mode is active. */
+    var pureBlackDark by mutableStateOf(true)
+        private set
     /** Whether the screen shows the dark side right now (set by GeminiTheme). */
     var isDark by mutableStateOf(false)
         private set
@@ -51,16 +57,23 @@ object ThemeManager {
         val p = context.applicationContext.getSharedPreferences("app_themes", Context.MODE_PRIVATE)
         prefs = p
         customThemes = runCatching { parseList(p.getString("custom", null)) }.getOrDefault(emptyList())
-        // #22 Permanent Light Porcelain Theme Lock
-        lightId = BuiltInThemes.LIGHT_DEFAULT
-        darkId = BuiltInThemes.DARK_DEFAULT
-        isDark = false
+        lightId = p.getString("light_id", BuiltInThemes.LIGHT_DEFAULT) ?: BuiltInThemes.LIGHT_DEFAULT
+        darkId = p.getString("dark_id", BuiltInThemes.DARK_DEFAULT) ?: BuiltInThemes.DARK_DEFAULT
+        val savedMode = p.getString("theme_mode", "LIGHT")?.uppercase() ?: "LIGHT"
+        modeState = if (savedMode in setOf("LIGHT", "DARK", "SYSTEM")) savedMode else "LIGHT"
+        pureBlackDark = p.getBoolean("pure_black_dark", true)
+        isDark = when (modeState) {
+            "DARK" -> true
+            "LIGHT" -> false
+            else -> p.getString("last_dark", "0") == "1"
+        }
         cachedColors = null
-        p.edit()
-            .putString("light_id", BuiltInThemes.LIGHT_DEFAULT)
-            .putString("last_dark", "0")
-            .apply()
-        syncSystemNightMode("LIGHT")
+        syncSystemNightMode(modeState)
+    }
+
+    fun clearCache() {
+        synchronized(this) { cache.clear() }
+        cachedColors = null
     }
 
     // ---------------------------------------------------------------- reading
@@ -159,43 +172,71 @@ object ThemeManager {
 
     // ---------------------------------------------------------------- changing
 
-    /** Called by GeminiTheme with the side the app shows (locked to Light Porcelain). */
-    fun setEffectiveDark(@Suppress("UNUSED_PARAMETER") dark: Boolean) {
-        if (isDark) {
-            isDark = false
+    /** Called by GeminiTheme with the side the app shows right now. */
+    fun setEffectiveDark(dark: Boolean) {
+        if (isDark != dark) {
+            isDark = dark
             cachedColors = null
-            prefs?.edit()?.putString("last_dark", "0")?.apply()
+            prefs?.edit()?.putString("last_dark", if (dark) "1" else "0")?.apply()
         }
     }
 
-    /**
-     * Permanent Light Porcelain Theme Lock: switches always resolve to built-in Light Porcelain.
-     */
-    fun select(@Suppress("UNUSED_PARAMETER") theme: AppTheme, @Suppress("UNUSED_PARAMETER") switchMode: Boolean = true): String? {
-        lightId = BuiltInThemes.LIGHT_DEFAULT
-        isDark = false
+    fun setPureBlackDark(enabled: Boolean) {
+        pureBlackDark = enabled
         cachedColors = null
-        prefs?.edit()
-            ?.putString("light_id", BuiltInThemes.LIGHT_DEFAULT)
-            ?.putString("last_dark", "0")
-            ?.apply()
-        setMode("LIGHT")
+        synchronized(this) { cache.clear() }
+        prefs?.edit()?.putBoolean("pure_black_dark", enabled)?.apply()
+    }
+
+    /**
+     * Selects a theme for its light or dark slot and optionally switches the active mode to match it.
+     */
+    fun select(theme: AppTheme, switchMode: Boolean = true): String? {
+        if (theme.dark) {
+            darkId = theme.id
+            prefs?.edit()?.putString("dark_id", darkId)?.apply()
+        } else {
+            lightId = theme.id
+            prefs?.edit()?.putString("light_id", lightId)?.apply()
+        }
+        if (switchMode) {
+            setMode(if (theme.dark) "DARK" else "LIGHT")
+        }
+        cachedColors = null
+        synchronized(this) { cache.clear() }
         return null
     }
 
-    /** The app's theme mode is permanently locked to "LIGHT" (Light Porcelain). */
-    fun setMode(@Suppress("UNUSED_PARAMETER") mode: String) {
+    /** Sets the theme mode ("LIGHT", "DARK", or "SYSTEM"). */
+    fun setMode(mode: String) {
+        val norm = when (mode.trim().uppercase()) {
+            "DARK" -> "DARK"
+            "SYSTEM", "AUTO" -> "SYSTEM"
+            else -> "LIGHT"
+        }
+        modeState = norm
+        when (norm) {
+            "DARK" -> isDark = true
+            "LIGHT" -> isDark = false
+        }
+        cachedColors = null
+        prefs?.edit()?.putString("theme_mode", norm)?.putString("last_dark", if (isDark) "1" else "0")?.apply()
+        syncSystemNightMode(norm)
         val ctx = appContext ?: return
-        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode("LIGHT") } }
+        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode(norm) } }
     }
 
     /**
-     * Tells Android the app's own light / dark mode (Android 12+), locked to MODE_NIGHT_NO for Light Porcelain.
+     * Tells Android the app's own light / dark mode (Android 12+).
      */
-    fun syncSystemNightMode(@Suppress("UNUSED_PARAMETER") mode: String) {
+    fun syncSystemNightMode(mode: String?) {
         val ctx = appContext ?: return
         if (android.os.Build.VERSION.SDK_INT < 31) return
-        val want = android.app.UiModeManager.MODE_NIGHT_NO
+        val want = when (mode?.uppercase()) {
+            "DARK" -> android.app.UiModeManager.MODE_NIGHT_YES
+            "SYSTEM", "AUTO" -> android.app.UiModeManager.MODE_NIGHT_AUTO
+            else -> android.app.UiModeManager.MODE_NIGHT_NO
+        }
         if (prefs?.getInt("app_night_mode", -1) == want) return
         runCatching {
             ctx.getSystemService(android.app.UiModeManager::class.java)?.setApplicationNightMode(want)
@@ -203,7 +244,8 @@ object ThemeManager {
         }
     }
 
-    fun mode(): String = "LIGHT"
+    /** Returns the current theme mode string ("LIGHT", "DARK", or "SYSTEM"). */
+    fun mode(): String = modeState
 
     /** Adds or replaces a custom theme. */
     fun saveCustom(theme: AppTheme): AppTheme {

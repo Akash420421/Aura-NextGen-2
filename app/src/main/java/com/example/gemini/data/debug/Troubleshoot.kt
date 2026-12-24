@@ -278,7 +278,6 @@ object Troubleshoot {
         AgentKind.DSH -> "Open Aura IDE"
         AgentKind.ZCODE -> "ZCode"
         AgentKind.API_KEY -> "API key"
-        AgentKind.SEARCH -> "Search"
     }
 
     private fun networkSection(context: Context, f: Facts): Section {
@@ -786,7 +785,6 @@ object Troubleshoot {
                 AgentKind.DSH -> Kind.DSH
                 AgentKind.ZCODE -> Kind.AGY
                 AgentKind.API_KEY -> Kind.AGY
-                AgentKind.SEARCH -> Kind.AGY
             }
             Section(
                 kindOf,

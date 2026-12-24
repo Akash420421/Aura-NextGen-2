@@ -27,9 +27,12 @@ import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.material.icons.outlined.Psychology
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SwapHoriz
 import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -169,10 +172,32 @@ fun AttachmentSelectorBottomSheet(
                     )
                 }
 
-                // Dynamic Agent Preference Selector Row (reads from AgentKind.entries so new agents appear automatically)
+                // Dynamic Agent Preference Selector Row: "Switch" cycles directly through enabled agents (no dropdown popup)
                 val tierTitle = agentKind.tierTitle
                 val tierSubtitle = agentKind.tierSubtitle
-                var isTierExpanded by remember { mutableStateOf(false) }
+                val enabledSwitchList = remember(agentKind, showLegacyAgents, enabledAgents) {
+                    com.example.gemini.domain.model.AgentKind.switcherOptions(
+                        current = agentKind,
+                        showLegacy = showLegacyAgents,
+                        enabled = enabledAgents
+                    )
+                }
+                val canSwitchAgent = enabledSwitchList.size > 1 && onSelectAgentTier != null
+                var switchRotationTarget by remember { mutableFloatStateOf(0f) }
+                val switchIconRotation by animateFloatAsState(
+                    targetValue = switchRotationTarget,
+                    animationSpec = tween(durationMillis = 320),
+                    label = "switch_agent_spin"
+                )
+                val cycleAgent: () -> Unit = {
+                    if (canSwitchAgent) {
+                        val idx = enabledSwitchList.indexOf(agentKind)
+                        val next = enabledSwitchList[(idx + 1) % enabledSwitchList.size]
+                        switchRotationTarget += 180f
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        onSelectAgentTier?.invoke(next)
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(14.dp))
 
@@ -184,137 +209,72 @@ fun AttachmentSelectorBottomSheet(
                     color = Color(0xFFF7F7F5),
                     border = BorderStroke(1.dp, Color(0xFFE6E5E1))
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = canSwitchAgent, onClick = cycleAgent)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { isTierExpanded = !isTierExpanded }
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF171717)),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF171717)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = agentTierIcon(agentKind),
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Preference · $tierTitle",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF171717),
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = tierSubtitle,
-                                    fontSize = 11.5.sp,
-                                    color = Color(0xFF737373),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                            Icon(
+                                imageVector = agentTierIcon(agentKind),
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Preference · $tierTitle",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color(0xFF171717),
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = tierSubtitle,
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF737373),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (canSwitchAgent) {
                             Surface(
-                                onClick = { isTierExpanded = !isTierExpanded },
+                                onClick = cycleAgent,
                                 shape = RoundedCornerShape(50),
                                 color = Color.White,
                                 border = BorderStroke(1.dp, Color(0xFFD6D5D0))
                             ) {
-                                Text(
-                                    text = if (isTierExpanded) "Done" else "Change",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF171717),
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-
-                        AnimatedVisibility(visible = isTierExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 12.dp, end = 12.dp, bottom = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                val tiers = remember(agentKind, showLegacyAgents) {
-                                    com.example.gemini.domain.model.AgentKind.switcherOptions(
-                                        current = agentKind,
-                                        showLegacy = showLegacyAgents
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.SwapHoriz,
+                                        contentDescription = null,
+                                        tint = Color(0xFF171717),
+                                        modifier = Modifier
+                                            .size(15.dp)
+                                            .graphicsLayer { rotationZ = switchIconRotation }
                                     )
-                                }
-                                tiers.forEach { kind ->
-                                    val selected = kind == agentKind
-                                    val needsEnable = enabledAgents.isNotEmpty() && kind !in enabledAgents
-                                    Surface(
-                                        onClick = {
-                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            onSelectAgentTier?.invoke(kind)
-                                            isTierExpanded = false
-                                            onDismiss()
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = if (selected) Color.White else Color.Transparent,
-                                        border = if (selected) BorderStroke(1.dp, Color(0xFF171717)) else BorderStroke(1.dp, Color(0xFFE6E5E1))
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = agentTierIcon(kind),
-                                                contentDescription = null,
-                                                tint = if (selected) Color(0xFF171717) else Color(0xFF525252),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(10.dp))
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = kind.tierTitle,
-                                                    fontSize = 13.5.sp,
-                                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                                    color = Color(0xFF171717)
-                                                )
-                                                Text(
-                                                    text = kind.tierSubtitle,
-                                                    fontSize = 11.5.sp,
-                                                    color = Color(0xFF737373)
-                                                )
-                                            }
-                                            if (needsEnable && !selected) {
-                                                Text(
-                                                    text = "Add",
-                                                    fontSize = 10.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF525252),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(6.dp))
-                                                        .background(Color(0xFFEAE9E4))
-                                                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                                                )
-                                            } else if (selected) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(8.dp)
-                                                        .clip(CircleShape)
-                                                        .background(Color(0xFF171717))
-                                                )
-                                            }
-                                        }
-                                    }
+                                    Text(
+                                        text = "Switch",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF171717)
+                                    )
                                 }
                             }
                         }
@@ -577,5 +537,4 @@ private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): Imag
     com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
     com.example.gemini.domain.model.AgentKind.ZCODE -> Icons.Outlined.Bolt
     com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
-    com.example.gemini.domain.model.AgentKind.SEARCH -> Icons.Outlined.Search
 }
