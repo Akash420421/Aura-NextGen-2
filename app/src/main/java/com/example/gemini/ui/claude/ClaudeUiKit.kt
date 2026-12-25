@@ -149,8 +149,9 @@ fun ControlChip(
     onLongClickLabel: String? = null,
     onClick: (() -> Unit)? = null
 ) {
-    val monoContent = Color(0xFF171717)
-    val monoSubtle = Color(0xFF525252)
+    val isDark = isAppInDarkTheme()
+    val monoContent = if (isDark) Color(0xFFEDEDED) else Color(0xFF171717)
+    val monoSubtle = if (isDark) Color(0xFFB5B5B5) else Color(0xFF525252)
     val tintColor = if (highlighted) monoContent else monoSubtle
     Surface(
         modifier = modifier
@@ -168,9 +169,9 @@ fun ControlChip(
                 }
             ),
         shape = RoundedCornerShape(14.dp),
-        color = if (highlighted) Color(0xFFF3F3F1) else Color.White,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, if (highlighted) Color(0xFFD0CFC9) else Color(0xFFE6E5E1))
+        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White,
+        shadowElevation = if (isDark) 0.dp else 2.dp,
+        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE6E5E1))
     ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) {

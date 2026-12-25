@@ -91,6 +91,7 @@ import com.example.gemini.ui.claude.ClaudeCard
 import com.example.gemini.ui.claude.ControlChip
 import com.example.gemini.theme.QuotaGreen
 import com.example.gemini.ui.components.DirectApiAccent
+import com.example.gemini.ui.icons.AuraIcons
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.launch
@@ -191,95 +192,115 @@ fun ApiKeySettingsScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        ClaudeCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                AgentMark(AgentKind.API_KEY, size = 40.dp)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("API Key Providers", fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
-                    Text(
-                        if (configuredIds.isEmpty()) "No API keys configured yet"
-                        else "${configuredIds.size} configured · ${models.size} active models",
-                        fontSize = 12.sp,
-                        color = if (configuredIds.isNotEmpty()) DirectApiAccent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
+        Text(
+            text = "Account",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(AuraIcons.Key, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("API Key Providers", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = AuraIcons.Ink)
+                        Text(
+                            if (configuredIds.isEmpty()) "No API keys configured yet"
+                            else "${configuredIds.size} configured · ${models.size} active models",
+                            fontSize = 12.5.sp,
+                            color = AuraIcons.Muted
+                        )
+                    }
                 }
-            }
-            Spacer(Modifier.height(8.dp))
-            Text(
-                "Direct HTTPS streaming with Keystore-encrypted keys.",
-                fontSize = 12.sp,
-                lineHeight = 16.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-            )
-            Spacer(Modifier.height(10.dp))
-            val catalogCountLabel = if (catalogProviders.isNotEmpty()) "${catalogProviders.size}+" else "329+"
-            Button(
-                onClick = { showCatalogSheet = true },
-                shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = DirectApiAccent, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Outlined.Search, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("Browse $catalogCountLabel providers", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    prefillCustomProvider = null
-                    showAddDialog = true
-                },
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp), tint = DirectApiAccent)
-                Spacer(Modifier.width(6.dp))
-                Text("Add custom endpoint", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurface)
+                Text(
+                    "Direct HTTPS streaming with Keystore-encrypted keys.",
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.5.sp,
+                    color = AuraIcons.Muted
+                )
+                val catalogCountLabel = if (catalogProviders.isNotEmpty()) "${catalogProviders.size}+" else "329+"
+                Button(
+                    onClick = { showCatalogSheet = true },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AuraIcons.Ink, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(AuraIcons.Search, null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Browse $catalogCountLabel providers", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = {
+                        prefillCustomProvider = null
+                        showAddDialog = true
+                    },
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(0.9.dp, Color(0xFFD9D9D6)),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(AuraIcons.Plus, null, modifier = Modifier.size(17.dp), tint = AuraIcons.Ink)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Add custom endpoint", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AuraIcons.Ink)
+                }
             }
         }
 
         Surface(
             onClick = onOpenClaudeCode,
-            shape = RoundedCornerShape(16.dp),
-            color = Color(0xFFFFF8F3),
-            border = BorderStroke(1.dp, Color(0xFFF3D8C7)),
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                AgentMark(AgentKind.CLAUDE, size = 32.dp)
-                Spacer(Modifier.width(12.dp))
+                Icon(AuraIcons.Code, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         "Have a Claude Pro or Max subscription?",
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        color = Color(0xFF1A1A1A)
+                        fontSize = 14.5.sp,
+                        color = AuraIcons.Ink
                     )
                     Text(
                         "Use Claude Code OAuth instead of a paid API key.",
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.5.sp,
-                        color = Color(0xFF6B5344)
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = AuraIcons.Muted
                     )
                 }
                 Spacer(Modifier.width(6.dp))
                 Icon(
-                    Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    AuraIcons.ChevronRight,
                     contentDescription = "Open Claude Code",
-                    tint = Color(0xFFB45309),
-                    modifier = Modifier.size(20.dp)
+                    tint = AuraIcons.Muted,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }
+
+        Text(
+            text = "Providers",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp, top = 4.dp)
+        )
 
         providers.forEach { provider ->
             val hasKey = provider.id in configuredIds

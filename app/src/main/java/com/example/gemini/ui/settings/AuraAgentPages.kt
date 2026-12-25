@@ -204,17 +204,14 @@ internal fun AuraAgyAccountPage(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(ClaudeAccent.copy(alpha = 0.14f)),
+                        modifier = Modifier.size(36.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.AccountCircle,
+                            imageVector = com.example.gemini.ui.icons.AuraIcons.User,
                             contentDescription = null,
-                            tint = ClaudeAccent,
-                            modifier = Modifier.size(26.dp)
+                            tint = com.example.gemini.ui.icons.AuraIcons.Ink,
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -272,7 +269,7 @@ internal fun AuraAgyAccountPage(
                     colors = ButtonDefaults.buttonColors(containerColor = ClaudeAccent, contentColor = Color.White),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(com.example.gemini.ui.icons.AuraIcons.Teams, contentDescription = null, modifier = Modifier.size(19.dp))
                     Spacer(Modifier.width(8.dp))
                     Text("Manage Saved Accounts", fontWeight = FontWeight.SemiBold)
                 }
@@ -324,7 +321,7 @@ internal fun AuraAgyProviderPage(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Key, contentDescription = null, tint = ClaudeAccent, modifier = Modifier.size(20.dp))
+                    Icon(com.example.gemini.ui.icons.AuraIcons.Key, contentDescription = null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(21.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(

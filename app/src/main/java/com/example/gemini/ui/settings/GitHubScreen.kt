@@ -110,17 +110,15 @@ private fun GitHubStatusCard(state: GitHubManager.State, cardBg: Color, cardBord
                     modifier = Modifier.size(52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
                 )
             } else {
-                val tint = if (state.signedIn) QuotaGreen else MaterialTheme.colorScheme.onSurface
-                val bgAlpha = if (state.signedIn) 0.12f else 0.08f
                 Box(
-                    Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)).background(tint.copy(alpha = bgAlpha)),
+                    Modifier.size(36.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         painter = painterResource(R.drawable.ic_github_mark),
                         contentDescription = "GitHub",
-                        tint = tint,
-                        modifier = Modifier.size(28.dp)
+                        tint = com.example.gemini.ui.icons.AuraIcons.Ink,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }

@@ -5,15 +5,13 @@ import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.outlined.Download
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -28,19 +26,76 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.gemini.R
 import com.example.gemini.data.jarvis.JarvisPreferences
-import com.example.gemini.data.jarvis.JarvisVoice
 import com.example.gemini.data.jarvis.ShakeWakeDetector
 import com.example.gemini.data.memory.AgentMemory
 import com.example.gemini.data.voice.AgyVoicePreferences
+import com.example.gemini.theme.QuotaGreen
 import com.example.gemini.ui.browser.mcp.LightpandaManager
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import com.example.gemini.ui.icons.AuraIcons
 import com.example.gemini.ui.settings.search.searchableSetting
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Settings -> Account -> Capabilities:
- * Manages persistent memory, Lightpanda headless fast browser binary, Plan-First browser mode,
- * and execution capabilities.
+ * Category 1 -> Memory & Instructions:
+ * Consolidates Agent Memory & History, Commands & Instructions (with per-agent custom prompts),
+ * and Slash Commands in one clean screen.
+ */
+@Composable
+fun MemoryAndInstructionsSubScreen(
+    cardBg: Color,
+    cardBorder: BorderStroke,
+    onNavigate: (SettingsSection) -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(context) {
+        com.example.gemini.data.agent.AgentSystemPrompts.init(context)
+    }
+    val memoryOn by AgentMemory.enabled.collectAsState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .bouncyVerticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        SettingsRowGroup(
+            items = listOf(
+                SettingsRowItem(
+                    AuraIcons.Memory,
+                    AuraIcons.Ink,
+                    "Agent Memory & History",
+                    if (memoryOn) "On" else "Off"
+                ) { onNavigate(SettingsSection.AGENT_MEMORY) },
+                SettingsRowItem(
+                    AuraIcons.Commands,
+                    AuraIcons.Ink,
+                    "Commands & Instructions"
+                ) { onNavigate(SettingsSection.GLOBAL_CONTEXT) },
+                SettingsRowItem(
+                    AuraIcons.SlashCommand,
+                    AuraIcons.Ink,
+                    "Slash Commands"
+                ) { onNavigate(SettingsSection.SLASH_COMMANDS) }
+            ),
+            cardBg = Color.White
+        )
+        Text(
+            "Custom system prompt",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp)
+        )
+        com.example.gemini.ui.agents.AgentSystemPromptEditorCard()
+    }
+}
+
+/**
+ * Category 1 -> Capabilities & Plugins:
+ * Core controls (memory across chats, Plan-First browser, Lightpanda) + Extensions
+ * (Universal MCP Servers, Skills & Plugins, WebView Extensions / Custom Plugins).
  */
 @Composable
 fun CapabilitiesSubScreen(
@@ -65,10 +120,17 @@ fun CapabilitiesSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
+        Text(
+            "Core Controls",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp)
+        )
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cardBg,
-            border = cardBorder
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -80,14 +142,14 @@ fun CapabilitiesSubScreen(
                     )
                 ) {
                     CapabilityToggleRow(
-                        icon = Icons.Outlined.Psychology,
+                        icon = AuraIcons.Memory,
                         title = "Memory across chats",
                         subtitle = "Remember preferences, projects, and user details cleanly across conversations.",
                         checked = memoryOn,
                         onCheckedChange = { AgentMemory.setEnabled(it) }
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
+                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CAPABILITIES,
@@ -97,7 +159,7 @@ fun CapabilitiesSubScreen(
                     )
                 ) {
                     CapabilityToggleRow(
-                        icon = Icons.Outlined.Route,
+                        icon = AuraIcons.Checkpoints,
                         title = "Plan-First Browser Control",
                         subtitle = "Build a structured step-by-step browser plan and verify each step before acting.",
                         checked = planFirstOn,
@@ -109,9 +171,9 @@ fun CapabilitiesSubScreen(
 
         // Lightpanda Optional Headless Browser Engine (on-demand download, zero APK bloat)
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = cardBg,
-            border = cardBorder,
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
             modifier = Modifier.searchableSetting(
                 SettingsSection.CAPABILITIES,
                 "Fast Headless Web Engine",
@@ -120,22 +182,14 @@ fun CapabilitiesSubScreen(
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Outlined.TravelExplore, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-                    }
-                    Spacer(Modifier.width(12.dp))
+                    Icon(AuraIcons.Globe, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                    Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
                             "Fast Headless Web Engine",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = AuraIcons.Ink
                         )
                         val stText = when (val st = installState) {
                             is LightpandaManager.InstallState.Installed -> "Installed · Ready for MCP & scraping"
@@ -143,14 +197,14 @@ fun CapabilitiesSubScreen(
                             is LightpandaManager.InstallState.Error -> "Error: ${st.message}"
                             LightpandaManager.InstallState.NotInstalled -> "Not installed · Optional on-demand download"
                         }
-                        Text(stText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(stText, fontSize = 12.sp, color = AuraIcons.Muted)
                     }
                 }
                 Text(
                     "Optional headless web engine for fast search and DOM scraping via MCP.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = AuraIcons.Muted
                 )
                 when (val st = installState) {
                     is LightpandaManager.InstallState.Installing -> {
@@ -158,30 +212,28 @@ fun CapabilitiesSubScreen(
                             LinearProgressIndicator(
                                 progress = { st.progressPct / 100f },
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                                color = MaterialTheme.colorScheme.primary
+                                color = AuraIcons.Ink
                             )
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                                color = MaterialTheme.colorScheme.primary
+                                color = AuraIcons.Ink
                             )
                         }
                     }
                     is LightpandaManager.InstallState.Installed -> {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { scope.launch { LightpandaManager.uninstall(context) } },
-                                shape = RoundedCornerShape(12.dp)
-                            ) {
-                                Text("Remove Binary", color = MaterialTheme.colorScheme.error)
-                            }
+                        OutlinedButton(
+                            onClick = { scope.launch { LightpandaManager.uninstall(context) } },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text("Remove Binary", color = MaterialTheme.colorScheme.error)
                         }
                     }
                     else -> {
                         Button(
                             onClick = { scope.launch { LightpandaManager.install(context) } },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
+                            colors = ButtonDefaults.buttonColors(containerColor = AuraIcons.Ink, contentColor = Color.White)
                         ) {
                             Icon(Icons.Outlined.Download, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
@@ -192,75 +244,89 @@ fun CapabilitiesSubScreen(
             }
         }
 
-        // Universal MCP, Skills & Plugins shared across agents
         Text(
-            "Universal MCP, Skills & Plugins",
-            fontSize = 12.sp,
+            "Extensions",
+            fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp)
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp)
         )
         SettingsRowGroup(
             items = listOf(
                 SettingsRowItem(
-                    Icons.Outlined.Hub,
-                    com.example.gemini.theme.AppColors.info,
-                    "Universal MCP Servers",
-                    "Browser, Notes, Device & custom MCP tools"
+                    AuraIcons.Capabilities,
+                    AuraIcons.Ink,
+                    "Universal MCP Servers"
                 ) { onNavigate(SettingsSection.MCP) },
                 SettingsRowItem(
-                    Icons.Outlined.Tune,
-                    com.example.gemini.theme.AppColors.accentAlt,
-                    "Skills & Plugins",
-                    "Shared agent skills, workflows & marketplace plugins"
+                    AuraIcons.Tune,
+                    AuraIcons.Ink,
+                    "Skills & Plugins"
                 ) { onNavigate(SettingsSection.SKILLS_PLUGINS) },
                 SettingsRowItem(
-                    Icons.Outlined.Extension,
-                    com.example.gemini.theme.AppColors.accentTeal,
-                    "Custom Plugins (Extensions)",
-                    "Install JS & WebView tool plugins"
+                    AuraIcons.Plugin,
+                    AuraIcons.Ink,
+                    "WebView Extensions / Custom Plugins"
                 ) { onNavigate(SettingsSection.WEBVIEW_EXTENSIONS) }
             ),
-            cardBg = cardBg
+            cardBg = Color.White
         )
+    }
+}
 
-        // Direct per-tier capability shortcuts
-        Text(
-            "Agent Capabilities",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 6.dp)
-        )
-        SettingsRowGroup(
-            items = listOf(
-                SettingsRowItem(
-                    Icons.Outlined.RocketLaunch,
-                    com.example.gemini.theme.AppColors.accentIndigo,
-                    "Expert",
-                    "Tools, skills, plugins & command permissions"
-                ) { onNavigate(SettingsSection.ANTIGRAVITY) },
-                SettingsRowItem(
-                    Icons.Outlined.Psychology,
-                    com.example.gemini.theme.AppColors.accentTeal,
-                    "Intelligent",
-                    "Account, MCP servers, skills & sandbox policy"
-                ) { onNavigate(SettingsSection.CODEX) },
-                SettingsRowItem(
-                    Icons.Outlined.Code,
-                    com.example.gemini.theme.AppColors.accentAlt,
-                    "Aura Free",
-                    "Free models, providers & MCP tools"
-                ) { onNavigate(SettingsSection.OPENCODE) },
-                SettingsRowItem(
-                    Icons.Outlined.Key,
-                    com.example.gemini.theme.AppColors.accentPink,
-                    "API key",
-                    "Manage direct provider keys & custom endpoints"
-                ) { onNavigate(SettingsSection.API_KEY) }
-            ),
-            cardBg = cardBg
-        )
+/**
+ * Category 2 -> Notifications & Haptics:
+ * Dedicated hub for completion vibration and chat notifications / alerts.
+ */
+@Composable
+fun NotificationsSubScreen(
+    cardBg: Color,
+    cardBorder: BorderStroke
+) {
+    val vibrateOnDone by com.example.gemini.data.agent.ChatCompletionMonitor.vibrate.collectAsState()
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .bouncyVerticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .searchableSetting(
+                    SettingsSection.NOTIFICATIONS,
+                    "Vibrate when a chat finishes",
+                    hint = "One light buzz when a chat stops running.",
+                    keywords = "vibrate haptics buzz alert done"
+                )
+        ) {
+            Row(
+                Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(AuraIcons.Bell, null, tint = AuraIcons.Ink, modifier = Modifier.size(21.dp))
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Vibrate when a chat finishes", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = AuraIcons.Ink)
+                    Text(
+                        "One light buzz when a chat stops running (its dot in the chat list goes away).",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = AuraIcons.Muted
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Switch(
+                    checked = vibrateOnDone,
+                    onCheckedChange = { com.example.gemini.data.agent.ChatCompletionMonitor.setVibrate(it) }
+                )
+            }
+        }
+        com.example.gemini.ui.attention.ChatAlertsSettings()
     }
 }
 
@@ -273,11 +339,11 @@ private fun CapabilityToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
-        Spacer(Modifier.width(12.dp))
+        Icon(icon, null, tint = AuraIcons.Ink, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = AuraIcons.Ink)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = AuraIcons.Muted)
         }
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -285,9 +351,8 @@ private fun CapabilityToggleRow(
 }
 
 /**
- * Settings -> App -> Connectors:
- * Unified hub for Browser MCP, Fast Headless Engine, GitHub, REA Reverse Engineering,
- * Android Automation, Android Dev, Location & Calendar connectors.
+ * Category 4 -> Connectors & Permissions:
+ * GitHub, Location & Calendar connectors + centralized System Authorizations.
  */
 @Composable
 fun ConnectorsSubScreen(
@@ -318,19 +383,19 @@ fun ConnectorsSubScreen(
     }
 
     val isTermux = com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)
-    val c = com.example.gemini.theme.AppColors
-    val themeSurface = MaterialTheme.colorScheme.surfaceContainer
-    val onSurface = MaterialTheme.colorScheme.onSurface
-    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
-    val connectorRows = listOfNotNull(
-        SettingsRowItem(Icons.Outlined.Hub, c.info, "MCP Servers") { onNavigate(SettingsSection.MCP) },
-        SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, "Skills & Plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-        SettingsRowItem(Icons.Outlined.PhoneAndroid, c.accentTeal, "Device Automation") { onNavigate(SettingsSection.ANDROID_AUTOMATION) },
-        if (isTermux) SettingsRowItem(Icons.Outlined.Code, onSurface, "GitHub", iconRes = R.drawable.ic_github_mark) { onNavigate(SettingsSection.GITHUB) } else null,
-        if (isTermux) SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, "REA · Reverse Engineering") { onNavigate(SettingsSection.REA) } else null,
-        if (isTermux) SettingsRowItem(Icons.Outlined.DeveloperMode, c.accentAlt, "Android App Builder") { onNavigate(SettingsSection.ANDROID_DEV) } else null,
-        SettingsRowItem(Icons.Outlined.PhonelinkSetup, c.accentTeal, "ADB Wireless Connect") { onNavigate(SettingsSection.ADB_CONNECT) }
-    )
+    val ghState by com.example.gemini.data.github.GitHubManager.state.collectAsState()
+    LaunchedEffect(isTermux) {
+        if (isTermux) {
+            com.example.gemini.data.github.GitHubManager.init(context)
+            com.example.gemini.data.github.GitHubManager.refreshIfStale()
+        }
+    }
+    val ghVal = when {
+        ghState.signedIn -> ghState.account?.login ?: "Signed in"
+        ghState.ghInstalled == false -> "Not installed"
+        ghState.ghInstalled == true -> "Signed out"
+        else -> null
+    }
 
     Column(
         modifier = Modifier
@@ -339,11 +404,29 @@ fun ConnectorsSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Connectors & Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-        SettingsRowGroup(connectorRows, cardBg)
+        if (isTermux) {
+            Text("Integrations", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+            SettingsRowGroup(
+                items = listOf(
+                    SettingsRowItem(
+                        AuraIcons.Fork,
+                        AuraIcons.Ink,
+                        "GitHub",
+                        ghVal,
+                        if (ghState.signedIn) QuotaGreen else null,
+                        iconRes = R.drawable.ic_github_mark
+                    ) { onNavigate(SettingsSection.GITHUB) }
+                ),
+                cardBg = Color.White
+            )
+        }
 
-        Text("Personal Context", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
-        Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
+        Text("Personal Context", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
+        ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
                     Modifier.searchableSetting(
@@ -353,7 +436,7 @@ fun ConnectorsSubScreen(
                     )
                 ) {
                     CapabilityToggleRow(
-                        icon = Icons.Outlined.LocationOn,
+                        icon = AuraIcons.Location,
                         title = "Location Connector",
                         subtitle = if (hasLocPerm) "Permission granted · Available to assistant" else "Tap to grant Android location permission",
                         checked = locOn && hasLocPerm,
@@ -363,7 +446,7 @@ fun ConnectorsSubScreen(
                         }
                     )
                 }
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), thickness = 0.6.dp)
+                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CONNECTORS,
@@ -372,7 +455,7 @@ fun ConnectorsSubScreen(
                     )
                 ) {
                     CapabilityToggleRow(
-                        icon = Icons.Outlined.CalendarMonth,
+                        icon = AuraIcons.Calendar,
                         title = "Calendar Connector",
                         subtitle = if (hasCalPerm) "Permission granted · Read/create events" else "Tap to grant Android calendar permission",
                         checked = calOn && hasCalPerm,
@@ -387,102 +470,204 @@ fun ConnectorsSubScreen(
                 }
             }
         }
+
+        Text("Permissions", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+        SettingsRowGroup(
+            items = listOf(
+                SettingsRowItem(
+                    AuraIcons.ShieldLock,
+                    AuraIcons.Ink,
+                    "System Authorizations"
+                ) { onNavigate(SettingsSection.JARVIS_PERMISSIONS) }
+            ),
+            cardBg = Color.White
+        )
     }
 }
 
 /**
- * Settings -> App -> Speech & Dictation:
- * Concise voice output picker with Play sample buttons, speed/pitch, spoken language,
- * and Background Firm-Shake Wake toggle.
+ * Category 4 -> Device Tools:
+ * Clean 2-group layout separated out of Connectors.
  */
+@Composable
+fun DeviceToolsSubScreen(
+    cardBg: Color,
+    onNavigate: (SettingsSection) -> Unit
+) {
+    val context = LocalContext.current
+    val isTermux = com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)
+    var automationAllowed by remember { mutableStateOf(com.example.gemini.data.automation.AndroidAutomation.isServiceRunning()) }
+    LaunchedEffect(Unit) {
+        com.example.gemini.data.adb.AdbConnectManager.init(context)
+        com.example.gemini.data.adb.DeviceAccess.init(context)
+        com.example.gemini.data.adb.AdbConnectManager.refresh()
+        com.example.gemini.data.adb.ShizukuShell.refresh()
+        if (isTermux) {
+            com.example.gemini.data.rea.ReaManager.init(context)
+            com.example.gemini.data.rea.ReaManager.refresh()
+            com.example.gemini.data.androiddev.AndroidDevManager.init(context)
+            com.example.gemini.data.androiddev.AndroidDevManager.refresh()
+        }
+        while (true) {
+            automationAllowed = com.example.gemini.data.automation.AndroidAutomation.isServiceRunning()
+            delay(1000)
+        }
+    }
+    val adb by com.example.gemini.data.adb.AdbConnectManager.state.collectAsState()
+    val accessMode by com.example.gemini.data.adb.DeviceAccess.mode.collectAsState()
+    val shizuku by com.example.gemini.data.adb.ShizukuShell.status.collectAsState()
+    val root by com.example.gemini.data.adb.RootShell.state.collectAsState()
+    val rea by com.example.gemini.data.rea.ReaManager.state.collectAsState()
+    val dev by com.example.gemini.data.androiddev.AndroidDevManager.state.collectAsState()
+
+    val adbVal = when (accessMode) {
+        com.example.gemini.data.adb.DeviceAccess.Mode.ADB -> when {
+            adb.connectedDevice != null -> "Connected"
+            adb.adbInstalled == false -> "Not installed"
+            else -> null
+        }
+        com.example.gemini.data.adb.DeviceAccess.Mode.SHIZUKU -> if (shizuku.ready) "Shizuku" else "Not ready"
+        com.example.gemini.data.adb.DeviceAccess.Mode.ROOT ->
+            if (root.check == com.example.gemini.data.adb.RootShell.Check.GRANTED) "Root" else "Not granted"
+    }
+    val reaVal = when {
+        rea.busy -> "Installing…"
+        rea.usable && rea.requiredDone -> rea.reaVersion?.let { "v$it" } ?: "Ready"
+        rea.installed.isNotEmpty() -> "Partly set up"
+        else -> null
+    }
+    val devVal = when {
+        dev.busy -> "Working…"
+        dev.anyReady -> "Ready"
+        dev.installed.isNotEmpty() -> "Partly set up"
+        else -> null
+    }
+
+    SettingsCategorizedList(
+        cardBg = Color.White,
+        categories = listOfNotNull(
+            SettingsCategoryGroup(
+                title = "Use this phone",
+                items = listOf(
+                    SettingsRowItem(
+                        AuraIcons.DeviceTools,
+                        AuraIcons.Ink,
+                        "ADB Wireless Connect",
+                        adbVal,
+                        if (adbVal == "Connected" || adbVal == "Shizuku" || adbVal == "Root") QuotaGreen else null
+                    ) { onNavigate(SettingsSection.ADB_CONNECT) },
+                    SettingsRowItem(
+                        AuraIcons.TouchTap,
+                        AuraIcons.Ink,
+                        "Android & Device Automation",
+                        if (automationAllowed) "Allowed" else "Off",
+                        if (automationAllowed) QuotaGreen else null
+                    ) { onNavigate(SettingsSection.ANDROID_AUTOMATION) }
+                )
+            ),
+            if (isTermux) SettingsCategoryGroup(
+                title = "Development",
+                items = listOf(
+                    SettingsRowItem(
+                        AuraIcons.Bug,
+                        AuraIcons.Ink,
+                        "REA · Reverse Engineering",
+                        reaVal,
+                        if (rea.usable && rea.requiredDone) QuotaGreen else null
+                    ) { onNavigate(SettingsSection.REA) },
+                    SettingsRowItem(
+                        AuraIcons.DeviceTools,
+                        AuraIcons.Ink,
+                        "Android App Builder",
+                        devVal,
+                        if (dev.anyReady) QuotaGreen else null
+                    ) { onNavigate(SettingsSection.ANDROID_DEV) }
+                )
+            ) else null
+        )
+    )
+}
+
+/**
+ * Category 4 -> Servers & Workspace:
+ * Local Hub & Bridge URLs, Connect to PC pairing, and Project Checkpoints.
+ */
+@Composable
+fun ServersAndWorkspaceSubScreen(
+    cardBg: Color,
+    isServerOnline: Boolean,
+    isBridgeOnline: Boolean,
+    onNavigate: (SettingsSection) -> Unit
+) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) {
+        com.example.gemini.data.pc.PcConnect.init(context)
+        com.example.gemini.data.checkpoint.ProjectCheckpoints.refreshSettings()
+    }
+    val pcEnabled by com.example.gemini.data.pc.PcConnect.enabled.collectAsState()
+    val pcList by com.example.gemini.data.pc.PcConnect.pcs.collectAsState()
+    val pcActiveId by com.example.gemini.data.pc.PcConnect.activeId.collectAsState()
+    val pcInUse = pcList.firstOrNull { it.id == pcActiveId }?.takeIf { pcEnabled }
+    val checkpointSettings by com.example.gemini.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
+
+    val (serverValue, serverColor) = when {
+        isServerOnline && isBridgeOnline -> "Online" to QuotaGreen
+        isServerOnline || isBridgeOnline -> "Partial" to com.example.gemini.theme.AppColors.warning
+        else -> "Offline" to com.example.gemini.theme.AppColors.danger
+    }
+    val cpVal = when (checkpointSettings?.mode) {
+        com.example.gemini.data.checkpoint.CheckpointSettings.MODE_SELECTED -> "Chosen projects"
+        com.example.gemini.data.checkpoint.CheckpointSettings.MODE_ALL -> "All projects"
+        null -> null
+        else -> "Off"
+    }
+
+    SettingsRowList(
+        cardBg = Color.White,
+        groups = listOf(
+            listOf(
+                SettingsRowItem(
+                    AuraIcons.Servers,
+                    AuraIcons.Ink,
+                    "Servers & Connectivity",
+                    serverValue,
+                    serverColor
+                ) { onNavigate(SettingsSection.SERVERS) },
+                SettingsRowItem(
+                    AuraIcons.ConnectPc,
+                    AuraIcons.Ink,
+                    "Connect to PC",
+                    when {
+                        !pcEnabled -> "Off"
+                        pcInUse != null -> pcInUse.name
+                        else -> "On"
+                    },
+                    if (pcInUse != null) QuotaGreen else null
+                ) { onNavigate(SettingsSection.CONNECT_PC) },
+                SettingsRowItem(
+                    AuraIcons.Checkpoints,
+                    AuraIcons.Ink,
+                    "Project Checkpoints",
+                    cpVal,
+                    if (checkpointSettings?.isOn == true) QuotaGreen else null
+                ) { onNavigate(SettingsSection.PROJECT_CHECKPOINTS) }
+            )
+        )
+    )
+}
+
+/** Legacy route alias preserved for deep links. */
 @Composable
 fun VoiceAndDictationSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke,
     onOpenFullVoiceSettings: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val liveVoice by JarvisPreferences.liveVoice.state.collectAsState()
-    val ttsRate by JarvisPreferences.ttsRate.state.collectAsState()
-    val shakeToWake by JarvisPreferences.shakeToWake.state.collectAsState()
-    val lang by AgyVoicePreferences.language.collectAsState()
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .bouncyVerticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(
-                    Modifier.searchableSetting(
-                        SettingsSection.VOICE_DICTATION,
-                        "Shake to Wake Aura Voice",
-                        hint = "Two deliberate shakes wake Aura Voice anytime, even in background.",
-                        keywords = "shake wake voice gesture"
-                    )
-                ) {
-                    CapabilityToggleRow(
-                        icon = Icons.Outlined.Vibration,
-                        title = "Shake to Wake Aura Voice",
-                        subtitle = "Two deliberate shakes wake Aura Voice anytime, even in background.",
-                        checked = shakeToWake,
-                        onCheckedChange = { on ->
-                            JarvisPreferences.shakeToWake.set(on)
-                            ShakeWakeDetector.sync(context)
-                            if (on) {
-                                runCatching { com.example.gemini.data.jarvis.JarvisService.start(context) }
-                            }
-                        }
-                    )
-                }
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Speech Speed (${String.format("%.1f", ttsRate)}x)",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.searchableSetting(
-                            SettingsSection.VOICE_DICTATION,
-                            "Speech Speed",
-                            keywords = "tts rate voice speed",
-                            jarvis = "jarvis_voice_speed"
-                        )
-                    )
-                }
-                Slider(
-                    value = ttsRate,
-                    onValueChange = { JarvisPreferences.ttsRate.set((Math.round(it * 10) / 10f)) },
-                    valueRange = 0.7f..1.6f
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .searchableSetting(
-                            SettingsSection.VOICE_DICTATION,
-                            "Advanced Voice & Live Settings",
-                            keywords = "jarvis gemini live voice language"
-                        )
-                        .clickable { onOpenFullVoiceSettings() }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Icons.Outlined.Tune, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(10.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Advanced Voice & Live Settings", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
-                        Text("Spoken language: ${lang.ifBlank { "Auto" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-    }
+    com.example.gemini.ui.jarvis.JarvisSettingsScreen(
+        cardBg = cardBg,
+        cardBorder = cardBorder,
+        onOpen = { onOpenFullVoiceSettings() }
+    )
 }
 
 @Composable
@@ -494,24 +679,24 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(shape = RoundedCornerShape(16.dp), color = cardBg, border = cardBorder) {
+        Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Outlined.Lock, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
-                    Text("Local-First Privacy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(AuraIcons.ShieldLock, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                    Text("Local-First Privacy", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink)
                 }
                 Text(
                     "Chats, memory, workspaces, and keys stay on your device unless sent to your chosen model.",
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = AuraIcons.Muted
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
+                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
                 Text(
                     "• Analytics & crash telemetry: Off\n• Live screen frames: Active voice sessions only\n• Automation: On-device Accessibility only",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = AuraIcons.Muted
                 )
             }
         }

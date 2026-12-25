@@ -56,6 +56,7 @@ import com.example.gemini.data.jarvis.JarvisPreferences
 import com.example.gemini.data.live.VoiceDiagnostics
 import java.util.Locale
 import androidx.compose.ui.res.stringResource
+import com.example.gemini.ui.icons.AuraIcons
 import kotlinx.coroutines.delay
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.material.icons.Icons
@@ -190,8 +191,8 @@ fun AuraSuggestionPillChip(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(22.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White,
+        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE6E5E1)),
         shadowElevation = 0.dp,
         modifier = modifier
             .wrapContentWidth()
@@ -488,9 +489,9 @@ fun AuraVoiceActions(
             contentAlignment = Alignment.Center
         ) {
             VoiceSideAction(
-                icon = Icons.Outlined.DesktopWindows,
+                icon = AuraIcons.ConnectPc,
                 label = if (isSharing) "Sharing" else "Screen",
-                iconTint = if (isSharing) Color(0xFF16A34A) else AuraInk,
+                iconTint = if (isSharing) Color(0xFF16A34A) else AuraIcons.Ink,
                 onClick = onScreen
             )
         }
@@ -541,9 +542,9 @@ fun AuraVoiceActions(
             contentAlignment = Alignment.Center
         ) {
             VoiceSideAction(
-                icon = Icons.Outlined.Language,
+                icon = AuraIcons.Globe,
                 label = languageLabel,
-                iconTint = if (currentLang != com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO) Color(0xFF2F6FED) else AuraInk,
+                iconTint = if (currentLang != com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO) Color(0xFF2F6FED) else AuraIcons.Ink,
                 onClick = { showLanguageDialog = true }
             )
         }
@@ -595,10 +596,10 @@ fun VoiceLanguagePickerModal(
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = AuraIcons.Close,
                             contentDescription = "Close",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
+                            tint = AuraIcons.Ink,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
@@ -648,7 +649,7 @@ fun VoiceLanguagePickerModal(
                                 }
                                 if (isSelected) {
                                     Icon(
-                                        imageVector = Icons.Default.Check,
+                                        imageVector = AuraIcons.Check,
                                         contentDescription = "Selected",
                                         tint = Color(0xFF2F6FED),
                                         modifier = Modifier.size(18.dp)

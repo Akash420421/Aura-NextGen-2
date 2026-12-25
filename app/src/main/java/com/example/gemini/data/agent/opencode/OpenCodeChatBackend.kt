@@ -314,6 +314,9 @@ class OpenCodeChatBackend(
             refreshSlashCommands()
             while (isActive) {
                 refreshSessions()
+                if (_state.value == OpenCodeState.READY && _allModels.value.isEmpty()) {
+                    refreshModels()
+                }
                 delay(if (_state.value == OpenCodeState.READY) 60_000 else 15_000)
                 if (_state.value != OpenCodeState.READY) refreshStatus()
             }
@@ -577,10 +580,16 @@ class OpenCodeChatBackend(
                         .filter { (it.str("type") ?: "chat") == "chat" && it.bool("enabled") != false && it.str("status") != "deprecated" }
                         .map { m ->
                             val provider = m.str("providerID").orEmpty()
+                            val rawModelId = m.str("id").orEmpty()
+                            val rawModelName = m.str("name").orEmpty()
                             val costObj = m.o("cost") ?: m.a("cost")?.firstOrNull()?.obj()
                             val hasExplicitZeroInput = (costObj?.get("input") as? JsonPrimitive) != null && costObj.dbl("input") == 0.0
                             val hasExplicitZeroOutput = (costObj?.get("output") as? JsonPrimitive) != null && costObj.dbl("output") == 0.0
-                            val free = hasExplicitZeroInput && hasExplicitZeroOutput
+                            val markedFree = rawModelId.endsWith("-free", ignoreCase = true) ||
+                                rawModelId.contains(":free", ignoreCase = true) ||
+                                rawModelName.contains("(free)", ignoreCase = true) ||
+                                rawModelName.endsWith(" free", ignoreCase = true)
+                            val free = (hasExplicitZeroInput && hasExplicitZeroOutput) || markedFree
                             val id = "$provider/${m.str("id")}"
                             val modelObj = AiModel(
                                 id = id,
@@ -917,6 +926,7 @@ class OpenCodeChatBackend(
     /** Everything that may have been missed while the event stream was down. */
     private suspend fun resync() {
         refreshSessions()
+        if (_allModels.value.isEmpty()) refreshModels()
         attachedId?.takeIf { it in createdSnapshot() }?.let { reload(it, latestOnly = true) }
     }
 

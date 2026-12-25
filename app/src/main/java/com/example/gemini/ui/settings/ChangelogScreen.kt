@@ -325,10 +325,10 @@ private fun KindSummary(version: ChangelogVersion) {
 private fun ChangeRow(text: String, kind: ChangeKind) {
     Row(verticalAlignment = Alignment.Top) {
         Box(
-            Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(kind.color().copy(alpha = 0.13f)),
+            Modifier.size(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(kind.icon(), kind.label, tint = kind.color(), modifier = Modifier.size(14.dp))
+            Icon(kind.icon(), kind.label, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(18.dp))
         }
         Spacer(Modifier.width(10.dp))
         Text(text, fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f).padding(top = 2.dp))

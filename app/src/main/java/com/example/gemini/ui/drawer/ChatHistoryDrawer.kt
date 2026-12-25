@@ -18,6 +18,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -109,6 +111,7 @@ import com.example.gemini.ui.components.ConversationExportHelper
 import com.example.gemini.ui.components.ConversationShareHelper
 import com.example.gemini.ui.components.DrawerEngineWarmingUpView
 import com.example.gemini.ui.components.SidebarChatListSkeleton
+import com.example.gemini.ui.icons.AuraIcons
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.*
@@ -812,9 +815,9 @@ fun ChatHistoryDrawer(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SidebarGroupedRow(
-                        icon = Icons.Outlined.PhotoLibrary,
+                        icon = AuraIcons.Gallery,
                         label = "Images",
-                        textColor = textPrimary,
+                        textColor = AuraIcons.Ink,
                         onClick = { onOpenImages?.invoke() }
                     )
                     HorizontalDivider(
@@ -823,9 +826,9 @@ fun ChatHistoryDrawer(
                         modifier = Modifier.padding(start = 52.dp, end = 14.dp)
                     )
                     SidebarGroupedRow(
-                        icon = Icons.Outlined.Schedule,
+                        icon = AuraIcons.Clock,
                         label = "Task Schedule",
-                        textColor = textPrimary,
+                        textColor = AuraIcons.Ink,
                         onClick = { onOpenTasks?.invoke() }
                     )
                     HorizontalDivider(
@@ -834,9 +837,9 @@ fun ChatHistoryDrawer(
                         modifier = Modifier.padding(start = 52.dp, end = 14.dp)
                     )
                     SidebarGroupedRow(
-                        icon = Icons.Outlined.Extension,
+                        icon = AuraIcons.Plugin,
                         label = "Ability",
-                        textColor = textPrimary,
+                        textColor = AuraIcons.Ink,
                         onClick = { (onOpenAbility ?: onOpenPlugins)?.invoke() }
                     )
                 }
@@ -868,10 +871,10 @@ fun ChatHistoryDrawer(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Search,
+                            imageVector = AuraIcons.Search,
                             contentDescription = null,
-                            tint = textPrimary,
-                            modifier = Modifier.size(16.dp)
+                            tint = AuraIcons.Ink,
+                            modifier = Modifier.size(17.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         BasicTextField(
@@ -916,9 +919,9 @@ fun ChatHistoryDrawer(
                                 modifier = Modifier.size(32.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = AuraIcons.Close,
                                     contentDescription = "Clear",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    tint = AuraIcons.Muted,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -929,9 +932,9 @@ fun ChatHistoryDrawer(
                             modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Tune,
+                                imageVector = AuraIcons.Tune,
                                 contentDescription = "Advanced Search",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                tint = AuraIcons.Muted,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
@@ -1037,7 +1040,10 @@ fun ChatHistoryDrawer(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(RoundedCornerShape(11.dp))
-                                .clickable {
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) {
                                     activeTabFilter = cat
                                     if (showArchived) onToggleShowArchived(false)
                                 },
@@ -1207,6 +1213,8 @@ fun ChatHistoryDrawer(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .then(chatListBounce.modifier),
+                            contentPadding = PaddingValues(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
                             userScrollEnabled = chatListBounce.userScrollEnabled,
                             overscrollEffect = chatListBounce.overscrollEffect
                         ) {
@@ -1466,9 +1474,9 @@ fun ChatHistoryDrawer(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Search,
+                                imageVector = AuraIcons.Search,
                                 contentDescription = null,
-                                tint = textSecondary,
+                                tint = AuraIcons.Muted,
                                 modifier = Modifier.size(19.dp)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
@@ -1510,9 +1518,9 @@ fun ChatHistoryDrawer(
                                 modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
+                                    imageVector = AuraIcons.Close,
                                     contentDescription = "Close search",
-                                    tint = textSecondary,
+                                    tint = AuraIcons.Muted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -1528,9 +1536,9 @@ fun ChatHistoryDrawer(
                         onClick = { onOpenSettings() }
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.Settings,
+                            imageVector = AuraIcons.Settings,
                             contentDescription = "Settings",
-                            tint = textPrimary,
+                            tint = AuraIcons.Ink,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1554,9 +1562,9 @@ fun ChatHistoryDrawer(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.Search,
+                                imageVector = AuraIcons.Search,
                                 contentDescription = "Search chats",
-                                tint = textSecondary,
+                                tint = AuraIcons.Muted,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
@@ -1580,9 +1588,9 @@ fun ChatHistoryDrawer(
                         onClick = { showOverflowMenu = true }
                     ) {
                         Icon(
-                            imageVector = Icons.Default.MoreVert,
+                            imageVector = AuraIcons.MoreVert,
                             contentDescription = "More Options",
-                            tint = textPrimary,
+                            tint = AuraIcons.Ink,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -1592,8 +1600,10 @@ fun ChatHistoryDrawer(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = com.example.gemini.theme.AppColors.card,
-                            tonalElevation = 6.dp,
+                            containerColor = if (isAppDark) com.example.gemini.theme.AppColors.card else Color.White,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 8.dp,
+                            border = BorderStroke(0.8.dp, if (isAppDark) Color(0x22FFFFFF) else Color(0x14000000)),
                             modifier = Modifier.widthIn(min = 220.dp)
                         ) {
                             // 1. Accounts & Sign-in (opens real AccountsDialog)
@@ -1618,9 +1628,9 @@ fun ChatHistoryDrawer(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Outlined.Person,
+                                        imageVector = AuraIcons.User,
                                         contentDescription = null,
-                                        tint = textPrimary,
+                                        tint = AuraIcons.Ink,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
@@ -1642,9 +1652,9 @@ fun ChatHistoryDrawer(
                                     text = { Text("Teams", fontSize = 14.sp, color = textPrimary) },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = Icons.Outlined.Groups,
+                                            imageVector = AuraIcons.Teams,
                                             contentDescription = null,
-                                            tint = textPrimary,
+                                            tint = AuraIcons.Ink,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -1667,9 +1677,9 @@ fun ChatHistoryDrawer(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Filled.Archive,
+                                        imageVector = AuraIcons.Archive,
                                         contentDescription = null,
-                                        tint = textPrimary,
+                                        tint = AuraIcons.Ink,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
@@ -1692,9 +1702,9 @@ fun ChatHistoryDrawer(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.Folder,
+                                        imageVector = AuraIcons.Folder,
                                         contentDescription = null,
-                                        tint = textPrimary,
+                                        tint = AuraIcons.Ink,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 },
@@ -1721,7 +1731,7 @@ fun ChatHistoryDrawer(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = Icons.Default.PowerSettingsNew,
+                                        imageVector = AuraIcons.Power,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(20.dp)
@@ -2020,9 +2030,7 @@ private fun ChatHistoryItemRow(
             .fillMaxWidth()
             .padding(
                 start = startPadding,
-                end = 6.dp,
-                top = 1.dp,
-                bottom = 1.dp
+                end = 6.dp
             )
     ) {
         val relTime = remember(conv.updatedAt) { formatDrawerRelativeTime(conv.updatedAt) }
@@ -2034,7 +2042,7 @@ private fun ChatHistoryItemRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 42.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (isSelected) selectedBg else Color.Transparent)
                 .combinedClickable(
@@ -2046,7 +2054,7 @@ private fun ChatHistoryItemRow(
                         menuExpanded = true
                     }
                 )
-                .padding(horizontal = 14.dp, vertical = 7.dp),
+                .padding(horizontal = 14.dp, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (isSubagent) {
@@ -2061,7 +2069,7 @@ private fun ChatHistoryItemRow(
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().height(21.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (isPinned) {
@@ -2094,7 +2102,7 @@ private fun ChatHistoryItemRow(
                     if (subagents.isNotEmpty()) {
                         Box(
                             modifier = Modifier
-                                .size(24.dp)
+                                .size(20.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .clickable { onToggleSubagents?.invoke() },
                             contentAlignment = Alignment.Center
@@ -2241,9 +2249,9 @@ private fun ChatHistoryItemRow(
                     text = { Text("Rename", fontSize = 13.5.sp, color = textPrimary) },
                     leadingIcon = {
                         Icon(
-                            imageVector = Icons.Outlined.Edit,
+                            imageVector = AuraIcons.Edit,
                             contentDescription = null,
-                            tint = menuMuted,
+                            tint = AuraIcons.Ink,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -2261,9 +2269,9 @@ private fun ChatHistoryItemRow(
                 text = { Text("Fork Conversation", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.CallSplit,
+                        imageVector = AuraIcons.Fork,
                         contentDescription = null,
-                        tint = GeminiBlue,
+                        tint = AuraIcons.Ink,
                         modifier = Modifier.size(18.dp)
                     )
                 },
@@ -2276,9 +2284,9 @@ private fun ChatHistoryItemRow(
                 text = { Text("Copy Conversation ID", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.ContentCopy,
+                        imageVector = AuraIcons.Copy,
                         contentDescription = null,
-                        tint = menuMuted,
+                        tint = AuraIcons.Ink,
                         modifier = Modifier.size(18.dp)
                     )
                 },
@@ -2292,9 +2300,9 @@ private fun ChatHistoryItemRow(
                 text = { Text("Share", fontSize = 13.5.sp, color = textPrimary) },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Outlined.Share,
+                        imageVector = AuraIcons.Share,
                         contentDescription = null,
-                        tint = menuMuted,
+                        tint = AuraIcons.Ink,
                         modifier = Modifier.size(18.dp)
                     )
                 },
@@ -2322,9 +2330,9 @@ private fun ChatHistoryItemRow(
                     text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = textPrimary) },
                     leadingIcon = {
                         Icon(
-                            imageVector = if (conv.archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
+                            imageVector = AuraIcons.Archive,
                             contentDescription = null,
-                            tint = menuMuted,
+                            tint = AuraIcons.Ink,
                             modifier = Modifier.size(18.dp)
                         )
                     },
@@ -2345,7 +2353,7 @@ private fun ChatHistoryItemRow(
                 },
                 leadingIcon = {
                     Icon(
-                        imageVector = Icons.Default.Delete,
+                        imageVector = AuraIcons.Trash,
                         contentDescription = null,
                         tint = Color(0xFFDC2626),
                         modifier = Modifier.size(18.dp)

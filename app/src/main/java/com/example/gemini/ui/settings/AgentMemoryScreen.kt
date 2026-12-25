@@ -65,19 +65,19 @@ fun AgentMemoryEntryRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                Modifier.size(30.dp),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Outlined.Memory, null, tint = MaterialTheme.colorScheme.primary) }
+            ) { Icon(com.example.gemini.ui.icons.AuraIcons.Memory, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Agent memory & history", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Agent memory & history", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "${if (enabled) "On" else "Off"} · Memories and past chats every agent shares",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(com.example.gemini.ui.icons.AuraIcons.ChevronRight, null, tint = com.example.gemini.ui.icons.AuraIcons.Muted, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -236,7 +236,7 @@ fun AgentMemoryScreen(onOpenHistory: (() -> Unit)? = null) {
                             Text("Saved chats", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                             Text("Read, edit or remove saved chat transcripts", fontSize = 12.sp, lineHeight = 16.sp, color = muted)
                         }
-                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = muted)
+                        Icon(com.example.gemini.ui.icons.AuraIcons.ChevronRight, null, tint = com.example.gemini.ui.icons.AuraIcons.Muted, modifier = Modifier.size(18.dp))
                     }
                 }
             }

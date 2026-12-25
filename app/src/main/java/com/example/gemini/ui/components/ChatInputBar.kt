@@ -10,6 +10,7 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.Log
 import android.widget.Toast
+import com.example.gemini.ui.icons.AuraIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
@@ -1653,9 +1654,9 @@ fun ChatInputBar(
                                             modifier = Modifier.size(24.dp).padding(end = 4.dp)
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Outlined.Close,
+                                                imageVector = AuraIcons.Close,
                                                 contentDescription = "Remove",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                tint = AuraIcons.Ink,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                         }
@@ -1682,10 +1683,10 @@ fun ChatInputBar(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
-                                    imageVector = Icons.Outlined.Add,
+                                    imageVector = AuraIcons.Plus,
                                     contentDescription = "Add attachments",
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-                                    modifier = Modifier.size(19.dp)
+                                    tint = AuraIcons.Ink,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -1742,10 +1743,10 @@ fun ChatInputBar(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Bolt,
+                                        imageVector = AuraIcons.Bolt,
                                         contentDescription = null,
-                                        tint = familyColor,
-                                        modifier = Modifier.size(13.dp)
+                                        tint = AuraIcons.Ink,
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
@@ -1782,10 +1783,10 @@ fun ChatInputBar(
 
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Icon(
-                                        imageVector = Icons.Default.KeyboardArrowDown,
+                                        imageVector = AuraIcons.ChevronDown,
                                         contentDescription = "Switch Model",
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                        modifier = Modifier.size(14.dp)
+                                        tint = AuraIcons.Muted,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -1805,9 +1806,9 @@ fun ChatInputBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.HeadsetMic,
+                                        imageVector = AuraIcons.Headset,
                                         contentDescription = if (voiceCallActive) "Open voice call" else "Start voice call",
-                                        tint = if (voiceCallActive) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                        tint = if (voiceCallActive) Color.White else AuraIcons.Ink,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1835,9 +1836,9 @@ fun ChatInputBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.GraphicEq,
+                                        imageVector = AuraIcons.Speech,
                                         contentDescription = if (isLiveDictating) "Stop Dictation" else "Live Dictation",
-                                        tint = if (isLiveDictating) GeminiBlue else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+                                        tint = if (isLiveDictating) GeminiBlue else AuraIcons.Ink,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1856,7 +1857,7 @@ fun ChatInputBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Default.Stop,
+                                        imageVector = AuraIcons.Stop,
                                         contentDescription = "Stop",
                                         tint = Color.White,
                                         modifier = Modifier.size(18.dp)
@@ -1938,7 +1939,7 @@ fun ChatInputBar(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.Mic,
+                                        imageVector = AuraIcons.Mic,
                                         contentDescription = if (voiceNotesAsText) "Record and transcribe" else "Record voice note",
                                         tint = voiceIconColor,
                                         modifier = Modifier.size(20.dp)

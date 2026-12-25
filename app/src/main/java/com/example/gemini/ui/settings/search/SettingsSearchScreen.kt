@@ -93,6 +93,7 @@ import com.example.gemini.ui.components.LocalTalkBackOn
 import com.example.gemini.ui.components.OpenCodeAccent
 import com.example.gemini.ui.components.a11yMinTouchTarget
 import com.example.gemini.ui.components.talkBackFocusMark
+import com.example.gemini.ui.icons.AuraIcons
 import com.example.gemini.ui.settings.SettingsSection
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -151,78 +152,77 @@ internal fun rememberSettingsSearchState(): SettingsSearchState {
 
 @Composable
 private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
-    val c = AppColors
+    val ink = AuraIcons.Ink
     return when (section) {
-        SettingsSection.THEMES -> Icons.Outlined.Palette to c.accentPink
-        SettingsSection.APPEARANCE -> Icons.Outlined.Tune to c.accentAlt
-        SettingsSection.HOME_SCREEN -> Icons.Outlined.Widgets to c.accentTeal
-        SettingsSection.SERVERS -> Icons.Outlined.Dns to c.info
-        SettingsSection.AGENTS -> Icons.Outlined.SmartToy to MaterialTheme.colorScheme.primary
-        SettingsSection.CAPABILITIES -> Icons.Outlined.Tune to c.accentTeal
-        SettingsSection.CONNECTORS -> Icons.Outlined.Hub to c.accentIndigo
-        SettingsSection.VOICE_DICTATION -> Icons.Outlined.GraphicEq to c.accentTeal
-        SettingsSection.PRIVACY -> Icons.Outlined.Lock to c.info
-        SettingsSection.AGENT_MEMORY, SettingsSection.AGENT_HISTORY -> Icons.Outlined.Memory to c.accentIndigo
-        SettingsSection.GLOBAL_CONTEXT -> Icons.Outlined.Rule to c.warning
+        SettingsSection.THEMES, SettingsSection.APPEARANCE -> AuraIcons.Appearance to ink
+        SettingsSection.HOME_SCREEN -> AuraIcons.HomeScreen to ink
+        SettingsSection.SERVERS, SettingsSection.SERVERS_WORKSPACE -> AuraIcons.Servers to ink
+        SettingsSection.AGENTS, SettingsSection.AGENT_SETTINGS -> AuraIcons.Agents to ink
+        SettingsSection.MEMORY_INSTRUCTIONS, SettingsSection.AGENT_MEMORY, SettingsSection.AGENT_HISTORY -> AuraIcons.Memory to ink
+        SettingsSection.CAPABILITIES -> AuraIcons.Capabilities to ink
+        SettingsSection.CONNECTORS -> AuraIcons.Connectors to ink
+        SettingsSection.DEVICE_TOOLS -> AuraIcons.DeviceTools to ink
+        SettingsSection.NOTIFICATIONS -> AuraIcons.Bell to ink
+        SettingsSection.VOICE_DICTATION -> AuraIcons.Speech to ink
+        SettingsSection.PRIVACY, SettingsSection.JARVIS_PERMISSIONS, SettingsSection.DATA_PROTECTION -> AuraIcons.ShieldLock to ink
+        SettingsSection.GLOBAL_CONTEXT -> AuraIcons.Commands to ink
         SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
         SettingsSection.AGY_ACCOUNTS, SettingsSection.AGY_PROVIDER, SettingsSection.AGY_CLOUD ->
-            Icons.Outlined.WorkspacePremium to GeminiBlue
-        SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> Icons.Outlined.Code to ClaudeAccent
-        SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> Icons.Outlined.CloudQueue to OpenCodeAccent
-        SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> Icons.Outlined.Psychology to CodexAccent
-        SettingsSection.DSH, SettingsSection.DSH_PAGE -> Icons.Outlined.Terminal to DshAccent
-        SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> Icons.Outlined.Bolt to ZcodeAccent
-        SettingsSection.API_KEY -> Icons.Outlined.VpnKey to DirectApiAccent
-        SettingsSection.AGY_VOICE -> Icons.Outlined.RecordVoiceOver to GeminiBlue
-        SettingsSection.TEAMS -> Icons.Outlined.Groups to c.accentIndigo
-        SettingsSection.JARVIS, SettingsSection.JARVIS_PERMISSIONS, SettingsSection.JARVIS_CONTACTS,
+            AuraIcons.Agents to ink
+        SettingsSection.CLAUDE, SettingsSection.CLAUDE_PAGE -> AuraIcons.Code to ink
+        SettingsSection.OPENCODE, SettingsSection.OPENCODE_PAGE -> AuraIcons.Cloud to ink
+        SettingsSection.CODEX, SettingsSection.CODEX_PAGE -> AuraIcons.Memory to ink
+        SettingsSection.DSH, SettingsSection.DSH_PAGE -> AuraIcons.Commands to ink
+        SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> AuraIcons.Bolt to ink
+        SettingsSection.API_KEY -> AuraIcons.Key to ink
+        SettingsSection.AGY_VOICE -> AuraIcons.AuraVoice to ink
+        SettingsSection.TEAMS -> AuraIcons.Teams to ink
+        SettingsSection.JARVIS, SettingsSection.JARVIS_CONTACTS,
         SettingsSection.JARVIS_WA_AUTO_REPLY, SettingsSection.JARVIS_AGENT, SettingsSection.JARVIS_PERSONALITY,
         SettingsSection.JARVIS_SETUP, SettingsSection.JARVIS_WAKE, SettingsSection.JARVIS_LISTEN,
         SettingsSection.JARVIS_VOICE, SettingsSection.JARVIS_TASKS, SettingsSection.JARVIS_APPROVALS,
         SettingsSection.JARVIS_SCREEN, SettingsSection.JARVIS_CHAT, SettingsSection.JARVIS_LIVE_API,
-        SettingsSection.JARVIS_MEMORY -> Icons.Outlined.RecordVoiceOver to c.accentTeal
-        SettingsSection.WEBVIEW_EXTENSIONS -> Icons.Outlined.Extension to c.accentAlt
-        SettingsSection.SLASH_COMMANDS -> Icons.Outlined.Bolt to c.warning
-        SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> Icons.Outlined.Security to c.warning
-        SettingsSection.TERMINAL -> Icons.Outlined.Terminal to c.accentIndigo
-        SettingsSection.BACKUPS -> Icons.Outlined.Backup to c.info
-        SettingsSection.DATA_PROTECTION -> Icons.Outlined.Security to c.success
-        SettingsSection.PROJECT_CHECKPOINTS -> Icons.Outlined.History to c.info
-        SettingsSection.CONNECT_PC -> Icons.Outlined.Computer to c.accentTeal
-        SettingsSection.STEM_RENDERING -> Icons.Outlined.Science to c.accentTeal
-        SettingsSection.DIAGNOSTICS -> Icons.Outlined.Speed to c.success
-        SettingsSection.TERMUX_SUPPORT, SettingsSection.TERMUX_API -> Icons.Outlined.Cable to c.accentIndigo
-        SettingsSection.X11_DESKTOP -> Icons.Outlined.DesktopWindows to c.accentIndigo
-        SettingsSection.UTILITIES -> Icons.Outlined.Handyman to c.accentTeal
-        SettingsSection.GITHUB -> Icons.Outlined.AccountTree to c.accentAlt
-        SettingsSection.REA, SettingsSection.REA_GROUPS -> Icons.Outlined.BugReport to c.accentPink
-        SettingsSection.ANDROID_DEV -> Icons.Outlined.Android to c.success
-        SettingsSection.ADB_CONNECT, SettingsSection.ANDROID_AUTOMATION -> Icons.Outlined.PhoneAndroid to c.accentTeal
-        SettingsSection.TROUBLESHOOT -> Icons.Outlined.HealthAndSafety to c.warning
-        SettingsSection.ABOUT, SettingsSection.CHANGELOG -> Icons.Outlined.Info to c.accentAlt
-        SettingsSection.DEVELOPER, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> Icons.Outlined.DeveloperMode to c.accentIndigo
-        else -> Icons.Outlined.Settings to MaterialTheme.colorScheme.primary
+        SettingsSection.JARVIS_MEMORY -> AuraIcons.AuraVoice to ink
+        SettingsSection.WEBVIEW_EXTENSIONS -> AuraIcons.Plugin to ink
+        SettingsSection.SLASH_COMMANDS -> AuraIcons.SlashCommand to ink
+        SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS -> AuraIcons.Capabilities to ink
+        SettingsSection.TERMINAL -> AuraIcons.Commands to ink
+        SettingsSection.BACKUPS -> AuraIcons.Archive to ink
+        SettingsSection.PROJECT_CHECKPOINTS -> AuraIcons.Checkpoints to ink
+        SettingsSection.CONNECT_PC -> AuraIcons.ConnectPc to ink
+        SettingsSection.STEM_RENDERING -> AuraIcons.Spark to ink
+        SettingsSection.DIAGNOSTICS -> AuraIcons.Pulse to ink
+        SettingsSection.TERMUX_SUPPORT, SettingsSection.TERMUX_API -> AuraIcons.Connectors to ink
+        SettingsSection.X11_DESKTOP -> AuraIcons.ConnectPc to ink
+        SettingsSection.UTILITIES -> AuraIcons.Troubleshoot to ink
+        SettingsSection.GITHUB -> AuraIcons.Fork to ink
+        SettingsSection.REA, SettingsSection.REA_GROUPS -> AuraIcons.Bug to ink
+        SettingsSection.ANDROID_DEV -> AuraIcons.DeviceTools to ink
+        SettingsSection.ADB_CONNECT -> AuraIcons.DeviceTools to ink
+        SettingsSection.ANDROID_AUTOMATION -> AuraIcons.TouchTap to ink
+        SettingsSection.TROUBLESHOOT -> AuraIcons.Troubleshoot to ink
+        SettingsSection.ABOUT, SettingsSection.CHANGELOG -> AuraIcons.Info to ink
+        SettingsSection.DEVELOPER, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> AuraIcons.Developer to ink
+        else -> AuraIcons.Settings to ink
     }
 }
 
 /** Pill at the top of MainSettingsMenu; tapping opens SettingsSearchScreen. */
 @Composable
 fun SettingsSearchPill(onClick: () -> Unit) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier
             .fillMaxWidth()
             .heightIn(min = 42.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(AppColors.card)
-            .border(BorderStroke(1.dp, onSurface.copy(alpha = 0.08f)), RoundedCornerShape(12.dp))
+            .background(Color(0xFFF3F3F3))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Icons.Outlined.Search, null, tint = onSurface.copy(alpha = 0.55f), modifier = Modifier.size(17.dp))
+        Icon(AuraIcons.Search, null, tint = AuraIcons.Muted, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
-        Text("Search settings", fontSize = 13.5.sp, color = onSurface.copy(alpha = 0.55f))
+        Text("Search settings...", fontSize = 13.5.sp, color = AuraIcons.Muted)
     }
 }
 
@@ -596,7 +596,7 @@ private fun ResultRow(hit: SettingsHit, showTop: Boolean, onOpen: (SettingsIndex
                 shownValue(v)?.let {
                     Text(it, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f), maxLines = 1, modifier = Modifier.widthIn(max = 110.dp))
                 }
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.size(20.dp))
+                Icon(AuraIcons.ChevronRight, null, tint = AuraIcons.Muted, modifier = Modifier.size(16.dp))
             }
         }
     }

@@ -64,42 +64,46 @@ fun ZcodeSettingsGroup(
     LaunchedEffect(Unit) { backend.refreshStatus() }
 
     fun row(page: ZcodeSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String?, valueColor: Color? = null) =
-        com.example.gemini.ui.settings.SettingsRowItem(icon, ZcodeAccent, page.title, value, valueColor) { onOpen(page) }
+        com.example.gemini.ui.settings.SettingsRowItem(icon, com.example.gemini.ui.icons.AuraIcons.Ink, page.title, value, valueColor) { onOpen(page) }
 
     val authDetail = if (status?.signed_in == true) {
         status?.user?.email ?: status?.user?.name ?: status?.active_provider ?: "Signed in"
     } else "Not signed in"
 
-    com.example.gemini.ui.settings.SettingsRowList(
-        cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(
-                    ZcodeSettingsPage.ACCOUNT,
-                    Icons.Outlined.Person,
-                    authDetail,
-                    if (status?.signed_in == true) ZcodeAccent else AppColors.warning
-                ),
-                row(
-                    ZcodeSettingsPage.PROVIDERS,
-                    Icons.Outlined.Key,
-                    if (provs.providers.isNotEmpty()) "${provs.providers.size} configured" else "Add API key"
+    com.example.gemini.ui.settings.SettingsCategorizedList(
+        cardBg = Color.White,
+        categories = listOf(
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Account",
+                items = listOf(
+                    row(
+                        ZcodeSettingsPage.RUNTIME,
+                        com.example.gemini.ui.icons.AuraIcons.Servers,
+                        listOfNotNull(status?.version?.ifBlank { null }, state.label).joinToString(" · "),
+                        if (state == ZcodeState.READY) ZcodeAccent else MaterialTheme.colorScheme.error
+                    ),
+                    row(
+                        ZcodeSettingsPage.ACCOUNT,
+                        com.example.gemini.ui.icons.AuraIcons.User,
+                        authDetail,
+                        if (status?.signed_in == true) ZcodeAccent else AppColors.warning
+                    ),
+                    row(
+                        ZcodeSettingsPage.PROVIDERS,
+                        com.example.gemini.ui.icons.AuraIcons.Key,
+                        if (provs.providers.isNotEmpty()) "${provs.providers.size} configured" else "Add API key"
+                    )
                 )
             ),
-            listOf(
-                row(ZcodeSettingsPage.PERMISSIONS, Icons.Outlined.Tune, null),
-                row(ZcodeSettingsPage.MCP, Icons.Outlined.Hub, null),
-                row(ZcodeSettingsPage.PLUGINS, Icons.Outlined.Extension, null),
-                row(ZcodeSettingsPage.SKILLS, Icons.Outlined.Psychology, null),
-                row(ZcodeSettingsPage.WORKSPACE, Icons.Outlined.Folder, status?.workspace_dir?.substringAfterLast('/')),
-                row(ZcodeSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser, null)
-            ),
-            listOf(
-                row(
-                    ZcodeSettingsPage.RUNTIME,
-                    Icons.Outlined.Dns,
-                    listOfNotNull(status?.version?.ifBlank { null }, state.label).joinToString(" · "),
-                    if (state == ZcodeState.READY) ZcodeAccent else MaterialTheme.colorScheme.error
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Workspace & tools",
+                items = listOf(
+                    row(ZcodeSettingsPage.WORKSPACE, com.example.gemini.ui.icons.AuraIcons.Folder, status?.workspace_dir?.substringAfterLast('/')),
+                    row(ZcodeSettingsPage.BROWSER, com.example.gemini.ui.icons.AuraIcons.Globe, null),
+                    row(ZcodeSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.Tune, null),
+                    row(ZcodeSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory, null),
+                    row(ZcodeSettingsPage.PLUGINS, com.example.gemini.ui.icons.AuraIcons.Plugin, null),
+                    row(ZcodeSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, null)
                 )
             )
         )

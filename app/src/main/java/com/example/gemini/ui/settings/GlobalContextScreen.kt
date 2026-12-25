@@ -41,19 +41,19 @@ fun GlobalContextEntryRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                Modifier.size(30.dp),
                 contentAlignment = Alignment.Center
-            ) { Icon(Icons.Outlined.Psychology, null, tint = MaterialTheme.colorScheme.primary) }
+            ) { Icon(com.example.gemini.ui.icons.AuraIcons.Commands, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text("Global context", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                Text("Global context", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     "Built-in ${if (builtInOn) "on" else "off"}  ·  $own of yours on",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(com.example.gemini.ui.icons.AuraIcons.ChevronRight, null, tint = com.example.gemini.ui.icons.AuraIcons.Muted, modifier = Modifier.size(18.dp))
         }
     }
 }
@@ -86,7 +86,7 @@ fun GlobalContextScreen() {
                     Column(Modifier.weight(1f)) {
                         Text("Built-in context", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Outlined.Lock, null, tint = muted, modifier = Modifier.size(12.dp))
+                            Icon(com.example.gemini.ui.icons.AuraIcons.ShieldLock, null, tint = muted, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("By Aura AI · read-only · first message", fontSize = 12.sp, color = muted)
                         }

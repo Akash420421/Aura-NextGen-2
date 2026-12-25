@@ -94,27 +94,33 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
     }
     val mcpCount = mcp ?: cachedMcp.size.takeIf { it > 0 }
     fun row(page: CodexSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
-        com.example.gemini.ui.settings.SettingsRowItem(icon, CodexAccent, page.title, value, valueColor) { onOpen(page) }
+        com.example.gemini.ui.settings.SettingsRowItem(icon, com.example.gemini.ui.icons.AuraIcons.Ink, page.title, value, valueColor) { onOpen(page) }
     val ready = state == CodexState.READY
-    com.example.gemini.ui.settings.SettingsRowList(
-        cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(CodexSettingsPage.ACCOUNT, Icons.Outlined.AccountCircle,
-                    if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: "Signed in" else state.label,
-                    if (ready) CodexAccent else MaterialTheme.colorScheme.error),
-                row(CodexSettingsPage.USAGE, Icons.Outlined.DataUsage, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
-                row(CodexSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
-                    providers.size.takeIf { it > 0 }?.let { if (it == 1) "1 provider" else "$it providers" }),
-                row(CodexSettingsPage.PERMISSIONS, Icons.Outlined.Tune, codexModeLabel(mode)),
-                row(CodexSettingsPage.MCP, Icons.Outlined.Hub, mcpCount?.takeIf { it > 0 }?.let { "$it servers" }),
-                row(CodexSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(CodexSettingsPage.SKILLS, Icons.Outlined.Psychology)
+    com.example.gemini.ui.settings.SettingsCategorizedList(
+        cardBg = Color.White,
+        categories = listOf(
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Account",
+                items = listOf(
+                    row(CodexSettingsPage.SERVER, com.example.gemini.ui.icons.AuraIcons.Servers,
+                        if (state == CodexState.NOT_INSTALLED) state.label else status?.version ?: state.label,
+                        if (state == CodexState.NOT_INSTALLED || state == CodexState.ERROR || state == CodexState.OFFLINE) MaterialTheme.colorScheme.error else CodexAccent),
+                    row(CodexSettingsPage.ACCOUNT, com.example.gemini.ui.icons.AuraIcons.User,
+                        if (account != null) account?.plan?.replaceFirstChar { it.uppercase() }?.let { "$it plan" } ?: "Signed in" else state.label,
+                        if (ready) CodexAccent else MaterialTheme.colorScheme.error),
+                    row(CodexSettingsPage.USAGE, com.example.gemini.ui.icons.AuraIcons.BarChart, limits?.primary?.let { "${it.usedPercent.toInt()}% used" }),
+                    row(CodexSettingsPage.PROVIDERS, com.example.gemini.ui.icons.AuraIcons.Cloud,
+                        providers.size.takeIf { it > 0 }?.let { if (it == 1) "1 provider" else "$it providers" })
+                )
             ),
-            listOf(
-                row(CodexSettingsPage.SERVER, Icons.Outlined.Dns,
-                    if (state == CodexState.NOT_INSTALLED) state.label else status?.version ?: state.label,
-                    if (state == CodexState.NOT_INSTALLED || state == CodexState.ERROR || state == CodexState.OFFLINE) MaterialTheme.colorScheme.error else CodexAccent)
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Workspace & tools",
+                items = listOf(
+                    row(CodexSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.Tune, codexModeLabel(mode)),
+                    row(CodexSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory),
+                    row(CodexSettingsPage.PLUGINS, com.example.gemini.ui.icons.AuraIcons.Plugin),
+                    row(CodexSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, mcpCount?.takeIf { it > 0 }?.let { "$it servers" })
+                )
             )
         )
     )

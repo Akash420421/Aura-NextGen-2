@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gemini.domain.model.AiModel
+import com.example.gemini.ui.icons.AuraIcons
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -67,10 +68,21 @@ fun AttachmentSelectorBottomSheet(
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = emptySet(),
     showLegacyAgents: Boolean = com.example.gemini.ui.agents.PickAgentsSpec.SHOW_LEGACY_AGENTS,
     onSelectAgentTier: ((com.example.gemini.domain.model.AgentKind) -> Unit)? = null,
-    onOpenFullModelPicker: (() -> Unit)? = null
+    onOpenFullModelPicker: (() -> Unit)? = null,
+    isRefreshingModels: Boolean = false,
+    onRefreshModels: (() -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val scrollState = rememberScrollState()
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val cleanCardColor = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White
+    val cleanCardBorder = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE6E5E1))
+
+    LaunchedEffect(agentKind, availableModels.size) {
+        if (agentKind == com.example.gemini.domain.model.AgentKind.OPENCODE && availableModels.isEmpty()) {
+            onRefreshModels?.invoke()
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,10 +120,10 @@ fun AttachmentSelectorBottomSheet(
                     modifier = Modifier.size(44.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Close,
+                        imageVector = AuraIcons.Close,
                         contentDescription = "Close",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                        tint = AuraIcons.Ink,
+                        modifier = Modifier.size(21.dp)
                     )
                 }
 
@@ -142,7 +154,7 @@ fun AttachmentSelectorBottomSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     AttachmentCard(
-                        icon = Icons.Outlined.PhotoCamera,
+                        icon = AuraIcons.Camera,
                         label = "Camera",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -152,7 +164,7 @@ fun AttachmentSelectorBottomSheet(
                     )
 
                     AttachmentCard(
-                        icon = Icons.Outlined.Image,
+                        icon = AuraIcons.Gallery,
                         label = "Gallery",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -162,7 +174,7 @@ fun AttachmentSelectorBottomSheet(
                     )
 
                     AttachmentCard(
-                        icon = Icons.Outlined.Description,
+                        icon = AuraIcons.FileDoc,
                         label = "File",
                         modifier = Modifier.weight(1f),
                         onClick = {
@@ -206,8 +218,8 @@ fun AttachmentSelectorBottomSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(18.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                    color = cleanCardColor,
+                    border = cleanCardBorder
                 ) {
                     Row(
                         modifier = Modifier
@@ -220,20 +232,20 @@ fun AttachmentSelectorBottomSheet(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.primary),
+                                .background(if (isDark) Color.White else Color(0xFF111111)),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = agentTierIcon(agentKind),
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = if (isDark) Color(0xFF111111) else Color.White,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
                         Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Preference · $tierTitle",
+                                text = tierTitle,
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,
@@ -262,11 +274,11 @@ fun AttachmentSelectorBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.SwapHoriz,
+                                        imageVector = AuraIcons.Swap,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface,
+                                        tint = AuraIcons.Ink,
                                         modifier = Modifier
-                                            .size(15.dp)
+                                            .size(16.dp)
                                             .graphicsLayer { rotationZ = switchIconRotation }
                                     )
                                     Text(
@@ -295,10 +307,23 @@ fun AttachmentSelectorBottomSheet(
                     }
                 }
 
-                if (geminiModels.isNotEmpty()) {
+                val showModelCard = geminiModels.isNotEmpty() || agentKind == com.example.gemini.domain.model.AgentKind.OPENCODE
+                if (showModelCard) {
                     var isModelExpanded by remember(agentKind) { mutableStateOf(false) }
                     val currentModel = geminiModels.find { it.id == selectedModelId }
                         ?: geminiModels.firstOrNull()
+                        ?: if (agentKind == com.example.gemini.domain.model.AgentKind.OPENCODE) {
+                            AiModel(
+                                id = selectedModelId.ifBlank { "default" },
+                                displayName = when {
+                                    isRefreshingModels -> "Loading models…"
+                                    selectedModelId.isNotBlank() -> selectedModelId.substringAfter('/')
+                                    else -> "Choose model"
+                                },
+                                description = if (isRefreshingModels) "Fetching Aura Free models" else "Tap to load or pick a model",
+                                family = com.example.gemini.domain.model.ModelFamily.OTHER
+                            )
+                        } else null
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -315,7 +340,7 @@ fun AttachmentSelectorBottomSheet(
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (geminiModels.size > 1 || onOpenFullModelPicker != null) {
+                        if (geminiModels.size > 1 || onOpenFullModelPicker != null || onRefreshModels != null) {
                             Text(
                                 text = if (geminiModels.size > 1 && isModelExpanded) "Collapse" else "Change",
                                 fontSize = 12.sp,
@@ -324,8 +349,11 @@ fun AttachmentSelectorBottomSheet(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
                                     .clickable {
-                                        if (geminiModels.size > 1) isModelExpanded = !isModelExpanded
-                                        else onOpenFullModelPicker?.invoke()
+                                        when {
+                                            geminiModels.size > 1 -> isModelExpanded = !isModelExpanded
+                                            onOpenFullModelPicker != null -> onOpenFullModelPicker()
+                                            else -> onRefreshModels?.invoke()
+                                        }
                                     }
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             )
@@ -339,9 +367,9 @@ fun AttachmentSelectorBottomSheet(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+                        color = cleanCardColor,
+                        shadowElevation = if (isDark) 0.dp else 2.dp,
+                        border = cleanCardBorder
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             // Active Model Row (Always visible, checkmark removed)
@@ -359,11 +387,16 @@ fun AttachmentSelectorBottomSheet(
                                             }
                                         )
                                         .clickable {
-                                            if (geminiModels.size > 1) {
-                                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                                isModelExpanded = !isModelExpanded
-                                            } else {
-                                                onOpenFullModelPicker?.invoke()
+                                            when {
+                                                geminiModels.size > 1 -> {
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                    isModelExpanded = !isModelExpanded
+                                                }
+                                                geminiModels.isEmpty() && onRefreshModels != null -> {
+                                                    onRefreshModels()
+                                                    onOpenFullModelPicker?.invoke()
+                                                }
+                                                else -> onOpenFullModelPicker?.invoke()
                                             }
                                         }
                                         .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -389,15 +422,13 @@ fun AttachmentSelectorBottomSheet(
                                         }
                                     }
 
-                                    if (geminiModels.size > 1) {
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Icon(
-                                            imageVector = if (isModelExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                                            contentDescription = if (isModelExpanded) "Collapse" else "Expand",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Icon(
+                                        imageVector = if (isModelExpanded) AuraIcons.ChevronUp else AuraIcons.ChevronDown,
+                                        contentDescription = if (isModelExpanded) "Collapse" else "Expand",
+                                        tint = AuraIcons.Muted,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                             }
 
@@ -482,14 +513,15 @@ private fun AttachmentCard(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     Surface(
         modifier = modifier
             .height(92.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
+        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh else Color.White,
+        border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFE6E5E1))
     ) {
         Column(
             modifier = Modifier
@@ -498,22 +530,14 @@ private fun AttachmentCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = label,
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.size(24.dp)
+            )
 
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = label,
@@ -530,11 +554,11 @@ private fun AttachmentCard(
 }
 
 private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): ImageVector = when (kind) {
-    com.example.gemini.domain.model.AgentKind.AGY -> Icons.Outlined.WorkspacePremium
-    com.example.gemini.domain.model.AgentKind.CLAUDE -> Icons.Outlined.Code
-    com.example.gemini.domain.model.AgentKind.OPENCODE -> Icons.Outlined.CloudQueue
-    com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
-    com.example.gemini.domain.model.AgentKind.DSH -> Icons.Outlined.Terminal
-    com.example.gemini.domain.model.AgentKind.ZCODE -> Icons.Outlined.Bolt
-    com.example.gemini.domain.model.AgentKind.API_KEY -> Icons.Outlined.Key
+    com.example.gemini.domain.model.AgentKind.AGY -> AuraIcons.Agents
+    com.example.gemini.domain.model.AgentKind.CLAUDE -> AuraIcons.Code
+    com.example.gemini.domain.model.AgentKind.OPENCODE -> AuraIcons.Cloud
+    com.example.gemini.domain.model.AgentKind.CODEX -> AuraIcons.Memory
+    com.example.gemini.domain.model.AgentKind.DSH -> AuraIcons.Commands
+    com.example.gemini.domain.model.AgentKind.ZCODE -> AuraIcons.Bolt
+    com.example.gemini.domain.model.AgentKind.API_KEY -> AuraIcons.Key
 }

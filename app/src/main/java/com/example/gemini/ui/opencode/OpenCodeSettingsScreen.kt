@@ -113,19 +113,27 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
         backend.client.mcpList().onSuccess { mcp = it.size }
     }
     fun row(page: OpenCodeSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
-        com.example.gemini.ui.settings.SettingsRowItem(icon, OpenCodeAccent, page.title, value, valueColor) { onOpen(page) }
-    com.example.gemini.ui.settings.SettingsRowList(
-        cardBg = cardBg,
-        groups = listOf(
-            listOf(row(OpenCodeSettingsPage.SERVER, Icons.Outlined.Dns,
-                if (state == OpenCodeState.READY) status?.version ?: state.label else state.label,
-                if (state == OpenCodeState.READY) OpenCodeAccent else MaterialTheme.colorScheme.error)),
-            listOf(
-                row(OpenCodeSettingsPage.DEFAULTS, Icons.Outlined.Tune, openCodeModeLabel(mode)),
-                row(OpenCodeSettingsPage.PROVIDERS, Icons.Outlined.Cloud,
-                    (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) "Free models" else null),
-                row(OpenCodeSettingsPage.MCP, Icons.Outlined.Hub, mcp?.takeIf { it > 0 }?.let { "$it servers" }),
-                row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology)
+        com.example.gemini.ui.settings.SettingsRowItem(icon, com.example.gemini.ui.icons.AuraIcons.Ink, page.title, value, valueColor) { onOpen(page) }
+    com.example.gemini.ui.settings.SettingsCategorizedList(
+        cardBg = Color.White,
+        categories = listOf(
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Account",
+                items = listOf(
+                    row(OpenCodeSettingsPage.SERVER, com.example.gemini.ui.icons.AuraIcons.Servers,
+                        if (state == OpenCodeState.READY) status?.version ?: state.label else state.label,
+                        if (state == OpenCodeState.READY) OpenCodeAccent else MaterialTheme.colorScheme.error),
+                    row(OpenCodeSettingsPage.PROVIDERS, com.example.gemini.ui.icons.AuraIcons.Cloud,
+                        (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) "Free models" else null)
+                )
+            ),
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Workspace & tools",
+                items = listOf(
+                    row(OpenCodeSettingsPage.DEFAULTS, com.example.gemini.ui.icons.AuraIcons.Tune, openCodeModeLabel(mode)),
+                    row(OpenCodeSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory),
+                    row(OpenCodeSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, mcp?.takeIf { it > 0 }?.let { "$it servers" })
+                )
             )
         )
     )

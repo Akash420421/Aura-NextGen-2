@@ -10,8 +10,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,10 +26,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import com.example.gemini.ui.icons.AuraIcons
 
 /**
- * One row of a settings list: an icon in a soft colored square, the title, an optional short value on the right
- * (with a status dot when [valueColor] is set) and a chevron. No description: the title says what it is.
+ * One row of a settings list: a clean standalone monochrome icon, the title, an optional short value
+ * on the right (with a status dot when [valueColor] is set) and a chevron.
  */
 class SettingsRowItem(
     val icon: ImageVector,
@@ -43,7 +42,7 @@ class SettingsRowItem(
     val onClick: () -> Unit
 )
 
-/** A categorized section with uppercase muted label and rounded card group matching Claude's settings layout. */
+/** A categorized section with muted label and rounded white card group. */
 data class SettingsCategoryGroup(
     val title: String,
     val items: List<SettingsRowItem>
@@ -60,18 +59,18 @@ fun SettingsCategorizedList(
     Column(
         modifier.fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         headerContent?.invoke()
         categories.filter { it.items.isNotEmpty() }.forEach { cat ->
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = cat.title,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                    modifier = Modifier.padding(start = 6.dp)
+                    color = Color(0xFF6B7280),
+                    modifier = Modifier.padding(start = 8.dp)
                 )
                 SettingsRowGroup(cat.items, cardBg)
             }
@@ -79,7 +78,7 @@ fun SettingsCategorizedList(
     }
 }
 
-/** A page of settings rows: rounded groups (no titles) like a phone's settings app; empty groups are skipped. */
+/** A page of settings rows: rounded white groups with generous spacing; empty groups are skipped. */
 @Composable
 fun SettingsRowList(
     groups: List<List<SettingsRowItem>>,
@@ -91,31 +90,31 @@ fun SettingsRowList(
     Column(
         modifier.fillMaxSize()
             .bouncyVerticalScroll(scrollState)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         groups.filter { it.isNotEmpty() }.forEach { SettingsRowGroup(it, cardBg) }
     }
 }
 
-/** Rows in one rounded card, split by thin dividers that start after the icon. */
+/** Rows in one spacious rounded white card, split by thin dividers that start after the standalone icon. */
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
-    val shape = RoundedCornerShape(18.dp)
+    val shape = RoundedCornerShape(20.dp)
     Column(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(cardBg)
-            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)), shape)
+            .background(Color.White)
+            .border(BorderStroke(0.9.dp, Color(0xFFE8E8E6)), shape)
     ) {
         items.forEachIndexed { i, item ->
             SettingsRow(item)
             if (i < items.lastIndex) {
                 HorizontalDivider(
-                    modifier = Modifier.padding(start = 60.dp),
-                    thickness = 0.6.dp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f)
+                    modifier = Modifier.padding(start = 58.dp, end = 16.dp),
+                    thickness = 0.7.dp,
+                    color = Color(0xFFF0F0EE)
                 )
             }
         }
@@ -124,44 +123,43 @@ fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
 
 @Composable
 private fun SettingsRow(item: SettingsRowItem) {
-    val onSurface = MaterialTheme.colorScheme.onSurface
     Row(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = item.onClick)
-            .heightIn(min = 56.dp)
-            .padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            .heightIn(min = 60.dp)
+            .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
-            Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(item.tint.copy(alpha = 0.14f)),
+            Modifier.size(26.dp),
             contentAlignment = Alignment.Center
         ) {
             if (item.iconRes != null) {
-                Icon(painterResource(item.iconRes), null, tint = item.tint, modifier = Modifier.size(19.dp))
+                Icon(painterResource(item.iconRes), null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
             } else {
-                Icon(item.icon, null, tint = item.tint, modifier = Modifier.size(19.dp))
+                Icon(item.icon, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
             }
         }
-        Spacer(Modifier.width(14.dp))
+        Spacer(Modifier.width(16.dp))
         Text(
-            item.title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = onSurface,
+            item.title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
         )
         if (!item.value.isNullOrBlank()) {
             Spacer(Modifier.width(8.dp))
             if (item.valueColor != null) {
                 Box(Modifier.size(7.dp).clip(CircleShape).background(item.valueColor))
-                Spacer(Modifier.width(5.dp))
+                Spacer(Modifier.width(6.dp))
             }
             Text(
-                item.value, fontSize = 12.5.sp, color = onSurface.copy(alpha = 0.55f),
+                item.value, fontSize = 13.sp, color = AuraIcons.Muted,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 150.dp)
             )
         }
         Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-            tint = onSurface.copy(alpha = 0.35f), modifier = Modifier.padding(start = 2.dp).size(20.dp)
+            AuraIcons.ChevronRight, null,
+            tint = AuraIcons.Muted, modifier = Modifier.padding(start = 6.dp).size(18.dp)
         )
     }
 }

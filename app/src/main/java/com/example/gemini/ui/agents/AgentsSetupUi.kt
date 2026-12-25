@@ -2,10 +2,15 @@ package com.example.gemini.ui.agents
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -40,14 +45,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.CloudQueue
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.KeyboardArrowUp
 import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material.icons.outlined.WorkspacePremium
 import androidx.compose.material.icons.rounded.Check
@@ -103,6 +112,7 @@ import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.ui.components.accent
 import com.example.gemini.ui.components.bouncyVerticalScroll
 import com.example.gemini.ui.components.label
+import com.example.gemini.ui.icons.AuraIcons
 import com.example.gemini.ui.settings.SettingsRowGroup
 import com.example.gemini.ui.settings.SettingsRowItem
 import com.example.gemini.ui.settings.SettingsSection
@@ -171,25 +181,25 @@ private val VISIBLE_AGENT_OPTIONS = listOf(
         agent = AgentKind.AGY,
         nameRes = R.string.pick_agent_expert_name,
         descRes = R.string.pick_agent_expert_desc,
-        icon = Icons.Outlined.WorkspacePremium
+        icon = AuraIcons.Agents
     ),
     AgentCardOption(
         agent = AgentKind.CODEX,
         nameRes = R.string.pick_agent_intelligent_name,
         descRes = R.string.pick_agent_intelligent_desc,
-        icon = Icons.Outlined.Psychology
+        icon = AuraIcons.Memory
     ),
     AgentCardOption(
         agent = AgentKind.OPENCODE,
         nameRes = R.string.pick_agent_free_name,
         descRes = R.string.pick_agent_free_desc,
-        icon = Icons.Outlined.CloudQueue
+        icon = AuraIcons.Cloud
     ),
     AgentCardOption(
         agent = AgentKind.API_KEY,
         nameRes = R.string.pick_agent_apikey_name,
         descRes = R.string.pick_agent_apikey_desc,
-        icon = Icons.Outlined.Key
+        icon = AuraIcons.Key
     )
 )
 
@@ -197,14 +207,14 @@ private val DSH_AGENT_OPTION = AgentCardOption(
     agent = AgentKind.DSH,
     nameRes = R.string.pick_agent_dsh_name,
     descRes = R.string.pick_agent_dsh_desc,
-    icon = Icons.Outlined.Terminal
+    icon = AuraIcons.Commands
 )
 
 private val ZCODE_AGENT_OPTION = AgentCardOption(
     agent = AgentKind.ZCODE,
     nameRes = R.string.pick_agent_zcode_name,
     descRes = R.string.pick_agent_zcode_desc,
-    icon = Icons.Outlined.Bolt
+    icon = AuraIcons.Bolt
 )
 
 private val LEGACY_AGENT_OPTIONS = listOf(
@@ -212,7 +222,7 @@ private val LEGACY_AGENT_OPTIONS = listOf(
         agent = AgentKind.CLAUDE,
         nameRes = R.string.pick_agent_expert_name,
         descRes = R.string.pick_agent_expert_desc,
-        icon = Icons.Outlined.Code
+        icon = AuraIcons.Code
     )
 )
 
@@ -241,12 +251,12 @@ fun AgentSelector(
     } else {
         VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION
     }
-    val cardShape = RoundedCornerShape(18.dp)
+    val cardShape = RoundedCornerShape(20.dp)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Surface(
             shape = cardShape,
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -254,7 +264,6 @@ fun AgentSelector(
                     val title = stringResource(option.nameRes)
                     val desc = stringResource(option.descRes)
                     val isOn = option.agent in selected
-                    val accent = option.agent.accent()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -262,24 +271,26 @@ fun AgentSelector(
                                 val next = if (isOn) selected - option.agent else selected + option.agent
                                 if (allowEmpty || next.isNotEmpty()) onSelect(next)
                             }
-                            .padding(horizontal = 14.dp, vertical = 13.dp),
+                            .padding(horizontal = 16.dp, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        AgentMark(option.agent, size = 36.dp)
-                        Spacer(Modifier.width(12.dp))
+                        Box(Modifier.size(26.dp), contentAlignment = Alignment.Center) {
+                            Icon(option.icon, contentDescription = null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                        }
+                        Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text(
                                 title,
-                                fontSize = 14.5.sp,
+                                fontSize = 15.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                color = AuraIcons.Ink,
                                 maxLines = 1
                             )
                             Text(
                                 desc,
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = AuraIcons.Muted,
                                 maxLines = 2
                             )
                         }
@@ -288,17 +299,17 @@ fun AgentSelector(
                             Modifier
                                 .size(22.dp)
                                 .clip(RoundedCornerShape(7.dp))
-                                .background(if (isOn) accent else Color.Transparent)
+                                .background(if (isOn) AuraIcons.Ink else Color.Transparent)
                                 .border(
                                     width = 1.5.dp,
-                                    color = if (isOn) accent else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                    color = if (isOn) AuraIcons.Ink else Color(0xFFC7C7C4),
                                     shape = RoundedCornerShape(7.dp)
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
                             if (isOn) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Check,
+                                    imageVector = AuraIcons.Check,
                                     contentDescription = null,
                                     tint = Color.White,
                                     modifier = Modifier.size(14.dp)
@@ -308,9 +319,9 @@ fun AgentSelector(
                     }
                     if (idx < options.lastIndex) {
                         androidx.compose.material3.HorizontalDivider(
-                            thickness = 0.6.dp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-                            modifier = Modifier.padding(start = 62.dp, end = 14.dp)
+                            thickness = 0.7.dp,
+                            color = Color(0xFFF0F0EE),
+                            modifier = Modifier.padding(start = 56.dp, end = 16.dp)
                         )
                     }
                 }
@@ -775,7 +786,7 @@ private fun PickAgentsContinueButton(
     }
 }
 
-/** Settings → Agents: change the selection; applying stops the local server and restarts the app with the new agents. */
+/** Settings → Agents: clean redesigned screen with "Pick your agents", "Add agent" dropdown, and "Your Agent Settings". */
 @Composable
 fun AgentsSettingsPage(
     enabled: Set<AgentKind>,
@@ -784,6 +795,7 @@ fun AgentsSettingsPage(
     modifier: Modifier = Modifier,
     onOpenGlobalContext: (() -> Unit)? = null,
     onOpenAgentMemory: (() -> Unit)? = null,
+    onOpenAgentSettings: () -> Unit = {},
     onNavigate: (SettingsSection) -> Unit = {},
     agentStatuses: List<AgentConfigRow> = emptyList()
 ) {
@@ -791,94 +803,160 @@ fun AgentsSettingsPage(
     LaunchedEffect(context) {
         com.example.gemini.data.agent.AgentSystemPrompts.init(context)
     }
-    var selected by remember(enabled) {
-        mutableStateOf(
-            if (PickAgentsSpec.SHOW_LEGACY_AGENTS) enabled else (enabled - AgentKind.CLAUDE)
-        )
-    }
-    var confirm by remember { mutableStateOf(false) }
     val baselineForDiff = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) enabled else (enabled - AgentKind.CLAUDE)
+    var selected by remember(enabled) { mutableStateOf(baselineForDiff) }
+    var dropdownOpen by remember { mutableStateOf(false) }
+    var confirm by remember { mutableStateOf(false) }
+    val cardColor = com.example.gemini.theme.AppColors.card
+    val cardBorder = BorderStroke(0.9.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+    val hasChanges = selected != baselineForDiff && selected.isNotEmpty()
+    val selectedSummary = remember(selected) {
+        val names = listOf(
+            AgentKind.AGY to "Expert",
+            AgentKind.CODEX to "Intelligent",
+            AgentKind.OPENCODE to "Aura Free",
+            AgentKind.API_KEY to "API key",
+            AgentKind.DSH to "API IDE",
+            AgentKind.ZCODE to "Open Aura IDE",
+            AgentKind.CLAUDE to "Legacy"
+        ).filter { it.first in selected }.map { it.second }
+        if (names.isEmpty()) "None selected" else names.joinToString(", ")
+    }
 
-    Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)) {
+    Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text(
-            "Agents you turn off do not run at all: the local server starts without them and their settings and chats are hidden (chats stay on disk).",
-            fontSize = 12.5.sp,
-            lineHeight = 17.sp,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+            "Pick your agents",
+            fontSize = 19.sp,
+            fontWeight = FontWeight.Bold,
+            color = AuraIcons.Ink,
+            modifier = Modifier.padding(start = 4.dp)
         )
-        Spacer(Modifier.height(14.dp))
-        AgentSelector(selected, { selected = it })
-        Spacer(Modifier.height(18.dp))
-        Button(
-            onClick = { confirm = true },
-            enabled = selected != baselineForDiff && selected.isNotEmpty() && !isApplying,
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(vertical = 12.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            if (isApplying) {
-                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                Spacer(Modifier.width(10.dp))
-                Text("Restarting…")
-            } else {
-                Text(if (selected == baselineForDiff) "No changes" else "Apply and restart app", fontWeight = FontWeight.SemiBold)
-            }
-        }
-        if (agentStatuses.isNotEmpty()) {
-            Spacer(Modifier.height(24.dp))
-            Text(
-                "Configure agents",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
-            )
-            SettingsRowGroup(
-                items = agentStatuses.map { row ->
-                    SettingsRowItem(
-                        icon = row.icon,
-                        tint = row.tint,
-                        title = row.title,
-                        value = row.value,
-                        valueColor = row.valueColor,
-                        onClick = { onNavigate(row.section) }
-                    )
-                },
-                cardBg = com.example.gemini.theme.AppColors.card
-            )
-        }
-        Spacer(Modifier.height(24.dp))
-        AgentSystemPromptEditorCard()
-        if (onOpenGlobalContext != null) {
-            Spacer(Modifier.height(24.dp))
-            com.example.gemini.ui.settings.GlobalContextEntryRow(onClick = onOpenGlobalContext)
-        }
-        if (onOpenAgentMemory != null) {
-            Spacer(Modifier.height(12.dp))
-            com.example.gemini.ui.settings.AgentMemoryEntryRow(onClick = onOpenAgentMemory)
-        }
         Spacer(Modifier.height(12.dp))
-        val vibrateOnDone by com.example.gemini.data.agent.ChatCompletionMonitor.vibrate.collectAsState()
+
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { dropdownOpen = !dropdownOpen }
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = AuraIcons.Plus,
+                    contentDescription = null,
+                    tint = AuraIcons.Ink,
+                    modifier = Modifier.size(21.dp)
+                )
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Vibrate when a chat finishes", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "One light buzz when a chat stops running (its dot in the chat list goes away).",
+                        "Add agent",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AuraIcons.Ink
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        selectedSummary,
                         fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = AuraIcons.Muted,
+                        maxLines = 1
                     )
                 }
-                Spacer(Modifier.width(12.dp))
-                Switch(checked = vibrateOnDone, onCheckedChange = { com.example.gemini.data.agent.ChatCompletionMonitor.setVibrate(it) })
+                Icon(
+                    imageVector = if (dropdownOpen) AuraIcons.ChevronUp else AuraIcons.ChevronDown,
+                    contentDescription = if (dropdownOpen) "Collapse" else "Expand",
+                    tint = AuraIcons.Muted,
+                    modifier = Modifier.size(20.dp)
+                )
             }
         }
-        Spacer(Modifier.height(12.dp))
-        com.example.gemini.ui.attention.ChatAlertsSettings()
+
+        AnimatedVisibility(
+            visible = dropdownOpen,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                AgentSelector(selected, { selected = it })
+                Button(
+                    onClick = {
+                        if (hasChanges) confirm = true else dropdownOpen = false
+                    },
+                    enabled = !isApplying && (selected.isNotEmpty()),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(vertical = 13.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isApplying) {
+                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Restarting…")
+                    } else {
+                        Text(if (hasChanges) "Save & restart app" else "Done", fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(24.dp))
+        Text(
+            "Configure agents",
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF6B7280),
+            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+        )
+        Surface(
+            onClick = {
+                if (agentStatuses.isNotEmpty()) onOpenAgentSettings()
+                else onNavigate(SettingsSection.ANTIGRAVITY)
+            },
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = AuraIcons.Settings,
+                    contentDescription = null,
+                    tint = AuraIcons.Ink,
+                    modifier = Modifier.size(22.dp)
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        "Your Agent Settings",
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AuraIcons.Ink
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        "Manage your agents",
+                        fontSize = 12.5.sp,
+                        color = AuraIcons.Muted
+                    )
+                }
+                Icon(
+                    imageVector = AuraIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = AuraIcons.Muted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
     }
     if (confirm) {
         AlertDialog(
@@ -904,7 +982,7 @@ fun AgentsSettingsPage(
 
 /** Per-agent custom system prompt editor stored in [AgentSystemPrompts]. */
 @Composable
-private fun AgentSystemPromptEditorCard() {
+fun AgentSystemPromptEditorCard() {
     val savedPrompts by com.example.gemini.data.agent.AgentSystemPrompts.prompts.collectAsState()
     var selectedAgent by rememberSaveable { mutableStateOf(AgentKind.AGY) }
     val savedText = savedPrompts[selectedAgent].orEmpty()
@@ -912,9 +990,9 @@ private fun AgentSystemPromptEditorCard() {
     val isDirty = draftText.trim() != savedText.trim()
 
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1005,7 +1083,7 @@ private fun AgentSystemPromptEditorCard() {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Outlined.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(AuraIcons.Trash, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Delete")
                 }
@@ -1017,7 +1095,7 @@ private fun AgentSystemPromptEditorCard() {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(AuraIcons.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("Update")
                 }

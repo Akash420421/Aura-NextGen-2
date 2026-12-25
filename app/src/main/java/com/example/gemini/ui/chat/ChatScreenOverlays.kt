@@ -1400,12 +1400,16 @@ private fun ToolsAndAttachmentsOverlay(
             agentKind = currentConv?.agent ?: newChatAgent,
             enabledAgents = enabledAgents,
             onSelectAgentTier = { targetAgent -> viewModel.switchAgentPreference(targetAgent) },
-            onOpenFullModelPicker = if (ctx.isZcodeChat) {
+            onOpenFullModelPicker = if (ctx.isZcodeChat || ctx.isOpenCodeChat) {
                 {
                     overlay.showAttachmentSelector = false
                     overlay.showModelSelector = true
                 }
-            } else null
+            } else null,
+            isRefreshingModels = ctx.isRefreshingModels,
+            onRefreshModels = {
+                if (ctx.isOpenCodeChat) viewModel.openCodeBackend.refreshModels()
+            }
         )
     }
 

@@ -266,11 +266,11 @@ private fun HeaderCard(
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    Modifier.size(42.dp).clip(CircleShape).background(levelColor(worst).copy(alpha = 0.14f)),
+                    Modifier.size(30.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = AppColors.info)
-                    else Icon(levelIcon(worst ?: Level.INFO), null, tint = levelColor(worst), modifier = Modifier.size(24.dp))
+                    if (running) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.5.dp, color = com.example.gemini.ui.icons.AuraIcons.Ink)
+                    else Icon(levelIcon(worst ?: Level.INFO), null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(24.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
@@ -403,10 +403,10 @@ private fun SectionCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).background(levelColor(section.level).copy(alpha = 0.13f)),
+                    Modifier.size(26.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(kindIcon(section.kind), null, tint = levelColor(section.level), modifier = Modifier.size(18.dp))
+                    Icon(kindIcon(section.kind), null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(21.dp))
                 }
                 Spacer(Modifier.width(12.dp))
                 Text(section.title, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, color = onSurface, modifier = Modifier.weight(1f))

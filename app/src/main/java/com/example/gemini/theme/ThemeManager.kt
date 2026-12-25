@@ -69,14 +69,10 @@ object ThemeManager {
         customThemes = runCatching { parseList(p.getString("custom", null)) }.getOrDefault(emptyList())
         lightId = p.getString("light_id", BuiltInThemes.LIGHT_DEFAULT) ?: BuiltInThemes.LIGHT_DEFAULT
         darkId = p.getString("dark_id", BuiltInThemes.DARK_DEFAULT) ?: BuiltInThemes.DARK_DEFAULT
-        val savedMode = p.getString("theme_mode", "LIGHT")?.uppercase() ?: "LIGHT"
-        modeState = if (savedMode in setOf("LIGHT", "DARK", "SYSTEM")) savedMode else "LIGHT"
-        pureBlackDark = p.getBoolean("pure_black_dark", true)
-        isDark = when (modeState) {
-            "DARK" -> true
-            "LIGHT" -> false
-            else -> systemIsDarkNow()
-        }
+        modeState = "LIGHT"
+        pureBlackDark = false
+        isDark = false
+        p.edit().putString("theme_mode", "LIGHT").putString("last_dark", "0").apply()
         cachedColors = null
         // Theme changes are rendered instantly by Compose; do not call UiModeManager here
         // (setApplicationNightMode triggers an Activity recreation and freezes the switch).

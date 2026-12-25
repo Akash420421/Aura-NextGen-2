@@ -57,8 +57,11 @@ object AuraVisualPrefs {
         val appCtx = context.applicationContext
         val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
-        liquidGlassEnabled = p.getBoolean(KEY_GLASS_ENABLED, false)
-        glassBlurPercent = p.getInt(KEY_GLASS_BLUR, 45).coerceIn(0, 100)
+        liquidGlassEnabled = false
+        glassBlurPercent = 0
+        if (p.getBoolean(KEY_GLASS_ENABLED, false)) {
+            p.edit().putBoolean(KEY_GLASS_ENABLED, false).putInt(KEY_GLASS_BLUR, 0).apply()
+        }
         accentPresetId = p.getString(KEY_ACCENT_ID, "terracotta") ?: "terracotta"
         val savedPath = p.getString(KEY_FONT_PATH, null)
         val savedName = p.getString(KEY_FONT_NAME, null)
@@ -75,17 +78,16 @@ object AuraVisualPrefs {
         }
     }
 
-    fun setLiquidGlass(context: Context, enabled: Boolean) {
+    fun setLiquidGlass(context: Context, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
         init(context)
-        liquidGlassEnabled = enabled
-        prefs?.edit()?.putBoolean(KEY_GLASS_ENABLED, enabled)?.apply()
+        liquidGlassEnabled = false
+        prefs?.edit()?.putBoolean(KEY_GLASS_ENABLED, false)?.apply()
     }
 
-    fun setGlassBlur(context: Context, percent: Int) {
+    fun setGlassBlur(context: Context, @Suppress("UNUSED_PARAMETER") percent: Int) {
         init(context)
-        val clamped = percent.coerceIn(0, 100)
-        glassBlurPercent = clamped
-        prefs?.edit()?.putInt(KEY_GLASS_BLUR, clamped)?.apply()
+        glassBlurPercent = 0
+        prefs?.edit()?.putInt(KEY_GLASS_BLUR, 0)?.apply()
     }
 
     fun setAccentPreset(context: Context, presetId: String) {
@@ -105,37 +107,17 @@ object AuraVisualPrefs {
         else -> null
     }
 
-    /** Translucent frosted surface alpha adjusted by user blur slider (0..100%), kept readable. */
-    fun glassSurfaceAlpha(isDark: Boolean): Float {
-        if (!liquidGlassEnabled) return 1f
-        val base = if (isDark) 0.84f else 0.88f
-        val strength = (glassBlurPercent / 100f) * 0.18f
-        return (base - strength).coerceIn(0.62f, 0.90f)
-    }
+    /** Translucent frosted surface alpha — Liquid Glass is removed, so always solid (1f). */
+    fun glassSurfaceAlpha(@Suppress("UNUSED_PARAMETER") isDark: Boolean): Float = 1f
 
-    /** Card / panel glass alpha: slightly denser than overlays for readable content contrast. */
-    fun glassCardAlpha(isDark: Boolean): Float {
-        if (!liquidGlassEnabled) return 1f
-        return (glassSurfaceAlpha(isDark) + 0.06f).coerceIn(0.68f, 0.94f)
-    }
+    /** Card / panel glass alpha — Liquid Glass is removed, so always solid (1f). */
+    fun glassCardAlpha(@Suppress("UNUSED_PARAMETER") isDark: Boolean): Float = 1f
 
-    /**
-     * Aura Frost tint: the glass layer leans warm in light mode and lifts dark surfaces slightly toward
-     * neutral violet so they stay readable over pure black instead of disappearing into it.
-     */
-    fun glassTint(base: Color, isDark: Boolean, card: Boolean = true): Color {
-        if (!liquidGlassEnabled) return base
-        val alpha = if (card) glassCardAlpha(isDark) else glassSurfaceAlpha(isDark)
-        val frosted = if (isDark) lerp(base, Color(0xFFB8B2C8), 0.09f)
-        else lerp(base, Color.White, 0.18f)
-        return frosted.copy(alpha = alpha)
-    }
+    /** Liquid Glass is removed, so always returns the solid [base] color unchanged. */
+    fun glassTint(base: Color, @Suppress("UNUSED_PARAMETER") isDark: Boolean, @Suppress("UNUSED_PARAMETER") card: Boolean = true): Color = base
 
-    /** Glass edge highlight: warm pearl on light, thin cool light on dark. */
-    fun glassBorder(base: Color, isDark: Boolean): Color {
-        if (!liquidGlassEnabled) return base
-        return if (isDark) Color(0xFFE6E1F2).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.78f)
-    }
+    /** Liquid Glass is removed, so always returns [base] unchanged. */
+    fun glassBorder(base: Color, @Suppress("UNUSED_PARAMETER") isDark: Boolean): Color = base
 
     /**
      * Copies a user-selected .ttf/.otf document into private storage and validates it with Typeface.

@@ -1,6 +1,7 @@
 package com.example.gemini.ui.settings
 
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import com.example.gemini.ui.icons.AuraIcons
 import com.example.gemini.ui.components.ClaudeAccent
 import android.Manifest
 import android.content.ComponentName
@@ -110,8 +111,8 @@ import com.example.gemini.data.daemon.IdeApiClient
 
 enum class SettingsSection(val title: String, val subtitle: String) {
     MAIN("Settings & Preferences", "Configure your Aura AI experience"),
-    THEMES("Appearance & Look", "Theme, text, glass, chat layout and navigation"),
-    APPEARANCE("Appearance & Look", "Theme, text, glass, chat layout and navigation"),
+    THEMES("Appearance & Look", "Text, chat layout and navigation"),
+    APPEARANCE("Appearance & Look", "Text, chat layout and navigation"),
     HOME_SCREEN("Home screen", "Widgets, shortcuts to chats and pages, and scripts"),
     STEM_RENDERING("STEM & diagrams", "Chemistry, graphs, geometry, simulations & TikZ"),
     SERVERS("Servers & Connectivity", "Configure AGY Hub and IDE Bridge endpoints"),
@@ -125,7 +126,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     DATA_PROTECTION("Data Loss Protection", "Uninstall shield & App Info clear data protection"),
     PROJECT_CHECKPOINTS("Project checkpoints", "Go back to before any chat edit on git projects"),
     COMMANDS("Commands & Permissions", "Auto-run policy, sandbox mode, and tool approvals"),
-    ANTIGRAVITY("Your Agent", "Account, updates, cloud, permissions & MCP"),
+    ANTIGRAVITY("Expert", "Account, updates, cloud, permissions & MCP"),
     AGY_CLI("Updates", "Check & update your agent CLI"),
     AGY_ACCOUNT("Your Account", "Active account & sign-in status"),
     AGY_ACCOUNTS("Saved Accounts", "Switch between saved logins"),
@@ -143,16 +144,21 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     ZCODE_PAGE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     API_KEY("API key", "Use your own key with any provider"),
-    CAPABILITIES("Capabilities", "Memory, Plan-First Web, Universal MCP, Skills & Plugins"),
-    CONNECTORS("Connectors", "Tools, Automation, GitHub, Location, Calendar & MCP"),
+    CAPABILITIES("Capabilities & Plugins", "Core controls, MCP, skills & custom plugins"),
+    CONNECTORS("Connectors & Permissions", "GitHub, personal context & authorizations"),
+    DEVICE_TOOLS("Device Tools", "Use this phone & on-device development"),
+    SERVERS_WORKSPACE("Servers & Workspace", "Hub, bridge, PC pairing & checkpoints"),
+    MEMORY_INSTRUCTIONS("Memory & Instructions", "Saved memories, instructions & / commands"),
+    NOTIFICATIONS("Notifications & Haptics", "Chat alerts, sounds & completion vibration"),
     VOICE_DICTATION("Speech & Dictation", "Speed, language & shake-to-wake"),
     PRIVACY("Privacy", "Local-first data storage and telemetry controls"),
     AGENTS("Agents", "Pick Expert, Intelligent, Aura Free & API key"),
+    AGENT_SETTINGS("Agent Settings", "Manage your agents"),
     GLOBAL_CONTEXT("Commands & Instructions", "System instructions and custom behavior across chats"),
-    AGENT_MEMORY("Agent memory & history", "Memories every agent keeps across chats"),
+    AGENT_MEMORY("Agent Memory & History", "Memories every agent keeps across chats"),
     AGENT_HISTORY("Saved chats", "Read, edit or remove saved chat transcripts"),
     TEAMS("Teams", "AI members and Teams notifications & quiet hours"),
-    JARVIS("Aura Voice", "Hands-free voice control of the whole app"),
+    JARVIS("Aura Voice & Speech", "Voice toggle, speech speed & voice modules"),
     JARVIS_PERMISSIONS("System Authorizations", "Permissions & Privacy Control"),
     JARVIS_CONTACTS("Contacts & Quick Dial", "WhatsApp & Call contacts with custom nicknames"),
     JARVIS_WA_AUTO_REPLY("WhatsApp Auto-Reply", "Smart Confirm Mode default & Direct Saved Contacts toggle"),
@@ -179,7 +185,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     TERMUX_SUPPORT("Termux Support", "Termux:API and the X11 desktop"),
     TERMUX_API("Termux:API", "How termux-api commands are handled"),
     X11_DESKTOP("X11 Desktop", "Linux desktop apps with Termux:X11"),
-    DEVELOPER("Developer options", "Diagnostics, live logs, runtime info & tools"),
+    DEVELOPER("Developer Options", "Diagnostics, live logs, runtime info & tools"),
     DEV_LOGS("Logs", "App log buffer and crash history"),
     DEV_RUNTIME("Runtime", "Process, memory, build & environment info"),
     TROUBLESHOOT("Troubleshoot", "Check bridge, hub, agents, network & logs"),
@@ -216,7 +222,12 @@ enum class SettingsSection(val title: String, val subtitle: String) {
         ZCODE_PAGE -> ZCODE
         TERMUX_API, X11_DESKTOP -> TERMUX_SUPPORT
         REA_GROUPS -> REA
-        GLOBAL_CONTEXT, AGENT_MEMORY -> AGENTS
+        AGENT_SETTINGS -> AGENTS
+        GLOBAL_CONTEXT, AGENT_MEMORY, SLASH_COMMANDS -> MEMORY_INSTRUCTIONS
+        WEBVIEW_EXTENSIONS -> CAPABILITIES
+        GITHUB, JARVIS_PERMISSIONS -> CONNECTORS
+        ADB_CONNECT, ANDROID_AUTOMATION, REA, ANDROID_DEV -> DEVICE_TOOLS
+        SERVERS, CONNECT_PC, PROJECT_CHECKPOINTS -> SERVERS_WORKSPACE
         AGENT_HISTORY -> AGENT_MEMORY
         DIAGNOSTICS, DEV_LOGS, DEV_RUNTIME -> DEVELOPER
         CHANGELOG -> ABOUT
@@ -567,7 +578,15 @@ fun SettingsDialog(
                     val isCodexPage = currentSection == SettingsSection.CODEX_PAGE && codex != null
                     val isDshPage = currentSection == SettingsSection.DSH_PAGE && dsh != null
                     val isZcodePage = currentSection == SettingsSection.ZCODE_PAGE && zcode != null
-                    val isCenteredTitle = currentSection == SettingsSection.ANTIGRAVITY
+                    val isCenteredTitle = currentSection == SettingsSection.ANTIGRAVITY ||
+                        currentSection == SettingsSection.AGENTS ||
+                        currentSection == SettingsSection.AGENT_SETTINGS ||
+                        currentSection == SettingsSection.CODEX ||
+                        currentSection == SettingsSection.OPENCODE ||
+                        currentSection == SettingsSection.DSH ||
+                        currentSection == SettingsSection.ZCODE ||
+                        currentSection == SettingsSection.CLAUDE ||
+                        currentSection == SettingsSection.API_KEY
                     Column(
                         modifier = if (isCenteredTitle) Modifier.fillMaxWidth() else Modifier,
                         horizontalAlignment = if (isCenteredTitle) Alignment.CenterHorizontally else Alignment.Start
@@ -581,7 +600,7 @@ fun SettingsDialog(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (currentSection != SettingsSection.MAIN) {
+                        if (currentSection != SettingsSection.MAIN && currentSection != SettingsSection.AGENTS) {
                             Text(
                                 text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
                                     else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else if (isZcodePage) zcodePage.subtitle else currentSection.subtitle,
@@ -594,21 +613,82 @@ fun SettingsDialog(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = { goBack() }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
+                    val useCircularBack = currentSection == SettingsSection.AGENTS ||
+                        currentSection == SettingsSection.AGENT_SETTINGS ||
+                        currentSection == SettingsSection.ANTIGRAVITY ||
+                        currentSection == SettingsSection.CODEX ||
+                        currentSection == SettingsSection.OPENCODE ||
+                        currentSection == SettingsSection.DSH ||
+                        currentSection == SettingsSection.ZCODE ||
+                        currentSection == SettingsSection.CLAUDE ||
+                        currentSection == SettingsSection.API_KEY
+                    if (useCircularBack) {
+                        Surface(
+                            onClick = { goBack() },
+                            shape = CircleShape,
+                            color = cardBg,
+                            border = cardBorder,
+                            modifier = Modifier.padding(start = 8.dp).size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = AuraIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = AuraIcons.Ink,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        IconButton(onClick = { goBack() }) {
+                            Icon(
+                                imageVector = AuraIcons.ArrowBack,
+                                contentDescription = "Back",
+                                tint = AuraIcons.Ink,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
                 },
                 actions = {
-                    if (currentSection != SettingsSection.MAIN && currentSection != SettingsSection.ANTIGRAVITY) {
+                    val isAgentPageBar = currentSection == SettingsSection.AGENTS ||
+                        currentSection == SettingsSection.AGENT_SETTINGS ||
+                        currentSection == SettingsSection.ANTIGRAVITY ||
+                        currentSection == SettingsSection.CODEX ||
+                        currentSection == SettingsSection.OPENCODE ||
+                        currentSection == SettingsSection.DSH ||
+                        currentSection == SettingsSection.ZCODE ||
+                        currentSection == SettingsSection.CLAUDE ||
+                        currentSection == SettingsSection.API_KEY
+                    if (!isAgentPageBar) {
                         IconButton(onClick = { searchOpen = true }) {
-                            Icon(Icons.Outlined.Search, "Search settings", tint = MaterialTheme.colorScheme.onSurface)
+                            Icon(AuraIcons.Search, "Search settings", tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
                         }
                     }
-                    TextButton(onClick = onDismiss) {
+                    val isAgentDetailActions = currentSection == SettingsSection.ANTIGRAVITY ||
+                        currentSection == SettingsSection.CODEX ||
+                        currentSection == SettingsSection.OPENCODE ||
+                        currentSection == SettingsSection.DSH ||
+                        currentSection == SettingsSection.ZCODE ||
+                        currentSection == SettingsSection.CLAUDE ||
+                        currentSection == SettingsSection.API_KEY
+                    if (isAgentDetailActions) {
+                        TextButton(
+                            onClick = { goBack() },
+                            contentPadding = PaddingValues(horizontal = 8.dp)
+                        ) {
+                            Text(
+                                text = "Cancel",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 13.5.sp
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = onDismiss,
+                        contentPadding = PaddingValues(horizontal = 8.dp)
+                    ) {
                         Text(
                             text = "Done",
                             color = ClaudeTerracotta,
@@ -893,8 +973,39 @@ fun SettingsDialog(
                             onApply = onApplyAgents,
                             onOpenGlobalContext = { nav.push(SettingsSection.GLOBAL_CONTEXT) },
                             onOpenAgentMemory = { nav.push(SettingsSection.AGENT_MEMORY) },
+                            onOpenAgentSettings = { nav.push(SettingsSection.AGENT_SETTINGS) },
                             onNavigate = { nav.push(it) },
                             agentStatuses = agentRows
+                        )
+                    }
+                    SettingsSection.AGENT_SETTINGS -> {
+                        val agentRows = rememberAgentConfigRows(
+                            enabledAgents = enabledAgents,
+                            mcpServers = mcpServers,
+                            claude = claude,
+                            openCode = openCode,
+                            codex = codex,
+                            dsh = dsh,
+                            zcode = zcode,
+                            directApi = directApi
+                        )
+                        SettingsCategorizedList(
+                            cardBg = cardBg,
+                            categories = listOf(
+                                SettingsCategoryGroup(
+                                    title = "Manage your agents",
+                                    items = agentRows.map { row ->
+                                        SettingsRowItem(
+                                            icon = row.icon,
+                                            tint = row.tint,
+                                            title = row.title,
+                                            value = row.value,
+                                            valueColor = row.valueColor,
+                                            onClick = { nav.push(row.section) }
+                                        )
+                                    }
+                                )
+                            )
                         )
                     }
                     SettingsSection.GLOBAL_CONTEXT -> GlobalContextScreen()
@@ -1106,20 +1217,39 @@ fun SettingsDialog(
                     )
                     SettingsSection.DEV_LOGS -> DeveloperLogScreen(cardBg = cardBg, cardBorder = cardBorder)
                     SettingsSection.DEV_RUNTIME -> DeveloperRuntimeScreen(cardBg = cardBg, cardBorder = cardBorder)
+                    SettingsSection.MEMORY_INSTRUCTIONS -> MemoryAndInstructionsSubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder,
+                        onNavigate = { nav.push(it) }
+                    )
                     SettingsSection.CAPABILITIES -> CapabilitiesSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onNavigate = { nav.push(it) }
+                    )
+                    SettingsSection.NOTIFICATIONS -> NotificationsSubScreen(
+                        cardBg = cardBg,
+                        cardBorder = cardBorder
                     )
                     SettingsSection.CONNECTORS -> ConnectorsSubScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
                         onNavigate = { nav.push(it) }
                     )
-                    SettingsSection.VOICE_DICTATION -> VoiceAndDictationSubScreen(
+                    SettingsSection.DEVICE_TOOLS -> DeviceToolsSubScreen(
+                        cardBg = cardBg,
+                        onNavigate = { nav.push(it) }
+                    )
+                    SettingsSection.SERVERS_WORKSPACE -> ServersAndWorkspaceSubScreen(
+                        cardBg = cardBg,
+                        isServerOnline = isServerOnline,
+                        isBridgeOnline = isBridgeOnline,
+                        onNavigate = { nav.push(it) }
+                    )
+                    SettingsSection.VOICE_DICTATION -> com.example.gemini.ui.jarvis.JarvisSettingsScreen(
                         cardBg = cardBg,
                         cardBorder = cardBorder,
-                        onOpenFullVoiceSettings = { nav.push(SettingsSection.JARVIS) }
+                        onOpen = { page -> nav.push(SettingsSection.entries.first { it.jarvisPage == page }) }
                     )
                     SettingsSection.TROUBLESHOOT -> TroubleshootScreen(
                         cardBg = cardBg,
@@ -1195,89 +1325,57 @@ private fun MainSettingsMenu(
         else -> "Offline" to c.danger
     }
     val jarvisOn by com.example.gemini.data.jarvis.JarvisPreferences.enabled.state.collectAsState()
-    val checkpointSettings by com.example.gemini.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
-    LaunchedEffect(Unit) { com.example.gemini.data.checkpoint.ProjectCheckpoints.refreshSettings() }
-    val checkpointsRow = row(
-        SettingsSection.PROJECT_CHECKPOINTS,
-        Icons.Outlined.History,
-        c.info,
-        when (checkpointSettings?.mode) {
-            com.example.gemini.data.checkpoint.CheckpointSettings.MODE_SELECTED -> "Chosen projects"
-            com.example.gemini.data.checkpoint.CheckpointSettings.MODE_ALL -> "All projects"
-            null -> null
-            else -> "Off"
-        },
-        if (checkpointSettings?.isOn == true) QuotaGreen else null
-    )
-    val pcContext = LocalContext.current
-    LaunchedEffect(Unit) { com.example.gemini.data.pc.PcConnect.init(pcContext) }
-    val pcEnabled by com.example.gemini.data.pc.PcConnect.enabled.collectAsState()
-    val pcList by com.example.gemini.data.pc.PcConnect.pcs.collectAsState()
-    val pcActiveId by com.example.gemini.data.pc.PcConnect.activeId.collectAsState()
-    val pcInUse = pcList.firstOrNull { it.id == pcActiveId }?.takeIf { pcEnabled }
-    val pcRow = row(
-        SettingsSection.CONNECT_PC,
-        Icons.Outlined.Computer,
-        c.accentTeal,
-        when {
-            !pcEnabled -> "Off"
-            pcInUse != null -> pcInUse.name
-            else -> "On"
-        },
-        if (pcInUse != null) QuotaGreen else null
-    )
-    val deviceTools = rememberDeviceToolRows(onNavigate)
-    val githubRow = rememberGitHubRow(onNavigate)
-    val reaRow = rememberReaRow(onNavigate)
-    val androidDevRow = rememberAndroidDevRow(onNavigate)
 
     SettingsCategorizedList(
         scrollState = scrollState,
-        cardBg = cardBg,
+        cardBg = Color.White,
         headerContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 AuraBrandHeaderCard(onClick = { onNavigate(SettingsSection.ABOUT) })
                 onSearch?.let { open -> SettingsSearchPill(open) }
             }
         },
         categories = listOf(
             SettingsCategoryGroup(
-                title = "Agents & AI",
-                items = listOfNotNull(
-                    row(SettingsSection.AGENTS, Icons.Outlined.WorkspacePremium, c.accentAlt),
-                    row(SettingsSection.ANTIGRAVITY, Icons.Outlined.SmartToy, c.info),
-                    row(SettingsSection.CAPABILITIES, Icons.Outlined.Tune, c.accentTeal),
-                    row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
-                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo),
-                    row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
-                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning)
+                title = "Agents & Intelligence",
+                items = listOf(
+                    row(SettingsSection.AGENTS, AuraIcons.Agents, AuraIcons.Ink),
+                    row(SettingsSection.MEMORY_INSTRUCTIONS, AuraIcons.Memory, AuraIcons.Ink),
+                    row(SettingsSection.CAPABILITIES, AuraIcons.Capabilities, AuraIcons.Ink)
                 )
             ),
             SettingsCategoryGroup(
-                title = "App & Aura",
-                items = listOfNotNull(
-                    row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
-                    row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
-                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
-                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
-                        if (jarvisOn) QuotaGreen else null),
-                    row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
-                    row(SettingsSection.JARVIS_PERMISSIONS, Icons.Outlined.VerifiedUser, c.success)
+                title = "Voice, Teams & Alerts",
+                items = listOf(
+                    row(SettingsSection.JARVIS, AuraIcons.AuraVoice, AuraIcons.Ink, if (jarvisOn) "On" else "Off"),
+                    row(SettingsSection.TEAMS, AuraIcons.Teams, AuraIcons.Ink),
+                    row(SettingsSection.NOTIFICATIONS, AuraIcons.Bell, AuraIcons.Ink)
                 )
             ),
             SettingsCategoryGroup(
-                title = "Device & Data",
+                title = "Appearance & Experience",
+                items = listOf(
+                    row(SettingsSection.APPEARANCE, AuraIcons.Appearance, AuraIcons.Ink),
+                    row(SettingsSection.HOME_SCREEN, AuraIcons.HomeScreen, AuraIcons.Ink)
+                )
+            ),
+            SettingsCategoryGroup(
+                title = "Device, Connectors & Workspace",
+                items = listOf(
+                    row(SettingsSection.CONNECTORS, AuraIcons.Connectors, AuraIcons.Ink),
+                    row(SettingsSection.DEVICE_TOOLS, AuraIcons.DeviceTools, AuraIcons.Ink),
+                    row(SettingsSection.SERVERS_WORKSPACE, AuraIcons.Servers, AuraIcons.Ink, serverValue, serverColor)
+                )
+            ),
+            SettingsCategoryGroup(
+                title = "System & Support",
                 items = listOfNotNull(
-                    row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor),
-                    pcRow,
-                    row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
-                    checkpointsRow,
-                    row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
-                    row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
+                    row(SettingsSection.TROUBLESHOOT, AuraIcons.Troubleshoot, AuraIcons.Ink),
+                    row(SettingsSection.ABOUT, AuraIcons.Info, AuraIcons.Ink),
                     if (com.example.gemini.data.debug.DeveloperOptions.enabled) row(
                         SettingsSection.DEVELOPER,
-                        Icons.Outlined.DeveloperMode,
-                        c.accentIndigo,
+                        AuraIcons.Developer,
+                        AuraIcons.Ink,
                         if (isFloatingDiagnosticsEnabled) "HUD on" else null,
                         if (isFloatingDiagnosticsEnabled) QuotaGreen else null
                     ) else null
@@ -1333,16 +1431,16 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.AGY,
             section = SettingsSection.ANTIGRAVITY,
             title = SettingsSection.ANTIGRAVITY.title,
-            icon = Icons.Outlined.WorkspacePremium,
-            tint = GeminiBlue,
+            icon = AuraIcons.Agents,
+            tint = AuraIcons.Ink,
             value = if (activeMcp > 0) "$activeMcp MCP" else null
         ) else null,
         if (codex != null && codexOn) com.example.gemini.ui.agents.AgentConfigRow(
             agent = com.example.gemini.domain.model.AgentKind.CODEX,
             section = SettingsSection.CODEX,
             title = SettingsSection.CODEX.title,
-            icon = Icons.Outlined.Psychology,
-            tint = com.example.gemini.ui.components.CodexAccent,
+            icon = AuraIcons.Memory,
+            tint = AuraIcons.Ink,
             value = codexState?.label,
             valueColor = if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
         ) else null,
@@ -1350,8 +1448,8 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.OPENCODE,
             section = SettingsSection.OPENCODE,
             title = SettingsSection.OPENCODE.title,
-            icon = Icons.Outlined.CloudQueue,
-            tint = com.example.gemini.ui.components.OpenCodeAccent,
+            icon = AuraIcons.Cloud,
+            tint = AuraIcons.Ink,
             value = openCodeState?.label,
             valueColor = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning
         ) else null,
@@ -1359,8 +1457,8 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.DSH,
             section = SettingsSection.DSH,
             title = SettingsSection.DSH.title,
-            icon = Icons.Outlined.Terminal,
-            tint = com.example.gemini.ui.components.DshAccent,
+            icon = AuraIcons.Commands,
+            tint = AuraIcons.Ink,
             value = dshState?.label,
             valueColor = if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
         ) else null,
@@ -1368,8 +1466,8 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.ZCODE,
             section = SettingsSection.ZCODE,
             title = SettingsSection.ZCODE.title,
-            icon = Icons.Outlined.Bolt,
-            tint = com.example.gemini.ui.components.ZcodeAccent,
+            icon = AuraIcons.Bolt,
+            tint = AuraIcons.Ink,
             value = zcodeState?.label,
             valueColor = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.READY) QuotaGreen else c.warning
         ) else null,
@@ -1377,8 +1475,8 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.CLAUDE,
             section = SettingsSection.CLAUDE,
             title = SettingsSection.CLAUDE.title,
-            icon = Icons.Outlined.Code,
-            tint = ClaudeAccent,
+            icon = AuraIcons.Code,
+            tint = AuraIcons.Ink,
             value = claudeValue,
             valueColor = claudeColor
         ) else null,
@@ -1386,8 +1484,8 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.API_KEY,
             section = SettingsSection.API_KEY,
             title = SettingsSection.API_KEY.title,
-            icon = Icons.Outlined.VpnKey,
-            tint = com.example.gemini.ui.components.DirectApiAccent,
+            icon = AuraIcons.Key,
+            tint = AuraIcons.Ink,
             value = if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
             valueColor = if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
         ) else null
@@ -1436,43 +1534,47 @@ private fun AntigravitySettingsMenu(
             .fillMaxSize()
             .bouncyVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = "Account",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
-        )
-        SettingsRowGroup(
-            cardBg = cardBg,
-            items = listOf(
-                SettingsRowItem(Icons.Outlined.Refresh, agentAccent, "Updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                SettingsRowItem(Icons.Outlined.AccountCircle, agentAccent, "Your Account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
-                SettingsRowItem(Icons.Outlined.Groups, c.accentIndigo, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
-                SettingsRowItem(Icons.Outlined.Key, c.accentAlt, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Account",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF6B7280),
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
             )
-        )
-        Text(
-            text = "Workspace & tools",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
-        )
-        SettingsRowGroup(
-            cardBg = cardBg,
-            items = listOf(
-                SettingsRowItem(Icons.Outlined.CloudQueue, c.accentTeal, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
-                SettingsRowItem(Icons.Outlined.RecordVoiceOver, c.accentTeal, SettingsSection.AGY_VOICE.title) { onNavigate(SettingsSection.AGY_VOICE) },
-                SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
-                SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, SettingsSection.SKILLS_PLUGINS.title,
-                    "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
-                SettingsRowItem(Icons.Outlined.Hub, c.info, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) }
+            SettingsRowGroup(
+                cardBg = Color.White,
+                items = listOf(
+                    SettingsRowItem(AuraIcons.Refresh, AuraIcons.Ink, "Updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                    SettingsRowItem(AuraIcons.User, AuraIcons.Ink, "Your Account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
+                    SettingsRowItem(AuraIcons.Teams, AuraIcons.Ink, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
+                    SettingsRowItem(AuraIcons.Key, AuraIcons.Ink, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) }
+                )
             )
-        )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Text(
+                text = "Workspace & tools",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF6B7280),
+                modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
+            )
+            SettingsRowGroup(
+                cardBg = Color.White,
+                items = listOf(
+                    SettingsRowItem(AuraIcons.Cloud, AuraIcons.Ink, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
+                    SettingsRowItem(AuraIcons.AuraVoice, AuraIcons.Ink, SettingsSection.AGY_VOICE.title) { onNavigate(SettingsSection.AGY_VOICE) },
+                    SettingsRowItem(AuraIcons.ShieldLock, AuraIcons.Ink, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
+                    SettingsRowItem(AuraIcons.Tune, AuraIcons.Ink, SettingsSection.SKILLS_PLUGINS.title,
+                        "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
+                    SettingsRowItem(AuraIcons.Connectors, AuraIcons.Ink, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) }
+                )
+            )
+        }
     }
 }
 
@@ -1498,12 +1600,12 @@ private fun TermuxSupportMenu(
         else -> null to null
     }
     SettingsRowList(
-        cardBg = cardBg,
+        cardBg = Color.White,
         groups = listOf(
             listOf(
-                SettingsRowItem(Icons.Outlined.Api, c.accentTeal, SettingsSection.TERMUX_API.title,
+                SettingsRowItem(AuraIcons.Commands, AuraIcons.Ink, SettingsSection.TERMUX_API.title,
                     if (apiExternal) "External app" else "Built-in") { onNavigate(SettingsSection.TERMUX_API) },
-                SettingsRowItem(Icons.Outlined.DesktopWindows, c.accentIndigo, SettingsSection.X11_DESKTOP.title,
+                SettingsRowItem(AuraIcons.ConnectPc, AuraIcons.Ink, SettingsSection.X11_DESKTOP.title,
                     x11Value, x11Color) { onNavigate(SettingsSection.X11_DESKTOP) }
             )
         )
@@ -1538,7 +1640,7 @@ private fun rememberGitHubRow(onNavigate: (SettingsSection) -> Unit): SettingsRo
         gh.ghInstalled == true -> "Signed out" to null
         else -> null to null
     }
-    return SettingsRowItem(Icons.Outlined.AccountTree, c.accentAlt, SettingsSection.GITHUB.title, value, color) {
+    return SettingsRowItem(AuraIcons.Fork, AuraIcons.Ink, SettingsSection.GITHUB.title, value, color) {
         onNavigate(SettingsSection.GITHUB)
     }
 }
@@ -1560,7 +1662,7 @@ private fun rememberReaRow(onNavigate: (SettingsSection) -> Unit): SettingsRowIt
         rea.installed.isNotEmpty() -> "Partly set up" to c.warning
         else -> null to null
     }
-    return SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, SettingsSection.REA.title, value, color) {
+    return SettingsRowItem(AuraIcons.Bug, AuraIcons.Ink, SettingsSection.REA.title, value, color) {
         onNavigate(SettingsSection.REA)
     }
 }
@@ -1587,7 +1689,7 @@ private fun rememberAndroidDevRow(onNavigate: (SettingsSection) -> Unit): Settin
         dev.installed.any { it == com.example.gemini.data.androiddev.AndroidDevManager.Component.SDK || it == com.example.gemini.data.androiddev.AndroidDevManager.Component.LAUNCHER } -> "Partly set up" to c.warning
         else -> null to null
     }
-    return SettingsRowItem(Icons.Outlined.Android, c.success, SettingsSection.ANDROID_DEV.title, value, color) {
+    return SettingsRowItem(AuraIcons.DeviceTools, AuraIcons.Ink, SettingsSection.ANDROID_DEV.title, value, color) {
         onNavigate(SettingsSection.ANDROID_DEV)
     }
 }
@@ -1619,7 +1721,7 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
     val c = com.example.gemini.theme.AppColors
     return DeviceToolRows(
         adb = SettingsRowItem(
-            Icons.Outlined.PhonelinkSetup, c.accentTeal, SettingsSection.ADB_CONNECT.title,
+            AuraIcons.DeviceTools, AuraIcons.Ink, SettingsSection.ADB_CONNECT.title,
             when (accessMode) {
                 com.example.gemini.data.adb.DeviceAccess.Mode.ADB -> when {
                     connected != null -> "Connected"
@@ -1639,7 +1741,7 @@ private fun rememberDeviceToolRows(onNavigate: (SettingsSection) -> Unit): Devic
             }
         ) { onNavigate(SettingsSection.ADB_CONNECT) },
         automation = SettingsRowItem(
-            Icons.Outlined.TouchApp, c.accentAlt, SettingsSection.ANDROID_AUTOMATION.title,
+            AuraIcons.TouchTap, AuraIcons.Ink, SettingsSection.ANDROID_AUTOMATION.title,
             if (automationAllowed) "Allowed" else "Off", if (automationAllowed) QuotaGreen else null
         ) { onNavigate(SettingsSection.ANDROID_AUTOMATION) }
     )
@@ -1969,18 +2071,6 @@ private fun AppearanceSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        AppearanceGroupLabel("Theme")
-
-        // Theme & Colors (pure white light / pure black dark preview + accent swatches)
-        SearchableSetting(
-            SettingsSection.APPEARANCE,
-            "Theme & Colors",
-            hint = "Light, dark and system mode, pure black and accent swatches",
-            keywords = "dark light mode system auto pure black oled accent color theme"
-        ) {
-            AuraThemePaletteCard(cardBg = cardBg, cardBorder = cardBorder)
-        }
-
         AppearanceGroupLabel("Type")
 
         // Text Size: App | Chat sliding tabs, live preview, slider, Reset & Apply
@@ -2009,18 +2099,6 @@ private fun AppearanceSubScreen(
             keywords = "typeface font import ttf otf reset"
         ) {
             AuraCustomFontCard(cardBg = cardBg, cardBorder = cardBorder)
-        }
-
-        AppearanceGroupLabel("Glass & Effects")
-
-        // Liquid Glass: Aura Frost toggle, frost strength and GPU-blurred preview
-        SearchableSetting(
-            SettingsSection.APPEARANCE,
-            "Liquid Glass",
-            hint = "Aura Frost translucent surfaces with GPU-blurred preview and safe fallback",
-            keywords = "glass frost blur translucent effects liquid glass"
-        ) {
-            AuraLiquidGlassCard(cardBg = cardBg, cardBorder = cardBorder)
         }
 
         AppearanceGroupLabel("Chat & Navigation")
@@ -2582,17 +2660,14 @@ private fun JumpButtonSettingRow(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .background(ClaudeTerracotta.copy(alpha = 0.14f)),
+                modifier = Modifier.size(28.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Default.ArrowDownward,
                     contentDescription = null,
                     tint = ClaudeTerracotta,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(modifier = Modifier.width(12.dp))
@@ -3049,10 +3124,10 @@ internal fun McpPresetTile(
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(34.dp).clip(RoundedCornerShape(9.dp)).background(accent.copy(alpha = 0.15f)),
+                Modifier.size(28.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(19.dp))
+                Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(23.dp))
             }
             Spacer(Modifier.width(9.dp))
             Column(Modifier.weight(1f)) {
@@ -3378,17 +3453,14 @@ private fun McpSubScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                        modifier = Modifier.size(28.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Extension,
                             contentDescription = null,
                             tint = ClaudeTerracotta,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -3710,17 +3782,14 @@ private fun McpSubScreen(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(
-                                                modifier = Modifier
-                                                    .size(28.dp)
-                                                    .clip(RoundedCornerShape(8.dp))
-                                                    .background(srvAccent.copy(alpha = 0.12f)),
+                                                modifier = Modifier.size(24.dp),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
                                                     imageVector = srvIcon,
                                                     contentDescription = null,
                                                     tint = srvAccent,
-                                                    modifier = Modifier.size(16.dp)
+                                                    modifier = Modifier.size(21.dp)
                                                 )
                                             }
                                             Spacer(Modifier.weight(1f))
@@ -9096,26 +9165,6 @@ private fun AboutSubScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    val isSharedBuild = BuildConfig.IS_SHARED_USER_ID
-                    val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
-                    val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
-                    Surface(
-                        onClick = { onVersionTap() },
-                        modifier = Modifier.minimumInteractiveComponentSize(),
-                        shape = RoundedCornerShape(20.dp),
-                        color = variantColor.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
-                    ) {
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $variantBadgeText",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            fontFamily = FontFamily.Monospace,
-                            color = variantColor,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
-                        )
-                    }
                 }
             }
 
@@ -9215,7 +9264,7 @@ private fun AboutSubScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = if (BuildConfig.IS_SHARED_USER_ID) "Termux (Shared UID)" else "Termux (Standalone)",
+                            text = if (BuildConfig.IS_SHARED_USER_ID) "Termux (Shared UID)" else "Termux",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = if (BuildConfig.IS_SHARED_USER_ID) QuotaGreen else MaterialTheme.colorScheme.onSurface
@@ -9234,13 +9283,13 @@ private fun AboutSubScreen(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.PhoneAndroid,
+                            imageVector = AuraIcons.Phone,
                             contentDescription = null,
-                            tint = ClaudeTerracotta,
-                            modifier = Modifier.size(19.dp)
+                            tint = AuraIcons.Ink,
+                            modifier = Modifier.size(21.dp)
                         )
                         Text(
                             text = "Android",

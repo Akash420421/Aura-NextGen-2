@@ -571,6 +571,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 dshBackend.detach()
                 zcodeBackend.detach()
                 openCodeBackend.startNewChat()
+                if (openCodeBackend.availableModels.value.isEmpty()) openCodeBackend.refreshModels()
             }
             AgentKind.CODEX -> {
                 agyBackend.detach()
@@ -668,6 +669,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
                 dshBackend.detach()
                 zcodeBackend.detach()
                 openCodeBackend.selectConversation(id)
+                if (openCodeBackend.availableModels.value.isEmpty()) openCodeBackend.refreshModels()
             }
             AgentKind.CODEX -> {
                 agyBackend.detach()

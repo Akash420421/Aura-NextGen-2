@@ -39,11 +39,16 @@ import androidx.compose.ui.unit.sp
 import com.example.gemini.data.agent.claude.ClaudeMcpAddRequest
 import com.example.gemini.data.jarvis.JarvisController
 import com.example.gemini.data.jarvis.JarvisPreferences
+import com.example.gemini.data.jarvis.JarvisService
 import com.example.gemini.data.jarvis.JarvisSkill
 import com.example.gemini.data.jarvis.JarvisVoice
+import com.example.gemini.data.jarvis.ShakeWakeDetector
 import com.example.gemini.data.remote.AndroidLocalBridgeServer
 import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.domain.model.McpServerSpec
+import com.example.gemini.ui.icons.AuraIcons
+import com.example.gemini.ui.settings.SettingsSection
+import com.example.gemini.ui.settings.search.searchableSetting
 import kotlinx.coroutines.launch
 
 private val JarvisCyan = Color(0xFF22D3EE)
@@ -57,66 +62,55 @@ enum class JarvisSettingsPage { AGENT, PERSONALITY, SETUP, WAKE, LISTEN, VOICE, 
  */
 @Composable
 fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (JarvisSettingsPage) -> Unit) {
+    val context = LocalContext.current
     val P = JarvisPreferences
     val enabled by P.enabled.state.collectAsState()
     val voiceAssistant by P.voiceAssistant.state.collectAsState()
     val voiceMasterOn = enabled && voiceAssistant
-    val hotword by P.hotword.state.collectAsState()
-    val liveApiKey by P.liveApiKey.state.collectAsState()
-    val allMemories by com.example.gemini.data.memory.AuraMemoryV2.memories.collectAsState()
-    val waAutoEnabled by P.waAutoReplyEnabled.state.collectAsState()
-    val waDirectSaved by P.waDirectSavedContacts.state.collectAsState()
-    val waOnlyAllowed by P.waOnlyAllowedContacts.state.collectAsState()
-    val iconInk = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
-    val I = androidx.compose.material.icons.Icons.Outlined
-    fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, tint: Color, title: String, value: String? = null) =
-        com.example.gemini.ui.settings.SettingsRowItem(icon, tint, title, value) { onOpen(page) }
+    val shakeToWake by P.shakeToWake.state.collectAsState()
+    val ttsRate by P.ttsRate.state.collectAsState()
+    val whiteBorder = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
+    fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String? = null) =
+        com.example.gemini.ui.settings.SettingsRowItem(icon, AuraIcons.Ink, title, value) { onOpen(page) }
 
     Column(
-        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Card(
+        // Master Toggle Card (standalone monochrome icon — zero tinted backdrop)
+        Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = if (voiceMasterOn) BorderStroke(1.dp, JarvisCyan.copy(alpha = 0.55f)) else cardBorder
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = whiteBorder
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (voiceMasterOn) JarvisCyan.copy(alpha = 0.16f)
-                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
+                Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = if (voiceMasterOn) I.Mic else I.MicOff,
+                        imageVector = AuraIcons.AuraVoice,
                         contentDescription = null,
-                        tint = if (voiceMasterOn) JarvisCyan else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        modifier = Modifier.size(22.dp)
+                        tint = if (voiceMasterOn) AuraIcons.Ink else AuraIcons.Muted,
+                        modifier = Modifier.size(24.dp)
                     )
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Aura Voice", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Aura Voice", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = AuraIcons.Ink)
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = when {
                             voiceMasterOn -> "On • Voice controls & hands-free ready"
                             enabled && !voiceAssistant -> "Chat only • Voice assistant turned off"
                             else -> "Off • Tap to turn on Aura Voice"
                         },
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        fontSize = 12.5.sp,
+                        color = AuraIcons.Muted
                     )
                 }
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(10.dp))
                 Switch(
                     checked = voiceMasterOn,
                     onCheckedChange = { turnOn ->
@@ -141,17 +135,118 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 )
             }
         }
-        listOf(
-            listOf(
-                row(JarvisSettingsPage.LIVE_API, I.Key, iconInk, "Gemini Live API"),
-                row(JarvisSettingsPage.MEMORY, I.BookmarkBorder, iconInk, "Memory, Rules & Content Studio"),
-                row(JarvisSettingsPage.AUTHORIZATIONS, I.Shield, iconInk, "System Authorizations"),
-                row(JarvisSettingsPage.CONTACTS, I.Contacts, iconInk, "Contacts & Quick Dial"),
-                row(JarvisSettingsPage.WHATSAPP_AUTO_REPLY, I.MarkChatUnread, iconInk, "WhatsApp Auto-Reply"),
-                row(JarvisSettingsPage.WAKE, I.Hearing, iconInk, "Waking Aura"),
-                row(JarvisSettingsPage.PERSONALITY, I.Tune, iconInk, "Personality & you")
+
+        // Merged Speech & Dictation section
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Speech & Dictation",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF6B7280),
+                modifier = Modifier.padding(start = 8.dp)
             )
-        ).forEach { com.example.gemini.ui.settings.SettingsRowGroup(it, cardBg) }
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                border = whiteBorder,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .searchableSetting(
+                                SettingsSection.JARVIS,
+                                "Shake to Wake Aura Voice",
+                                hint = "Two deliberate shakes wake Aura Voice anytime, even in background.",
+                                keywords = "shake wake voice gesture speech dictation"
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(AuraIcons.Pulse, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text("Shake to Wake Aura Voice", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink)
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                "Two deliberate shakes wake Aura Voice anytime, even in background.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 17.sp,
+                                color = AuraIcons.Muted
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = shakeToWake,
+                            onCheckedChange = { on ->
+                                P.shakeToWake.set(on)
+                                ShakeWakeDetector.sync(context)
+                                if (on) {
+                                    runCatching { JarvisService.start(context) }
+                                }
+                            }
+                        )
+                    }
+                    HorizontalDivider(color = Color(0xFFF0F0EE), thickness = 0.7.dp)
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(AuraIcons.Speech, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                            Spacer(Modifier.width(14.dp))
+                            Text(
+                                "Speech Speed",
+                                fontSize = 15.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AuraIcons.Ink,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .searchableSetting(
+                                        SettingsSection.JARVIS,
+                                        "Speech Speed",
+                                        keywords = "tts rate voice speed speech dictation",
+                                        jarvis = "jarvis_voice_speed"
+                                    )
+                            )
+                            Text(
+                                "${String.format("%.1f", ttsRate)}x",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = AuraIcons.Muted
+                            )
+                        }
+                        Slider(
+                            value = ttsRate,
+                            onValueChange = { P.ttsRate.set((Math.round(it * 10) / 10f)) },
+                            valueRange = 0.7f..1.6f
+                        )
+                    }
+                }
+            }
+        }
+
+        // Voice Modules (System Authorizations centralized in Connectors & Permissions)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Voice Modules",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF6B7280),
+                modifier = Modifier.padding(start = 8.dp)
+            )
+            com.example.gemini.ui.settings.SettingsRowGroup(
+                listOf(
+                    row(JarvisSettingsPage.LIVE_API, AuraIcons.Key, "Gemini Live API"),
+                    row(JarvisSettingsPage.WAKE, AuraIcons.AuraVoice, "Waking Aura"),
+                    row(JarvisSettingsPage.PERSONALITY, AuraIcons.Tune, "Personality & you"),
+                    row(JarvisSettingsPage.MEMORY, AuraIcons.Bookmark, "Memory, Rules & Content Studio"),
+                    row(JarvisSettingsPage.CONTACTS, AuraIcons.Phone, "Contacts & Quick Dial"),
+                    row(JarvisSettingsPage.WHATSAPP_AUTO_REPLY, AuraIcons.ChatBubble, "WhatsApp Auto-Reply")
+                ),
+                Color.White
+            )
+        }
     }
 }
 

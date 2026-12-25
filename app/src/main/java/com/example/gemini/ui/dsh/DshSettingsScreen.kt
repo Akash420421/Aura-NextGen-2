@@ -96,27 +96,33 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
         backend.refreshApprovals()
     }
     fun row(page: DshSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, value: String? = null, valueColor: Color? = null) =
-        com.example.gemini.ui.settings.SettingsRowItem(icon, DshAccent, page.title, value, valueColor) { onOpen(page) }
+        com.example.gemini.ui.settings.SettingsRowItem(icon, com.example.gemini.ui.icons.AuraIcons.Ink, page.title, value, valueColor) { onOpen(page) }
     val c = config
     val keys = c?.let { cfg -> cfg.providers.count { cfg.hasKey(it.id) } + cfg.custom_providers.size } ?: 0
-    com.example.gemini.ui.settings.SettingsRowList(
-        cardBg = cardBg,
-        groups = listOf(
-            listOf(
-                row(DshSettingsPage.SERVER, Icons.Outlined.Dns,
-                    if (state == DshState.READY) listOfNotNull(status?.version?.ifBlank { null }, if (status?.running == true) "running" else null).joinToString(" · ").ifBlank { state.label }
-                    else state.label,
-                    if (state == DshState.READY) DshAccent else MaterialTheme.colorScheme.error),
-                row(DshSettingsPage.PROVIDERS, Icons.Outlined.Cloud, if (keys > 0) "$keys set up" else "No key yet",
-                    if (keys > 0) null else com.example.gemini.theme.AppColors.warning)
+    com.example.gemini.ui.settings.SettingsCategorizedList(
+        cardBg = Color.White,
+        categories = listOf(
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Account",
+                items = listOf(
+                    row(DshSettingsPage.SERVER, com.example.gemini.ui.icons.AuraIcons.Servers,
+                        if (state == DshState.READY) listOfNotNull(status?.version?.ifBlank { null }, if (status?.running == true) "running" else null).joinToString(" · ").ifBlank { state.label }
+                        else state.label,
+                        if (state == DshState.READY) DshAccent else MaterialTheme.colorScheme.error),
+                    row(DshSettingsPage.PROVIDERS, com.example.gemini.ui.icons.AuraIcons.Cloud, if (keys > 0) "$keys set up" else "No key yet",
+                        if (keys > 0) null else com.example.gemini.theme.AppColors.warning)
+                )
             ),
-            listOf(
-                row(DshSettingsPage.MCP, Icons.Outlined.Hub, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" }),
-                row(DshSettingsPage.PLUGINS, Icons.Outlined.Extension),
-                row(DshSettingsPage.SKILLS, Icons.Outlined.Tune),
-                row(DshSettingsPage.PERMISSIONS, Icons.Outlined.Shield, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
-                    if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null),
-                row(DshSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser)
+            com.example.gemini.ui.settings.SettingsCategoryGroup(
+                title = "Workspace & tools",
+                items = listOf(
+                    row(DshSettingsPage.BROWSER, com.example.gemini.ui.icons.AuraIcons.Globe),
+                    row(DshSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.ShieldLock, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
+                        if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null),
+                    row(DshSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Tune),
+                    row(DshSettingsPage.PLUGINS, com.example.gemini.ui.icons.AuraIcons.Plugin),
+                    row(DshSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, c?.mcp?.count { !it.disabled }?.takeIf { it > 0 }?.let { "$it on" })
+                )
             )
         )
     )

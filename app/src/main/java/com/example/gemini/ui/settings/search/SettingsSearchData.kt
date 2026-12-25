@@ -13,8 +13,9 @@ import com.example.gemini.ui.settings.search.SettingsIndexEntry.Kind
 internal object SettingsSearchData {
     private val NOT_PAGES = setOf(
         SettingsSection.MAIN,
-        // Legacy alias: THEMES routes to the consolidated Appearance screen, so don't list a second page.
+        // Legacy aliases: route to consolidated hubs so search doesn't list duplicate pages.
         SettingsSection.THEMES,
+        SettingsSection.VOICE_DICTATION,
         SettingsSection.CLAUDE_PAGE,
         SettingsSection.OPENCODE_PAGE,
         SettingsSection.CODEX_PAGE,
@@ -92,14 +93,20 @@ internal object SettingsSearchData {
 
     fun dynamic(mcpNames: List<String>): List<SettingsIndexEntry> {
         val out = ArrayList<SettingsIndexEntry>()
-        runCatching {
-            for (t in ThemeManager.all()) {
-                out += SettingsIndexEntry(
-                    "theme:${t.id}", SettingsSection.APPEARANCE, null, t.name, t.about.ifBlank { null },
-                    "theme", null, Kind.ITEM, path(SettingsSection.APPEARANCE, null)
-                )
-            }
-        }
+        // Keep renamed / relocated settings searchable by both old and new names
+        listOf(
+            SettingsIndexEntry("alias:speech_dictation", SettingsSection.JARVIS, null, "Speech & Dictation", "Shake to wake & speech speed slider", "speech dictation speed shake wake voice", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:speech_speed", SettingsSection.JARVIS, null, "Speech Speed", "0.7x–1.6x voice output rate", "tts rate voice speed dictation", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:shake_wake", SettingsSection.JARVIS, null, "Shake to Wake Aura Voice", "Two deliberate shakes wake Aura Voice", "shake wake gesture dictation", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:vibrate_done", SettingsSection.NOTIFICATIONS, null, "Vibrate when a chat finishes", "Haptic buzz when a reply completes", "vibrate haptic notification alert", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),
+            SettingsIndexEntry("alias:chat_alerts", SettingsSection.NOTIFICATIONS, null, "Chat notifications & alerts", "Background reply and approval notifications", "alerts push sound notifications", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),
+            SettingsIndexEntry("alias:custom_prompt", SettingsSection.MEMORY_INSTRUCTIONS, null, "Custom system prompt", "Per-agent instructions for new chats", "system prompt instructions custom", null, Kind.ITEM, path(SettingsSection.MEMORY_INSTRUCTIONS, null)),
+            SettingsIndexEntry("alias:custom_plugins", SettingsSection.WEBVIEW_EXTENSIONS, null, "WebView Extensions / Custom Plugins", "Install, enable and reload JS plugins", "custom plugins webview extensions", null, Kind.ITEM, path(SettingsSection.CAPABILITIES, null)),
+            SettingsIndexEntry("alias:adb", SettingsSection.ADB_CONNECT, null, "ADB Wireless Connect", "Pair and connect adb over Wi-Fi", "adb wireless debugging device tools", null, Kind.ITEM, path(SettingsSection.DEVICE_TOOLS, null)),
+            SettingsIndexEntry("alias:project_checkpoints", SettingsSection.PROJECT_CHECKPOINTS, null, "Project Checkpoints", "Git rollback checkpoints before edits", "checkpoints git rollback workspace", null, Kind.ITEM, path(SettingsSection.SERVERS_WORKSPACE, null)),
+            SettingsIndexEntry("alias:slash_commands", SettingsSection.SLASH_COMMANDS, null, "Slash Commands", "Create and manage custom / commands", "slash commands shortcuts memory instructions", null, Kind.ITEM, path(SettingsSection.MEMORY_INSTRUCTIONS, null)),
+            SettingsIndexEntry("alias:system_auth", SettingsSection.JARVIS_PERMISSIONS, null, "System Authorizations", "Android permissions & privacy controls", "permissions privacy authorizations connectors", null, Kind.ITEM, path(SettingsSection.CONNECTORS, null))
+        ).forEach { out += it }
         for (name in mcpNames.distinct()) {
             out += SettingsIndexEntry(
                 "mcp:$name", SettingsSection.MCP, null, name, null,

@@ -7,6 +7,7 @@ import com.example.gemini.theme.QuotaGreen
 import com.example.gemini.ui.components.bouncyVerticalScroll
 import com.example.gemini.ui.components.mergedIntoRow
 import com.example.gemini.ui.components.toggleRowSemantics
+import com.example.gemini.ui.icons.AuraIcons
 import com.example.gemini.ui.settings.search.SearchableSetting
 import android.content.Context
 import android.content.Intent
@@ -115,17 +116,17 @@ internal fun DeveloperOptionsScreen(
         // debugging pages (rows that open a page: found in search by the page itself)
         SettingsRowGroup(
             listOf(
-                SettingsRowItem(Icons.Outlined.Speed, c.success, SettingsSection.DIAGNOSTICS.title,
+                SettingsRowItem(AuraIcons.Pulse, AuraIcons.Ink, SettingsSection.DIAGNOSTICS.title,
                     if (hudOn) "HUD on" else null, if (hudOn) QuotaGreen else null) { onNavigate(SettingsSection.DIAGNOSTICS) },
-                SettingsRowItem(Icons.AutoMirrored.Outlined.Subject, c.accentIndigo, SettingsSection.DEV_LOGS.title) { onNavigate(SettingsSection.DEV_LOGS) },
-                SettingsRowItem(Icons.Outlined.Memory, c.accentTeal, SettingsSection.DEV_RUNTIME.title) { onNavigate(SettingsSection.DEV_RUNTIME) },
+                SettingsRowItem(AuraIcons.FileDoc, AuraIcons.Ink, SettingsSection.DEV_LOGS.title) { onNavigate(SettingsSection.DEV_LOGS) },
+                SettingsRowItem(AuraIcons.Developer, AuraIcons.Ink, SettingsSection.DEV_RUNTIME.title) { onNavigate(SettingsSection.DEV_RUNTIME) },
             ),
-            cardBg
+            Color.White
         )
 
         // tools
-        DevCard(cardBg, cardBorder) {
-            DevCardTitle(Icons.Outlined.Build, "Tools")
+        DevCard(Color.White, BorderStroke(0.9.dp, Color(0xFFE8E8E6))) {
+            DevCardTitle(AuraIcons.Capabilities, "Tools")
             SearchableSetting(
                 SettingsSection.DEVELOPER, "CPU & processes", hint = "A small pill over the app with the CPU Aura AI uses: the app itself plus its bridge, agents and tools. Tap it for every process with its CPU, memory and command. Off again after a restart.",
                 keywords = "cpu process manager memory ram performance task overlay"
@@ -167,9 +168,9 @@ internal fun DevCard(cardBg: Color, cardBorder: BorderStroke, content: @Composab
 
 @Composable
 internal fun DevCardTitle(icon: ImageVector, title: String) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Icon(icon, null, tint = ClaudeTerracotta, modifier = Modifier.size(20.dp))
-        Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Icon(icon, null, tint = AuraIcons.Ink, modifier = Modifier.size(21.dp))
+        Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink)
     }
 }
 

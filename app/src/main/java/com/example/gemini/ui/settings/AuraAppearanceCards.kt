@@ -60,6 +60,7 @@ import com.example.gemini.ui.components.AppIconImage
 import com.example.gemini.ui.components.AppToastHelper
 import com.example.gemini.ui.components.ChatToastType
 import com.example.gemini.ui.components.ClaudeAccent
+import com.example.gemini.ui.icons.AuraIcons
 import kotlin.math.roundToInt
 
 private data class AccentSwatch(val id: String, val label: String, val color: Color)
@@ -94,25 +95,24 @@ internal fun AuraBrandHeaderCard(
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
-        color = cardColor,
-        border = BorderStroke(0.9.dp, borderColor),
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
         modifier = modifier
             .fillMaxWidth()
-            .shadow(elevation = if (glassOn) 0.dp else 6.dp, shape = RoundedCornerShape(18.dp), spotColor = shadowSpot)
+            .shadow(elevation = if (glassOn) 0.dp else 4.dp, shape = RoundedCornerShape(20.dp), spotColor = shadowSpot)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(Brush.linearGradient(listOf(cardColor, sheenEnd)))
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 15.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
                 modifier = Modifier
-                    .size(44.dp)
-                    .shadow(elevation = 4.dp, shape = RoundedCornerShape(13.dp), spotColor = shadowSpot)
-                    .clip(RoundedCornerShape(13.dp))
+                    .size(48.dp)
+                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(14.dp), spotColor = shadowSpot)
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color.White)
             ) {
                 AppIconImage(
@@ -120,47 +120,30 @@ internal fun AuraBrandHeaderCard(
                     modifier = Modifier.fillMaxSize()
                 )
             }
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = "AuraAI",
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = ClaudeAccent.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = ClaudeAccent,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "AuraAI",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = AuraIcons.Ink,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.height(3.dp))
                 Text(
                     text = "About, updates & what's new",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                    fontSize = 12.5.sp,
+                    color = AuraIcons.Muted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                imageVector = AuraIcons.ChevronRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                modifier = Modifier.size(20.dp)
+                tint = AuraIcons.Muted,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
