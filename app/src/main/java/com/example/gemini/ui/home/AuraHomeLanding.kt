@@ -190,8 +190,8 @@ fun AuraSuggestionPillChip(
         onClick = onClick,
         interactionSource = interactionSource,
         shape = RoundedCornerShape(22.dp),
-        color = if (isDark) Color(0xFF2A2A2C) else Color.White,
-        border = BorderStroke(1.dp, if (isDark) Color(0xFF3A3A3C) else Color(0xFFE8E8EC)),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
         shadowElevation = 0.dp,
         modifier = modifier
             .wrapContentWidth()
@@ -207,7 +207,7 @@ fun AuraSuggestionPillChip(
         ) {
             Text(
                 text = text,
-                color = if (isDark) Color(0xFFEDEDED) else Color(0xFF1A1A1A),
+                color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
@@ -571,8 +571,9 @@ fun VoiceLanguagePickerModal(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color.White,
-            shadowElevation = 8.dp,
+            color = com.example.gemini.theme.AppColors.card,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
+            shadowElevation = 0.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp)
@@ -587,7 +588,7 @@ fun VoiceLanguagePickerModal(
                         text = "Spoken Language",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF1A1A1A)
+                        color = MaterialTheme.colorScheme.onSurface
                     )
                     IconButton(
                         onClick = onDismiss,
@@ -596,7 +597,7 @@ fun VoiceLanguagePickerModal(
                         Icon(
                             imageVector = Icons.Default.Close,
                             contentDescription = "Close",
-                            tint = Color(0xFF8A8A8E),
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -619,7 +620,7 @@ fun VoiceLanguagePickerModal(
                         val isSelected = currentLang == tag
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.08f) else Color(0xFFF8F7FA),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh,
                             border = if (isSelected) BorderStroke(1.dp, Color(0xFF2F6FED).copy(alpha = 0.4f)) else null,
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -637,12 +638,12 @@ fun VoiceLanguagePickerModal(
                                         text = label,
                                         fontSize = 15.sp,
                                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                                        color = if (isSelected) Color(0xFF2F6FED) else Color(0xFF1A1A1A)
+                                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = desc,
                                         fontSize = 12.sp,
-                                        color = Color(0xFF8A8A8E)
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
                                 if (isSelected) {

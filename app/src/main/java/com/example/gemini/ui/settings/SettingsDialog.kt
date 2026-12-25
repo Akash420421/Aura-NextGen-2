@@ -110,8 +110,8 @@ import com.example.gemini.data.daemon.IdeApiClient
 
 enum class SettingsSection(val title: String, val subtitle: String) {
     MAIN("Settings & Preferences", "Configure your Aura AI experience"),
-    THEMES("Themes", "Light and dark mode, and the theme gallery"),
-    APPEARANCE("Appearance", "Chat list, header icons and the app switcher"),
+    THEMES("Appearance & Look", "Theme, text, glass, chat layout and navigation"),
+    APPEARANCE("Appearance & Look", "Theme, text, glass, chat layout and navigation"),
     HOME_SCREEN("Home screen", "Widgets, shortcuts to chats and pages, and scripts"),
     STEM_RENDERING("STEM & diagrams", "Chemistry, graphs, geometry, simulations & TikZ"),
     SERVERS("Servers & Connectivity", "Configure AGY Hub and IDE Bridge endpoints"),
@@ -537,8 +537,12 @@ fun SettingsDialog(
     }
 
     val isDark = isAppInDarkTheme()
+    val glassEnabled = com.example.gemini.theme.AuraVisualPrefs.liquidGlassEnabled
     val cardBg = com.example.gemini.theme.AppColors.card
-    val cardBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+    val cardBorder = BorderStroke(
+        1.dp,
+        MaterialTheme.colorScheme.onSurface.copy(alpha = if (glassEnabled) 0.14f else 0.08f)
+    )
 
     // every list in settings bounces at its ends like iOS instead of Android's stretch
     com.example.gemini.ui.components.ProvideBouncyOverscroll {
@@ -1238,24 +1242,36 @@ private fun MainSettingsMenu(
         },
         categories = listOf(
             SettingsCategoryGroup(
-                title = "Account",
+                title = "Agents & AI",
                 items = listOfNotNull(
                     row(SettingsSection.AGENTS, Icons.Outlined.WorkspacePremium, c.accentAlt),
-                    row(SettingsSection.JARVIS_PERMISSIONS, Icons.Outlined.VerifiedUser, c.success),
+                    row(SettingsSection.ANTIGRAVITY, Icons.Outlined.SmartToy, c.info),
                     row(SettingsSection.CAPABILITIES, Icons.Outlined.Tune, c.accentTeal),
-                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo)
+                    row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
+                    row(SettingsSection.AGENT_MEMORY, Icons.Outlined.Memory, c.accentIndigo),
+                    row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
+                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning)
                 )
             ),
             SettingsCategoryGroup(
-                title = "App",
+                title = "App & Aura",
                 items = listOfNotNull(
                     row(SettingsSection.APPEARANCE, Icons.Outlined.Tune, c.accentAlt),
                     row(SettingsSection.HOME_SCREEN, Icons.Outlined.Widgets, c.accentTeal),
+                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
+                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
+                        if (jarvisOn) QuotaGreen else null),
+                    row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
+                    row(SettingsSection.JARVIS_PERMISSIONS, Icons.Outlined.VerifiedUser, c.success)
+                )
+            ),
+            SettingsCategoryGroup(
+                title = "Device & Data",
+                items = listOfNotNull(
                     row(SettingsSection.SERVERS, Icons.Outlined.Dns, c.info, serverValue, serverColor),
                     pcRow,
-                    row(SettingsSection.VOICE_DICTATION, Icons.Outlined.GraphicEq, c.accentTeal),
-                    row(SettingsSection.CONNECTORS, Icons.Outlined.Hub, c.accentIndigo),
                     row(SettingsSection.WEBVIEW_EXTENSIONS, Icons.Outlined.Extension, c.accentAlt),
+                    checkpointsRow,
                     row(SettingsSection.TROUBLESHOOT, Icons.Outlined.HealthAndSafety, c.warning),
                     row(SettingsSection.ABOUT, Icons.Outlined.Info, c.accentAlt, "v${BuildConfig.VERSION_NAME}"),
                     if (com.example.gemini.data.debug.DeveloperOptions.enabled) row(
@@ -1265,17 +1281,6 @@ private fun MainSettingsMenu(
                         if (isFloatingDiagnosticsEnabled) "HUD on" else null,
                         if (isFloatingDiagnosticsEnabled) QuotaGreen else null
                     ) else null
-                )
-            ),
-            SettingsCategoryGroup(
-                title = "Aura",
-                items = listOfNotNull(
-                    row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),
-                    row(SettingsSection.JARVIS, Icons.Outlined.RecordVoiceOver, c.accentTeal, if (jarvisOn) "On" else "Off",
-                        if (jarvisOn) QuotaGreen else null),
-                    row(SettingsSection.GLOBAL_CONTEXT, Icons.Outlined.Rule, c.warning),
-                    row(SettingsSection.SLASH_COMMANDS, Icons.Outlined.Bolt, c.warning),
-                    checkpointsRow
                 )
             )
         )
@@ -1434,43 +1439,32 @@ private fun AntigravitySettingsMenu(
         verticalArrangement = Arrangement.spacedBy(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Centered Aura identity badge (NO third-party brand logos)
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(top = 4.dp)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(Color.White)
-            ) {
-                com.example.gemini.ui.components.AppIconImage(
-                    contentDescription = "Your Agent",
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-            Text(
-                text = "Your Agent",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface
-            )
-            Text(
-                text = "Aura OG 1 · Primary workspace agent",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
+        Text(
+            text = "Account",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+        )
         SettingsRowGroup(
             cardBg = cardBg,
             items = listOf(
                 SettingsRowItem(Icons.Outlined.Refresh, agentAccent, "Updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
                 SettingsRowItem(Icons.Outlined.AccountCircle, agentAccent, "Your Account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
                 SettingsRowItem(Icons.Outlined.Groups, c.accentIndigo, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
-                SettingsRowItem(Icons.Outlined.Key, c.accentAlt, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) },
+                SettingsRowItem(Icons.Outlined.Key, c.accentAlt, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) }
+            )
+        )
+        Text(
+            text = "Workspace & tools",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+        )
+        SettingsRowGroup(
+            cardBg = cardBg,
+            items = listOf(
                 SettingsRowItem(Icons.Outlined.CloudQueue, c.accentTeal, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
                 SettingsRowItem(Icons.Outlined.RecordVoiceOver, c.accentTeal, SettingsSection.AGY_VOICE.title) { onNavigate(SettingsSection.AGY_VOICE) },
                 SettingsRowItem(Icons.Outlined.Security, c.warning, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
@@ -1930,86 +1924,19 @@ private fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
 }
 
 // ==========================================
-// SUB-SCREEN: THEMES (light / dark mode, theme gallery)
-// ==========================================
-@Composable
-private fun ThemesSubScreen(
-    themeMode: String,
-    cardBg: Color,
-    cardBorder: BorderStroke,
-    onSetThemeMode: (String) -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .bouncyVerticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // Theme Selector Header
-        Text(
-            text = "Color Theme",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurface
-        )
-
-        // 3 Theme Options Cards
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            val themes = listOf(
-                Triple("SYSTEM", "Auto (System)", Icons.Outlined.BrightnessAuto),
-                Triple("LIGHT", "Light", Icons.Outlined.LightMode),
-                Triple("DARK", "Dark", Icons.Outlined.DarkMode)
-            )
-
-            themes.forEach { (mode, label, icon) ->
-                val isSelected = themeMode.equals(mode, ignoreCase = true)
-                Surface(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onSetThemeMode(mode) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isSelected) ClaudeTerracotta.copy(alpha = 0.12f) else cardBg,
-                    border = BorderStroke(
-                        1.5.dp,
-                        if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier.padding(vertical = 14.dp, horizontal = 8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = label,
-                            tint = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = label,
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-        }
-
-        // Which light theme and which dark theme (built-in and custom ones)
-        ThemeGallery(cardBg = cardBg, themeMode = themeMode, onSetThemeMode = onSetThemeMode)
-    }
-}
-
-// ==========================================
 // SUB-SCREEN 1: APPEARANCE
 // ==========================================
+@Composable
+private fun AppearanceGroupLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+        modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+    )
+}
+
 @Composable
 private fun AppearanceSubScreen(
     chatFontScale: Float,
@@ -2042,8 +1969,19 @@ private fun AppearanceSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        AppearanceGroupLabel("Theme")
+
         // Theme & Colors (pure white light / pure black dark preview + accent swatches)
-        AuraThemePaletteCard(cardBg = cardBg, cardBorder = cardBorder)
+        SearchableSetting(
+            SettingsSection.APPEARANCE,
+            "Theme & Colors",
+            hint = "Light, dark and system mode, pure black and accent swatches",
+            keywords = "dark light mode system auto pure black oled accent color theme"
+        ) {
+            AuraThemePaletteCard(cardBg = cardBg, cardBorder = cardBorder)
+        }
+
+        AppearanceGroupLabel("Type")
 
         // Text Size: App | Chat sliding tabs, live preview, slider, Reset & Apply
         Box(
@@ -2064,10 +2002,28 @@ private fun AppearanceSubScreen(
         }
 
         // Custom Fonts (.ttf / .otf import with live preview)
-        AuraCustomFontCard(cardBg = cardBg, cardBorder = cardBorder)
+        SearchableSetting(
+            SettingsSection.APPEARANCE,
+            "Custom Fonts",
+            hint = "Import a TTF or OTF font for the whole app with live preview",
+            keywords = "typeface font import ttf otf reset"
+        ) {
+            AuraCustomFontCard(cardBg = cardBg, cardBorder = cardBorder)
+        }
 
-        // Liquid Glass / Glassmorphism toggle, blur slider & sunset preview
-        AuraLiquidGlassCard(cardBg = cardBg, cardBorder = cardBorder)
+        AppearanceGroupLabel("Glass & Effects")
+
+        // Liquid Glass: Aura Frost toggle, frost strength and GPU-blurred preview
+        SearchableSetting(
+            SettingsSection.APPEARANCE,
+            "Liquid Glass",
+            hint = "Aura Frost translucent surfaces with GPU-blurred preview and safe fallback",
+            keywords = "glass frost blur translucent effects liquid glass"
+        ) {
+            AuraLiquidGlassCard(cardBg = cardBg, cardBorder = cardBorder)
+        }
+
+        AppearanceGroupLabel("Chat & Navigation")
 
         // Group Chats By Workspace Switch
         Surface(
@@ -9043,22 +8999,11 @@ private fun DiagnosticsSubScreen(
 private fun AboutSubScreen(
     cardBg: Color,
     cardBorder: BorderStroke,
-    onOpenChangelog: () -> Unit = {},
-    onOpenTroubleshoot: () -> Unit = {}
+    @Suppress("UNUSED_PARAMETER") onOpenChangelog: () -> Unit = {},
+    @Suppress("UNUSED_PARAMETER") onOpenTroubleshoot: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateInfo by remember { mutableStateOf<AppUpdateInfo?>(null) }
-    var updateCheckResultText by remember { mutableStateOf<String?>(null) }
-    var isUpdateCheckError by remember { mutableStateOf(false) }
-
-    if (updateInfo != null) {
-        AppUpdateDialog(
-            updateInfo = updateInfo!!,
-            onDismiss = { updateInfo = null }
-        )
-    }
 
     // Developer options: tap the version 7 times (toast counts down from the 3rd tap)
     var versionTaps by remember { mutableStateOf(0) }
@@ -9095,496 +9040,396 @@ private fun AboutSubScreen(
     val iconSpin = remember { Animatable(0f) }
 
     Box(Modifier.fillMaxSize()) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .bouncyVerticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        // 1. App Header & Branding Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = cardBorder
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .bouncyVerticalScroll(rememberScrollState())
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            // 1. App Header & Branding Card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
             ) {
-                com.example.gemini.ui.components.AppIconImage(
-                    contentDescription = "Aura AI",
+                Column(
                     modifier = Modifier
-                        .size(64.dp)
-                        .graphicsLayer { rotationZ = iconSpin.value }
-                        .clip(RoundedCornerShape(16.dp))
-                        .pointerInput(Unit) {
-                            detectTapGestures {
-                                val now = android.os.SystemClock.uptimeMillis()
-                                iconTaps = if (now - lastIconTap > 1500) 1 else iconTaps + 1
-                                lastIconTap = now
-                                if (iconTaps >= 5 && !eggOn) {
-                                    iconTaps = 0
-                                    eggOn = true
-                                    coroutineScope.launch {
-                                        iconSpin.snapTo(0f)
-                                        iconSpin.animateTo(720f, tween(1100))
-                                        iconSpin.snapTo(0f)
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    com.example.gemini.ui.components.AppIconImage(
+                        contentDescription = "AuraAI",
+                        modifier = Modifier
+                            .size(64.dp)
+                            .graphicsLayer { rotationZ = iconSpin.value }
+                            .clip(RoundedCornerShape(16.dp))
+                            .pointerInput(Unit) {
+                                detectTapGestures {
+                                    val now = android.os.SystemClock.uptimeMillis()
+                                    iconTaps = if (now - lastIconTap > 1500) 1 else iconTaps + 1
+                                    lastIconTap = now
+                                    if (iconTaps >= 5 && !eggOn) {
+                                        iconTaps = 0
+                                        eggOn = true
+                                        coroutineScope.launch {
+                                            iconSpin.snapTo(0f)
+                                            iconSpin.animateTo(720f, tween(1100))
+                                            iconSpin.snapTo(0f)
+                                        }
                                     }
                                 }
                             }
-                        }
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = "Aura OG 1",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Personal Mobile AI Assistant & Autonomous Workspace",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-                Spacer(modifier = Modifier.height(10.dp))
-                val isSharedBuild = BuildConfig.IS_SHARED_USER_ID
-                val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
-                val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
-                Surface(
-                    onClick = { onVersionTap() },
-                    modifier = Modifier.minimumInteractiveComponentSize(),
-                    shape = RoundedCornerShape(20.dp),
-                    color = variantColor.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
-                ) {
-                    Text(
-                        text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $variantBadgeText",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        fontFamily = FontFamily.Monospace,
-                        color = variantColor,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                     )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "AuraAI",
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Personal Mobile AI Assistant & Autonomous Workspace",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val isSharedBuild = BuildConfig.IS_SHARED_USER_ID
+                    val variantBadgeText = if (isSharedBuild) "Shared UID" else "Standalone"
+                    val variantColor = if (isSharedBuild) QuotaGreen else com.example.gemini.theme.AppColors.accentAlt
+                    Surface(
+                        onClick = { onVersionTap() },
+                        modifier = Modifier.minimumInteractiveComponentSize(),
+                        shape = RoundedCornerShape(20.dp),
+                        color = variantColor.copy(alpha = 0.12f),
+                        border = BorderStroke(1.dp, variantColor.copy(alpha = 0.3f))
+                    ) {
+                        Text(
+                            text = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) • $variantBadgeText",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace,
+                            color = variantColor,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
-        }
 
-        // What's new: this version's changes, opens the full timeline
-        WhatsNewCard(cardBg = cardBg, cardBorder = cardBorder, onClick = onOpenChangelog)
-
-        // Troubleshoot & Support shortcut
-        Surface(
-            onClick = onOpenTroubleshoot,
-            shape = RoundedCornerShape(14.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            // 2. Build & Package Information
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(com.example.gemini.theme.AppColors.warning.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.HealthAndSafety,
-                        contentDescription = null,
-                        tint = com.example.gemini.theme.AppColors.warning,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Troubleshoot & Support",
+                        text = "Build & Package Information",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = "Diagnostics, server checks & recovery",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-        }
 
-        // 2. Package & Environment Details
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = cardBorder
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = "Build & Package Information",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+                    val bridgeVersion by com.example.gemini.data.remote.BridgeInfo.version.collectAsState()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "IDE Bridge",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        val bv = bridgeVersion
+                        val bridgeMatches = bv != null && com.example.gemini.data.remote.BridgeInfo.compareBridgeToApp(bv) == 0
+                        Text(
+                            text = when {
+                                bv == null -> "Not connected"
+                                bridgeMatches -> "v$bv"
+                                else -> "v$bv (app is v${BuildConfig.VERSION_NAME})"
+                            },
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = if (bv == null || bridgeMatches) MaterialTheme.colorScheme.onSurface else com.example.gemini.theme.AppColors.warning
+                        )
+                    }
 
-                val bridgeVersion by com.example.gemini.data.remote.BridgeInfo.version.collectAsState()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "IDE Bridge (connected)",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    val bv = bridgeVersion
-                    val bridgeMatches = bv != null && com.example.gemini.data.remote.BridgeInfo.compareBridgeToApp(bv) == 0
-                    Text(
-                        text = when {
-                            bv == null -> "not connected"
-                            bridgeMatches -> "v$bv"
-                            else -> "v$bv (app is v${BuildConfig.VERSION_NAME})"
-                        },
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = if (bv == null || bridgeMatches) MaterialTheme.colorScheme.onSurface else com.example.gemini.theme.AppColors.warning
-                    )
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Application ID",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = BuildConfig.APPLICATION_ID,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Application ID",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = BuildConfig.APPLICATION_ID,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Build Type",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = BuildConfig.BUILD_TYPE.uppercase(Locale.ROOT),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Build Type",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = BuildConfig.BUILD_TYPE.uppercase(Locale.ROOT),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Variant",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = if (BuildConfig.IS_SHARED_USER_ID) "Termux (Shared UID)" else "Termux (Standalone)",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (BuildConfig.IS_SHARED_USER_ID) QuotaGreen else MaterialTheme.colorScheme.onSurface
-                    )
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Native Architecture",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Variant",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = if (BuildConfig.IS_SHARED_USER_ID) "Termux (Shared UID)" else "Termux (Standalone)",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (BuildConfig.IS_SHARED_USER_ID) QuotaGreen else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
-        }
 
-        // 3. Updates Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = cardBorder
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+            // 3. Android / System card
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.SystemUpdateAlt,
+                            imageVector = Icons.Outlined.PhoneAndroid,
                             contentDescription = null,
                             tint = ClaudeTerracotta,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                         Text(
-                            text = "Software Updates",
+                            text = "Android",
                             fontSize = 14.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
-                }
 
-                Text(
-                    text = "Checks GitHub releases for new versions and downloads the matching APK directly.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    lineHeight = 16.sp
-                )
-
-                if (updateCheckResultText != null) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isUpdateCheckError) com.example.gemini.theme.AppColors.danger.copy(alpha = 0.12f) else QuotaGreen.copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, if (isUpdateCheckError) com.example.gemini.theme.AppColors.danger.copy(alpha = 0.3f) else QuotaGreen.copy(alpha = 0.3f)),
-                        modifier = Modifier.fillMaxWidth()
+                    val device = if (Build.MODEL.startsWith(Build.MANUFACTURER, ignoreCase = true)) {
+                        Build.MODEL
+                    } else {
+                        "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isUpdateCheckError) Icons.Default.Warning else Icons.Default.CheckCircle,
-                                contentDescription = null,
-                                tint = if (isUpdateCheckError) com.example.gemini.theme.AppColors.danger else QuotaGreen,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = updateCheckResultText!!,
-                                fontSize = 12.sp,
-                                color = if (isUpdateCheckError) com.example.gemini.theme.AppColors.danger else QuotaGreen
-                            )
-                        }
+                        Text(
+                            text = "Device",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = device,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Android version",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Native architecture",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = Build.SUPPORTED_ABIS.firstOrNull() ?: "arm64-v8a",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            fontFamily = FontFamily.Monospace,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
                     }
                 }
+            }
 
-                Button(
-                    onClick = {
-                        if (!isCheckingUpdate) {
-                            isCheckingUpdate = true
-                            updateCheckResultText = null
-                            isUpdateCheckError = false
-                            coroutineScope.launch {
-                                val updateManager = AppUpdateManager(context)
-                                val checkResult = updateManager.checkForUpdates(forceCheck = true)
-                                isCheckingUpdate = false
-                                checkResult.onSuccess { info ->
-                                    if (info != null) {
-                                        updateInfo = info
-                                        updateCheckResultText = null
-                                    } else {
-                                        isUpdateCheckError = false
-                                        updateCheckResultText = "Aura AI is up to date (v${BuildConfig.VERSION_NAME})."
-                                        Toast.makeText(context, "Aura AI is up to date!", Toast.LENGTH_SHORT).show()
-                                    }
-                                }.onFailure { err ->
-                                    isUpdateCheckError = true
-                                    val msg = err.localizedMessage ?: "Could not connect to GitHub"
-                                    updateCheckResultText = msg
-                                    Toast.makeText(context, "Update check failed: $msg", Toast.LENGTH_LONG).show()
+            // 4. Resources & Repository
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Resources & Repository",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Akash420421/Aura-NextGen-2"))
+                                context.startActivity(intent)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_github_mark),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "AuraAI Repository",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "github.com/Akash420421/Aura-NextGen-2",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
-                    },
-                    enabled = !isCheckingUpdate,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ClaudeTerracotta)
-                ) {
-                    if (isCheckingUpdate) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            color = Color.White,
-                            strokeWidth = 2.dp
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Checking GitHub...")
-                    } else {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Check for Updates")
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Akash420421/Aura-NextGen-2/releases"))
+                                context.startActivity(intent)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Release Changelogs",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "View tag notes & APK downloads",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
         }
-
-        // 4. GitHub & External Links (AGY IDE Bridge Binary card hidden; 3rd Aura AI Repository card added)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(14.dp),
-            colors = CardDefaults.cardColors(containerColor = cardBg),
-            border = cardBorder
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Resources & Repository",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Akash420421/Aura-NextGen-2"))
-                            context.startActivity(intent)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_github_mark),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Aura AI Repository",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "github.com/Akash420421/Aura-NextGen-2",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/Akash420421/Aura-NextGen-2/releases"))
-                            context.startActivity(intent)
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Column {
-                                Text(
-                                    text = "Release Changelogs",
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "View tag notes & APK downloads",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        }
-    }
-    if (eggOn) GemRainEasterEgg(onDone = { eggOn = false })
+        if (eggOn) GemRainEasterEgg(onDone = { eggOn = false })
     }
 }

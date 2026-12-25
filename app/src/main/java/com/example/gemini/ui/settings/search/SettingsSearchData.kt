@@ -13,6 +13,8 @@ import com.example.gemini.ui.settings.search.SettingsIndexEntry.Kind
 internal object SettingsSearchData {
     private val NOT_PAGES = setOf(
         SettingsSection.MAIN,
+        // Legacy alias: THEMES routes to the consolidated Appearance screen, so don't list a second page.
+        SettingsSection.THEMES,
         SettingsSection.CLAUDE_PAGE,
         SettingsSection.OPENCODE_PAGE,
         SettingsSection.CODEX_PAGE,
@@ -93,8 +95,8 @@ internal object SettingsSearchData {
         runCatching {
             for (t in ThemeManager.all()) {
                 out += SettingsIndexEntry(
-                    "theme:${t.id}", SettingsSection.THEMES, null, t.name, t.about.ifBlank { null },
-                    "theme", null, Kind.ITEM, path(SettingsSection.THEMES, null)
+                    "theme:${t.id}", SettingsSection.APPEARANCE, null, t.name, t.about.ifBlank { null },
+                    "theme", null, Kind.ITEM, path(SettingsSection.APPEARANCE, null)
                 )
             }
         }

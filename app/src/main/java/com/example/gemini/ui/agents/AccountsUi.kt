@@ -189,12 +189,20 @@ fun AccountsButton(
 ) {
     val entries = listOfNotNull(agy, claude, openCode, codex, dsh, zcode, directApi)
     val needsSignIn = entries.any { it.isSignedOut }
+    val glassOn = com.example.gemini.theme.AuraVisualPrefs.liquidGlassEnabled
+    val surfaceColor = com.example.gemini.theme.AppColors.card
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(22.dp),
-        color = Color.White,
-        shadowElevation = 2.dp,
-        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
+        color = surfaceColor,
+        shadowElevation = if (glassOn) 0.dp else 2.dp,
+        border = BorderStroke(
+            1.dp,
+            if (glassOn) com.example.gemini.theme.AuraVisualPrefs.glassBorder(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                com.example.gemini.theme.isAppInDarkTheme()
+            ) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+        ),
         modifier = modifier
     ) {
         Row(Modifier.padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -211,8 +219,8 @@ fun AccountsButton(
                             .align(Alignment.TopEnd)
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(Color(0xFFDC2626))
-                            .border(1.5.dp, Color.White, CircleShape)
+                            .background(MaterialTheme.colorScheme.error)
+                            .border(1.5.dp, MaterialTheme.colorScheme.surface, CircleShape)
                     )
                 }
             }
@@ -221,7 +229,7 @@ fun AccountsButton(
                 text = "Accounts",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF171717),
+                color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -275,6 +283,8 @@ fun AccountsDialog(
         }
         com.example.gemini.data.remote.AgyAccounts.refresh()
     }
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val glassOn = com.example.gemini.theme.AuraVisualPrefs.liquidGlassEnabled
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -284,21 +294,38 @@ fun AccountsDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(24.dp),
-            color = Color.White,
-            shadowElevation = 8.dp,
+            color = com.example.gemini.theme.AppColors.card,
+            border = BorderStroke(
+                1.dp,
+                if (glassOn) com.example.gemini.theme.AuraVisualPrefs.glassBorder(
+                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), isDark
+                ) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+            ),
+            shadowElevation = if (glassOn) 0.dp else 8.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Accounts & Intelligence", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF171717), modifier = Modifier.weight(1f))
+                    Text(
+                        "Accounts & Intelligence",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
                     IconButton(onClick = onDismiss, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Outlined.Close, "Close", tint = Color(0xFF737373))
+                        Icon(Icons.Outlined.Close, "Close", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
 
                 // Intelligence Tiers: Expert | Intelligent | Aura Free | API Key
-                Text("Intelligence Tiers", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373))
+                Text(
+                    "Intelligence Tiers",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Spacer(Modifier.height(8.dp))
 
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -469,11 +496,18 @@ private fun SlimTierRow(
     actionLabel: String? = null,
     onClick: () -> Unit
 ) {
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val glassOn = com.example.gemini.theme.AuraVisualPrefs.liquidGlassEnabled
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
-        color = Color(0xFFF7F7F5),
-        border = BorderStroke(1.dp, Color(0xFFE6E5E1)),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (glassOn) 0.55f else 0.55f),
+        border = BorderStroke(
+            1.dp,
+            if (glassOn) com.example.gemini.theme.AuraVisualPrefs.glassBorder(
+                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), isDark
+            ) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+        ),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -487,7 +521,7 @@ private fun SlimTierRow(
                     text = title,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF171717),
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -495,7 +529,7 @@ private fun SlimTierRow(
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = Color(0xFF737373),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -505,13 +539,13 @@ private fun SlimTierRow(
                 Spacer(Modifier.width(8.dp))
                 Surface(
                     shape = RoundedCornerShape(999.dp),
-                    color = Color(0xFF171717)
+                    color = MaterialTheme.colorScheme.onSurface
                 ) {
                     Text(
                         text = actionLabel,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.surface,
                         maxLines = 1,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
@@ -528,7 +562,7 @@ private fun SlimTierRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color(0xFF9CA3AF),
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
         }

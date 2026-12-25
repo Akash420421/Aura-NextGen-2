@@ -455,8 +455,6 @@ private fun GalleryCard(
                         .align(Alignment.TopStart)
                         .padding(8.dp)
                         .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Delete,
@@ -473,8 +471,6 @@ private fun GalleryCard(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                         .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Fullscreen,
@@ -491,8 +487,6 @@ private fun GalleryCard(
                         .align(Alignment.BottomEnd)
                         .padding(8.dp)
                         .size(32.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.22f))
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,

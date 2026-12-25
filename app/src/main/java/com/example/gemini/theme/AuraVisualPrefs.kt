@@ -10,10 +10,12 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import java.io.File
 
 /**
- * Lightweight SharedPreferences-backed visual customization state for Aura OG 1:
+ * Lightweight SharedPreferences-backed visual customization state for AuraAI:
  * - Liquid Glass / frosted surface toggle & blur strength (0..100%)
  * - Custom imported font (.ttf / .otf) stored privately under filesDir/custom_fonts/
  * - Selected accent swatch preset
@@ -103,11 +105,36 @@ object AuraVisualPrefs {
         else -> null
     }
 
-    /** Translucent frosted surface alpha adjusted by user blur slider (0..100%). */
+    /** Translucent frosted surface alpha adjusted by user blur slider (0..100%), kept readable. */
     fun glassSurfaceAlpha(isDark: Boolean): Float {
         if (!liquidGlassEnabled) return 1f
-        val base = if (isDark) 0.78f else 0.84f
-        return (base - (glassBlurPercent / 100f) * 0.24f).coerceIn(0.48f, 0.90f)
+        val base = if (isDark) 0.84f else 0.88f
+        val strength = (glassBlurPercent / 100f) * 0.18f
+        return (base - strength).coerceIn(0.62f, 0.90f)
+    }
+
+    /** Card / panel glass alpha: slightly denser than overlays for readable content contrast. */
+    fun glassCardAlpha(isDark: Boolean): Float {
+        if (!liquidGlassEnabled) return 1f
+        return (glassSurfaceAlpha(isDark) + 0.06f).coerceIn(0.68f, 0.94f)
+    }
+
+    /**
+     * Aura Frost tint: the glass layer leans warm in light mode and lifts dark surfaces slightly toward
+     * neutral violet so they stay readable over pure black instead of disappearing into it.
+     */
+    fun glassTint(base: Color, isDark: Boolean, card: Boolean = true): Color {
+        if (!liquidGlassEnabled) return base
+        val alpha = if (card) glassCardAlpha(isDark) else glassSurfaceAlpha(isDark)
+        val frosted = if (isDark) lerp(base, Color(0xFFB8B2C8), 0.09f)
+        else lerp(base, Color.White, 0.18f)
+        return frosted.copy(alpha = alpha)
+    }
+
+    /** Glass edge highlight: warm pearl on light, thin cool light on dark. */
+    fun glassBorder(base: Color, isDark: Boolean): Color {
+        if (!liquidGlassEnabled) return base
+        return if (isDark) Color(0xFFE6E1F2).copy(alpha = 0.20f) else Color.White.copy(alpha = 0.78f)
     }
 
     /**

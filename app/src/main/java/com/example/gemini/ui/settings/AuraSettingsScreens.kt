@@ -87,7 +87,7 @@ fun CapabilitiesSubScreen(
                         onCheckedChange = { AgentMemory.setEnabled(it) }
                     )
                 }
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CAPABILITIES,
@@ -124,10 +124,10 @@ fun CapabilitiesSubScreen(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(Color(0xFFF3F3F1)),
+                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Outlined.TravelExplore, null, tint = Color(0xFF171717), modifier = Modifier.size(20.dp))
+                        Icon(Icons.Outlined.TravelExplore, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
                     }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
@@ -135,7 +135,7 @@ fun CapabilitiesSubScreen(
                             "Fast Headless Web Engine",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF171717)
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         val stText = when (val st = installState) {
                             is LightpandaManager.InstallState.Installed -> "Installed · Ready for MCP & scraping"
@@ -143,14 +143,14 @@ fun CapabilitiesSubScreen(
                             is LightpandaManager.InstallState.Error -> "Error: ${st.message}"
                             LightpandaManager.InstallState.NotInstalled -> "Not installed · Optional on-demand download"
                         }
-                        Text(stText, fontSize = 12.sp, color = Color(0xFF737373))
+                        Text(stText, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 Text(
                     "Optional headless web engine for fast search and DOM scraping via MCP.",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
-                    color = Color(0xFF525252)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 when (val st = installState) {
                     is LightpandaManager.InstallState.Installing -> {
@@ -158,12 +158,12 @@ fun CapabilitiesSubScreen(
                             LinearProgressIndicator(
                                 progress = { st.progressPct / 100f },
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                                color = Color(0xFF171717)
+                                color = MaterialTheme.colorScheme.primary
                             )
                         } else {
                             LinearProgressIndicator(
                                 modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(4.dp)),
-                                color = Color(0xFF171717)
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
                     }
@@ -173,7 +173,7 @@ fun CapabilitiesSubScreen(
                                 onClick = { scope.launch { LightpandaManager.uninstall(context) } },
                                 shape = RoundedCornerShape(12.dp)
                             ) {
-                                Text("Remove Binary", color = Color(0xFFDC2626))
+                                Text("Remove Binary", color = MaterialTheme.colorScheme.error)
                             }
                         }
                     }
@@ -181,7 +181,7 @@ fun CapabilitiesSubScreen(
                         Button(
                             onClick = { scope.launch { LightpandaManager.install(context) } },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171717))
+                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary)
                         ) {
                             Icon(Icons.Outlined.Download, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
@@ -197,7 +197,7 @@ fun CapabilitiesSubScreen(
             "Universal MCP, Skills & Plugins",
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF737373),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 6.dp)
         )
         SettingsRowGroup(
@@ -229,7 +229,7 @@ fun CapabilitiesSubScreen(
             "Agent Capabilities",
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF737373),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(start = 6.dp)
         )
         SettingsRowGroup(
@@ -273,11 +273,11 @@ private fun CapabilityToggleRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Icon(icon, null, tint = Color(0xFF171717), modifier = Modifier.size(20.dp))
+        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
-            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFF737373))
+            Text(title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(8.dp))
         Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -319,11 +319,14 @@ fun ConnectorsSubScreen(
 
     val isTermux = com.example.gemini.data.local.LocalEnvironmentManager.isTermuxPackage(context)
     val c = com.example.gemini.theme.AppColors
+    val themeSurface = MaterialTheme.colorScheme.surfaceContainer
+    val onSurface = MaterialTheme.colorScheme.onSurface
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
     val connectorRows = listOfNotNull(
         SettingsRowItem(Icons.Outlined.Hub, c.info, "MCP Servers") { onNavigate(SettingsSection.MCP) },
         SettingsRowItem(Icons.Outlined.Tune, c.accentAlt, "Skills & Plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
         SettingsRowItem(Icons.Outlined.PhoneAndroid, c.accentTeal, "Device Automation") { onNavigate(SettingsSection.ANDROID_AUTOMATION) },
-        if (isTermux) SettingsRowItem(Icons.Outlined.Code, Color(0xFF171717), "GitHub", iconRes = R.drawable.ic_github_mark) { onNavigate(SettingsSection.GITHUB) } else null,
+        if (isTermux) SettingsRowItem(Icons.Outlined.Code, onSurface, "GitHub", iconRes = R.drawable.ic_github_mark) { onNavigate(SettingsSection.GITHUB) } else null,
         if (isTermux) SettingsRowItem(Icons.Outlined.BugReport, c.accentPink, "REA · Reverse Engineering") { onNavigate(SettingsSection.REA) } else null,
         if (isTermux) SettingsRowItem(Icons.Outlined.DeveloperMode, c.accentAlt, "Android App Builder") { onNavigate(SettingsSection.ANDROID_DEV) } else null,
         SettingsRowItem(Icons.Outlined.PhonelinkSetup, c.accentTeal, "ADB Wireless Connect") { onNavigate(SettingsSection.ADB_CONNECT) }
@@ -336,20 +339,10 @@ fun ConnectorsSubScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Text("Apps & Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373), modifier = Modifier.padding(start = 6.dp))
+        Text("Connectors & Tools", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
         SettingsRowGroup(connectorRows, cardBg)
 
-        OutlinedButton(
-            onClick = { onNavigate(SettingsSection.MCP) },
-            shape = RoundedCornerShape(14.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Outlined.Add, null, modifier = Modifier.size(16.dp), tint = Color(0xFF171717))
-            Spacer(Modifier.width(8.dp))
-            Text("Add custom connector (MCP URL)", color = Color(0xFF171717), fontWeight = FontWeight.SemiBold)
-        }
-
-        Text("Personal Context", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF737373), modifier = Modifier.padding(start = 6.dp))
+        Text("Personal Context", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = onSurfaceVariant, modifier = Modifier.padding(start = 6.dp))
         Surface(shape = RoundedCornerShape(18.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -370,7 +363,7 @@ fun ConnectorsSubScreen(
                         }
                     )
                 }
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f), thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CONNECTORS,
@@ -446,13 +439,13 @@ fun VoiceAndDictationSubScreen(
                         }
                     )
                 }
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         "Speech Speed (${String.format("%.1f", ttsRate)}x)",
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = Color(0xFF171717),
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.searchableSetting(
                             SettingsSection.VOICE_DICTATION,
                             "Speech Speed",
@@ -466,7 +459,7 @@ fun VoiceAndDictationSubScreen(
                     onValueChange = { JarvisPreferences.ttsRate.set((Math.round(it * 10) / 10f)) },
                     valueRange = 0.7f..1.6f
                 )
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -479,13 +472,13 @@ fun VoiceAndDictationSubScreen(
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Tune, null, tint = Color(0xFF171717), modifier = Modifier.size(18.dp))
+                    Icon(Icons.Outlined.Tune, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Advanced Voice & Live Settings", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
-                        Text("Spoken language: ${lang.ifBlank { "Auto" }}", fontSize = 11.5.sp, color = Color(0xFF737373))
+                        Text("Advanced Voice & Live Settings", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+                        Text("Spoken language: ${lang.ifBlank { "Auto" }}", fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color(0xFF737373))
+                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -504,21 +497,21 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
         Surface(shape = RoundedCornerShape(16.dp), color = cardBg, border = cardBorder) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Outlined.Lock, null, tint = Color(0xFF171717), modifier = Modifier.size(18.dp))
-                    Text("Local-First Privacy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF171717))
+                    Icon(Icons.Outlined.Lock, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(18.dp))
+                    Text("Local-First Privacy", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                 }
                 Text(
                     "Chats, memory, workspaces, and keys stay on your device unless sent to your chosen model.",
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    color = Color(0xFF525252)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                HorizontalDivider(color = Color(0xFFE6E5E1), thickness = 0.6.dp)
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), thickness = 0.6.dp)
                 Text(
                     "• Analytics & crash telemetry: Off\n• Live screen frames: Active voice sessions only\n• Automation: On-device Accessibility only",
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
-                    color = Color(0xFF525252)
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }

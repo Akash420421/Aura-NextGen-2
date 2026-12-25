@@ -34,11 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -73,7 +73,7 @@ private val AURA_ACCENT_SWATCHES = listOf(
 )
 
 /**
- * Compact styled "Aura OG 1" branding header card at the top of Settings.
+ * Compact styled "AuraAI" branding header card at the top of Settings.
  * Subtle soft glass border & 3D shadow elevation; opens the About screen on tap.
  */
 @Composable
@@ -82,9 +82,15 @@ internal fun AuraBrandHeaderCard(
     modifier: Modifier = Modifier
 ) {
     val isDark = isAppInDarkTheme()
-    val cardColor = if (isDark) Color(0xFF18181B) else Color.White
-    val borderColor = if (isDark) Color(0x24FFFFFF) else Color(0x14000000)
-    val shadowSpot = if (isDark) Color(0x55000000) else Color(0x1E0F172A)
+    val glassOn = AuraVisualPrefs.liquidGlassEnabled
+    val cardColor = com.example.gemini.theme.AppColors.card
+    val borderColor = if (glassOn) {
+        AuraVisualPrefs.glassBorder(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f), isDark)
+    } else {
+        MaterialTheme.colorScheme.onSurface.copy(alpha = if (isDark) 0.12f else 0.08f)
+    }
+    val shadowSpot = if (glassOn) Color.Transparent else if (isDark) Color(0x55000000) else Color(0x1E0F172A)
+    val sheenEnd = if (glassOn) cardColor.copy(alpha = 0.72f) else cardColor
 
     Surface(
         onClick = onClick,
@@ -93,17 +99,12 @@ internal fun AuraBrandHeaderCard(
         border = BorderStroke(0.9.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
-            .shadow(elevation = 6.dp, shape = RoundedCornerShape(18.dp), spotColor = shadowSpot)
+            .shadow(elevation = if (glassOn) 0.dp else 6.dp, shape = RoundedCornerShape(18.dp), spotColor = shadowSpot)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        if (isDark) listOf(Color(0xFF1E1E24), Color(0xFF151519))
-                        else listOf(Color(0xFFFFFFFF), Color(0xFFF6F7FB))
-                    )
-                )
+                .background(Brush.linearGradient(listOf(cardColor, sheenEnd)))
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -115,7 +116,7 @@ internal fun AuraBrandHeaderCard(
                     .background(Color.White)
             ) {
                 AppIconImage(
-                    contentDescription = "Aura OG 1",
+                    contentDescription = "AuraAI",
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -126,7 +127,7 @@ internal fun AuraBrandHeaderCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Aura OG 1",
+                        text = "AuraAI",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
@@ -166,8 +167,7 @@ internal fun AuraBrandHeaderCard(
 }
 
 /**
- * AntiGem v3-style Theme & Colors card: live System / Pure White / Pure Black switcher,
- * OLED pure-black toggle, and global accent swatches.
+ * Aura theme card: live System / Pure White / Pure Black switcher, OLED pure-black toggle and accent swatches.
  */
 @Composable
 internal fun AuraThemePaletteCard(
@@ -347,7 +347,7 @@ internal fun AuraThemePaletteCard(
 }
 
 /**
- * AntiGem v3-style Text Size card with App | Chat sliding tabs, live preview, slider, Reset & Apply.
+ * Aura text size card with App | Chat sliding tabs, live preview, slider, Reset & Apply.
  */
 @Composable
 internal fun AuraTextSizeCard(
@@ -463,7 +463,7 @@ internal fun AuraTextSizeCard(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Menus, cards, settings and lists use this size across Aura OG 1.",
+                                text = "Menus, cards, settings and lists use this size across AuraAI.",
                                 fontFamily = customFont,
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
@@ -502,7 +502,7 @@ internal fun AuraTextSizeCard(
                                     .padding(horizontal = 8.dp, vertical = 6.dp)
                             ) {
                                 Text(
-                                    text = "val app = \"Aura OG 1\"",
+                                    text = "val app = \"AuraAI\"",
                                     fontFamily = FontFamily.Monospace,
                                     fontSize = 12.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
@@ -641,7 +641,7 @@ internal fun AuraCustomFontCard(
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Text(
-                    text = "Aura OG 1 · Aa Bb Cc 123 — Smooth mobile typography",
+                    text = "AuraAI · Aa Bb Cc 123 — Smooth mobile typography",
                     fontFamily = fontFamily ?: FontFamily.Default,
                     fontSize = 13.5.sp,
                     color = MaterialTheme.colorScheme.onSurface
@@ -675,9 +675,9 @@ internal fun AuraCustomFontCard(
 }
 
 /**
- * Liquid Glass / Glassmorphism card with toggle, blur strength slider, and sunset layered preview.
- * Uses native Android 12+ RenderEffect blur on the preview backdrop, with translucent frosted
- * alpha fallback on API <31 (zero dependency on Kotlin 2.5 / miuix RC).
+ * Aura Frost glass card: toggle, frost strength slider and an Aura-native warm ceramic preview.
+ * API 31+ renders the preview backdrop through Android's RenderEffect blur; older devices keep
+ * a readable translucent veil without pulling in extra dependencies.
  */
 @Composable
 internal fun AuraLiquidGlassCard(
@@ -688,6 +688,7 @@ internal fun AuraLiquidGlassCard(
     LaunchedEffect(context) { AuraVisualPrefs.init(context) }
     val enabled = AuraVisualPrefs.liquidGlassEnabled
     val blurPercent = AuraVisualPrefs.glassBlurPercent
+    val isDark = isAppInDarkTheme()
     var draftBlur by remember(blurPercent) { mutableIntStateOf(blurPercent) }
 
     Surface(
@@ -715,9 +716,9 @@ internal fun AuraLiquidGlassCard(
                     )
                     Text(
                         text = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
-                            "Frosted glass surfaces with native blur"
+                            "Aura Frost with GPU-blurred preview"
                         else
-                            "Translucent frosted glass fallback",
+                            "Aura Frost translucent fallback",
                         fontSize = 11.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
                     )
@@ -732,7 +733,7 @@ internal fun AuraLiquidGlassCard(
                 )
             }
 
-            // Layered sunset backdrop + glass pill preview
+            // Aura-native ceramic/sage backdrop + frost pill preview
             val blurRadiusPx = if (enabled) (draftBlur * 0.45f).coerceAtLeast(1f) else 0f
             val glassAlpha = if (enabled) (0.72f - (draftBlur / 100f) * 0.34f).coerceIn(0.28f, 0.72f) else 1f
             Box(
@@ -754,34 +755,57 @@ internal fun AuraLiquidGlassCard(
                 ) {
                     val w = size.width
                     val h = size.height
+                    // Aura-native warm ceramic and sage backdrop (no sunset/landscape copy).
                     drawRect(
-                        brush = Brush.verticalGradient(
-                            listOf(Color(0xFF343185), Color(0xFFAD65BE), Color(0xFFFF8D79), Color(0xFFFFCE82))
+                        brush = Brush.linearGradient(
+                            listOf(
+                                Color(0xFFF8F0E6),
+                                Color(0xFFE9C8B2),
+                                Color(0xFFC98263),
+                                Color(0xFF596A63)
+                            )
                         )
                     )
-                    val sun = Offset(w * 0.72f, h * 0.38f)
-                    val gold = Color(0xFFFFE6A2)
-                    drawCircle(gold, h * 0.22f, sun)
-                    drawCircle(gold.copy(alpha = 0.55f), h * 0.31f, sun, style = Stroke(h * 0.018f))
-                    val ridge = Path().apply {
-                        moveTo(0f, h * 0.65f)
-                        lineTo(w * 0.28f, h * 0.36f)
-                        lineTo(w * 0.56f, h * 0.72f)
-                        lineTo(w * 0.85f, h * 0.48f)
-                        lineTo(w, h * 0.68f)
-                        lineTo(w, h)
-                        lineTo(0f, h)
-                        close()
-                    }
-                    drawPath(ridge, Color(0xFF253A87))
-                    drawRect(Color(0x660F172A), topLeft = Offset(0f, h * 0.78f), size = Size(w, h * 0.22f))
+                    // Tall clay arch
+                    drawRoundRect(
+                        color = Color(0xFFD77857).copy(alpha = 0.90f),
+                        topLeft = Offset(w * 0.07f, h * 0.10f),
+                        size = Size(w * 0.40f, h * 0.82f),
+                        cornerRadius = CornerRadius(w * 0.20f, w * 0.20f)
+                    )
+                    // Sage tile tucked behind it
+                    drawRoundRect(
+                        color = Color(0xFF6D8177).copy(alpha = 0.92f),
+                        topLeft = Offset(w * 0.55f, -h * 0.16f),
+                        size = Size(w * 0.30f, h * 0.74f),
+                        cornerRadius = CornerRadius(w * 0.09f, w * 0.09f)
+                    )
+                    // Warm cream disc + thin ink ring + small ink dots
+                    drawCircle(Color(0xFFF4D9BC), h * 0.20f, Offset(w * 0.80f, h * 0.68f))
+                    drawCircle(
+                        color = Color(0xFF342B27).copy(alpha = 0.42f),
+                        radius = w * 0.14f,
+                        center = Offset(w * 0.27f, h * 0.62f),
+                        style = Stroke(h * 0.018f)
+                    )
+                    drawCircle(Color(0xFF2E2927).copy(alpha = 0.58f), h * 0.024f, Offset(w * 0.58f, h * 0.80f))
+                    drawCircle(Color(0xFFF8F0E6).copy(alpha = 0.80f), h * 0.032f, Offset(w * 0.68f, h * 0.26f))
                 }
 
-                // Floating glass sample bar
+                val sampleContainer =
+                    if (isDark) Color(0xFF1B1A1F).copy(alpha = glassAlpha)
+                    else Color.White.copy(alpha = glassAlpha)
+                val sampleContent =
+                    if (isDark) Color(0xFFF4F1F7) else Color(0xFF2B211D)
+                val sampleRim =
+                    if (isDark) Color(0xFFE6E1F2).copy(alpha = if (enabled) 0.30f else 0.14f)
+                    else Color.White.copy(alpha = if (enabled) 0.82f else 0.92f)
+
+                // Floating Aura Frost sample bar
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color.White.copy(alpha = glassAlpha),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = if (enabled) 0.55f else 0.9f)),
+                    color = sampleContainer,
+                    border = BorderStroke(1.dp, sampleRim),
                     modifier = Modifier
                         .align(Alignment.Center)
                         .padding(horizontal = 20.dp)
@@ -791,12 +815,12 @@ internal fun AuraLiquidGlassCard(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = Color(0xFF0F172A), modifier = Modifier.size(16.dp))
+                        Icon(Icons.Outlined.AutoAwesome, contentDescription = null, tint = sampleContent, modifier = Modifier.size(16.dp))
                         Text(
-                            text = if (enabled) "Frosted Glass · $draftBlur%" else "Solid Surface",
+                            text = if (enabled) "Aura Frost · $draftBlur%" else "Solid Surface",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF0F172A)
+                            color = sampleContent
                         )
                     }
                 }
@@ -809,7 +833,7 @@ internal fun AuraLiquidGlassCard(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "Blur strength",
+                            text = "Frost strength",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)

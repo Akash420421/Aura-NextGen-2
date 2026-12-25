@@ -35,7 +35,6 @@ fun TeamChatMenuItems(conv: Conversation, onClose: () -> Unit) {
     val owner = TeamCore.memberOfChat(conv.id)
     if (owner != null) {
         // a member's chat: continue it in a fresh chat that starts with a summary (docs/teams/02-runtime.md § Fresh chats)
-        HorizontalDivider(modifier = Modifier, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
         DropdownMenuItem(
             text = { Text("Start fresh now", fontSize = 13.5.sp) },
             leadingIcon = { Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(18.dp)) },
@@ -47,7 +46,6 @@ fun TeamChatMenuItems(conv: Conversation, onClose: () -> Unit) {
         )
         return
     }
-    HorizontalDivider(modifier = Modifier, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     DropdownMenuItem(
         text = { Text("Continue with a member…", fontSize = 13.5.sp) },
         leadingIcon = { Icon(Icons.Outlined.Groups, contentDescription = null, modifier = Modifier.size(18.dp)) },

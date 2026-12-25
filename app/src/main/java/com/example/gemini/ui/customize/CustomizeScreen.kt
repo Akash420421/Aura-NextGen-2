@@ -79,11 +79,11 @@ fun CustomizeScreen(
 
     val isDark = isAppInDarkTheme()
     val bgColor = MaterialTheme.colorScheme.background
-    val cardBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val textColor = if (isDark) Color(0xFFEDEDED) else Color(0xFF1A1A1A)
-    val subtitleColor = if (isDark) Color(0xFFA1A1AA) else Color(0xFF8A8A8E)
-    val dividerColor = if (isDark) Color(0xFF2C2C2E) else Color(0xFFECECEE)
-    val topBarBg = if (isDark) Color(0xFF1C1C1E) else Color.White
+    val cardBg = com.example.gemini.theme.AppColors.card
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val dividerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)
+    val topBarBg = com.example.gemini.theme.AppColors.card
 
     // Handle SubPages
     if (activeSubPage != null) {
@@ -243,7 +243,7 @@ fun CustomizeScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = cardBg,
                 shadowElevation = 1.dp,
-                border = BorderStroke(1.dp, Color(0x0C000000)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -303,7 +303,7 @@ fun CustomizeScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = cardBg,
                 shadowElevation = 1.dp,
-                border = BorderStroke(1.dp, Color(0x0C000000)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -372,7 +372,7 @@ fun CustomizeScreen(
                 shape = RoundedCornerShape(22.dp),
                 color = cardBg,
                 shadowElevation = 1.dp,
-                border = BorderStroke(1.dp, Color(0x0C000000)),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -498,7 +498,7 @@ private fun PersonalitySubScreen(
                 text = "Assistant Tone",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
 
@@ -506,9 +506,9 @@ private fun PersonalitySubScreen(
                 val isSelected = selectedPreset.equals(name, ignoreCase = true)
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.surface,
                     shadowElevation = 2.dp,
-                    border = BorderStroke(1.dp, if (isSelected) color.copy(alpha = 0.5f) else Color(0x0C000000)),
+                    border = BorderStroke(1.dp, if (isSelected) color.copy(alpha = 0.5f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 4.dp)
@@ -522,9 +522,9 @@ private fun PersonalitySubScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(text = name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1A1A))
+                            Text(text = name, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                             Spacer(modifier = Modifier.height(2.dp))
-                            Text(text = desc, fontSize = 12.5.sp, color = Color(0xFF8A8A8E))
+                            Text(text = desc, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (isSelected) {
                             Icon(Icons.Default.Check, contentDescription = "Selected", tint = color, modifier = Modifier.size(20.dp))
@@ -539,7 +539,7 @@ private fun PersonalitySubScreen(
                 text = "Custom Instructions",
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
             )
 
@@ -549,10 +549,10 @@ private fun PersonalitySubScreen(
                 placeholder = { Text("e.g. Always respond in bullet points, focus on modern Android Compose...", fontSize = 13.5.sp) },
                 shape = RoundedCornerShape(16.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
+                    focusedContainerColor = MaterialTheme.colorScheme.surface,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
                     focusedBorderColor = Color(0xFF2F6FED),
-                    unfocusedBorderColor = Color(0x18000000)
+                    unfocusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
                 ),
                 minLines = 3,
                 maxLines = 6,
@@ -604,7 +604,7 @@ private fun MemorySubScreen(
             Text(
                 text = "Facts and instructions Aura has remembered across your conversations to personalize your responses.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 lineHeight = 18.sp,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
@@ -614,7 +614,7 @@ private fun MemorySubScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No remembered notes yet.", color = Color(0xFF8A8A8E), fontSize = 14.sp)
+                    Text("No remembered notes yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 }
             } else {
                 LazyColumn(
@@ -625,9 +625,9 @@ private fun MemorySubScreen(
                         val memory = memories[index]
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.surface,
                             shadowElevation = 1.dp,
-                            border = BorderStroke(1.dp, Color(0x0C000000)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -639,7 +639,7 @@ private fun MemorySubScreen(
                                 Text(
                                     text = memory,
                                     fontSize = 14.sp,
-                                    color = Color(0xFF1A1A1A),
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.weight(1f)
                                 )
                                 IconButton(
@@ -649,7 +649,7 @@ private fun MemorySubScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Delete",
-                                        tint = Color(0xFF8A8A8E),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -678,12 +678,12 @@ private fun MemorySubScreen(
         Dialog(onDismissRequest = { showAddDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    Text("Add Memory", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1A1A))
+                    Text("Add Memory", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = newMemoryText,
@@ -739,7 +739,7 @@ private fun ContactsSubScreen(
             Text(
                 text = "Primary contacts for Aura / Jarvis voice calling and messaging integration.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
 
@@ -748,7 +748,7 @@ private fun ContactsSubScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No contacts added yet.", color = Color(0xFF8A8A8E), fontSize = 14.sp)
+                    Text("No contacts added yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 }
             } else {
                 LazyColumn(
@@ -758,9 +758,9 @@ private fun ContactsSubScreen(
                     items(contacts, key = { it.id }) { c ->
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.surface,
                             shadowElevation = 1.dp,
-                            border = BorderStroke(1.dp, Color(0x0C000000)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -786,18 +786,18 @@ private fun ContactsSubScreen(
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(text = c.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1A1A1A))
+                                        Text(text = c.name, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface)
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Box(
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(6.dp))
-                                                .background(Color(0xFFF0F0F2))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f))
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                                         ) {
-                                            Text(text = c.relation, fontSize = 10.5.sp, color = Color(0xFF6B7280))
+                                            Text(text = c.relation, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                         }
                                     }
-                                    Text(text = c.phone, fontSize = 12.5.sp, color = Color(0xFF8A8A8E))
+                                    Text(text = c.phone, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 IconButton(
                                     onClick = { onRemove(c.id) },
@@ -806,7 +806,7 @@ private fun ContactsSubScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Delete",
-                                        tint = Color(0xFF8A8A8E),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -835,12 +835,12 @@ private fun ContactsSubScreen(
         Dialog(onDismissRequest = { showAddDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    Text("Add Contact", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1A1A))
+                    Text("Add Contact", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = name,
@@ -915,7 +915,7 @@ private fun PasswordsSubScreen(
             Text(
                 text = "Secure local vault for API keys, credentials, and sensitive accounts.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 14.dp)
             )
 
@@ -924,7 +924,7 @@ private fun PasswordsSubScreen(
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("No credentials saved yet.", color = Color(0xFF8A8A8E), fontSize = 14.sp)
+                    Text("No credentials saved yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
                 }
             } else {
                 LazyColumn(
@@ -935,9 +935,9 @@ private fun PasswordsSubScreen(
                         val isRevealed = revealedIds.contains(c.id)
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.surface,
                             shadowElevation = 1.dp,
-                            border = BorderStroke(1.dp, Color(0x0C000000)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f)),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
@@ -947,16 +947,16 @@ private fun PasswordsSubScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = c.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1A1A))
+                                    Text(text = c.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                                     if (c.account.isNotBlank()) {
-                                        Text(text = c.account, fontSize = 12.sp, color = Color(0xFF8A8A8E))
+                                        Text(text = c.account, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     }
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
                                         text = if (isRevealed) c.secret else "••••••••••••",
                                         fontSize = 13.sp,
                                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
-                                        color = if (isRevealed) Color(0xFF7C3AED) else Color(0xFF6B7280)
+                                        color = if (isRevealed) Color(0xFF7C3AED) else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
 
@@ -970,7 +970,7 @@ private fun PasswordsSubScreen(
                                     Icon(
                                         imageVector = if (isRevealed) Icons.Default.VisibilityOff else Icons.Default.Visibility,
                                         contentDescription = "Reveal",
-                                        tint = Color(0xFF8A8A8E),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -987,7 +987,7 @@ private fun PasswordsSubScreen(
                                     Icon(
                                         imageVector = Icons.Outlined.ContentCopy,
                                         contentDescription = "Copy",
-                                        tint = Color(0xFF8A8A8E),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -1000,7 +1000,7 @@ private fun PasswordsSubScreen(
                                     Icon(
                                         imageVector = Icons.Default.Close,
                                         contentDescription = "Delete",
-                                        tint = Color(0xFF8A8A8E),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
@@ -1029,12 +1029,12 @@ private fun PasswordsSubScreen(
         Dialog(onDismissRequest = { showAddDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 8.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
-                    Text("Add Credential", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1A1A))
+                    Text("Add Credential", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
                     Spacer(modifier = Modifier.height(12.dp))
                     OutlinedTextField(
                         value = title,
@@ -1106,7 +1106,7 @@ private fun LocationSubScreen(
             Text(
                 text = "Saved locations for quick commute calculations, local weather, and contextual assistant queries.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
@@ -1132,7 +1132,7 @@ private fun LocationSubScreen(
 
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1144,7 +1144,7 @@ private fun LocationSubScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text("Use Real-Time GPS", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                        Text("Allow Aura to query current device location when relevant", fontSize = 12.sp, color = Color(0xFF8A8A8E))
+                        Text("Allow Aura to query current device location when relevant", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Switch(
                         checked = useGps,
@@ -1186,7 +1186,7 @@ private fun EmailSubScreen(
             Text(
                 text = "Configure your default email account for Aura daily digests and drafted correspondence.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
@@ -1229,13 +1229,13 @@ private fun CalendarSubScreen(
             Text(
                 text = "Manage how Aura accesses your schedule and assists with daily planning.",
                 fontSize = 13.5.sp,
-                color = Color(0xFF8A8A8E),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = 16.dp)
             )
 
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = MaterialTheme.colorScheme.surface,
                 shadowElevation = 1.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -1248,7 +1248,7 @@ private fun CalendarSubScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Morning Schedule Briefing", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("Summarize today's agenda on initial chat", fontSize = 12.sp, color = Color(0xFF8A8A8E))
+                            Text("Summarize today's agenda on initial chat", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = syncBriefings,
@@ -1257,7 +1257,7 @@ private fun CalendarSubScreen(
                         )
                     }
 
-                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFECECEE))
+                    HorizontalDivider(thickness = 0.5.dp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
 
                     Row(
                         modifier = Modifier
@@ -1267,7 +1267,7 @@ private fun CalendarSubScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Event Suggestions", fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("Detect dates in chats and offer reminder creation", fontSize = 12.sp, color = Color(0xFF8A8A8E))
+                            Text("Detect dates in chats and offer reminder creation", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Switch(
                             checked = eventSuggestions,
@@ -1290,8 +1290,8 @@ private fun SubScreenScaffold(
 ) {
     val isDark = isAppInDarkTheme()
     val bgColor = MaterialTheme.colorScheme.background
-    val topBarBg = if (isDark) Color(0xFF1C1C1E) else Color.White
-    val textColor = if (isDark) Color(0xFFEDEDED) else Color(0xFF1A1A1A)
+    val topBarBg = com.example.gemini.theme.AppColors.card
+    val textColor = MaterialTheme.colorScheme.onSurface
 
     Column(
         modifier = Modifier

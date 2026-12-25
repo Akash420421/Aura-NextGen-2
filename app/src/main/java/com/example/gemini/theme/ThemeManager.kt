@@ -4,11 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.material3.ColorScheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
+import android.graphics.Color as AndroidColor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -45,6 +47,14 @@ object ThemeManager {
     /** Whether the screen shows the dark side right now (set by GeminiTheme). */
     var isDark by mutableStateOf(false)
         private set
+    /**
+     * One-shot swatch for the theme-change veil: Theme.kt draws a full-screen cover in the old background
+     * colour at alpha 1 and fades it out, so white <-> black switches glide instead of hard-cutting.
+     */
+    var themeTransitionFrom by mutableStateOf<Color?>(null)
+        private set
+    var themeTransitionToken by mutableIntStateOf(0)
+        private set
 
     private class Resolved(val theme: AppTheme, val map: Map<String, Long>, val scheme: ColorScheme, val colors: ThemeColors)
     // by identity: built-in themes never change, an edited custom theme is a new object
@@ -65,10 +75,11 @@ object ThemeManager {
         isDark = when (modeState) {
             "DARK" -> true
             "LIGHT" -> false
-            else -> p.getString("last_dark", "0") == "1"
+            else -> systemIsDarkNow()
         }
         cachedColors = null
-        syncSystemNightMode(modeState)
+        // Theme changes are rendered instantly by Compose; do not call UiModeManager here
+        // (setApplicationNightMode triggers an Activity recreation and freezes the switch).
     }
 
     fun clearCache() {
@@ -112,12 +123,51 @@ object ThemeManager {
         val list = customThemes
         val c = cachedColors
         if (c != null && cachedId == id && cachedDark == dark && cachedList === list) return c
-        val fresh = resolve(themeFor(dark)).colors
+        val fresh = activeResolved(themeFor(dark)).colors
         cachedColors = fresh; cachedId = id; cachedDark = dark; cachedList = list
         return fresh
     }
 
-    fun schemeOf(theme: AppTheme): ColorScheme = resolve(theme).scheme
+    /**
+     * OLED pure-black surfaces: every surface role resolves to true #000000 so no mixed
+     * grey/white panels remain anywhere in dark pure-black mode.
+     */
+    fun pureBlackScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color.Black,
+        surfaceContainer = Color.Black,
+        surfaceContainerHigh = Color.Black,
+        surfaceContainerHighest = Color.Black,
+        surfaceVariant = Color(0xFF101012),
+        surfaceTint = Color.Black
+    )
+
+    private fun pureBlackMap(map: Map<String, Long>): Map<String, Long> {
+        val out = map.toMutableMap()
+        listOf(
+            "card", "background", "surface", "surface_container", "surface_container_low",
+            "surface_container_lowest", "surface_container_high", "surface_container_highest"
+        ).forEach { out[it] = 0xFF000000L }
+        out["surface_variant"] = 0xFF101012L
+        out["fill"] = 0xFF121214L
+        out["user_bubble"] = 0xFF121214L
+        out["thinking_bg"] = 0xFF0E0E10L
+        out["border"] = 0xFF1F1F22L
+        return out
+    }
+
+    /** Active resolved colors (with OLED pure-black override when it is on in dark mode). */
+    private fun activeResolved(theme: AppTheme): Resolved {
+        val r = resolve(theme)
+        if (!(theme.dark && pureBlackDark)) return r
+        val scheme = pureBlackScheme(r.scheme)
+        val map = pureBlackMap(r.map)
+        return Resolved(theme, map, scheme, ThemeColors(scheme, map))
+    }
+
+    fun schemeOf(theme: AppTheme): ColorScheme = activeResolved(theme).scheme
 
     /** Every token of [theme] as ARGB (Material slots it leaves to Material's defaults included). */
     fun resolvedColors(theme: AppTheme): Map<String, Long> {
@@ -172,26 +222,62 @@ object ThemeManager {
 
     // ---------------------------------------------------------------- changing
 
+    private fun systemIsDarkNow(): Boolean {
+        val ctx = appContext ?: return isDark
+        val night = ctx.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return night == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    private fun snapshotBackground(): Color? = runCatching { colors.background }.getOrNull()
+
+    private fun publishThemeTransition(from: Color?) {
+        val to = runCatching { colors.background }.getOrNull() ?: return
+        if (from != null && from != to) {
+            themeTransitionFrom = from
+            themeTransitionToken += 1
+        }
+    }
+
     /** Called by GeminiTheme with the side the app shows right now. */
     fun setEffectiveDark(dark: Boolean) {
         if (isDark != dark) {
+            val oldBackground = snapshotBackground()
             isDark = dark
             cachedColors = null
             prefs?.edit()?.putString("last_dark", if (dark) "1" else "0")?.apply()
+            publishThemeTransition(oldBackground)
         }
     }
 
     fun updatePureBlackDark(enabled: Boolean) {
+        if (pureBlackDark == enabled) return
+        val oldBackground = snapshotBackground()
         pureBlackDark = enabled
         cachedColors = null
         synchronized(this) { cache.clear() }
         prefs?.edit()?.putBoolean("pure_black_dark", enabled)?.apply()
+        publishThemeTransition(oldBackground)
+    }
+
+    private fun setModeInternal(norm: String) {
+        modeState = norm
+        isDark = when (norm) {
+            "DARK" -> true
+            "LIGHT" -> false
+            else -> systemIsDarkNow()
+        }
+        cachedColors = null
+        prefs?.edit()?.putString("theme_mode", norm)?.putString("last_dark", if (isDark) "1" else "0")?.apply()
+        val ctx = appContext ?: return
+        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode(norm) } }
     }
 
     /**
      * Selects a theme for its light or dark slot and optionally switches the active mode to match it.
      */
     fun select(theme: AppTheme, switchMode: Boolean = true): String? {
+        val oldBackground = snapshotBackground()
         if (theme.dark) {
             darkId = theme.id
             prefs?.edit()?.putString("dark_id", darkId)?.apply()
@@ -199,11 +285,12 @@ object ThemeManager {
             lightId = theme.id
             prefs?.edit()?.putString("light_id", lightId)?.apply()
         }
-        if (switchMode) {
-            setMode(if (theme.dark) "DARK" else "LIGHT")
-        }
         cachedColors = null
         synchronized(this) { cache.clear() }
+        if (switchMode) {
+            setModeInternal(if (theme.dark) "DARK" else "LIGHT")
+        }
+        publishThemeTransition(oldBackground)
         return null
     }
 
@@ -214,34 +301,19 @@ object ThemeManager {
             "SYSTEM", "AUTO" -> "SYSTEM"
             else -> "LIGHT"
         }
-        modeState = norm
-        when (norm) {
-            "DARK" -> isDark = true
-            "LIGHT" -> isDark = false
-        }
-        cachedColors = null
-        prefs?.edit()?.putString("theme_mode", norm)?.putString("last_dark", if (isDark) "1" else "0")?.apply()
-        syncSystemNightMode(norm)
-        val ctx = appContext ?: return
-        io.launch { runCatching { com.example.gemini.data.preferences.AuthPreferences(ctx).saveThemeMode(norm) } }
+        val oldBackground = snapshotBackground()
+        setModeInternal(norm)
+        publishThemeTransition(oldBackground)
     }
 
     /**
-     * Tells Android the app's own light / dark mode (Android 12+).
+     * Kept for callers that inspect the platform night-mode sync. Deliberately does not call
+     * UiModeManager.setApplicationNightMode because that recreates the Activity and stalls theme switching;
+     * the app owns its theme entirely in Compose.
      */
+    @Suppress("UNUSED_PARAMETER")
     fun syncSystemNightMode(mode: String?) {
-        val ctx = appContext ?: return
-        if (android.os.Build.VERSION.SDK_INT < 31) return
-        val want = when (mode?.uppercase()) {
-            "DARK" -> android.app.UiModeManager.MODE_NIGHT_YES
-            "SYSTEM", "AUTO" -> android.app.UiModeManager.MODE_NIGHT_AUTO
-            else -> android.app.UiModeManager.MODE_NIGHT_NO
-        }
-        if (prefs?.getInt("app_night_mode", -1) == want) return
-        runCatching {
-            ctx.getSystemService(android.app.UiModeManager::class.java)?.setApplicationNightMode(want)
-            prefs?.edit()?.putInt("app_night_mode", want)?.apply()
-        }
+        // no-op: Compose drives the theme instantly without Activity recreation
     }
 
     /** Returns the current theme mode string ("LIGHT", "DARK", or "SYSTEM"). */
@@ -258,10 +330,12 @@ object ThemeManager {
     /** Removes a custom theme; a side that used it goes back to the default theme. */
     fun deleteCustom(id: String): Boolean {
         val t = customThemes.firstOrNull { it.id == id } ?: return false
+        val oldBackground = snapshotBackground()
         customThemes = customThemes.filter { it.id != id }
         if (lightId == id) { lightId = BuiltInThemes.LIGHT_DEFAULT; prefs?.edit()?.putString("light_id", lightId)?.apply() }
         if (darkId == id) { darkId = BuiltInThemes.DARK_DEFAULT; prefs?.edit()?.putString("dark_id", darkId)?.apply() }
         persist()
+        publishThemeTransition(oldBackground)
         return t.id == id
     }
 
@@ -378,11 +452,15 @@ object AppColors {
     val background: Color get() = ThemeManager.colors.background
     val surface: Color get() = ThemeManager.colors.surface
     val onBackground: Color get() = ThemeManager.colors.onBackground
-    val card: Color get() = ThemeManager.colors.card
+    val card: Color
+        get() = AuraVisualPrefs.glassTint(ThemeManager.colors.card, ThemeManager.isDark, card = true)
     val textSecondary: Color get() = ThemeManager.colors.textSecondary
-    val userBubble: Color get() = ThemeManager.colors.userBubble
-    val thinkingBg: Color get() = ThemeManager.colors.thinkingBg
-    val codeBg: Color get() = ThemeManager.colors.codeBg
+    val userBubble: Color
+        get() = AuraVisualPrefs.glassTint(ThemeManager.colors.userBubble, ThemeManager.isDark, card = true)
+    val thinkingBg: Color
+        get() = AuraVisualPrefs.glassTint(ThemeManager.colors.thinkingBg, ThemeManager.isDark, card = true)
+    val codeBg: Color
+        get() = AuraVisualPrefs.glassTint(ThemeManager.colors.codeBg, ThemeManager.isDark, card = true)
     val codeText: Color get() = ThemeManager.colors.codeText
     val success: Color get() = ThemeManager.colors.success
     val warning: Color get() = ThemeManager.colors.warning

@@ -241,14 +241,12 @@ fun ChatHistoryDrawer(
     }
 
 
-    var pinnedIds by remember {
-        mutableStateOf(com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context))
-    }
+    var pinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var activeTabFilter by remember { mutableStateOf(if (showArchived) DrawerTabFilter.ARCHIVE else DrawerTabFilter.ALL) }
 
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
-            pinnedIds = com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context)
+    LaunchedEffect(Unit) {
+        pinnedIds = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context)
         }
     }
 
@@ -262,7 +260,9 @@ fun ChatHistoryDrawer(
             "ARCHIVE", "ARCHIVED" -> DrawerTabFilter.ARCHIVE
             else -> DrawerTabFilter.ALL
         }
-        pinnedIds = com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context)
+        pinnedIds = kotlinx.coroutines.withContext(Dispatchers.IO) {
+            com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context)
+        }
         com.example.gemini.data.live.ChatContextBridge.consumeDrawerTabRequest()
     }
 
@@ -748,8 +748,14 @@ fun ChatHistoryDrawer(
     }
 
     val isAppDark = com.example.gemini.theme.isAppInDarkTheme()
+    val glassOn = com.example.gemini.theme.AuraVisualPrefs.liquidGlassEnabled
     val drawerGlassAlpha = com.example.gemini.theme.AuraVisualPrefs.glassSurfaceAlpha(isAppDark)
-    val drawerBg = (if (isAppDark) Color(0xFF0B0B0D) else Color(0xFFF9F9FB)).copy(alpha = drawerGlassAlpha)
+    val drawerBaseBg = when {
+        isAppDark && com.example.gemini.theme.ThemeManager.pureBlackDark -> Color.Black
+        isAppDark -> Color(0xFF0B0B0D)
+        else -> Color(0xFFF9F9FB)
+    }
+    val drawerBg = if (glassOn) drawerBaseBg.copy(alpha = drawerGlassAlpha) else drawerBaseBg
     val textPrimary = if (isAppDark) Color(0xFFF4F4F5) else Color(0xFF1A1A1A)
     val textSecondary = if (isAppDark) Color(0xFFA1A1AA) else Color(0xFF8A8A8E)
 
@@ -779,7 +785,7 @@ fun ChatHistoryDrawer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Aura OG 1",
+                    text = "AuraAI",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
@@ -791,8 +797,9 @@ fun ChatHistoryDrawer(
             }
 
             // Single grouped navigation card (AntiGem v3 style): Images | Task Schedule | Ability
-            val cardSurface = if (isAppDark) Color(0xFF1F1F23) else Color.White
-            val cardBorder = if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)
+            val cardSurface = com.example.gemini.theme.AppColors.card
+            val rawCardBorder = if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)
+            val cardBorder = if (glassOn) com.example.gemini.theme.AuraVisualPrefs.glassBorder(rawCardBorder, isAppDark) else rawCardBorder
             val dividerColor = if (isAppDark) Color(0x18FFFFFF) else Color(0x0E000000)
             Surface(
                 modifier = Modifier
@@ -884,11 +891,15 @@ fun ChatHistoryDrawer(
                                 .weight(1f)
                                 .focusRequester(searchFocus),
                             decorationBox = { innerTextField ->
-                                Box(contentAlignment = Alignment.CenterStart) {
+                                Box(
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
                                             text = "Search chats",
                                             fontSize = 14.sp,
+                                            lineHeight = 18.sp,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
                                         )
                                     }
@@ -937,7 +948,7 @@ fun ChatHistoryDrawer(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 6.dp, end = 2.dp, top = 6.dp),
+                        .padding(horizontal = 20.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -973,8 +984,9 @@ fun ChatHistoryDrawer(
             }
             val selectedTabIndex = tabItems.indexOfFirst { it.first == activeTabFilter }.coerceAtLeast(0)
             val isArchiveMode = activeTabFilter == DrawerTabFilter.ARCHIVE
-            val pillTrackBg = if (isAppDark) Color(0xFF232327) else Color(0xFFEDEDEF)
-            val pillThumbBg = if (isAppDark) Color(0xFF3A3A40) else Color.White
+            val isPureBlack = isAppDark && com.example.gemini.theme.ThemeManager.pureBlackDark
+            val pillTrackBg = if (isPureBlack) Color.Black else if (isAppDark) Color(0xFF232327) else Color(0xFFEDEDEF)
+            val pillThumbBg = if (isPureBlack) Color(0xFF232327) else if (isAppDark) Color(0xFF3A3A40) else Color.White
             val pillActiveFg = if (isAppDark) Color.White else Color(0xFF111111)
             val pillInactiveFg = if (isAppDark) Color(0xFF9CA3AF) else Color(0xFF6B7280)
             BoxWithConstraints(
@@ -992,8 +1004,8 @@ fun ChatHistoryDrawer(
                 val thumbPos by animateFloatAsState(
                     targetValue = selectedTabIndex.toFloat(),
                     animationSpec = androidx.compose.animation.core.spring(
-                        dampingRatio = androidx.compose.animation.core.Spring.DampingRatioNoBouncy,
-                        stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow
+                        dampingRatio = 0.9f,
+                        stiffness = androidx.compose.animation.core.Spring.StiffnessMedium
                     ),
                     label = "drawer_filter_thumb"
                 )
@@ -1151,7 +1163,7 @@ fun ChatHistoryDrawer(
                                     .height(44.dp)
                                     .padding(horizontal = 4.dp),
                                 shape = RoundedCornerShape(22.dp),
-                                backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                                backgroundColor = com.example.gemini.theme.AppColors.card,
                                 elevation = if (isAppDark) 0.dp else 3.dp,
                                 onClick = onRetry
                             ) {
@@ -1432,6 +1444,7 @@ fun ChatHistoryDrawer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .imePadding()
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1439,7 +1452,7 @@ fun ChatHistoryDrawer(
                 if (isSearchActive) {
                     Surface(
                         shape = RoundedCornerShape(24.dp),
-                        color = if (isAppDark) Color(0xFF232327) else Color.White,
+                        color = com.example.gemini.theme.AppColors.card,
                         border = BorderStroke(0.8.dp, if (isAppDark) Color(0x28FFFFFF) else Color(0x16000000)),
                         shadowElevation = if (isAppDark) 0.dp else 2.dp,
                         modifier = Modifier
@@ -1466,20 +1479,26 @@ fun ChatHistoryDrawer(
                                     onSearchQueryChange(it)
                                 },
                                 singleLine = true,
-                                textStyle = TextStyle(fontSize = 14.sp, color = textPrimary),
+                                textStyle = TextStyle(fontSize = 14.sp, lineHeight = 18.sp, color = textPrimary),
                                 cursorBrush = SolidColor(textPrimary),
                                 modifier = Modifier
                                     .weight(1f)
                                     .focusRequester(searchFocus),
                                 decorationBox = { inner ->
-                                    if (searchQuery.isEmpty()) {
-                                        Text(
-                                            text = "Search chats...",
-                                            fontSize = 14.sp,
-                                            color = textSecondary.copy(alpha = 0.7f)
-                                        )
+                                    Box(
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        if (searchQuery.isEmpty()) {
+                                            Text(
+                                                text = "Search chats...",
+                                                fontSize = 14.sp,
+                                                lineHeight = 18.sp,
+                                                color = textSecondary.copy(alpha = 0.7f)
+                                            )
+                                        }
+                                        inner()
                                     }
-                                    inner()
                                 }
                             )
                             IconButton(
@@ -1504,7 +1523,7 @@ fun ChatHistoryDrawer(
                     SoftElevatedBox(
                         modifier = Modifier.size(46.dp),
                         shape = CircleShape,
-                        backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                        backgroundColor = com.example.gemini.theme.AppColors.card,
                         elevation = if (isAppDark) 0.dp else 3.dp,
                         onClick = { onOpenSettings() }
                     ) {
@@ -1520,7 +1539,7 @@ fun ChatHistoryDrawer(
                     Surface(
                         onClick = { isSearchActive = true },
                         shape = RoundedCornerShape(23.dp),
-                        color = if (isAppDark) Color(0xFF232327) else Color.White,
+                        color = com.example.gemini.theme.AppColors.card,
                         border = BorderStroke(0.6.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)),
                         shadowElevation = if (isAppDark) 0.dp else 2.dp,
                         modifier = Modifier
@@ -1556,7 +1575,7 @@ fun ChatHistoryDrawer(
                     SoftElevatedBox(
                         modifier = Modifier.size(46.dp),
                         shape = CircleShape,
-                        backgroundColor = if (isAppDark) Color(0xFF232327) else Color.White,
+                        backgroundColor = com.example.gemini.theme.AppColors.card,
                         elevation = if (isAppDark) 0.dp else 3.dp,
                         onClick = { showOverflowMenu = true }
                     ) {
@@ -1573,7 +1592,7 @@ fun ChatHistoryDrawer(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false },
                             shape = RoundedCornerShape(16.dp),
-                            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
+                            containerColor = com.example.gemini.theme.AppColors.card,
                             tonalElevation = 6.dp,
                             modifier = Modifier.widthIn(min = 220.dp)
                         ) {
@@ -1735,7 +1754,7 @@ fun ChatHistoryDrawer(
                 }
                 AlertDialog(
                     onDismissRequest = { conversationToFork = null },
-                    containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
+                    containerColor = com.example.gemini.theme.AppColors.card,
                     shape = RoundedCornerShape(22.dp),
                     title = {
                         Column {
@@ -1924,7 +1943,7 @@ private fun ChatHistoryItemRow(
         var newTitle by remember { mutableStateOf(conv.title) }
         AlertDialog(
             onDismissRequest = { showRename = false },
-            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
+            containerColor = com.example.gemini.theme.AppColors.card,
             shape = RoundedCornerShape(22.dp),
             tonalElevation = 6.dp,
             title = {
@@ -2064,7 +2083,7 @@ private fun ChatHistoryItemRow(
                         Spacer(modifier = Modifier.width(7.dp))
                     }
                     Text(
-                        text = if (isGenericTitle && relTime.isNotBlank()) "$displayName · $relTime" else displayName,
+                        text = displayName,
                         fontSize = 15.5.sp,
                         fontWeight = if (isSelected || isActivelyRunning) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
@@ -2089,7 +2108,7 @@ private fun ChatHistoryItemRow(
                         }
                     }
                 }
-                if (isActivelyRunning || isScheduledOrBackground || (!isGenericTitle && (isSelected || relTime.isNotBlank()))) {
+                if (isActivelyRunning || isScheduledOrBackground || relTime.isNotBlank() || isSelected) {
                     Row(
                         modifier = if (isPinned) Modifier.padding(start = 20.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically,
@@ -2135,6 +2154,15 @@ private fun ChatHistoryItemRow(
                                 text = relTime,
                                 fontSize = 10.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                maxLines = 1
+                            )
+                        }
+                        if (isSubagent || subagents.isNotEmpty()) {
+                            Text(
+                                text = "sub-agent",
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
                                 maxLines = 1
                             )
                         }
@@ -2185,7 +2213,7 @@ private fun ChatHistoryItemRow(
             onDismissRequest = { menuExpanded = false },
             offset = androidx.compose.ui.unit.DpOffset(x = 16.dp, y = 0.dp),
             shape = RoundedCornerShape(18.dp),
-            containerColor = if (isAppDark) Color(0xFF1F1F23) else Color.White,
+            containerColor = com.example.gemini.theme.AppColors.card,
             tonalElevation = 0.dp,
             shadowElevation = if (isAppDark) 0.dp else 8.dp,
                             border = BorderStroke(1.dp, if (isAppDark) Color(0x24FFFFFF) else Color(0x0F000000)),
@@ -2856,7 +2884,7 @@ fun SidebarNavigationRow(
             .height(44.dp)
             .padding(horizontal = 16.dp),
         shape = RoundedCornerShape(14.dp),
-        backgroundColor = if (navIsDark) Color(0xFF1F1F23) else Color.White,
+        backgroundColor = com.example.gemini.theme.AppColors.card,
         elevation = if (navIsDark) 0.dp else 2.dp,
         onClick = onClick
     ) {

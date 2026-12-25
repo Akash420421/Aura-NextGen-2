@@ -413,10 +413,10 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
             contentAlignment = Alignment.Center
         ) {
             when (agent) {
-                AgentKind.AGY -> Icon(painterResource(R.drawable.ic_brand_antigravity), null, tint = accent, modifier = Modifier.size(size * 0.56f))
+                AgentKind.AGY -> Icon(painterResource(R.drawable.ic_agent_expert), null, tint = accent, modifier = Modifier.size(size * 0.62f))
                 AgentKind.CLAUDE -> Icon(painterResource(R.drawable.ic_brand_claude), null, tint = accent, modifier = Modifier.size(size * 0.56f))
                 AgentKind.OPENCODE -> Icon(painterResource(R.drawable.ic_brand_opencode), null, tint = accent, modifier = Modifier.size(size * 0.56f))
-                AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_brand_openai), null, tint = accent, modifier = Modifier.size(size * 0.54f))
+                AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_agent_intelligent), null, tint = accent, modifier = Modifier.size(size * 0.62f))
                 AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = accent, modifier = Modifier.size(size * 0.56f))
                 AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = accent, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))

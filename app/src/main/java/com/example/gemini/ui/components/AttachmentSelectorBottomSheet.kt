@@ -75,7 +75,7 @@ fun AttachmentSelectorBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.32f),
         tonalElevation = 0.dp,
         dragHandle = {
@@ -84,7 +84,7 @@ fun AttachmentSelectorBottomSheet(
                     .padding(top = 10.dp, bottom = 4.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFC9C9CC))
+                    .background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f))
             )
         },
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -110,7 +110,7 @@ fun AttachmentSelectorBottomSheet(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close",
-                        tint = Color(0xFF1A1A1A),
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -119,7 +119,7 @@ fun AttachmentSelectorBottomSheet(
                     text = "Add to chat",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Medium,
-                    color = Color(0xFF1A1A1A),
+                    color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     modifier = Modifier.weight(1f)
                 )
@@ -206,8 +206,8 @@ fun AttachmentSelectorBottomSheet(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),
                     shape = RoundedCornerShape(18.dp),
-                    color = Color(0xFFF7F7F5),
-                    border = BorderStroke(1.dp, Color(0xFFE6E5E1))
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -220,7 +220,7 @@ fun AttachmentSelectorBottomSheet(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(Color(0xFF171717)),
+                                .background(MaterialTheme.colorScheme.primary),
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -236,7 +236,7 @@ fun AttachmentSelectorBottomSheet(
                                 text = "Preference · $tierTitle",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF171717),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis
@@ -244,7 +244,7 @@ fun AttachmentSelectorBottomSheet(
                             Text(
                                 text = tierSubtitle,
                                 fontSize = 11.5.sp,
-                                color = Color(0xFF737373),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -253,8 +253,8 @@ fun AttachmentSelectorBottomSheet(
                             Surface(
                                 onClick = cycleAgent,
                                 shape = RoundedCornerShape(50),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, Color(0xFFD6D5D0))
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -264,7 +264,7 @@ fun AttachmentSelectorBottomSheet(
                                     Icon(
                                         imageVector = Icons.Outlined.SwapHoriz,
                                         contentDescription = null,
-                                        tint = Color(0xFF171717),
+                                        tint = MaterialTheme.colorScheme.onSurface,
                                         modifier = Modifier
                                             .size(15.dp)
                                             .graphicsLayer { rotationZ = switchIconRotation }
@@ -273,7 +273,7 @@ fun AttachmentSelectorBottomSheet(
                                         text = "Switch",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color(0xFF171717)
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
@@ -313,7 +313,7 @@ fun AttachmentSelectorBottomSheet(
                             text = "Model",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF8A8A8E)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         if (geminiModels.size > 1 || onOpenFullModelPicker != null) {
                             Text(
@@ -339,9 +339,9 @@ fun AttachmentSelectorBottomSheet(
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp),
                         shape = RoundedCornerShape(18.dp),
-                        color = Color.White,
+                        color = MaterialTheme.colorScheme.surface,
                         shadowElevation = 2.dp,
-                        border = BorderStroke(1.dp, Color(0x10000000))
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             // Active Model Row (Always visible, checkmark removed)
@@ -374,7 +374,7 @@ fun AttachmentSelectorBottomSheet(
                                             text = displayName,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = Color(0xFF1A1A1A)
+                                            color = MaterialTheme.colorScheme.onSurface
                                         )
                                         val tierOrDesc = currentModel.tier?.let { "$it effort" }
                                             ?: currentModel.description.takeIf { it.isNotBlank() }
@@ -382,7 +382,7 @@ fun AttachmentSelectorBottomSheet(
                                             Text(
                                                 text = tierOrDesc,
                                                 fontSize = 12.sp,
-                                                color = Color(0xFF8A8A8E),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -394,7 +394,7 @@ fun AttachmentSelectorBottomSheet(
                                         Icon(
                                             imageVector = if (isModelExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
                                             contentDescription = if (isModelExpanded) "Collapse" else "Expand",
-                                            tint = Color(0xFF8A8A8E),
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -417,7 +417,7 @@ fun AttachmentSelectorBottomSheet(
                                     otherModels.forEachIndexed { index, model ->
                                         HorizontalDivider(
                                             thickness = 0.5.dp,
-                                            color = Color(0xFFECECEE),
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f),
                                             modifier = Modifier.padding(horizontal = 16.dp)
                                         )
 
@@ -446,7 +446,7 @@ fun AttachmentSelectorBottomSheet(
                                                     text = displayName,
                                                     fontSize = 15.sp,
                                                     fontWeight = FontWeight.Normal,
-                                                    color = Color(0xFF1A1A1A)
+                                                    color = MaterialTheme.colorScheme.onSurface
                                                 )
                                                 val tierOrDesc = model.tier?.let { "$it effort" }
                                                     ?: model.description.takeIf { it.isNotBlank() }
@@ -454,7 +454,7 @@ fun AttachmentSelectorBottomSheet(
                                                     Text(
                                                         text = tierOrDesc,
                                                         fontSize = 12.sp,
-                                                        color = Color(0xFF8A8A8E),
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                         maxLines = 1,
                                                         overflow = TextOverflow.Ellipsis
                                                     )
@@ -488,8 +488,8 @@ private fun AttachmentCard(
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(18.dp),
-        color = Color(0xFFF7F7F5),
-        border = BorderStroke(1.dp, Color(0xFFE6E5E1))
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.10f))
     ) {
         Column(
             modifier = Modifier
@@ -502,13 +502,13 @@ private fun AttachmentCard(
                 modifier = Modifier
                     .size(38.dp)
                     .clip(CircleShape)
-                    .background(Color(0xFFF0EFED)),
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = Color(0xFF2B2B2B),
+                    tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -519,7 +519,7 @@ private fun AttachmentCard(
                 text = label,
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Normal,
-                color = Color(0xFF1A1A1A),
+                color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false,

@@ -21,7 +21,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.toArgb
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
@@ -179,14 +178,7 @@ class MainActivity : SafeComponentActivity() {
         runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
 
         setContent {
-            val themeMode = com.example.gemini.theme.ThemeManager.modeState
-            val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-            val useDarkTheme = when (themeMode.uppercase()) {
-                "DARK" -> true
-                "LIGHT" -> false
-                else -> systemDark
-            }
-            LaunchedEffect(themeMode) { com.example.gemini.theme.ThemeManager.syncSystemNightMode(themeMode) }
+            val useDarkTheme = com.example.gemini.theme.resolveAppDarkTheme()
 
             val requestedMode by chatViewModel.requestedViewMode.collectAsState()
             val initialViewMode = remember {
@@ -303,12 +295,9 @@ class MainActivity : SafeComponentActivity() {
                         insetsController.isAppearanceLightStatusBars = false
                         insetsController.isAppearanceLightNavigationBars = false
                     } else {
-                        val bgArgb =
-                            if (useDarkTheme) com.example.gemini.theme.ClaudeDarkBg.toArgb() else com.example.gemini.theme.ClaudeCream.toArgb()
-                        // Transparent like Theme.kt: screens draw their own background behind it, and the
-                        // sidebar + scrim can extend over it.
+                        // GeminiTheme owns the animated navigation-bar colour and window background.
+                        // Only the icon polarity stays here so Terminal can override it and restore after.
                         window.statusBarColor = android.graphics.Color.TRANSPARENT
-                        window.navigationBarColor = bgArgb
                         insetsController.isAppearanceLightStatusBars = !useDarkTheme
                         insetsController.isAppearanceLightNavigationBars = !useDarkTheme
                     }

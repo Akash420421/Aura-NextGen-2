@@ -127,7 +127,7 @@ fun FloatingBubbleContent(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Icon(
-                        painter = painterResource(R.drawable.ic_brand_antigravity),
+                        painter = painterResource(R.drawable.ic_agent_expert),
                         contentDescription = "AI Assistant Bubble",
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(28.dp)
