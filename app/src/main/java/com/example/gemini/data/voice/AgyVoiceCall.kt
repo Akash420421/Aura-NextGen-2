@@ -316,7 +316,7 @@ object AgyVoiceCall {
         val (title, prepare) = lastStart ?: return
         carryLog = (_state.value.log + "──── Try again ────").takeLast(LOG_MAX)
         _state.value = State()
-        start(context, title, prepare)
+        start(context, title, minimized = false, prepare = prepare)
     }
 
     /** Hangs up (or closes the screen of a failed call). */
