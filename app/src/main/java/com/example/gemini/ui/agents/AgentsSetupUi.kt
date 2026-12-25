@@ -187,7 +187,7 @@ private val VISIBLE_AGENT_OPTIONS = listOf(
         agent = AgentKind.CODEX,
         nameRes = R.string.pick_agent_intelligent_name,
         descRes = R.string.pick_agent_intelligent_desc,
-        icon = AuraIcons.Memory
+        icon = Icons.Outlined.Psychology
     ),
     AgentCardOption(
         agent = AgentKind.OPENCODE,

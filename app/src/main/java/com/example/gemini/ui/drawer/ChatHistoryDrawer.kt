@@ -815,7 +815,7 @@ fun ChatHistoryDrawer(
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SidebarGroupedRow(
-                        icon = AuraIcons.Gallery,
+                        icon = Icons.Outlined.PhotoLibrary,
                         label = "Images",
                         textColor = AuraIcons.Ink,
                         onClick = { onOpenImages?.invoke() }
@@ -1628,7 +1628,7 @@ fun ChatHistoryDrawer(
                                 },
                                 leadingIcon = {
                                     Icon(
-                                        imageVector = AuraIcons.User,
+                                        imageVector = Icons.Outlined.Person,
                                         contentDescription = null,
                                         tint = AuraIcons.Ink,
                                         modifier = Modifier.size(20.dp)
@@ -2330,7 +2330,7 @@ private fun ChatHistoryItemRow(
                     text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = textPrimary) },
                     leadingIcon = {
                         Icon(
-                            imageVector = AuraIcons.Archive,
+                            imageVector = if (conv.archived) Icons.Outlined.Unarchive else Icons.Outlined.Archive,
                             contentDescription = null,
                             tint = AuraIcons.Ink,
                             modifier = Modifier.size(18.dp)

@@ -557,7 +557,7 @@ private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): Imag
     com.example.gemini.domain.model.AgentKind.AGY -> AuraIcons.Agents
     com.example.gemini.domain.model.AgentKind.CLAUDE -> AuraIcons.Code
     com.example.gemini.domain.model.AgentKind.OPENCODE -> AuraIcons.Cloud
-    com.example.gemini.domain.model.AgentKind.CODEX -> AuraIcons.Memory
+    com.example.gemini.domain.model.AgentKind.CODEX -> Icons.Outlined.Psychology
     com.example.gemini.domain.model.AgentKind.DSH -> AuraIcons.Commands
     com.example.gemini.domain.model.AgentKind.ZCODE -> AuraIcons.Bolt
     com.example.gemini.domain.model.AgentKind.API_KEY -> AuraIcons.Key

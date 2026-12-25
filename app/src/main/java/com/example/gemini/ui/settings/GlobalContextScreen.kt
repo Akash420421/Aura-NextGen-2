@@ -13,6 +13,7 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Psychology
+import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -43,7 +44,7 @@ fun GlobalContextEntryRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
             Box(
                 Modifier.size(30.dp),
                 contentAlignment = Alignment.Center
-            ) { Icon(com.example.gemini.ui.icons.AuraIcons.Commands, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(22.dp)) }
+            ) { Icon(Icons.Outlined.Rule, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(22.dp)) }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text("Global context", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold)
@@ -86,7 +87,7 @@ fun GlobalContextScreen() {
                     Column(Modifier.weight(1f)) {
                         Text("Built-in context", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(com.example.gemini.ui.icons.AuraIcons.ShieldLock, null, tint = muted, modifier = Modifier.size(13.dp))
+                            Icon(Icons.Outlined.Lock, null, tint = muted, modifier = Modifier.size(13.dp))
                             Spacer(Modifier.width(4.dp))
                             Text("By Aura AI · read-only · first message", fontSize = 12.sp, color = muted)
                         }

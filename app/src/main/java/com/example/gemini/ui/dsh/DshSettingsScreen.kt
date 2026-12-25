@@ -116,7 +116,7 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
             com.example.gemini.ui.settings.SettingsCategoryGroup(
                 title = "Workspace & tools",
                 items = listOf(
-                    row(DshSettingsPage.BROWSER, com.example.gemini.ui.icons.AuraIcons.Globe),
+                    row(DshSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser),
                     row(DshSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.ShieldLock, com.example.gemini.ui.dsh.dshApprovalLabel(approvals.default),
                         if (approvals.default == com.example.gemini.data.agent.dsh.DshApprovals.FULL) com.example.gemini.theme.AppColors.warning else null),
                     row(DshSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Tune),

@@ -131,7 +131,7 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
                 title = "Workspace & tools",
                 items = listOf(
                     row(OpenCodeSettingsPage.DEFAULTS, com.example.gemini.ui.icons.AuraIcons.Tune, openCodeModeLabel(mode)),
-                    row(OpenCodeSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory),
+                    row(OpenCodeSettingsPage.SKILLS, Icons.Outlined.Psychology),
                     row(OpenCodeSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, mcp?.takeIf { it > 0 }?.let { "$it servers" })
                 )
             )

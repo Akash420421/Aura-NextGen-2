@@ -116,17 +116,17 @@ internal fun DeveloperOptionsScreen(
         // debugging pages (rows that open a page: found in search by the page itself)
         SettingsRowGroup(
             listOf(
-                SettingsRowItem(AuraIcons.Pulse, AuraIcons.Ink, SettingsSection.DIAGNOSTICS.title,
+                SettingsRowItem(Icons.Outlined.Speed, AuraIcons.Ink, SettingsSection.DIAGNOSTICS.title,
                     if (hudOn) "HUD on" else null, if (hudOn) QuotaGreen else null) { onNavigate(SettingsSection.DIAGNOSTICS) },
-                SettingsRowItem(AuraIcons.FileDoc, AuraIcons.Ink, SettingsSection.DEV_LOGS.title) { onNavigate(SettingsSection.DEV_LOGS) },
-                SettingsRowItem(AuraIcons.Developer, AuraIcons.Ink, SettingsSection.DEV_RUNTIME.title) { onNavigate(SettingsSection.DEV_RUNTIME) },
+                SettingsRowItem(Icons.AutoMirrored.Outlined.Subject, AuraIcons.Ink, SettingsSection.DEV_LOGS.title) { onNavigate(SettingsSection.DEV_LOGS) },
+                SettingsRowItem(Icons.Outlined.Memory, AuraIcons.Ink, SettingsSection.DEV_RUNTIME.title) { onNavigate(SettingsSection.DEV_RUNTIME) },
             ),
             Color.White
         )
 
         // tools
         DevCard(Color.White, BorderStroke(0.9.dp, Color(0xFFE8E8E6))) {
-            DevCardTitle(AuraIcons.Capabilities, "Tools")
+            DevCardTitle(Icons.Outlined.Build, "Tools")
             SearchableSetting(
                 SettingsSection.DEVELOPER, "CPU & processes", hint = "A small pill over the app with the CPU Aura AI uses: the app itself plus its bridge, agents and tools. Tap it for every process with its CPU, memory and command. Off again after a restart.",
                 keywords = "cpu process manager memory ram performance task overlay"

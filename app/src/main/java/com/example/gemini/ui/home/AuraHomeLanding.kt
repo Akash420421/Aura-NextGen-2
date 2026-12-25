@@ -489,7 +489,7 @@ fun AuraVoiceActions(
             contentAlignment = Alignment.Center
         ) {
             VoiceSideAction(
-                icon = AuraIcons.ConnectPc,
+                icon = Icons.Outlined.DesktopWindows,
                 label = if (isSharing) "Sharing" else "Screen",
                 iconTint = if (isSharing) Color(0xFF16A34A) else AuraIcons.Ink,
                 onClick = onScreen

@@ -99,9 +99,9 @@ fun ZcodeSettingsGroup(
                 title = "Workspace & tools",
                 items = listOf(
                     row(ZcodeSettingsPage.WORKSPACE, com.example.gemini.ui.icons.AuraIcons.Folder, status?.workspace_dir?.substringAfterLast('/')),
-                    row(ZcodeSettingsPage.BROWSER, com.example.gemini.ui.icons.AuraIcons.Globe, null),
+                    row(ZcodeSettingsPage.BROWSER, Icons.Outlined.OpenInBrowser, null),
                     row(ZcodeSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.Tune, null),
-                    row(ZcodeSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory, null),
+                    row(ZcodeSettingsPage.SKILLS, Icons.Outlined.Psychology, null),
                     row(ZcodeSettingsPage.PLUGINS, com.example.gemini.ui.icons.AuraIcons.Plugin, null),
                     row(ZcodeSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, null)
                 )

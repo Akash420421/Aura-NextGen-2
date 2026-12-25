@@ -117,7 +117,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
                 title = "Workspace & tools",
                 items = listOf(
                     row(CodexSettingsPage.PERMISSIONS, com.example.gemini.ui.icons.AuraIcons.Tune, codexModeLabel(mode)),
-                    row(CodexSettingsPage.SKILLS, com.example.gemini.ui.icons.AuraIcons.Memory),
+                    row(CodexSettingsPage.SKILLS, Icons.Outlined.Psychology),
                     row(CodexSettingsPage.PLUGINS, com.example.gemini.ui.icons.AuraIcons.Plugin),
                     row(CodexSettingsPage.MCP, com.example.gemini.ui.icons.AuraIcons.Connectors, mcpCount?.takeIf { it > 0 }?.let { "$it servers" })
                 )

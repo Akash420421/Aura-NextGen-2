@@ -143,7 +143,7 @@ internal fun AuraBrandHeaderCard(
                 imageVector = AuraIcons.ChevronRight,
                 contentDescription = null,
                 tint = AuraIcons.Muted,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(20.dp)
             )
         }
     }

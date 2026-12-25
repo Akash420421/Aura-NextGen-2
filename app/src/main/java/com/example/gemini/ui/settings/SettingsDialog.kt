@@ -1439,7 +1439,7 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.CODEX,
             section = SettingsSection.CODEX,
             title = SettingsSection.CODEX.title,
-            icon = AuraIcons.Memory,
+            icon = Icons.Outlined.Psychology,
             tint = AuraIcons.Ink,
             value = codexState?.label,
             valueColor = if (codexState == com.example.gemini.data.agent.codex.CodexState.READY) QuotaGreen else c.warning
@@ -1484,7 +1484,7 @@ private fun rememberAgentConfigRows(
             agent = com.example.gemini.domain.model.AgentKind.API_KEY,
             section = SettingsSection.API_KEY,
             title = SettingsSection.API_KEY.title,
-            icon = AuraIcons.Key,
+            icon = Icons.Outlined.VpnKey,
             tint = AuraIcons.Ink,
             value = if (directApiConfigured.isNotEmpty()) "${directApiConfigured.size} active" else "Add key",
             valueColor = if (directApiConfigured.isNotEmpty()) QuotaGreen else c.warning
@@ -1603,9 +1603,9 @@ private fun TermuxSupportMenu(
         cardBg = Color.White,
         groups = listOf(
             listOf(
-                SettingsRowItem(AuraIcons.Commands, AuraIcons.Ink, SettingsSection.TERMUX_API.title,
+                SettingsRowItem(Icons.Outlined.Api, AuraIcons.Ink, SettingsSection.TERMUX_API.title,
                     if (apiExternal) "External app" else "Built-in") { onNavigate(SettingsSection.TERMUX_API) },
-                SettingsRowItem(AuraIcons.ConnectPc, AuraIcons.Ink, SettingsSection.X11_DESKTOP.title,
+                SettingsRowItem(Icons.Outlined.DesktopWindows, AuraIcons.Ink, SettingsSection.X11_DESKTOP.title,
                     x11Value, x11Color) { onNavigate(SettingsSection.X11_DESKTOP) }
             )
         )
@@ -1640,7 +1640,7 @@ private fun rememberGitHubRow(onNavigate: (SettingsSection) -> Unit): SettingsRo
         gh.ghInstalled == true -> "Signed out" to null
         else -> null to null
     }
-    return SettingsRowItem(AuraIcons.Fork, AuraIcons.Ink, SettingsSection.GITHUB.title, value, color) {
+    return SettingsRowItem(Icons.Outlined.AccountTree, AuraIcons.Ink, SettingsSection.GITHUB.title, value, color) {
         onNavigate(SettingsSection.GITHUB)
     }
 }
@@ -1689,7 +1689,7 @@ private fun rememberAndroidDevRow(onNavigate: (SettingsSection) -> Unit): Settin
         dev.installed.any { it == com.example.gemini.data.androiddev.AndroidDevManager.Component.SDK || it == com.example.gemini.data.androiddev.AndroidDevManager.Component.LAUNCHER } -> "Partly set up" to c.warning
         else -> null to null
     }
-    return SettingsRowItem(AuraIcons.DeviceTools, AuraIcons.Ink, SettingsSection.ANDROID_DEV.title, value, color) {
+    return SettingsRowItem(Icons.Outlined.Android, AuraIcons.Ink, SettingsSection.ANDROID_DEV.title, value, color) {
         onNavigate(SettingsSection.ANDROID_DEV)
     }
 }

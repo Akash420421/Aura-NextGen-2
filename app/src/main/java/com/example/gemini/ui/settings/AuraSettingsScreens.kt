@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.AccountTree
+import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Rule
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,7 +72,7 @@ fun MemoryAndInstructionsSubScreen(
                     if (memoryOn) "On" else "Off"
                 ) { onNavigate(SettingsSection.AGENT_MEMORY) },
                 SettingsRowItem(
-                    AuraIcons.Commands,
+                    Icons.Outlined.Rule,
                     AuraIcons.Ink,
                     "Commands & Instructions"
                 ) { onNavigate(SettingsSection.GLOBAL_CONTEXT) },
@@ -409,7 +412,7 @@ fun ConnectorsSubScreen(
             SettingsRowGroup(
                 items = listOf(
                     SettingsRowItem(
-                        AuraIcons.Fork,
+                        Icons.Outlined.AccountTree,
                         AuraIcons.Ink,
                         "GitHub",
                         ghVal,
@@ -576,7 +579,7 @@ fun DeviceToolsSubScreen(
                         if (rea.usable && rea.requiredDone) QuotaGreen else null
                     ) { onNavigate(SettingsSection.REA) },
                     SettingsRowItem(
-                        AuraIcons.DeviceTools,
+                        Icons.Outlined.Android,
                         AuraIcons.Ink,
                         "Android App Builder",
                         devVal,
@@ -682,7 +685,7 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
         Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(AuraIcons.ShieldLock, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                    Icon(Icons.Outlined.Lock, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
                     Text("Local-First Privacy", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink)
                 }
                 Text(

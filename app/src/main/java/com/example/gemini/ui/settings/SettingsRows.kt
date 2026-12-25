@@ -159,7 +159,7 @@ private fun SettingsRow(item: SettingsRowItem) {
         }
         Icon(
             AuraIcons.ChevronRight, null,
-            tint = AuraIcons.Muted, modifier = Modifier.padding(start = 6.dp).size(18.dp)
+            tint = AuraIcons.Muted, modifier = Modifier.padding(start = 6.dp).size(20.dp)
         )
     }
 }

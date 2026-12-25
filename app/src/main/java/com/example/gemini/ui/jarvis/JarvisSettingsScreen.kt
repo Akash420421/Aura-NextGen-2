@@ -90,7 +90,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
             ) {
                 Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = AuraIcons.AuraVoice,
+                        imageVector = if (voiceMasterOn) Icons.Outlined.Mic else Icons.Outlined.MicOff,
                         contentDescription = null,
                         tint = if (voiceMasterOn) AuraIcons.Ink else AuraIcons.Muted,
                         modifier = Modifier.size(24.dp)
@@ -163,7 +163,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                             ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(AuraIcons.Pulse, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                        Icon(Icons.Outlined.Vibration, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
                         Spacer(Modifier.width(14.dp))
                         Column(Modifier.weight(1f)) {
                             Text("Shake to Wake Aura Voice", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink)
@@ -237,12 +237,12 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
             )
             com.example.gemini.ui.settings.SettingsRowGroup(
                 listOf(
-                    row(JarvisSettingsPage.LIVE_API, AuraIcons.Key, "Gemini Live API"),
-                    row(JarvisSettingsPage.WAKE, AuraIcons.AuraVoice, "Waking Aura"),
-                    row(JarvisSettingsPage.PERSONALITY, AuraIcons.Tune, "Personality & you"),
-                    row(JarvisSettingsPage.MEMORY, AuraIcons.Bookmark, "Memory, Rules & Content Studio"),
-                    row(JarvisSettingsPage.CONTACTS, AuraIcons.Phone, "Contacts & Quick Dial"),
-                    row(JarvisSettingsPage.WHATSAPP_AUTO_REPLY, AuraIcons.ChatBubble, "WhatsApp Auto-Reply")
+                    row(JarvisSettingsPage.LIVE_API, Icons.Outlined.Key, "Gemini Live API"),
+                    row(JarvisSettingsPage.WAKE, Icons.Outlined.Hearing, "Waking Aura"),
+                    row(JarvisSettingsPage.PERSONALITY, Icons.Outlined.Tune, "Personality & you"),
+                    row(JarvisSettingsPage.MEMORY, Icons.Outlined.BookmarkBorder, "Memory, Rules & Content Studio"),
+                    row(JarvisSettingsPage.CONTACTS, Icons.Outlined.Contacts, "Contacts & Quick Dial"),
+                    row(JarvisSettingsPage.WHATSAPP_AUTO_REPLY, Icons.Outlined.MarkChatUnread, "WhatsApp Auto-Reply")
                 ),
                 Color.White
             )
