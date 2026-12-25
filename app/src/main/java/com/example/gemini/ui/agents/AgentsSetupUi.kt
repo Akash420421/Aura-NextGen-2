@@ -256,7 +256,9 @@ fun AgentSelector(
         Surface(
             shape = cardShape,
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            tonalElevation = 0.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -281,16 +283,16 @@ fun AgentSelector(
                         Column(Modifier.weight(1f)) {
                             Text(
                                 title,
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AuraIcons.Ink,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Normal,
+                                color = Color(0xFF3A3D42),
                                 maxLines = 1
                             )
                             Text(
                                 desc,
-                                fontSize = 12.5.sp,
-                                lineHeight = 17.sp,
-                                color = AuraIcons.Muted,
+                                fontSize = 12.sp,
+                                lineHeight = 16.sp,
+                                color = Color(0xFF8A8E96),
                                 maxLines = 2
                             )
                         }
@@ -319,22 +321,13 @@ fun AgentSelector(
                     }
                     if (idx < options.lastIndex) {
                         androidx.compose.material3.HorizontalDivider(
-                            thickness = 0.7.dp,
-                            color = Color(0xFFF0F0EE),
+                            thickness = 0.5.dp,
+                            color = Color(0xFFECECE9),
                             modifier = Modifier.padding(start = 56.dp, end = 16.dp)
                         )
                     }
                 }
             }
-        }
-        val visibleCount = options.count { it.agent in selected }
-        if (visibleCount > 1) {
-            Text(
-                "With several agents on, pick the agent for each new chat on the empty chat screen.",
-                fontSize = 11.5.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                modifier = Modifier.padding(horizontal = 4.dp)
-            )
         }
     }
 }
@@ -805,7 +798,7 @@ fun AgentsSettingsPage(
     }
     val baselineForDiff = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) enabled else (enabled - AgentKind.CLAUDE)
     var selected by remember(enabled) { mutableStateOf(baselineForDiff) }
-    var dropdownOpen by remember { mutableStateOf(false) }
+    var dropdownOpen by remember { mutableStateOf(true) }
     var confirm by remember { mutableStateOf(false) }
     val cardColor = com.example.gemini.theme.AppColors.card
     val cardBorder = BorderStroke(0.9.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
@@ -826,45 +819,40 @@ fun AgentsSettingsPage(
     Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
         Text(
             "Pick your agents",
-            fontSize = 19.sp,
+            fontSize = 14.sp,
             fontWeight = FontWeight.Bold,
-            color = AuraIcons.Ink,
-            modifier = Modifier.padding(start = 4.dp)
+            color = Color(0xFF1A1C1F),
+            modifier = Modifier.padding(start = 8.dp)
         )
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
 
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            tonalElevation = 0.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable { dropdownOpen = !dropdownOpen }
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .padding(horizontal = 16.dp, vertical = 15.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = AuraIcons.Plus,
-                    contentDescription = null,
-                    tint = AuraIcons.Ink,
-                    modifier = Modifier.size(21.dp)
-                )
-                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         "Add agent",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AuraIcons.Ink
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Normal,
+                        color = Color(0xFF3A3D42)
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         selectedSummary,
-                        fontSize = 12.5.sp,
-                        color = AuraIcons.Muted,
+                        fontSize = 12.sp,
+                        color = Color(0xFF8A8E96),
                         maxLines = 1
                     )
                 }
@@ -884,32 +872,36 @@ fun AgentsSettingsPage(
         ) {
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 AgentSelector(selected, { selected = it })
-                Button(
-                    onClick = {
-                        if (hasChanges) confirm = true else dropdownOpen = false
-                    },
-                    enabled = !isApplying && (selected.isNotEmpty()),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(vertical = 13.dp),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    if (isApplying) {
-                        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                        Spacer(Modifier.width(10.dp))
-                        Text("Restarting…")
-                    } else {
-                        Text(if (hasChanges) "Save & restart app" else "Done", fontWeight = FontWeight.SemiBold)
+                if (hasChanges || isApplying) {
+                    Button(
+                        onClick = { confirm = true },
+                        enabled = !isApplying && selected.isNotEmpty(),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF111111),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(vertical = 13.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        if (isApplying) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(Modifier.width(10.dp))
+                            Text("Restarting…")
+                        } else {
+                            Text("Save & restart app", fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             }
         }
 
-        Spacer(Modifier.height(24.dp))
+        Spacer(Modifier.height(22.dp))
         Text(
             "Configure agents",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
         )
         Surface(
@@ -919,7 +911,9 @@ fun AgentsSettingsPage(
             },
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            tonalElevation = 0.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -935,25 +929,18 @@ fun AgentsSettingsPage(
                     modifier = Modifier.size(22.dp)
                 )
                 Spacer(Modifier.width(16.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Your Agent Settings",
-                        fontSize = 15.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AuraIcons.Ink
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        "Manage your agents",
-                        fontSize = 12.5.sp,
-                        color = AuraIcons.Muted
-                    )
-                }
+                Text(
+                    "Your Agent Settings",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Normal,
+                    color = Color(0xFF3A3D42),
+                    modifier = Modifier.weight(1f)
+                )
                 Icon(
                     imageVector = AuraIcons.ChevronRight,
                     contentDescription = null,
                     tint = AuraIcons.Muted,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -992,7 +979,9 @@ fun AgentSystemPromptEditorCard() {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
-        border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+        shadowElevation = 2.5.dp,
+        tonalElevation = 0.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1044,13 +1033,13 @@ fun AgentSystemPromptEditorCard() {
                             }
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = chipAccent.copy(alpha = 0.14f),
-                            selectedLabelColor = chipAccent
+                            selectedContainerColor = Color(0xFF111111),
+                            selectedLabelColor = Color.White
                         ),
                         border = FilterChipDefaults.filterChipBorder(
                             enabled = true,
                             selected = isChipSelected,
-                            selectedBorderColor = chipAccent.copy(alpha = 0.45f)
+                            selectedBorderColor = Color(0xFF111111)
                         )
                     )
                 }

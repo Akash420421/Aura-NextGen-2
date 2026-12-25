@@ -25,6 +25,7 @@ import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Computer
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.DataUsage
+import androidx.compose.material.icons.outlined.DataObject
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DeveloperMode
@@ -97,7 +98,7 @@ object AuraIcons {
     val Connectors: ImageVector get() = Icons.Outlined.Hub
     val Memory: ImageVector get() = Icons.Outlined.Memory
     val Commands: ImageVector get() = Icons.Outlined.Terminal
-    val SlashCommand: ImageVector get() = Icons.Outlined.Bolt
+    val SlashCommand: ImageVector get() = Icons.Outlined.DataObject
 
     // Category 2 & 3: Voice, Teams, Alerts & Appearance
     val Appearance: ImageVector get() = Icons.Outlined.Palette

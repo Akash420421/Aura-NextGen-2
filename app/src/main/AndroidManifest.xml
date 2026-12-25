@@ -279,6 +279,12 @@
             android:exported="false"
             android:foregroundServiceType="microphone" />
 
+        <!-- Browser & YouTube background media playback: keeps audio alive while locked/minimized -->
+        <service
+            android:name="com.example.gemini.data.media.MediaPlaybackService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Virtual screen live preview -->
         <activity
             android:name="com.example.gemini.ui.vscreen.VScreenActivity"

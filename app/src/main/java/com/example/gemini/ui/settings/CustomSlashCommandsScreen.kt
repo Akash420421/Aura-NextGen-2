@@ -1,16 +1,21 @@
 package com.example.gemini.ui.settings
 
 import com.example.gemini.ui.components.bouncyVerticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.gemini.data.remote.CustomSlashCommand
 import com.example.gemini.data.remote.CustomSlashCommands
 import com.example.gemini.ui.browser.BrowserExtensionManager
@@ -24,28 +29,46 @@ fun CustomSlashCommandsScreen() {
     var deleting by remember { mutableStateOf<CustomSlashCommand?>(null) }
 
     Column(Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Create your own / commands for chat. When you send one, the model gets the text it expands to, while the chat keeps showing the short command.", style = MaterialTheme.typography.bodyMedium)
-        Text("Use \$ARGUMENTS in the expansion to insert whatever you type after the command. A command can also attach a custom Aura AI plugin and one of its skills, like /plu: does.", style = MaterialTheme.typography.bodySmall)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { creating = true }) { Text("Add command") }
-            OutlinedButton(onClick = { CustomSlashCommands.restoreDefaults() }) { Text("Restore defaults") }
+        Text(
+            "Custom / commands expand to your prompt template. Use \$ARGUMENTS for anything typed after the command.",
+            fontSize = 12.5.sp,
+            lineHeight = 17.sp,
+            color = Color(0xFF6B7280)
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Button(
+                onClick = { creating = true },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White)
+            ) { Text("Add command", fontWeight = FontWeight.SemiBold) }
+            OutlinedButton(
+                onClick = { CustomSlashCommands.restoreDefaults() },
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(0.8.dp, Color(0xFFD9D9D6))
+            ) { Text("Restore defaults", color = Color(0xFF111111)) }
         }
-        if (CustomSlashCommands.commands.isEmpty()) Text("No custom commands yet.", style = MaterialTheme.typography.bodySmall)
+        if (CustomSlashCommands.commands.isEmpty()) Text("No custom commands yet.", fontSize = 13.sp, color = Color(0xFF6B7280))
         CustomSlashCommands.commands.forEach { command ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = Color.White,
+                shadowElevation = 2.dp,
+                border = BorderStroke(0.6.dp, Color(0x12000000)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("/${command.name}", style = MaterialTheme.typography.titleMedium, fontFamily = FontFamily.Monospace)
-                        if (CustomSlashCommands.isDefault(command.name)) Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.secondaryContainer) {
-                            Text("Built-in", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
+                        Text("/${command.name}", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111), fontFamily = FontFamily.Monospace)
+                        if (CustomSlashCommands.isDefault(command.name)) Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFF2F2F0)) {
+                            Text("Built-in", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF3A3D42), modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
                         }
                     }
-                    if (command.description.isNotBlank()) Text(command.description, style = MaterialTheme.typography.bodySmall)
-                    if (command.pluginId.isNotBlank()) Text("Plugin: ${command.pluginId}${if (command.skill.isNotBlank()) " · skill: ${command.skill}" else ""}", style = MaterialTheme.typography.bodySmall)
-                    if (command.expansion.isNotBlank()) Text(command.expansion, style = MaterialTheme.typography.bodySmall, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (command.description.isNotBlank()) Text(command.description, fontSize = 12.5.sp, color = Color(0xFF3A3D42))
+                    if (command.pluginId.isNotBlank()) Text("Plugin: ${command.pluginId}${if (command.skill.isNotBlank()) " · ${command.skill}" else ""}", fontSize = 11.5.sp, color = Color(0xFF8A8E96))
+                    if (command.expansion.isNotBlank()) Text(command.expansion, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = Color(0xFF6B7280))
+                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFECECE9), modifier = Modifier.padding(top = 4.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { editing = command }) { Text("Edit") }
+                        TextButton(onClick = { editing = command }) { Text("Edit", color = Color(0xFF111111), fontWeight = FontWeight.Medium) }
                         TextButton(onClick = { deleting = command }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     }
                 }

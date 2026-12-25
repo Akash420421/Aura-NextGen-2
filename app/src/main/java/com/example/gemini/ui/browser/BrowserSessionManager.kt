@@ -29,11 +29,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.example.gemini.data.media.YouTubeMediaSessionManager
 import com.example.gemini.ui.browser.mcp.BrowserAgentIndicator
 import com.example.gemini.ui.browser.mcp.BrowserAgentLock
 import com.example.gemini.ui.browser.mcp.BrowserCdp
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -132,6 +136,7 @@ class BrowserTabSession(
     var isStalled by mutableStateOf(false)
     var isDevToolsEnabled by mutableStateOf(false)
     var isDesktopMode by mutableStateOf(false)
+    var isIncognito by mutableStateOf(false)
     var previewBitmap by mutableStateOf<Bitmap?>(null)
 
     // AI automation (Flow): lock requested by the model, AI currently working, temporary user unlock,
@@ -409,8 +414,11 @@ class BrowserSessionManager private constructor() {
         val id: String = java.util.UUID.randomUUID().toString(),
         val title: String,
         val url: String,
-        val iconUrl: String? = null
+        val iconUrl: String? = null,
+        val faviconPath: String? = null
     )
+
+    private val ioScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     data class TypedHistoryItem(
         val id: String = java.util.UUID.randomUUID().toString(),
@@ -436,26 +444,54 @@ class BrowserSessionManager private constructor() {
     fun loadShortcutsIfNeeded(context: Context) {
         if (shortcutsLoaded) return
         shortcutsLoaded = true
-        val prefs = context.applicationContext.getSharedPreferences("antigem_browser_shortcuts", Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences("antigem_browser_shortcuts", Context.MODE_PRIVATE)
         val json = prefs.getString("shortcuts_json", null) ?: return
         try {
             val arr = JSONArray(json)
             val list = mutableListOf<SpeedDialShortcut>()
             for (i in 0 until arr.length()) {
                 val obj = arr.getJSONObject(i)
+                val u = obj.getString("url")
+                val savedPath = obj.optString("faviconPath", "").takeIf { it.isNotBlank() }
+                    ?: BrowserFaviconCache.existingLocalPath(appCtx, u)
                 list.add(
                     SpeedDialShortcut(
                         id = obj.optString("id", java.util.UUID.randomUUID().toString()),
                         title = obj.getString("title"),
-                        url = obj.getString("url")
+                        url = u,
+                        iconUrl = obj.optString("iconUrl", "").takeIf { it.isNotBlank() },
+                        faviconPath = savedPath
                     )
                 )
             }
             if (list.isNotEmpty()) {
                 shortcuts.clear()
                 shortcuts.addAll(list)
+                list.forEach { sc ->
+                    if (sc.faviconPath == null &&
+                        !sc.title.equals("google", ignoreCase = true) &&
+                        !sc.title.equals("youtube", ignoreCase = true)
+                    ) {
+                        fetchShortcutFaviconAsync(appCtx, sc.id, sc.url)
+                    }
+                }
             }
         } catch (_: Exception) {}
+    }
+
+    private fun fetchShortcutFaviconAsync(context: Context, shortcutId: String, url: String) {
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            val cached = BrowserFaviconCache.fetchAndCache(appCtx, url) ?: return@launch
+            mainHandler.post {
+                val idx = shortcuts.indexOfFirst { it.id == shortcutId }
+                if (idx >= 0) {
+                    shortcuts[idx] = shortcuts[idx].copy(faviconPath = cached)
+                    saveShortcuts(appCtx)
+                }
+            }
+        }
     }
 
     fun loadHistoryIfNeeded(context: Context) {
@@ -527,10 +563,18 @@ class BrowserSessionManager private constructor() {
     }
 
     fun addShortcut(context: Context, title: String, url: String) {
+        val appCtx = context.applicationContext
         val formatted = formatUrl(url)
-        val sc = SpeedDialShortcut(title = title, url = formatted)
+        val localFav = BrowserFaviconCache.existingLocalPath(appCtx, formatted)
+        val sc = SpeedDialShortcut(title = title, url = formatted, faviconPath = localFav)
         shortcuts.add(sc)
-        saveShortcuts(context)
+        saveShortcuts(appCtx)
+        if (localFav == null &&
+            !title.equals("google", ignoreCase = true) &&
+            !title.equals("youtube", ignoreCase = true)
+        ) {
+            fetchShortcutFaviconAsync(appCtx, sc.id, formatted)
+        }
     }
 
     fun removeShortcut(context: Context, id: String) {
@@ -547,10 +591,168 @@ class BrowserSessionManager private constructor() {
                     put("id", sc.id)
                     put("title", sc.title)
                     put("url", sc.url)
+                    sc.iconUrl?.let { put("iconUrl", it) }
+                    sc.faviconPath?.let { put("faviconPath", it) }
                 })
             }
-            prefs.edit().putString("shortcuts_json", arr.toString()).apply()
+            prefs.edit().putString("shortcuts_json", arr.toString()).commit()
         } catch (_: Exception) {}
+    }
+
+    fun flushCookies() {
+        runCatching { CookieManager.getInstance().flush() }
+    }
+
+    fun isMediaKeepAliveUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        return listOf(
+            "youtube.com", "youtu.be", "spotify.com", "soundcloud.com", "twitch.tv",
+            "vimeo.com", "deezer.com", "music.apple.com", "mixcloud.com", "bandcamp.com",
+            "pandora.com", "jiosaavn.com", "gaana.com"
+        ).any { host == it || host.endsWith(".$it") }
+    }
+
+    class BrowserMediaJsInterface(
+        private val tab: BrowserTabSession,
+        private val getWebView: () -> WebView?
+    ) {
+        @JavascriptInterface
+        fun onMediaState(
+            state: Int,
+            title: String?,
+            artist: String?,
+            artworkUrl: String?,
+            url: String?,
+            currentTimeMs: Long,
+            durationMs: Long
+        ) {
+            val wv = getWebView() ?: return
+            val ctx = wv.context ?: return
+            YouTubeMediaSessionManager.onBrowserMediaState(
+                context = ctx,
+                webView = wv,
+                state = state,
+                title = title.orEmpty(),
+                url = url.orEmpty(),
+                currentTimeMs = currentTimeMs,
+                durationMs = durationMs,
+                tabId = tab.id,
+                artist = artist.orEmpty(),
+                artworkUrl = artworkUrl.orEmpty()
+            )
+        }
+
+        @JavascriptInterface
+        fun onTimeUpdate(
+            currentTimeMs: Long,
+            durationMs: Long,
+            title: String?,
+            artist: String?,
+            artworkUrl: String?,
+            url: String?
+        ) {
+            val wv = getWebView() ?: return
+            YouTubeMediaSessionManager.onBrowserTimeUpdate(
+                currentTimeMs = currentTimeMs,
+                durationMs = durationMs,
+                webView = wv,
+                title = title.orEmpty(),
+                artist = artist.orEmpty(),
+                artworkUrl = artworkUrl.orEmpty(),
+                url = url.orEmpty()
+            )
+        }
+    }
+
+    private fun injectBackgroundMediaBridge(view: WebView?, url: String?) {
+        if (view == null || url.isNullOrBlank() || BrowserIdentity.isGoogleSignInUrl(url)) return
+        val js = """
+            (function(){
+              if(window.__auraMediaHooked)return;
+              window.__auraMediaHooked=true;
+              try{
+                Object.defineProperty(document,'hidden',{get:function(){return false;},configurable:true});
+                Object.defineProperty(document,'visibilityState',{get:function(){return 'visible';},configurable:true});
+                Object.defineProperty(document,'webkitHidden',{get:function(){return false;},configurable:true});
+                document.addEventListener('visibilitychange',function(e){if(document.hidden!==false){e.stopImmediatePropagation();}},true);
+              }catch(e){}
+              function meta(){
+                var t=document.title||'';
+                var a='';
+                var art='';
+                try{
+                  var ms=navigator.mediaSession&&navigator.mediaSession.metadata;
+                  if(ms){
+                    if(ms.title)t=ms.title;
+                    if(ms.artist)a=ms.artist;
+                    if(ms.artwork&&ms.artwork.length)art=ms.artwork[ms.artwork.length-1].src||'';
+                  }
+                }catch(e){}
+                if(!art){
+                  var og=document.querySelector('meta[property="og:image"]');
+                  if(og&&og.content)art=og.content;
+                }
+                return {t:t,a:a,art:art,u:location.href};
+              }
+              function getEl(){return document.querySelector('#movie_player video,video,audio');}
+              function sendState(el,st){
+                try{
+                  if(!window.AntiGemMedia)return;
+                  var m=meta();
+                  var cur=el&&isFinite(el.currentTime)?Math.floor(el.currentTime*1000):0;
+                  var dur=el&&isFinite(el.duration)&&el.duration>0?Math.floor(el.duration*1000):0;
+                  window.AntiGemMedia.onMediaState(st,m.t,m.a,m.art,m.u,cur,dur);
+                }catch(e){}
+              }
+              function hook(el){
+                if(!el||el.__auraHooked)return;
+                el.__auraHooked=true;
+                el.addEventListener('play',function(){sendState(el,1);});
+                el.addEventListener('playing',function(){sendState(el,1);});
+                el.addEventListener('pause',function(){sendState(el,el.ended?0:2);});
+                el.addEventListener('ended',function(){sendState(el,0);});
+                el.addEventListener('waiting',function(){sendState(el,3);});
+                el.addEventListener('timeupdate',function(){
+                  try{
+                    if(!window.AntiGemMedia||el.paused)return;
+                    var m=meta();
+                    var cur=isFinite(el.currentTime)?Math.floor(el.currentTime*1000):0;
+                    var dur=isFinite(el.duration)&&el.duration>0?Math.floor(el.duration*1000):0;
+                    window.AntiGemMedia.onTimeUpdate(cur,dur,m.t,m.a,m.art,m.u);
+                  }catch(e){}
+                });
+              }
+              function scan(){document.querySelectorAll('video,audio').forEach(hook);}
+              scan();
+              setInterval(scan,2500);
+              window.__auraMediaControl=function(act,arg){
+                var el=getEl();
+                var mp=document.getElementById('movie_player');
+                if(act==='play'){
+                  if(el&&el.ended)el.currentTime=0;
+                  if(mp&&mp.playVideo)mp.playVideo();
+                  else if(el){var p=el.play();if(p&&p.catch)p.catch(function(){});}
+                }else if(act==='pause'){
+                  if(mp&&mp.pauseVideo)mp.pauseVideo();
+                  document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});
+                }else if(act==='next'){
+                  if(mp&&mp.nextVideo)mp.nextVideo();
+                  else{var b=document.querySelector('.ytp-next-button,.next-button,button[aria-label*="Next" i]');if(b)b.click();}
+                }else if(act==='previous'){
+                  if(mp&&mp.previousVideo)mp.previousVideo();
+                  else{var b=document.querySelector('.ytp-prev-button,.previous-button,button[aria-label*="Previous" i]');if(b)b.click();}
+                }else if(act==='seek'){
+                  var sec=Number(arg);
+                  if(isFinite(sec)&&sec>=0){
+                    if(mp&&mp.seekTo)mp.seekTo(sec,true);
+                    else if(el)el.currentTime=sec;
+                  }
+                }
+              };
+            })();
+        """.trimIndent()
+        runCatching { view.evaluateJavascript(js, null) }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -927,6 +1129,7 @@ class BrowserSessionManager private constructor() {
         loadShortcutsIfNeeded(context)
         loadBookmarksIfNeeded(context)
         loadVisitedHistoryIfNeeded(context)
+        BrowserVpnManager.refresh(context)
         com.example.gemini.ui.browser.mcp.CdpEndpoint.restore(context)
     }
 
@@ -963,13 +1166,15 @@ class BrowserSessionManager private constructor() {
         return lower.contains("web.whatsapp.com")
     }
 
-    fun addNewTab(url: String = "", title: String = "New Tab", activate: Boolean = true, desktopMode: Boolean? = null): BrowserTabSession {
+    fun addNewTab(url: String = "", title: String = "New Tab", activate: Boolean = true, desktopMode: Boolean? = null, incognito: Boolean = false): BrowserTabSession {
         val formatted = if (url.isNotBlank()) formatUrl(url) else ""
         val effectiveDesktop = desktopMode ?: if (requiresDesktopUserAgent(formatted)) true else null
         val newTab = BrowserTabSession(
             initialUrl = formatted,
-            initialTitle = if (formatted.isNotBlank()) formatted else title
-        )
+            initialTitle = if (formatted.isNotBlank()) formatted else if (incognito) "Incognito Tab" else title
+        ).apply {
+            isIncognito = incognito
+        }
         if (effectiveDesktop != null) {
             newTab.isDesktopMode = effectiveDesktop
         }
@@ -1003,8 +1208,9 @@ class BrowserSessionManager private constructor() {
             tabs.forEach { tabToRemove ->
                 try {
                     setAutomationInput(tabToRemove, false)
-                    tabToRemove.webView?.onPause()
                     tabToRemove.webView?.let { wv ->
+                        YouTubeMediaSessionManager.onBrowserWebViewClosed(wv)
+                        wv.onPause()
                         (wv.parent as? ViewGroup)?.removeView(wv)
                         wv.destroy()
                     }
@@ -1013,6 +1219,7 @@ class BrowserSessionManager private constructor() {
                     Log.w(TAG, "Error destroying WebView", e)
                 }
             }
+            flushCookies()
         }
         tabs.clear()
         activeTabId = null
@@ -1031,12 +1238,17 @@ class BrowserSessionManager private constructor() {
         BrowserAgentLock.forget(tabId)
         mainHandler.post {
             try {
-                tabToRemove.webView?.onPause()
                 tabToRemove.webView?.let { wv ->
+                    YouTubeMediaSessionManager.onBrowserWebViewClosed(wv)
+                    if (tabToRemove.isIncognito) {
+                        runCatching { wv.clearCache(true); wv.clearHistory(); wv.clearFormData() }
+                    }
+                    wv.onPause()
                     (wv.parent as? ViewGroup)?.removeView(wv)
                     wv.destroy()
                 }
                 tabToRemove.webView = null
+                if (!tabToRemove.isIncognito) flushCookies()
             } catch (e: Exception) {
                 Log.w(TAG, "Error destroying WebView for tab $tabId", e)
             }
@@ -1058,6 +1270,7 @@ class BrowserSessionManager private constructor() {
      * exits fullscreen custom views, and pauses WebView timers without closing Aura itself.
      */
     fun closeActiveAndStopMedia() {
+        flushCookies()
         mainHandler.post {
             try {
                 hideCustomView()
@@ -1067,6 +1280,7 @@ class BrowserSessionManager private constructor() {
                     tab.stopLoading(mainHandler)
                     tab.isOnScreen = false
                     tab.webView?.let { wv ->
+                        YouTubeMediaSessionManager.onBrowserWebViewClosed(wv)
                         runCatching {
                             wv.evaluateJavascript(
                                 "(function(){try{document.querySelectorAll('video,audio').forEach(function(m){m.pause();});}catch(e){}})();",
@@ -1367,6 +1581,32 @@ class BrowserSessionManager private constructor() {
         val wv = object : WebView(context) {
             private fun blocksFlowInput() = tab.blocksUserInput || tab.agentInputLock
 
+            private fun shouldKeepMediaAlive(): Boolean {
+                if (!isAttachedToWindow) return false
+                return runCatching {
+                    YouTubeMediaSessionManager.isTrackedBrowserWebView(this) || isMediaKeepAliveUrl(tab.url)
+                }.getOrDefault(false)
+            }
+
+            override fun onWindowVisibilityChanged(visibility: Int) {
+                super.onWindowVisibilityChanged(
+                    if (visibility != View.VISIBLE && shouldKeepMediaAlive()) View.VISIBLE else visibility
+                )
+            }
+
+            override fun dispatchWindowVisibilityChanged(visibility: Int) {
+                super.dispatchWindowVisibilityChanged(
+                    if (visibility != View.VISIBLE && shouldKeepMediaAlive()) View.VISIBLE else visibility
+                )
+            }
+
+            override fun onVisibilityChanged(changedView: View, visibility: Int) {
+                super.onVisibilityChanged(
+                    changedView,
+                    if (visibility != View.VISIBLE && shouldKeepMediaAlive()) View.VISIBLE else visibility
+                )
+            }
+
             // While AI automation drives this tab, page input focus must never bring up the soft keyboard
             override fun onCheckIsTextEditor(): Boolean = if (blocksFlowInput()) false else super.onCheckIsTextEditor()
 
@@ -1386,6 +1626,17 @@ class BrowserSessionManager private constructor() {
         }.apply {
             setBackgroundColor(Color.WHITE)
             layoutParams = ViewGroup.LayoutParams(1080, 1920)
+            if (tab.isIncognito) {
+                runCatching {
+                    if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.MULTI_PROFILE)) {
+                        val profile = androidx.webkit.ProfileStore.getInstance().getOrCreateProfile("aura_incognito")
+                        androidx.webkit.WebViewCompat.setProfile(this, profile.name)
+                        profile.cookieManager.setAcceptCookie(true)
+                        profile.cookieManager.setAcceptThirdPartyCookies(this, false)
+                    }
+                }
+            }
+            addJavascriptInterface(BrowserMediaJsInterface(tab) { tab.webView }, "AntiGemMedia")
 
             settings.apply {
                 javaScriptEnabled = true
@@ -1396,7 +1647,9 @@ class BrowserSessionManager private constructor() {
                 allowContentAccess = true
                 useWideViewPort = true
                 loadWithOverviewMode = true
-                cacheMode = WebSettings.LOAD_DEFAULT
+                cacheMode = if (tab.isIncognito) WebSettings.LOAD_NO_CACHE else WebSettings.LOAD_DEFAULT
+                @Suppress("DEPRECATION")
+                saveFormData = !tab.isIncognito
                 setSupportZoom(true)
                 builtInZoomControls = true
                 displayZoomControls = false
@@ -1423,6 +1676,7 @@ class BrowserSessionManager private constructor() {
 
             webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                    view?.let { YouTubeMediaSessionManager.onBrowserPageNavigatedAway(it, url) }
                     tab.clearError()
                     tab.isLoading = true
                     tab.startLoadingWatchdog(mainHandler)
@@ -1460,12 +1714,16 @@ class BrowserSessionManager private constructor() {
                             s.textZoom = tab.textZoomPercent
                         }
                     }
-                    recordVisitedHistory(tab.url, tab.title)
+                    if (!tab.isIncognito) {
+                        recordVisitedHistory(tab.url, tab.title)
+                        flushCookies()
+                    }
                     tab.canGoBack = view?.canGoBack() == true
                     tab.canGoForward = view?.canGoForward() == true
                     if (tab.isDesktopMode) {
                         injectDesktopSpoofing(view, url)
                     }
+                    injectBackgroundMediaBridge(view, url)
                     if (tab.isDevToolsEnabled && view != null && !BrowserIdentity.isGoogleSignInUrl(url)) {
                         ErudaHelper.inject(view, showImmediately = false)
                     }

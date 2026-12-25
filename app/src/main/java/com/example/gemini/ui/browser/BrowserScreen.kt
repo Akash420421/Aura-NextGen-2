@@ -118,6 +118,7 @@ fun BrowserScreen(
     var showBookmarksSheet by remember { mutableStateOf(false) }
     var showHistorySheet by remember { mutableStateOf(false) }
     var showDownloadsSheet by remember { mutableStateOf(false) }
+    var showVpnSheet by remember { mutableStateOf(false) }
     var longPressTarget by remember { mutableStateOf<Pair<Int, String>?>(null) }
     var isControlsVisible by remember { mutableStateOf(true) }
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -201,6 +202,7 @@ fun BrowserScreen(
         sessionManager.loadHistoryIfNeeded(context)
         sessionManager.loadBookmarksIfNeeded(context)
         sessionManager.loadVisitedHistoryIfNeeded(context)
+        BrowserVpnManager.refresh(context)
     }
 
     // Ensure at least one tab exists when opening browser
@@ -281,6 +283,7 @@ fun BrowserScreen(
                 Lifecycle.Event.ON_STOP -> {
                     // A temporary unlock of an AI-locked tab ends when the app goes to the background
                     tabs.forEach { it.userUnlocked = false }
+                    sessionManager.flushCookies()
                 }
                 else -> {}
             }
@@ -315,8 +318,10 @@ fun BrowserScreen(
     fun navigateToUrl(rawUrl: String) {
         val targetUrl = formatBrowserUrl(rawUrl)
         if (targetUrl.isBlank()) return
-        // Save to typed history
-        sessionManager.addHistory(context, rawUrl, targetUrl)
+        // Save to typed history only on normal (non-incognito) tabs
+        if (activeTab?.isIncognito != true) {
+            sessionManager.addHistory(context, rawUrl, targetUrl)
+        }
         textFieldValue = TextFieldValue(text = targetUrl)
         isAddressFocused = false
         focusManager.clearFocus(force = true)
@@ -460,6 +465,7 @@ fun BrowserScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val badgeTint = when {
+                                    activeTab?.isIncognito == true -> Color(0xFF111111)
                                     isAddressFocused || !hasActivePage -> MaterialTheme.colorScheme.onSurfaceVariant
                                     isHttps -> com.example.gemini.theme.AppColors.success
                                     isLocal -> ClaudeTerracotta
@@ -470,19 +476,24 @@ fun BrowserScreen(
                                         .size(32.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (isAddressFocused || !hasActivePage) Color.Transparent
-                                            else badgeTint.copy(alpha = 0.13f)
+                                            when {
+                                                activeTab?.isIncognito == true -> Color(0xFF111111).copy(alpha = 0.12f)
+                                                isAddressFocused || !hasActivePage -> Color.Transparent
+                                                else -> badgeTint.copy(alpha = 0.13f)
+                                            }
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = when {
+                                            activeTab?.isIncognito == true -> Icons.Outlined.VisibilityOff
                                             isAddressFocused || !hasActivePage -> Icons.Rounded.Search
                                             isHttps -> Icons.Rounded.Lock
                                             isLocal -> Icons.Rounded.Computer
                                             else -> Icons.Rounded.Language
                                         },
                                         contentDescription = when {
+                                            activeTab?.isIncognito == true -> "Incognito tab"
                                             !hasActivePage -> null
                                             isHttps -> "Secure connection"
                                             isLocal -> "Local server"
@@ -605,35 +616,19 @@ fun BrowserScreen(
                             }
                         }
 
-                        // Open in Chrome Icon
+                        // Small / Floating Window button (replaces Open in Chrome)
                         IconButton(
                             onClick = {
-                                val currentUrl = activeTab?.url
-                                if (!currentUrl.isNullOrBlank() && currentUrl != "about:blank") {
-                                    try {
-                                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(currentUrl)).apply {
-                                            setPackage("com.android.chrome")
-                                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        }
-                                        context.startActivity(intent)
-                                    } catch (_: Exception) {
-                                        try {
-                                            val fallbackIntent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(currentUrl)).apply {
-                                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-                                            }
-                                            context.startActivity(fallbackIntent)
-                                        } catch (_: Exception) {}
-                                    }
-                                }
+                                FloatingBrowserState.openFloating(tabId = activeTab?.id)
+                                onClose()
                             },
-                            enabled = hasActivePage,
                             modifier = Modifier.size(38.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Outlined.OpenInNew,
-                                contentDescription = "Open in Chrome",
-                                tint = if (hasActivePage) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f),
-                                modifier = Modifier.size(20.dp)
+                                imageVector = Icons.Rounded.PictureInPictureAlt,
+                                contentDescription = "Open in floating window",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(21.dp)
                             )
                         }
                     }
@@ -694,44 +689,74 @@ fun BrowserScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val canGoBack = activeTab?.canGoBack == true || activeTab?.webView?.canGoBack() == true
-                        val canGoForward = activeTab?.canGoForward == true || activeTab?.webView?.canGoForward() == true
+                        val isIncognitoActive = activeTab?.isIncognito == true
 
-                        BrowserBarIconButton(
-                            icon = Icons.Rounded.ChevronLeft,
-                            contentDescription = "Back",
-                            enabled = canGoBack,
-                            iconSize = 30.dp,
-                            onClick = {
-                                if (activeTab?.webView?.canGoBack() == true) {
-                                    activeTab.webView?.goBack()
-                                }
+                        // 1. Incognito Mode (far left)
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val existingIncognito = tabs.firstOrNull { it.isIncognito }
+                                    if (isIncognitoActive) {
+                                        val normal = tabs.firstOrNull { !it.isIncognito }
+                                        if (normal != null) {
+                                            activeTabId = normal.id
+                                            sessionManager.switchTab(normal.id)
+                                        } else {
+                                            val fresh = sessionManager.addNewTab(url = "", title = "New Tab", activate = true, incognito = false)
+                                            activeTabId = fresh.id
+                                        }
+                                    } else if (existingIncognito != null) {
+                                        activeTabId = existingIncognito.id
+                                        sessionManager.switchTab(existingIncognito.id)
+                                    } else {
+                                        activeTab?.capturePreview()
+                                        val inc = sessionManager.addNewTab(url = "", title = "Incognito Tab", activate = true, incognito = true)
+                                        activeTabId = inc.id
+                                        textFieldValue = TextFieldValue("")
+                                    }
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isIncognitoActive) Color(0xFF111111) else Color.Transparent),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.VisibilityOff,
+                                    contentDescription = if (isIncognitoActive) "Exit Incognito" else "Incognito Mode",
+                                    tint = if (isIncognitoActive) Color.White else Color(0xFF111111),
+                                    modifier = Modifier.size(21.dp)
+                                )
                             }
+                        }
+
+                        // 2. Bookmarks (left of Home)
+                        BrowserBarIconButton(
+                            icon = Icons.Outlined.Bookmarks,
+                            contentDescription = "Bookmarks",
+                            iconSize = 22.dp,
+                            tint = Color(0xFF111111),
+                            onClick = { showBookmarksSheet = true }
                         )
 
-                        BrowserBarIconButton(
-                            icon = Icons.Rounded.ChevronRight,
-                            contentDescription = "Forward",
-                            enabled = canGoForward,
-                            iconSize = 30.dp,
-                            onClick = {
-                                if (activeTab?.webView?.canGoForward() == true) {
-                                    activeTab.webView?.goForward()
-                                }
-                            }
-                        )
-
+                        // 3. Home (exact center)
                         BrowserBarIconButton(
                             icon = if (isHomePage) Icons.Rounded.Home else Icons.Outlined.Home,
                             contentDescription = "Home",
-                            tint = if (isHomePage) ClaudeTerracotta else null,
+                            iconSize = 24.dp,
+                            tint = Color(0xFF111111),
                             onClick = {
                                 sessionManager.openUrl("about:blank", tabId = activeTabId, newTab = false)
                                 textFieldValue = TextFieldValue("")
                             }
                         )
 
-                        // Tab switcher: rounded counter square
+                        // 4. Tabs switcher ([N])
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -747,7 +772,7 @@ fun BrowserScreen(
                                 modifier = Modifier
                                     .size(23.dp)
                                     .border(
-                                        BorderStroke(1.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)),
+                                        BorderStroke(1.8.dp, Color(0xFF111111)),
                                         RoundedCornerShape(7.dp)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -756,15 +781,17 @@ fun BrowserScreen(
                                     text = if (tabCount > 99) ":)" else "$tabCount",
                                     fontSize = if (tabCount > 9) 10.sp else 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f)
+                                    color = Color(0xFF111111)
                                 )
                             }
                         }
 
+                        // 5. More Menu (vertical 3 dots ⋮)
                         BrowserBarIconButton(
-                            icon = Icons.Rounded.MoreHoriz,
+                            icon = Icons.Rounded.MoreVert,
                             contentDescription = "More options",
-                            tint = if (showMoreMenu) ClaudeTerracotta else null,
+                            iconSize = 23.dp,
+                            tint = Color(0xFF111111),
                             onClick = { showMoreMenu = true }
                         )
                     }
@@ -1014,6 +1041,30 @@ fun BrowserScreen(
             onOpenBookmarks = { showBookmarksSheet = true },
             onOpenHistory = { showHistorySheet = true },
             onOpenDownloads = { showDownloadsSheet = true },
+            onOpenVpn = {
+                BrowserVpnManager.refresh(context)
+                showVpnSheet = true
+            },
+            onOpenExternalBrowser = {
+                val currentUrl = activeTab?.url
+                if (!currentUrl.isNullOrBlank() && currentUrl != "about:blank") {
+                    runCatching {
+                        val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(currentUrl)).apply {
+                            setPackage("com.android.chrome")
+                            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        context.startActivity(intent)
+                    }.onFailure {
+                        runCatching {
+                            context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(currentUrl)).apply {
+                                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            })
+                        }
+                    }
+                }
+            },
+            onGoBack = { if (activeTab?.webView?.canGoBack() == true) activeTab.webView?.goBack() },
+            onGoForward = { if (activeTab?.webView?.canGoForward() == true) activeTab.webView?.goForward() },
             onSwitchToWindow = {
                 FloatingBrowserState.openFloating(tabId = activeTab?.id)
                 onClose()
@@ -1107,6 +1158,10 @@ fun BrowserScreen(
 
     if (showCdpEndpoint) {
         com.example.gemini.ui.browser.mcp.CdpEndpointSheet(onDismiss = { showCdpEndpoint = false })
+    }
+
+    if (showVpnSheet) {
+        BrowserVpnDialog(onDismiss = { showVpnSheet = false })
     }
 
     if (showClearDataConfirm) {
@@ -1220,6 +1275,10 @@ private fun BrowserMenuSheet(
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenVpn: () -> Unit,
+    onOpenExternalBrowser: () -> Unit,
+    onGoBack: () -> Unit,
+    onGoForward: () -> Unit,
     onSwitchToWindow: () -> Unit,
     onClearTabCache: () -> Unit,
     onAutomationEndpoint: () -> Unit,
@@ -1227,8 +1286,12 @@ private fun BrowserMenuSheet(
     onCloseBrowser: () -> Unit
 ) {
     val menuContext = LocalContext.current
-    LaunchedEffect(Unit) { com.example.gemini.ui.browser.mcp.CdpEndpoint.load(menuContext) }
+    LaunchedEffect(Unit) {
+        com.example.gemini.ui.browser.mcp.CdpEndpoint.load(menuContext)
+        BrowserVpnManager.refresh(menuContext)
+    }
     val cdpEndpoint by com.example.gemini.ui.browser.mcp.CdpEndpoint.state.collectAsState()
+    val vpnState by BrowserVpnManager.state.collectAsState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     // Slide the sheet away first, then run the action
@@ -1309,6 +1372,14 @@ private fun BrowserMenuSheet(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                val canBack = activeTab?.canGoBack == true || activeTab?.webView?.canGoBack() == true
+                val canFwd = activeTab?.canGoForward == true || activeTab?.webView?.canGoForward() == true
+                IconButton(onClick = { closeThen(onGoBack) }, enabled = canBack, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.ChevronLeft, "Back", tint = if (canBack) Color(0xFF111111) else Color(0xFFC5C5C2))
+                }
+                IconButton(onClick = { closeThen(onGoForward) }, enabled = canFwd, modifier = Modifier.size(36.dp)) {
+                    Icon(Icons.Rounded.ChevronRight, "Forward", tint = if (canFwd) Color(0xFF111111) else Color(0xFFC5C5C2))
                 }
             }
 
@@ -1393,11 +1464,36 @@ private fun BrowserMenuSheet(
             ) {
                 Column {
                     BrowserMenuRow(
+                        icon = Icons.Outlined.VpnLock,
+                        title = "VPN",
+                        subtitle = vpnState.statusLabel,
+                        tint = if (vpnState.isProtected) Color(0xFF16A34A) else null,
+                        onClick = { closeThen(onOpenVpn) }
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 60.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor
+                    )
+                    BrowserMenuRow(
                         icon = Icons.Rounded.PictureInPictureAlt,
                         title = "Switch to Window",
                         subtitle = "Open this tab in a resizable floating window",
                         onClick = { closeThen(onSwitchToWindow) }
                     )
+                    if (hasActivePage) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(start = 60.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor
+                        )
+                        BrowserMenuRow(
+                            icon = Icons.Outlined.OpenInNew,
+                            title = "Open in external browser",
+                            subtitle = "Launch this page in Chrome or default browser",
+                            onClick = { closeThen(onOpenExternalBrowser) }
+                        )
+                    }
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 60.dp),
                         thickness = 0.5.dp,
@@ -1944,22 +2040,50 @@ private fun ShortcutItemView(
                 .border(BorderStroke(1.dp, circleBorder), CircleShape),
             contentAlignment = Alignment.Center
         ) {
+            val localFaviconBitmap = remember(shortcut.faviconPath) {
+                BrowserFaviconCache.loadBitmap(shortcut.faviconPath)?.asImageBitmap()
+            }
             when {
                 isGoogle -> {
-                    Text(
-                        text = "G",
-                        fontSize = 22.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF4285F4),
-                        fontFamily = FontFamily.SansSerif
-                    )
+                    // Authentic 4-color Google G mark
+                    androidx.compose.foundation.Canvas(modifier = Modifier.size(26.dp)) {
+                        val sw = size.minDimension * 0.21f
+                        val pad = sw / 2f
+                        val arcSize = androidx.compose.ui.geometry.Size(size.width - sw, size.height - sw)
+                        val tl = androidx.compose.ui.geometry.Offset(pad, pad)
+                        drawArc(Color(0xFFEA4335), startAngle = 215f, sweepAngle = 110f, useCenter = false, topLeft = tl, size = arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                        drawArc(Color(0xFFFBBC05), startAngle = 145f, sweepAngle = 72f, useCenter = false, topLeft = tl, size = arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                        drawArc(Color(0xFF34A853), startAngle = 42f, sweepAngle = 105f, useCenter = false, topLeft = tl, size = arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                        drawArc(Color(0xFF4285F4), startAngle = -15f, sweepAngle = 59f, useCenter = false, topLeft = tl, size = arcSize, style = androidx.compose.ui.graphics.drawscope.Stroke(sw))
+                        drawLine(
+                            Color(0xFF4285F4),
+                            start = androidx.compose.ui.geometry.Offset(size.width * 0.50f, size.height * 0.50f),
+                            end = androidx.compose.ui.geometry.Offset(size.width - pad * 0.4f, size.height * 0.50f),
+                            strokeWidth = sw * 0.92f
+                        )
+                    }
                 }
                 isYouTube -> {
-                    Text(
-                        text = "▶",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFFFF0000)
+                    // Authentic red YouTube play mark
+                    androidx.compose.foundation.Canvas(modifier = Modifier.size(width = 30.dp, height = 21.dp)) {
+                        drawRoundRect(
+                            color = Color(0xFFFF0000),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(size.height * 0.28f, size.height * 0.28f)
+                        )
+                        val tri = androidx.compose.ui.graphics.Path().apply {
+                            moveTo(size.width * 0.40f, size.height * 0.27f)
+                            lineTo(size.width * 0.40f, size.height * 0.73f)
+                            lineTo(size.width * 0.68f, size.height * 0.50f)
+                            close()
+                        }
+                        drawPath(tri, Color.White)
+                    }
+                }
+                localFaviconBitmap != null -> {
+                    androidx.compose.foundation.Image(
+                        bitmap = localFaviconBitmap,
+                        contentDescription = shortcut.title,
+                        modifier = Modifier.size(28.dp).clip(RoundedCornerShape(6.dp))
                     )
                 }
                 else -> {
@@ -2723,4 +2847,153 @@ private fun BrowserAiLockOverlay(busy: Boolean, onUnlock: () -> Unit) {
             }
         }
     }
+}
+
+@Composable
+private fun BrowserVpnDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { BrowserVpnManager.refresh(context) }
+    val vpn by BrowserVpnManager.state.collectAsState()
+    var enabled by remember(vpn.proxyEnabled) { mutableStateOf(vpn.proxyEnabled) }
+    var scheme by remember(vpn.proxyScheme) { mutableStateOf(vpn.proxyScheme) }
+    var host by remember(vpn.proxyHost) { mutableStateOf(vpn.proxyHost) }
+    var port by remember(vpn.proxyPort) { mutableStateOf(vpn.proxyPort) }
+    var bypassLocal by remember(vpn.bypassLocal) { mutableStateOf(vpn.bypassLocal) }
+    var feedback by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
+        containerColor = Color.White,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(
+                    imageVector = Icons.Outlined.VpnLock,
+                    contentDescription = null,
+                    tint = if (vpn.isProtected) Color(0xFF16A34A) else Color(0xFF111111),
+                    modifier = Modifier.size(22.dp)
+                )
+                Text("Browser VPN & Proxy", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF111111))
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color(0xFFF7F7F5),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (vpn.isProtected) Color(0xFF16A34A) else Color(0xFF9E9E9E))
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = vpn.statusLabel,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF111111),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { BrowserVpnManager.openSystemVpnSettings(context) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(16.dp), tint = Color(0xFF111111))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open Android VPN settings", color = Color(0xFF111111), fontSize = 13.sp)
+                }
+
+                HorizontalDivider(thickness = 0.6.dp, color = Color(0xFFECECE9))
+
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Custom Browser Proxy", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111))
+                        Text("Route in-app browser traffic through HTTP or SOCKS5", fontSize = 11.5.sp, color = Color(0xFF6B7280))
+                    }
+                    Switch(checked = enabled, onCheckedChange = { enabled = it })
+                }
+
+                if (enabled || host.isNotBlank()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("http" to "HTTP", "socks5" to "SOCKS5").forEach { (id, label) ->
+                            FilterChip(
+                                selected = scheme == id,
+                                onClick = { scheme = id },
+                                label = { Text(label, fontSize = 12.sp) }
+                            )
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = host,
+                            onValueChange = { host = it },
+                            label = { Text("Host / IP") },
+                            placeholder = { Text("127.0.0.1") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1.7f)
+                        )
+                        OutlinedTextField(
+                            value = port,
+                            onValueChange = { port = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Port") },
+                            placeholder = { Text("1080") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        Text("Bypass local addresses (localhost / LAN)", fontSize = 12.sp, color = Color(0xFF3A3D42), modifier = Modifier.weight(1f))
+                        Checkbox(checked = bypassLocal, onCheckedChange = { bypassLocal = it })
+                    }
+                }
+
+                if (!vpn.proxySupported) {
+                    Text(
+                        "Device WebView does not support ProxyController override. Use Android VPN settings above.",
+                        fontSize = 11.5.sp,
+                        color = Color(0xFFB45309)
+                    )
+                }
+                (feedback ?: vpn.lastError)?.let { err ->
+                    Text(err, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val res = BrowserVpnManager.saveAndApply(context, enabled, scheme, host, port, bypassLocal)
+                    if (res.isSuccess) {
+                        onDismiss()
+                    } else {
+                        feedback = res.exceptionOrNull()?.message
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = Color(0xFF3A3D42))
+            }
+        }
+    )
 }

@@ -81,7 +81,13 @@ fun GlobalContextScreen() {
         Spacer(Modifier.height(16.dp))
 
         // ----- built-in -----
-        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = androidx.compose.ui.graphics.Color.White,
+            shadowElevation = 2.5.dp,
+            border = androidx.compose.foundation.BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color(0x12000000)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Column(Modifier.padding(14.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
@@ -132,7 +138,14 @@ fun GlobalContextScreen() {
                 Text("Your context", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                 Text("Your own instructions for every chat", fontSize = 12.sp, color = muted)
             }
-            FilledTonalButton(onClick = { editing = GlobalContext.Entry(title = "", text = "") }) {
+            FilledTonalButton(
+                onClick = { editing = GlobalContext.Entry(title = "", text = "") },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = androidx.compose.ui.graphics.Color(0xFF111111),
+                    contentColor = androidx.compose.ui.graphics.Color.White
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Add")
@@ -167,8 +180,10 @@ fun GlobalContextScreen() {
 private fun EntryCard(e: GlobalContext.Entry, onToggle: (Boolean) -> Unit, onClick: () -> Unit) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = androidx.compose.ui.graphics.Color.White,
+        shadowElevation = 2.dp,
+        border = androidx.compose.foundation.BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color(0x12000000)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(Modifier.padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -191,10 +206,11 @@ private fun EntryCard(e: GlobalContext.Entry, onToggle: (Boolean) -> Unit, onCli
 
 @Composable
 private fun Chip(label: String, highlight: Boolean) {
-    val c = if (highlight) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+    val bg = if (highlight) androidx.compose.ui.graphics.Color(0xFF111111) else androidx.compose.ui.graphics.Color(0xFFF2F2F0)
+    val fg = if (highlight) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF3A3D42)
     Text(
-        label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = c,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = 0.13f)).padding(horizontal = 6.dp, vertical = 2.dp)
+        label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = fg,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp, vertical = 2.dp)
     )
 }
 

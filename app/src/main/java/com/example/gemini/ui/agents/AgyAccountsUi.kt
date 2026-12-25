@@ -1,6 +1,8 @@
 package com.example.gemini.ui.agents
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -277,11 +279,6 @@ private fun AgyAccountsPanel(
                 }
             }
             else -> {
-                Text(
-                    "Keep multiple Google accounts saved and switch between them. Aura AI uses the new one right away.",
-                    fontSize = 12.sp,
-                    color = subtle
-                )
                 if (st.current.signedIn && !st.current.saved) {
                     Spacer(Modifier.height(10.dp))
                     Row(
@@ -321,15 +318,15 @@ private fun AgyAccountsPanel(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                            modifier = Modifier.size(32.dp).clearAndSetSemantics { }
+                            color = Color(0xFFF2F2F0),
+                            modifier = Modifier.size(34.dp).clearAndSetSemantics { }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     acc.name.trim().take(1).uppercase().ifBlank { "?" },
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = Color(0xFF111111)
                                 )
                             }
                         }
@@ -398,7 +395,12 @@ private fun AgyAccountsPanel(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(enabled = !busy, onClick = { addAccount() }) { Text("Add account") }
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = { addAccount() },
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(0.8.dp, Color(0xFFD9D9D6))
+                    ) { Text("Add account", color = Color(0xFF111111)) }
                     Spacer(Modifier.weight(1f))
                     onClose?.let { close -> TextButton(onClick = close) { Text("Close") } }
                 }

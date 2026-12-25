@@ -149,6 +149,7 @@ class MainActivity : SafeComponentActivity() {
         handleIncomingFileIntent(intent)
         handleJarvisIntent(intent)
         handleVoiceCallIntent(intent)
+        com.example.gemini.data.media.YouTubeMediaSessionManager.handleNotificationIntent(intent)
         if (savedInstanceState == null) {
             runCatching { com.example.gemini.data.homescreen.HomeRouter.handle(this, chatViewModel, intent) }
                 .onFailure { CrashLogger.recordNonFatal(this, "HomeRouter.handle", it) }
@@ -578,6 +579,13 @@ class MainActivity : SafeComponentActivity() {
                                 }
 
                                 // Persistent Web Preview Browser Screen (Retains open tabs, WebViews, state & navigation)
+                                val openBrowserReq by com.example.gemini.data.media.YouTubeMediaSessionManager.openBrowserRequest.collectAsState()
+                                LaunchedEffect(openBrowserReq) {
+                                    if (openBrowserReq > 0L && currentViewMode != AppViewMode.BROWSER) {
+                                        previousViewMode = currentViewMode
+                                        currentViewMode = AppViewMode.BROWSER
+                                    }
+                                }
                                 Box(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -915,6 +923,7 @@ class MainActivity : SafeComponentActivity() {
 
     override fun onPause() {
         com.example.gemini.data.live.ChatContextBridge.isMainActivityResumed = false
+        runCatching { android.webkit.CookieManager.getInstance().flush() }
         super.onPause()
     }
 
@@ -923,6 +932,7 @@ class MainActivity : SafeComponentActivity() {
         handleIncomingFileIntent(intent)
         handleJarvisIntent(intent)
         handleVoiceCallIntent(intent)
+        com.example.gemini.data.media.YouTubeMediaSessionManager.handleNotificationIntent(intent)
         com.example.gemini.data.homescreen.HomeRouter.handle(this, chatViewModel, intent)
     }
 

@@ -592,24 +592,14 @@ fun SettingsDialog(
                         horizontalAlignment = if (isCenteredTitle) Alignment.CenterHorizontally else Alignment.Start
                     ) {
                         Text(
-                            text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free Models · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "Open Aura IDE · ${dshPage.title}" else if (isZcodePage) "ZCode · ${zcodePage.title}" else currentSection.title,
+                            text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free · ${openCodePage.title}"
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "API IDE · ${dshPage.title}" else if (isZcodePage) "Open Aura IDE · ${zcodePage.title}" else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = AuraIcons.Ink,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (currentSection != SettingsSection.MAIN && currentSection != SettingsSection.AGENTS) {
-                            Text(
-                                text = if (isClaudePage) claudePage.subtitle else if (isOpenCodePage) openCodePage.subtitle
-                                    else if (isCodexPage) codexPage.subtitle else if (isDshPage) dshPage.subtitle else if (isZcodePage) zcodePage.subtitle else currentSection.subtitle,
-                                fontSize = 11.5.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
                     }
                 },
                 navigationIcon = {
@@ -626,8 +616,9 @@ fun SettingsDialog(
                         Surface(
                             onClick = { goBack() },
                             shape = CircleShape,
-                            color = cardBg,
-                            border = cardBorder,
+                            color = Color.White,
+                            shadowElevation = 2.dp,
+                            border = BorderStroke(0.6.dp, Color(0x12000000)),
                             modifier = Modifier.padding(start = 8.dp).size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -651,50 +642,30 @@ fun SettingsDialog(
                     }
                 },
                 actions = {
-                    val isAgentPageBar = currentSection == SettingsSection.AGENTS ||
-                        currentSection == SettingsSection.AGENT_SETTINGS ||
-                        currentSection == SettingsSection.ANTIGRAVITY ||
-                        currentSection == SettingsSection.CODEX ||
-                        currentSection == SettingsSection.OPENCODE ||
-                        currentSection == SettingsSection.DSH ||
-                        currentSection == SettingsSection.ZCODE ||
-                        currentSection == SettingsSection.CLAUDE ||
-                        currentSection == SettingsSection.API_KEY
-                    if (!isAgentPageBar) {
+                    if (currentSection == SettingsSection.MAIN) {
                         IconButton(onClick = { searchOpen = true }) {
                             Icon(AuraIcons.Search, "Search settings", tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
                         }
                     }
-                    val isAgentDetailActions = currentSection == SettingsSection.ANTIGRAVITY ||
-                        currentSection == SettingsSection.CODEX ||
-                        currentSection == SettingsSection.OPENCODE ||
-                        currentSection == SettingsSection.DSH ||
-                        currentSection == SettingsSection.ZCODE ||
-                        currentSection == SettingsSection.CLAUDE ||
-                        currentSection == SettingsSection.API_KEY
-                    if (isAgentDetailActions) {
-                        TextButton(
-                            onClick = { goBack() },
-                            contentPadding = PaddingValues(horizontal = 8.dp)
+                    Surface(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(50),
+                        color = Color.White,
+                        shadowElevation = 2.dp,
+                        border = BorderStroke(0.6.dp, Color(0x12000000)),
+                        modifier = Modifier.padding(end = 8.dp).height(36.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp)
                         ) {
                             Text(
-                                text = "Cancel",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Medium,
+                                text = "Done",
+                                color = AuraIcons.Ink,
+                                fontWeight = FontWeight.SemiBold,
                                 fontSize = 13.5.sp
                             )
                         }
-                    }
-                    TextButton(
-                        onClick = onDismiss,
-                        contentPadding = PaddingValues(horizontal = 8.dp)
-                    ) {
-                        Text(
-                            text = "Done",
-                            color = ClaudeTerracotta,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -989,22 +960,19 @@ fun SettingsDialog(
                             zcode = zcode,
                             directApi = directApi
                         )
-                        SettingsCategorizedList(
-                            cardBg = cardBg,
-                            categories = listOf(
-                                SettingsCategoryGroup(
-                                    title = "Manage your agents",
-                                    items = agentRows.map { row ->
-                                        SettingsRowItem(
-                                            icon = row.icon,
-                                            tint = row.tint,
-                                            title = row.title,
-                                            value = row.value,
-                                            valueColor = row.valueColor,
-                                            onClick = { nav.push(row.section) }
-                                        )
-                                    }
-                                )
+                        SettingsRowList(
+                            cardBg = Color.White,
+                            groups = listOf(
+                                agentRows.map { row ->
+                                    SettingsRowItem(
+                                        icon = row.icon,
+                                        tint = row.tint,
+                                        title = row.title,
+                                        value = row.value,
+                                        valueColor = row.valueColor,
+                                        onClick = { nav.push(row.section) }
+                                    )
+                                }
                             )
                         )
                     }
@@ -1330,10 +1298,7 @@ private fun MainSettingsMenu(
         scrollState = scrollState,
         cardBg = Color.White,
         headerContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                AuraBrandHeaderCard(onClick = { onNavigate(SettingsSection.ABOUT) })
-                onSearch?.let { open -> SettingsSearchPill(open) }
-            }
+            AuraBrandHeaderCard(onClick = { onNavigate(SettingsSection.ABOUT) })
         },
         categories = listOf(
             SettingsCategoryGroup(
@@ -1540,9 +1505,9 @@ private fun AntigravitySettingsMenu(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "Account",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF6B7280),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1A1C1F),
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
             )
             SettingsRowGroup(
@@ -1558,9 +1523,9 @@ private fun AntigravitySettingsMenu(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "Workspace & tools",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF6B7280),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1A1C1F),
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
             )
             SettingsRowGroup(

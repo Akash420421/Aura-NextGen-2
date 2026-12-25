@@ -82,7 +82,8 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = whiteBorder
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000))
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
@@ -140,15 +141,16 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Speech & Dictation",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF6B7280),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1A1C1F),
                 modifier = Modifier.padding(start = 8.dp)
             )
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = Color.White,
-                border = whiteBorder,
+                shadowElevation = 2.5.dp,
+                border = BorderStroke(0.6.dp, Color(0x12000000)),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -230,9 +232,9 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
                 text = "Voice Modules",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF6B7280),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1A1C1F),
                 modifier = Modifier.padding(start = 8.dp)
             )
             com.example.gemini.ui.settings.SettingsRowGroup(

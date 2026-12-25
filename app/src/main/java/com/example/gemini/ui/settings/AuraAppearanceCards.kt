@@ -97,10 +97,10 @@ internal fun AuraBrandHeaderCard(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
         color = Color.White,
-        border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
-        modifier = modifier
-            .fillMaxWidth()
-            .shadow(elevation = if (glassOn) 0.dp else 4.dp, shape = RoundedCornerShape(20.dp), spotColor = shadowSpot)
+        shadowElevation = 2.5.dp,
+        tonalElevation = 0.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier

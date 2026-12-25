@@ -136,25 +136,21 @@ fun AgentMemoryScreen(onOpenHistory: (() -> Unit)? = null) {
     }
 
     Column(Modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(16.dp)) {
-        Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(14.dp)) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = androidx.compose.ui.graphics.Color.White,
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color(0x12000000)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(Modifier.padding(16.dp)) {
                 Row(Modifier.memoryToggleRowSemantics(enabled) { AgentMemory.setEnabled(it) }, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Agent memory", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text("Shared by every agent", fontSize = 12.sp, color = muted)
+                        Text("Agent memory", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = androidx.compose.ui.graphics.Color(0xFF111111))
+                        Text("Shared across every agent", fontSize = 12.sp, color = muted)
                     }
                     Switch(checked = enabled, onCheckedChange = { AgentMemory.setEnabled(it) }, modifier = Modifier.clearAndSetSemantics { })
                 }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    "Agents save short memories in their replies when they learn something reusable (preferences, facts, project conventions). The next chat gets them automatically.",
-                    fontSize = 13.sp, lineHeight = 18.sp
-                )
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Stored by the bridge next to the agents (~/.antigem/memory), with Undo on every chip.",
-                    fontSize = 11.5.sp, lineHeight = 15.sp, color = muted
-                )
             }
         }
 
@@ -166,21 +162,29 @@ fun AgentMemoryScreen(onOpenHistory: (() -> Unit)? = null) {
                 fontSize = 12.sp, lineHeight = 16.sp, color = muted
             )
             Spacer(Modifier.height(10.dp))
-            Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                    AgentKind.entries.forEach { agent ->
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = androidx.compose.ui.graphics.Color.White,
+                shadowElevation = 2.5.dp,
+                border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color(0x12000000)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    AgentKind.entries.forEachIndexed { idx, agent ->
                         val on = agent in agents
                         Row(
                             Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { AgentMemory.setAgent(agent, !on) }
                                 .semantics { role = Role.Switch; toggleableState = ToggleableState(on) }
-                                .padding(vertical = 2.dp),
+                                .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(agent.label(), fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                            Text(agent.label(), fontSize = 14.5.sp, fontWeight = FontWeight.Normal, color = androidx.compose.ui.graphics.Color(0xFF3A3D42), modifier = Modifier.weight(1f))
                             Switch(checked = on, onCheckedChange = { AgentMemory.setAgent(agent, it) }, modifier = Modifier.clearAndSetSemantics { })
+                        }
+                        if (idx < AgentKind.entries.lastIndex) {
+                            HorizontalDivider(thickness = 0.5.dp, color = androidx.compose.ui.graphics.Color(0xFFECECE9))
                         }
                     }
                 }
@@ -252,7 +256,14 @@ fun AgentMemoryScreen(onOpenHistory: (() -> Unit)? = null) {
                 )
             }
             if (loading || searching) CircularProgressIndicator(Modifier.padding(end = 12.dp).size(18.dp), strokeWidth = 2.dp)
-            FilledTonalButton(onClick = { editing = MemoryBridgeClient.Memory() }) {
+            FilledTonalButton(
+                onClick = { editing = MemoryBridgeClient.Memory() },
+                colors = ButtonDefaults.filledTonalButtonColors(
+                    containerColor = androidx.compose.ui.graphics.Color(0xFF111111),
+                    contentColor = androidx.compose.ui.graphics.Color.White
+                ),
+                shape = RoundedCornerShape(12.dp)
+            ) {
                 Icon(Icons.Outlined.Add, null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text("Add")
@@ -408,27 +419,29 @@ private fun MemoryCard(m: MemoryBridgeClient.Memory, onClick: () -> Unit) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(16.dp),
+        color = androidx.compose.ui.graphics.Color.White,
+        shadowElevation = 2.dp,
+        border = BorderStroke(0.6.dp, androidx.compose.ui.graphics.Color(0x12000000)),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
-            Text(m.name.ifBlank { "Untitled" }, fontSize = 14.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            Text(m.name.ifBlank { "Untitled" }, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = androidx.compose.ui.graphics.Color(0xFF1A1C1F), maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (m.description.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     m.description.trim(), fontSize = 12.5.sp, lineHeight = 17.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     color = muted
                 )
             }
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                MemoryChip(if (m.isAlways) "Always" else "Passive", highlight = m.isAlways)
-                MemoryChip(if (m.isProject) m.projectName.ifBlank { "One project" } else "All projects", highlight = false)
-            }
-            val meta = listOfNotNull(formatDay(m.updated), savedBy(m.agent)).joinToString("  ·  ")
+            val meta = listOfNotNull(
+                if (m.isAlways) "Always" else "Passive",
+                if (m.isProject) m.projectName.ifBlank { "Project" } else null,
+                formatDay(m.updated).takeIf { it.isNotBlank() }
+            ).joinToString(" · ")
             if (meta.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
-                Text(meta, fontSize = 11.5.sp, color = muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, fontSize = 11.5.sp, color = androidx.compose.ui.graphics.Color(0xFF8A8E96), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -460,10 +473,11 @@ private fun HistoryCard(h: MemoryBridgeClient.HistoryHit) {
 
 @Composable
 private fun MemoryChip(label: String, highlight: Boolean) {
-    val c = if (highlight) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
+    val bg = if (highlight) androidx.compose.ui.graphics.Color(0xFF111111) else androidx.compose.ui.graphics.Color(0xFFF2F2F0)
+    val fg = if (highlight) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color(0xFF3A3D42)
     Text(
-        label, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, color = c, maxLines = 1, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(c.copy(alpha = 0.13f)).padding(horizontal = 6.dp, vertical = 2.dp)
+        label, fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = fg, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.clip(RoundedCornerShape(6.dp)).background(bg).padding(horizontal = 7.dp, vertical = 2.dp)
     )
 }
 

@@ -788,7 +788,7 @@ fun ChatHistoryDrawer(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "AuraAI",
+                    text = "Aura AI",
                     fontSize = 24.sp,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.3).sp,
@@ -1527,20 +1527,23 @@ fun ChatHistoryDrawer(
                         }
                     }
                 } else {
-                    // Settings gear
-                    SoftElevatedBox(
-                        modifier = Modifier.size(46.dp),
+                    // Settings gear (matched crisp 3D shadow style with Search pill)
+                    Surface(
+                        onClick = { onOpenSettings() },
                         shape = CircleShape,
-                        backgroundColor = com.example.gemini.theme.AppColors.card,
-                        elevation = if (isAppDark) 0.dp else 3.dp,
-                        onClick = { onOpenSettings() }
+                        color = com.example.gemini.theme.AppColors.card,
+                        border = BorderStroke(0.6.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)),
+                        shadowElevation = if (isAppDark) 0.dp else 2.5.dp,
+                        modifier = Modifier.size(46.dp)
                     ) {
-                        Icon(
-                            imageVector = AuraIcons.Settings,
-                            contentDescription = "Settings",
-                            tint = AuraIcons.Ink,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AuraIcons.Settings,
+                                contentDescription = "Settings",
+                                tint = AuraIcons.Ink,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                     // Compact Search trigger pill (expands smoothly across the footer on tap)
@@ -1578,21 +1581,24 @@ fun ChatHistoryDrawer(
                     }
                 }
 
-                // 3-dots overflow menu on right
+                // 3-dots overflow menu on right (matched crisp 3D shadow style with Search pill)
                 Box(contentAlignment = Alignment.Center) {
-                    SoftElevatedBox(
-                        modifier = Modifier.size(46.dp),
+                    Surface(
+                        onClick = { showOverflowMenu = true },
                         shape = CircleShape,
-                        backgroundColor = com.example.gemini.theme.AppColors.card,
-                        elevation = if (isAppDark) 0.dp else 3.dp,
-                        onClick = { showOverflowMenu = true }
+                        color = com.example.gemini.theme.AppColors.card,
+                        border = BorderStroke(0.6.dp, if (isAppDark) Color(0x1FFFFFFF) else Color(0x10000000)),
+                        shadowElevation = if (isAppDark) 0.dp else 2.5.dp,
+                        modifier = Modifier.size(46.dp)
                     ) {
-                        Icon(
-                            imageVector = AuraIcons.MoreVert,
-                            contentDescription = "More Options",
-                            tint = AuraIcons.Ink,
-                            modifier = Modifier.size(22.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = AuraIcons.MoreVert,
+                                contentDescription = "More Options",
+                                tint = AuraIcons.Ink,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
                     }
 
                         // Dropdown Menu anchored to the 3-dots button

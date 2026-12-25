@@ -197,15 +197,16 @@ fun ApiKeySettingsScreen(
     ) {
         Text(
             text = "Account",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp)
         )
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -261,7 +262,8 @@ fun ApiKeySettingsScreen(
             onClick = onOpenClaudeCode,
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -296,9 +298,9 @@ fun ApiKeySettingsScreen(
 
         Text(
             text = "Providers",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp, top = 4.dp)
         )
 

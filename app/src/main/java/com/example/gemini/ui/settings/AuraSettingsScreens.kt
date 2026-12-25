@@ -86,9 +86,9 @@ fun MemoryAndInstructionsSubScreen(
         )
         Text(
             "Custom system prompt",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp)
         )
         com.example.gemini.ui.agents.AgentSystemPromptEditorCard()
@@ -125,15 +125,16 @@ fun CapabilitiesSubScreen(
     ) {
         Text(
             "Core Controls",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp)
         )
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000))
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -176,7 +177,8 @@ fun CapabilitiesSubScreen(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier.searchableSetting(
                 SettingsSection.CAPABILITIES,
                 "Fast Headless Web Engine",
@@ -249,9 +251,9 @@ fun CapabilitiesSubScreen(
 
         Text(
             "Extensions",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = Color(0xFF6B7280),
+            fontSize = 13.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF1A1C1F),
             modifier = Modifier.padding(start = 8.dp)
         )
         SettingsRowGroup(
@@ -297,7 +299,8 @@ fun NotificationsSubScreen(
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6)),
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
             modifier = Modifier
                 .fillMaxWidth()
                 .searchableSetting(
@@ -408,7 +411,7 @@ fun ConnectorsSubScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (isTermux) {
-            Text("Integrations", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+            Text("Integrations", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
             SettingsRowGroup(
                 items = listOf(
                     SettingsRowItem(
@@ -424,11 +427,12 @@ fun ConnectorsSubScreen(
             )
         }
 
-        Text("Personal Context", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+        Text("Personal Context", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = Color.White,
-            border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000))
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -474,7 +478,7 @@ fun ConnectorsSubScreen(
             }
         }
 
-        Text("Permissions", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF6B7280), modifier = Modifier.padding(start = 8.dp))
+        Text("Permissions", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
         SettingsRowGroup(
             items = listOf(
                 SettingsRowItem(

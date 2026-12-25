@@ -12,23 +12,28 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebView
 import android.widget.FrameLayout
-import androidx.core.content.ContextCompat
 import coil.imageLoader
 import coil.request.ImageRequest
 import com.example.gemini.MainActivity
+import com.example.gemini.ui.browser.BrowserSessionManager
 import com.example.gemini.ui.components.MarkdownBlock
+import java.util.UUID
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,11 +46,14 @@ import kotlinx.coroutines.flow.asStateFlow
 object YouTubeMediaSessionManager {
     private const val TAG = "YouTubeMediaSession"
     private const val CHANNEL_ID = "antigravity_youtube_playback"
-    private const val NOTIFICATION_ID = 8092
+    internal const val NOTIFICATION_ID = 8092
 
     const val ACTION_YT_PLAY = "com.antigem.action.YT_PLAY"
     const val ACTION_YT_PAUSE = "com.antigem.action.YT_PAUSE"
+    const val ACTION_YT_NEXT = "com.antigem.action.YT_NEXT"
+    const val ACTION_YT_PREV = "com.antigem.action.YT_PREV"
     const val ACTION_YT_STOP = "com.antigem.action.YT_STOP"
+    private const val EXTRA_OPEN_BROWSER_TOKEN = "com.aura.ai.media.open_browser_token"
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -66,9 +74,15 @@ object YouTubeMediaSessionManager {
     @Volatile
     private var activeWebView: WebView? = null
     @Volatile
+    private var activeTabId: String? = null
+    @Volatile
     private var activeVideoId: String? = null
     @Volatile
     private var activeTitle: String = "YouTube Video"
+    @Volatile
+    private var activeArtist: String = "YouTube"
+    @Volatile
+    private var activeUrl: String? = null
     @Volatile
     private var activeThumbnailUrl: String? = null
     @Volatile
@@ -77,7 +91,14 @@ object YouTubeMediaSessionManager {
     private var activePositionMs: Long = 0L
     @Volatile
     private var isPlaying: Boolean = false
+    @Volatile
+    private var openBrowserToken: String? = null
     private var thumbnailBitmap: Bitmap? = null
+    private var thumbnailGeneration: Long = 0L
+    private var lastTimeSyncElapsedMs: Long = 0L
+
+    private val _openBrowserRequest = MutableStateFlow(0L)
+    val openBrowserRequest: StateFlow<Long> = _openBrowserRequest.asStateFlow()
 
     private var mediaSession: MediaSession? = null
     private var isReceiverRegistered = false
@@ -87,7 +108,10 @@ object YouTubeMediaSessionManager {
             when (intent?.action) {
                 ACTION_YT_PLAY -> play()
                 ACTION_YT_PAUSE -> pause()
+                ACTION_YT_NEXT -> next()
+                ACTION_YT_PREV -> previous()
                 ACTION_YT_STOP -> release()
+                AudioManager.ACTION_AUDIO_BECOMING_NOISY -> if (isPlaying) pause()
             }
         }
     }
@@ -98,7 +122,8 @@ object YouTubeMediaSessionManager {
         val isPlaying: Boolean,
         val positionMs: Long,
         val durationMs: Long,
-        val thumbnailUrl: String?
+        val thumbnailUrl: String?,
+        val isBrowserMedia: Boolean = false
     )
 
     private val _playbackState = MutableStateFlow<ActiveVideoPlayback?>(null)
@@ -115,14 +140,31 @@ object YouTubeMediaSessionManager {
                 isPlaying = isPlaying,
                 positionMs = activePositionMs,
                 durationMs = activeDurationMs,
-                thumbnailUrl = activeThumbnailUrl
+                thumbnailUrl = activeThumbnailUrl,
+                isBrowserMedia = isBrowserMedia
             )
         }
     }
 
     fun getActiveVideoId(): String? = activeVideoId
 
-    fun isVideoActive(videoId: String): Boolean = activeVideoId == videoId && activeWebView != null
+    fun isVideoActive(videoId: String): Boolean = !isBrowserMedia && activeVideoId == videoId && activeWebView != null
+
+    fun hasActiveSession(): Boolean = mediaSession != null && activeWebView != null
+
+    fun isCurrentlyPlaying(): Boolean = isPlaying
+
+    fun isTrackedBrowserWebView(webView: WebView): Boolean = isBrowserMedia && activeWebView === webView
+
+    fun handleNotificationIntent(intent: Intent?): Boolean {
+        val token = intent?.getStringExtra(EXTRA_OPEN_BROWSER_TOKEN) ?: return false
+        intent.removeExtra(EXTRA_OPEN_BROWSER_TOKEN)
+        val expected = openBrowserToken ?: return false
+        if (!isBrowserMedia || token != expected) return false
+        activeTabId?.let { BrowserSessionManager.instance.switchTab(it) }
+        _openBrowserRequest.value = SystemClock.uptimeMillis()
+        return true
+    }
 
     @Volatile
     private var customViewHandler: ((android.view.View, WebChromeClient.CustomViewCallback) -> Unit)? = null
@@ -406,22 +448,34 @@ object YouTubeMediaSessionManager {
         ensureChannelCreated(context)
         registerReceiver(context)
 
-        mediaSession = MediaSession(context, "AntiGemYouTubeMedia").apply {
+        mediaSession = MediaSession(context, "AuraAIMediaSession").apply {
             setCallback(object : MediaSession.Callback() {
-                override fun onPlay() {
-                    runOnMainThread { play() }
-                }
-
-                override fun onPause() {
-                    runOnMainThread { pause() }
-                }
-
-                override fun onSeekTo(pos: Long) {
-                    runOnMainThread { seekTo(pos) }
-                }
-
-                override fun onStop() {
-                    runOnMainThread { release() }
+                override fun onPlay() { runOnMainThread { play() } }
+                override fun onPause() { runOnMainThread { pause() } }
+                override fun onSkipToNext() { runOnMainThread { next() } }
+                override fun onSkipToPrevious() { runOnMainThread { previous() } }
+                override fun onSeekTo(pos: Long) { runOnMainThread { seekTo(pos) } }
+                override fun onStop() { runOnMainThread { release() } }
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val ke = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT, KeyEvent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        mediaButtonIntent.getParcelableExtra(Intent.EXTRA_KEY_EVENT)
+                    }
+                    if (ke?.action == KeyEvent.ACTION_DOWN) {
+                        when (ke.keyCode) {
+                            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_HEADSETHOOK -> {
+                                if (isPlaying) pause() else play(); return true
+                            }
+                            KeyEvent.KEYCODE_MEDIA_PLAY -> { play(); return true }
+                            KeyEvent.KEYCODE_MEDIA_PAUSE -> { pause(); return true }
+                            KeyEvent.KEYCODE_MEDIA_NEXT -> { next(); return true }
+                            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { previous(); return true }
+                            KeyEvent.KEYCODE_MEDIA_STOP -> { release(); return true }
+                        }
+                    }
+                    return super.onMediaButtonEvent(mediaButtonIntent)
                 }
             }, mainHandler)
             isActive = true
@@ -433,7 +487,10 @@ object YouTubeMediaSessionManager {
             val filter = IntentFilter().apply {
                 addAction(ACTION_YT_PLAY)
                 addAction(ACTION_YT_PAUSE)
+                addAction(ACTION_YT_NEXT)
+                addAction(ACTION_YT_PREV)
                 addAction(ACTION_YT_STOP)
+                addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 context.applicationContext.registerReceiver(mediaActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -447,35 +504,86 @@ object YouTubeMediaSessionManager {
     @Volatile
     private var isBrowserMedia: Boolean = false
 
+    private fun wakeBrowserWebView(wv: WebView) {
+        appContext?.let { MediaPlaybackService.pulseWakeLock(it) }
+        runCatching {
+            wv.onResume()
+            wv.resumeTimers()
+        }
+    }
+
     fun play() {
         runOnMainThread {
+            val wv = activeWebView ?: return@runOnMainThread
             if (isBrowserMedia) {
-                activeWebView?.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.play(); }", null)
+                wakeBrowserWebView(wv)
+                wv.evaluateJavascript(
+                    "(function(){if(window.__auraMediaControl){window.__auraMediaControl('play');return;}var v=document.querySelector('#movie_player video,video,audio');if(v){if(v.ended)v.currentTime=0;v.play();}})();",
+                    null
+                )
             } else {
-                activeWebView?.evaluateJavascript("if (player && player.playVideo) { player.playVideo(); }", null)
+                appContext?.let { MediaPlaybackService.pulseWakeLock(it) }
+                runCatching { wv.onResume(); wv.resumeTimers() }
+                wv.evaluateJavascript("if (player && player.playVideo) { player.playVideo(); }", null)
             }
         }
     }
 
     fun pause() {
         runOnMainThread {
+            val wv = activeWebView ?: return@runOnMainThread
             if (isBrowserMedia) {
-                activeWebView?.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.pause(); }", null)
+                wv.evaluateJavascript(
+                    "(function(){if(window.__auraMediaControl){window.__auraMediaControl('pause');return;}document.querySelectorAll('video,audio').forEach(function(m){try{m.pause();}catch(e){}});})();",
+                    null
+                )
             } else {
-                activeWebView?.evaluateJavascript("if (player && player.pauseVideo) { player.pauseVideo(); }", null)
+                wv.evaluateJavascript("if (player && player.pauseVideo) { player.pauseVideo(); }", null)
             }
+        }
+    }
+
+    fun next() {
+        runOnMainThread {
+            val wv = activeWebView ?: return@runOnMainThread
+            if (!isBrowserMedia) return@runOnMainThread
+            wakeBrowserWebView(wv)
+            wv.evaluateJavascript(
+                "(function(){if(window.__auraMediaControl){window.__auraMediaControl('next');return;}var mp=document.getElementById('movie_player');if(mp&&typeof mp.nextVideo==='function'){mp.nextVideo();return;}var b=document.querySelector('.ytp-next-button,.next-button,button[aria-label*=\"Next\" i]');if(b)b.click();})();",
+                null
+            )
+        }
+    }
+
+    fun previous() {
+        runOnMainThread {
+            val wv = activeWebView ?: return@runOnMainThread
+            if (!isBrowserMedia) return@runOnMainThread
+            wakeBrowserWebView(wv)
+            wv.evaluateJavascript(
+                "(function(){if(window.__auraMediaControl){window.__auraMediaControl('previous');return;}var mp=document.getElementById('movie_player');if(mp&&typeof mp.previousVideo==='function'){mp.previousVideo();return;}var b=document.querySelector('.ytp-prev-button,.previous-button,button[aria-label*=\"Previous\" i]');if(b)b.click();})();",
+                null
+            )
         }
     }
 
     fun seekTo(positionMs: Long) {
         runOnMainThread {
-            val sec = positionMs / 1000.0
-            activePositionMs = positionMs
+            val wv = activeWebView ?: return@runOnMainThread
+            val clamped = positionMs.coerceAtLeast(0L)
+            val sec = clamped / 1000.0
+            activePositionMs = clamped
             if (isBrowserMedia) {
-                activeWebView?.evaluateJavascript("var v = document.querySelector('video'); if (v) { v.currentTime = $sec; }", null)
+                wakeBrowserWebView(wv)
+                wv.evaluateJavascript(
+                    "(function(){if(window.__auraMediaControl){window.__auraMediaControl('seek',$sec);return;}var v=document.querySelector('#movie_player video,video,audio');if(v)v.currentTime=$sec;})();",
+                    null
+                )
             } else {
-                activeWebView?.evaluateJavascript("if (player && player.seekTo) { player.seekTo($sec, true); }", null)
+                wv.evaluateJavascript("if (player && player.seekTo) { player.seekTo($sec, true); }", null)
             }
+            updateMediaSessionState(if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED, activePositionMs)
+            syncPlaybackState()
         }
     }
 
@@ -486,38 +594,129 @@ object YouTubeMediaSessionManager {
         title: String,
         url: String,
         currentTimeMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        tabId: String? = null,
+        artist: String = "",
+        artworkUrl: String = ""
     ) {
         runOnMainThread {
-            if (activeWebView != null && !isBrowserMedia && isPlaying) {
-                return@runOnMainThread
+            val previousWebView = activeWebView
+            if (previousWebView != null && previousWebView !== webView) {
+                if (state != 1) return@runOnMainThread
+                if (isBrowserMedia) {
+                    runCatching {
+                        previousWebView.evaluateJavascript("if(window.__auraMediaControl)window.__auraMediaControl('pause');", null)
+                    }
+                }
             }
 
             val appCtx = context.applicationContext
             appContext = appCtx
             isBrowserMedia = true
             activeWebView = webView
+            activeTabId = tabId
+            activeUrl = url
+            if (openBrowserToken == null) openBrowserToken = UUID.randomUUID().toString()
 
-            val ytVideoId = extractYouTubeVideoId(url)
-            activeVideoId = ytVideoId ?: "browser_media"
-            activeTitle = title.takeIf { it.isNotBlank() && it != "New Tab" } ?: "Browser Video"
-            activeThumbnailUrl = if (!ytVideoId.isNullOrBlank()) {
-                "https://img.youtube.com/vi/$ytVideoId/hqdefault.jpg"
-            } else null
-
+            applyBrowserMetadata(appCtx, title, artist, artworkUrl, url)
             initMediaSession(appCtx)
-            loadThumbnailAsync(appCtx, activeThumbnailUrl)
             handlePlayerState(appCtx, state, currentTimeMs, durationMs)
         }
     }
 
-    fun onBrowserTimeUpdate(currentTimeMs: Long, durationMs: Long) {
+    fun onBrowserTimeUpdate(
+        currentTimeMs: Long,
+        durationMs: Long,
+        webView: WebView? = null,
+        title: String = "",
+        artist: String = "",
+        artworkUrl: String = "",
+        url: String = ""
+    ) {
         runOnMainThread {
-            if (isBrowserMedia) {
-                val ctx = appContext ?: activeWebView?.context?.applicationContext ?: return@runOnMainThread
-                handleTimeUpdate(ctx, currentTimeMs, durationMs)
+            if (!isBrowserMedia) return@runOnMainThread
+            if (webView != null && activeWebView !== webView) return@runOnMainThread
+            val ctx = appContext ?: activeWebView?.context?.applicationContext ?: return@runOnMainThread
+            val metaChanged = if (url.isNotBlank() || title.isNotBlank() || artworkUrl.isNotBlank()) {
+                applyBrowserMetadata(ctx, title, artist, artworkUrl, url.ifBlank { activeUrl.orEmpty() })
+            } else false
+            handleTimeUpdate(ctx, currentTimeMs, durationMs)
+            if (metaChanged) updateNotification(ctx)
+        }
+    }
+
+    fun onBrowserWebViewClosed(webView: WebView) {
+        runOnMainThread {
+            if (isBrowserMedia && activeWebView === webView) {
+                activeWebView = null
+                release()
             }
         }
+    }
+
+    fun onBrowserPageNavigatedAway(webView: WebView, newUrl: String?) {
+        runOnMainThread {
+            if (!isBrowserMedia || activeWebView !== webView) return@runOnMainThread
+            val target = newUrl?.trim().orEmpty()
+            if (target.isBlank() || target == "about:blank") {
+                release(); return@runOnMainThread
+            }
+            val oldFam = hostFamily(activeUrl)
+            val newFam = hostFamily(target)
+            if (oldFam.isNotBlank() && newFam.isNotBlank() && oldFam != newFam) release()
+        }
+    }
+
+    private fun hostFamily(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        if (host.isBlank()) return ""
+        if (host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")) return "youtube.com"
+        return host.removePrefix("www.").removePrefix("m.")
+    }
+
+    private fun applyBrowserMetadata(
+        context: Context,
+        title: String,
+        artist: String,
+        artworkUrl: String,
+        url: String
+    ): Boolean {
+        val ytVideoId = extractYouTubeVideoId(url)
+        val newVideoId = ytVideoId ?: "browser_media"
+        var cleanTitle = title.trim()
+        for (suffix in listOf(" - YouTube Music", " - YouTube")) {
+            if (cleanTitle.endsWith(suffix) && cleanTitle.length > suffix.length) {
+                cleanTitle = cleanTitle.removeSuffix(suffix).trim()
+            }
+        }
+        val newTitle = cleanTitle.takeIf { it.isNotBlank() && it != "New Tab" && it != "YouTube" }
+            ?: activeTitle.takeIf { it.isNotBlank() && activeVideoId == newVideoId }
+            ?: "Browser Media"
+        val host = runCatching { Uri.parse(url).host?.lowercase() }.getOrNull().orEmpty()
+        val newArtist = artist.trim().ifBlank {
+            when {
+                host == "music.youtube.com" -> "YouTube Music"
+                host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com") -> "YouTube"
+                host.isNotBlank() -> host.removePrefix("www.").removePrefix("m.")
+                else -> "Browser"
+            }
+        }
+        val newThumb = artworkUrl.trim().takeIf { it.isNotBlank() }
+            ?: ytVideoId?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+        val thumbChanged = newThumb != activeThumbnailUrl
+        val changed = newVideoId != activeVideoId || newTitle != activeTitle || newArtist != activeArtist || thumbChanged
+        activeVideoId = newVideoId
+        activeTitle = newTitle
+        activeArtist = newArtist
+        activeUrl = url
+        activeThumbnailUrl = newThumb
+        if (thumbChanged) {
+            thumbnailBitmap = null
+            thumbnailGeneration++
+            if (!newThumb.isNullOrBlank()) loadThumbnailAsync(context, newThumb)
+        }
+        return changed
     }
 
     private fun extractYouTubeVideoId(url: String): String? {
@@ -543,8 +742,8 @@ object YouTubeMediaSessionManager {
             }
             0 -> { // ENDED
                 isPlaying = false
-                updateMediaSessionState(PlaybackState.STATE_STOPPED, activePositionMs)
-                hideNotification(context)
+                updateMediaSessionState(PlaybackState.STATE_PAUSED, activePositionMs)
+                updateNotification(context, graceMs = 10_000L)
             }
             3 -> { // BUFFERING
                 updateMediaSessionState(PlaybackState.STATE_BUFFERING, activePositionMs)
@@ -556,7 +755,9 @@ object YouTubeMediaSessionManager {
     private fun handleTimeUpdate(context: Context, currentTimeMs: Long, durationMs: Long) {
         activePositionMs = currentTimeMs
         if (durationMs > 0) activeDurationMs = durationMs
-        if (isPlaying) {
+        val now = SystemClock.elapsedRealtime()
+        if (isPlaying && now - lastTimeSyncElapsedMs >= 1000L) {
+            lastTimeSyncElapsedMs = now
             updateMediaSessionState(PlaybackState.STATE_PLAYING, activePositionMs)
         }
         syncPlaybackState()
@@ -566,22 +767,22 @@ object YouTubeMediaSessionManager {
         val session = mediaSession ?: return
 
         val playbackSpeed = if (state == PlaybackState.STATE_PLAYING) 1.0f else 0.0f
+        val actions = PlaybackState.ACTION_PLAY or
+            PlaybackState.ACTION_PAUSE or
+            PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_SEEK_TO or
+            PlaybackState.ACTION_STOP or
+            (if (isBrowserMedia) PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L)
         val playbackState = PlaybackState.Builder()
-            .setActions(
-                PlaybackState.ACTION_PLAY or
-                PlaybackState.ACTION_PAUSE or
-                PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_SEEK_TO or
-                PlaybackState.ACTION_STOP
-            )
+            .setActions(actions)
             .setState(state, positionMs, playbackSpeed)
             .build()
         session.setPlaybackState(playbackState)
 
         val metadataBuilder = MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, activeTitle)
-            .putString(MediaMetadata.METADATA_KEY_ARTIST, "YouTube")
-            .putString(MediaMetadata.METADATA_KEY_ALBUM, "Antigravity Chat")
+            .putString(MediaMetadata.METADATA_KEY_ARTIST, activeArtist)
+            .putString(MediaMetadata.METADATA_KEY_ALBUM, if (isBrowserMedia) "Aura AI Browser" else "Aura AI")
             .putLong(MediaMetadata.METADATA_KEY_DURATION, activeDurationMs)
 
         thumbnailBitmap?.let {
@@ -591,79 +792,67 @@ object YouTubeMediaSessionManager {
         session.setMetadata(metadataBuilder.build())
     }
 
-    private fun updateNotification(context: Context) {
-        val session = mediaSession ?: return
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+    internal fun buildCurrentNotification(context: Context): Notification? {
+        val session = mediaSession ?: return null
 
         val contentIntent = PendingIntent.getActivity(
             context,
             0,
             Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                if (isBrowserMedia && openBrowserToken != null) {
+                    putExtra(EXTRA_OPEN_BROWSER_TOKEN, openBrowserToken)
+                }
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val playPauseIntent = PendingIntent.getBroadcast(
-            context,
-            1,
-            Intent(if (isPlaying) ACTION_YT_PAUSE else ACTION_YT_PLAY).setPackage(context.packageName),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val stopIntent = PendingIntent.getBroadcast(
-            context,
-            2,
-            Intent(ACTION_YT_STOP).setPackage(context.packageName),
+        fun bcast(action: String, code: Int): PendingIntent = PendingIntent.getBroadcast(
+            context, code,
+            Intent(action).setPackage(context.packageName),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val playPauseIcon = if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
         val playPauseTitle = if (isPlaying) "Pause" else "Play"
-
-        val mediaStyle = Notification.MediaStyle()
-            .setMediaSession(session.sessionToken)
-            .setShowActionsInCompactView(0, 1)
+        val playPauseIntent = bcast(if (isPlaying) ACTION_YT_PAUSE else ACTION_YT_PLAY, 1)
+        val stopIntent = bcast(ACTION_YT_STOP, 2)
 
         val builder = Notification.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentTitle(activeTitle)
-            .setContentText("YouTube Video")
-            .setSubText("Antigravity")
+            .setContentText(activeArtist)
+            .setSubText("Aura AI")
             .setContentIntent(contentIntent)
             .setDeleteIntent(stopIntent)
-            .setStyle(mediaStyle)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(isPlaying)
-            .addAction(
-                Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, playPauseIcon),
-                    playPauseTitle,
-                    playPauseIntent
-                ).build()
-            )
-            .addAction(
-                Notification.Action.Builder(
-                    android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
-                    "Close",
-                    stopIntent
-                ).build()
-            )
 
-        thumbnailBitmap?.let {
-            builder.setLargeIcon(it)
+        if (isBrowserMedia) {
+            builder
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_media_previous), "Previous", bcast(ACTION_YT_PREV, 3)).build())
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, playPauseIcon), playPauseTitle, playPauseIntent).build())
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_media_next), "Next", bcast(ACTION_YT_NEXT, 4)).build())
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel), "Close", stopIntent).build())
+                .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1, 2))
+        } else {
+            builder
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, playPauseIcon), playPauseTitle, playPauseIntent).build())
+                .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel), "Close", stopIntent).build())
+                .setStyle(Notification.MediaStyle().setMediaSession(session.sessionToken).setShowActionsInCompactView(0, 1))
         }
 
-        try {
-            notificationManager.notify(NOTIFICATION_ID, builder.build())
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to post media notification: ${e.message}")
-        }
+        thumbnailBitmap?.let { builder.setLargeIcon(it) }
+        return builder.build()
+    }
+
+    private fun updateNotification(context: Context, graceMs: Long = 0L) {
+        val notification = buildCurrentNotification(context) ?: return
+        MediaPlaybackService.startOrUpdate(context, notification, keepAwake = isPlaying, graceMs = graceMs)
     }
 
     private fun hideNotification(context: Context) {
-        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        notificationManager?.cancel(NOTIFICATION_ID)
+        MediaPlaybackService.stop(context)
     }
 
     private fun loadThumbnailAsync(context: Context, url: String?) {
@@ -746,9 +935,13 @@ object YouTubeMediaSessionManager {
             }
             isBrowserMedia = false
             activeWebView = null
+            activeTabId = null
             activeVideoId = null
             activeTitle = "YouTube Video"
+            activeArtist = "YouTube"
+            activeUrl = null
             activeThumbnailUrl = null
+            openBrowserToken = null
             thumbnailBitmap = null
             isPlaying = false
             activePositionMs = 0L

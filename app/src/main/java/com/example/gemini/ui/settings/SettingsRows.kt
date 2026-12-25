@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -67,9 +68,9 @@ fun SettingsCategorizedList(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = cat.title,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF6B7280),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1A1C1F),
                     modifier = Modifier.padding(start = 8.dp)
                 )
                 SettingsRowGroup(cat.items, cardBg)
@@ -97,25 +98,28 @@ fun SettingsRowList(
     }
 }
 
-/** Rows in one spacious rounded white card, split by thin dividers that start after the standalone icon. */
+/** Rows in one soft 3D elevated white card, split by whisper-thin dividers after the icon. */
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
     val shape = RoundedCornerShape(20.dp)
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Color.White)
-            .border(BorderStroke(0.9.dp, Color(0xFFE8E8E6)), shape)
+    Surface(
+        shape = shape,
+        color = Color.White,
+        shadowElevation = 2.5.dp,
+        tonalElevation = 0.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        items.forEachIndexed { i, item ->
-            SettingsRow(item)
-            if (i < items.lastIndex) {
-                HorizontalDivider(
-                    modifier = Modifier.padding(start = 58.dp, end = 16.dp),
-                    thickness = 0.7.dp,
-                    color = Color(0xFFF0F0EE)
-                )
+        Column(Modifier.fillMaxWidth()) {
+            items.forEachIndexed { i, item ->
+                SettingsRow(item)
+                if (i < items.lastIndex) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(start = 58.dp, end = 16.dp),
+                        thickness = 0.5.dp,
+                        color = Color(0xFFECECE9)
+                    )
+                }
             }
         }
     }
@@ -127,8 +131,8 @@ private fun SettingsRow(item: SettingsRowItem) {
         Modifier
             .fillMaxWidth()
             .clickable(onClick = item.onClick)
-            .heightIn(min = 60.dp)
-            .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+            .heightIn(min = 58.dp)
+            .padding(start = 16.dp, end = 14.dp, top = 13.dp, bottom = 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
@@ -143,7 +147,7 @@ private fun SettingsRow(item: SettingsRowItem) {
         }
         Spacer(Modifier.width(16.dp))
         Text(
-            item.title, fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = AuraIcons.Ink,
+            item.title, fontSize = 15.sp, fontWeight = FontWeight.Normal, color = Color(0xFF3A3D42),
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
         )
         if (!item.value.isNullOrBlank()) {
