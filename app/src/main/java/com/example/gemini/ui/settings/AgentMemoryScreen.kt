@@ -437,7 +437,7 @@ private fun MemoryCard(m: MemoryBridgeClient.Memory, onClick: () -> Unit) {
             val meta = listOfNotNull(
                 if (m.isAlways) "Always" else "Passive",
                 if (m.isProject) m.projectName.ifBlank { "Project" } else null,
-                formatDay(m.updated).takeIf { it.isNotBlank() }
+                formatDay(m.updated)?.takeIf { it.isNotBlank() }
             ).joinToString(" · ")
             if (meta.isNotEmpty()) {
                 Spacer(Modifier.height(4.dp))
