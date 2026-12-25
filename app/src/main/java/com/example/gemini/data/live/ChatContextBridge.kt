@@ -201,6 +201,37 @@ object ChatContextBridge {
         Log.i(TAG, "Attached ChatViewModel to ChatContextBridge")
     }
 
+    /** Pre-flight check before handing the microphone off to AgyVoiceCall. */
+    fun canStartBackgroundVoiceCall(context: Context): Pair<Boolean, String> {
+        if (viewModel == null) return false to "Aura chat controller is not ready yet."
+        val hasMic = androidx.core.content.ContextCompat.checkSelfPermission(
+            context, android.Manifest.permission.RECORD_AUDIO
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasMic) return false to "Microphone permission is required for voice calling."
+        return true to "ready"
+    }
+
+    /**
+     * Starts AgyVoiceCall in the background (minimized pill) so Smart Advanced Mode can run
+     * voice calling & live voice control without hijacking the current screen.
+     */
+    fun startBackgroundVoiceCallIfPossible(context: Context, minimized: Boolean = true): Pair<Boolean, String> {
+        val (ready, reason) = canStartBackgroundVoiceCall(context)
+        if (!ready) return false to reason
+        val vm = viewModel ?: return false to "Aura chat controller is not ready yet."
+        val cur = com.example.gemini.data.voice.AgyVoiceCall.state.value
+        if (cur.inCall) {
+            if (!minimized) com.example.gemini.data.voice.AgyVoiceCall.setMinimized(false)
+            return true to "Voice call is already active (${cur.voice})."
+        }
+        val title = vm.currentConversation.value?.title
+            ?.takeIf { it.isNotBlank() && it != "New Chat" } ?: "Aura Smart Call"
+        com.example.gemini.data.voice.AgyVoiceCall.start(context, title, minimized = minimized) {
+            vm.agyBackend.prepareVoiceCall()
+        }
+        return true to "Started Aura Voice Call in background ($title)."
+    }
+
     fun startVoiceSessionConversation(): String {
         isNewChatDraft = false
         explicitlySelectedChatId = null

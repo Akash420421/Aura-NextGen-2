@@ -2426,7 +2426,7 @@ class GeminiLiveWebSocket(
             // 43k. set_advanced_mode (3-mode VoiceBridgeMode: normal, advanced, smart_advanced)
             put(JSONObject().apply {
                 put("name", "set_advanced_mode")
-                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router: native quick browser/UI/ADB actions directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent). Call when user requests switching voice mode or confirming agent/model.")
+                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router AND automatically starts Aura Voice Call in background: native quick browser/UI/ADB actions directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent). Call when user requests switching voice mode or confirming agent/model.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -2447,6 +2447,42 @@ class GeminiLiveWebSocket(
                             put("description", "Optional custom model ID or name when user picks a specific model instead of default.")
                         })
                     })
+                })
+            })
+
+            // 43k-2. voice_call_control (Control background Voice Call settings & UI by voice)
+            put(JSONObject().apply {
+                put("name", "voice_call_control")
+                put("description", "Controls the Aura Voice Call feature & its settings live by voice: start_background, show/maximize, minimize, end, status, set_voice, set_language, set_speed (0.75 to 1.5), set_captions (true/false), toggle_mute, audio_output (speaker/earpiece/bluetooth/headphones), or open_settings (opens Voice Call settings page).")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: 'start_background', 'start', 'show', 'maximize', 'minimize', 'end', 'status', 'set_voice', 'set_language', 'set_speed', 'set_captions', 'toggle_mute', 'audio_output', 'open_settings'.")
+                        })
+                        put("voice", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Voice name for set_voice (e.g. 'Aoede', 'Charon', 'Kore', 'Orus', 'Puck', 'Fenrir', 'Leda', 'Zephyr', 'Tari').")
+                        })
+                        put("language", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Language tag or name for set_language (e.g. 'auto', 'hi-IN', 'en-IN', 'Hindi', 'English').")
+                        })
+                        put("speed", JSONObject().apply {
+                            put("type", "NUMBER")
+                            put("description", "Playback speed for set_speed (0.75, 1.0, 1.25, 1.5).")
+                        })
+                        put("enabled", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Boolean flag for set_captions.")
+                        })
+                        put("output", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Audio output target: 'speaker', 'earpiece', 'bluetooth', or 'headphones'.")
+                        })
+                    })
+                    put("required", JSONArray().put("action"))
                 })
             })
 

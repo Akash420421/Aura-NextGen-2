@@ -339,22 +339,22 @@ fun SystemAuthorizationsScreen(
                         .fillMaxWidth()
                         .height(50.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (allGranted) Color(0xFF10B981) else Color(0xFFEA580C)
+                        containerColor = if (allGranted) Color(0xFFF2F2F0) else Color(0xFF111111)
                     ),
                     shape = RoundedCornerShape(16.dp)
                 ) {
                     Icon(
                         if (allGranted) Icons.Outlined.CheckCircle else Icons.Outlined.LockOpen,
                         contentDescription = null,
-                        tint = Color.White,
+                        tint = if (allGranted) Color(0xFF111111) else Color.White,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (allGranted) "ALL ESSENTIAL PERMISSIONS GRANTED ✓" else "GRANT ALL PERMISSIONS",
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White,
-                        fontSize = 13.5.sp
+                        text = if (allGranted) "All essential permissions granted" else "Grant essential permissions",
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (allGranted) Color(0xFF111111) else Color.White,
+                        fontSize = 14.sp
                     )
                 }
 
@@ -367,11 +367,11 @@ fun SystemAuthorizationsScreen(
                         .height(48.dp),
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.outlinedButtonColors(
-                        contentColor = AppColors.accentTeal
+                        contentColor = Color(0xFF111111)
                     ),
-                    border = BorderStroke(1.dp, AppColors.accentTeal)
+                    border = BorderStroke(0.8.dp, Color(0xFFD4D4D8))
                 ) {
-                    Text("OPEN SYSTEM APP SETTINGS", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Open Android app settings", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                 }
             }
     }
@@ -387,10 +387,10 @@ private fun AuthCard(
     onAction: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-        shadowElevation = 1.dp,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        shadowElevation = 2.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -398,36 +398,28 @@ private fun AuthCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(if (granted) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFFF59E0B).copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        icon,
-                        contentDescription = null,
-                        tint = if (granted) Color(0xFF10B981) else Color(0xFFF59E0B),
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = Color(0xFF111111),
+                    modifier = Modifier.size(22.dp)
+                )
 
                 Spacer(modifier = Modifier.width(14.dp))
 
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = title,
-                        fontSize = 14.5.sp,
+                        fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = Color(0xFF111111)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (granted) "Active & Granted ✓" else "Action Required • Tap Grant",
+                        text = if (granted) "Allowed" else "Not granted",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = if (granted) Color(0xFF10B981) else Color(0xFFF59E0B)
+                        color = if (granted) Color(0xFF71717A) else Color(0xFF111111)
                     )
                 }
 
@@ -435,16 +427,16 @@ private fun AuthCard(
                     onClick = onAction,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = if (granted) MaterialTheme.colorScheme.surfaceVariant else Color(0xFFEA580C)
+                        containerColor = if (granted) Color(0xFFF2F2F0) else Color(0xFF111111)
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                    modifier = Modifier.height(36.dp)
+                    modifier = Modifier.height(34.dp)
                 ) {
                     Text(
                         text = if (granted) manageLabel else "Grant",
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (granted) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (granted) Color(0xFF111111) else Color.White
                     )
                 }
             }

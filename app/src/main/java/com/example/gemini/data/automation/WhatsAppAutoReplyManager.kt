@@ -240,7 +240,7 @@ object WhatsAppAutoReplyManager {
         if (recent.isEmpty()) return ""
         val now = System.currentTimeMillis()
         return buildString {
-            append("\n[RECENT INCOMING WHATSAPP CONTEXT — exact sender & app source for 'use reply do']\n")
+            append("\n[RECENT INCOMING MESSAGE CONTEXT (WhatsApp / Instagram / SMS / Telegram) — exact sender & app source for 'use reply do']\n")
             for (item in recent) {
                 val ageSec = ((now - item.arrivedAtMs) / 1000L).coerceAtLeast(0L)
                 if (ageSec > 180L) continue

@@ -51,7 +51,7 @@ import com.example.gemini.ui.settings.SettingsSection
 import com.example.gemini.ui.settings.search.searchableSetting
 import kotlinx.coroutines.launch
 
-private val JarvisCyan = Color(0xFF22D3EE)
+private val JarvisCyan = Color(0xFF111111)
 
 /** The sections of Settings → Jarvis: each opens on its own page (Settings → Jarvis → section). */
 enum class JarvisSettingsPage { AGENT, PERSONALITY, SETUP, WAKE, LISTEN, VOICE, TASKS, APPROVALS, SCREEN, CHAT, LIVE_API, MEMORY, AUTHORIZATIONS, CONTACTS, WHATSAPP_AUTO_REPLY }
@@ -68,7 +68,36 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
     val voiceAssistant by P.voiceAssistant.state.collectAsState()
     val voiceMasterOn = enabled && voiceAssistant
     val shakeToWake by P.shakeToWake.state.collectAsState()
-    val ttsRate by P.ttsRate.state.collectAsState()
+    val hotword by P.hotword.state.collectAsState()
+    val wakePhrase by P.wakePhrase.state.collectAsState()
+    val handsFree by P.handsFree.state.collectAsState()
+    val headsetButton by P.headsetButton.state.collectAsState()
+    val voskReady by com.example.gemini.data.live.VoskModelManager.isModelReady.collectAsState()
+    val voskStatus by com.example.gemini.data.live.VoskModelManager.statusMessage.collectAsState()
+    val voskListening by com.example.gemini.data.live.VoskWakeWordEngine.isListening.collectAsState()
+    var hasMic by remember { mutableStateOf(JarvisController.hasMic()) }
+    val wakeLifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(wakeLifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                hasMic = JarvisController.hasMic()
+            }
+        }
+        wakeLifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { wakeLifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+    val wakeMicLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        hasMic = granted
+        if (granted) {
+            if (!P.voiceAssistant.value) JarvisController.setVoiceAssistant(true)
+            if (!P.enabled.value) JarvisController.setEnabled(true)
+            P.hotword.set("phrase")
+            P.voskWakeWordEnabled.set(true)
+            JarvisController.setHandsFree(true)
+        } else {
+            Toast.makeText(context, "Microphone permission is required for wake word mode.", Toast.LENGTH_SHORT).show()
+        }
+    }
     val whiteBorder = BorderStroke(0.9.dp, Color(0xFFE8E8E6))
     fun row(page: JarvisSettingsPage, icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, value: String? = null) =
         com.example.gemini.ui.settings.SettingsRowItem(icon, AuraIcons.Ink, title, value) { onOpen(page) }
@@ -114,6 +143,13 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 Spacer(Modifier.width(10.dp))
                 Switch(
                     checked = voiceMasterOn,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF111111),
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        uncheckedBorderColor = Color.Transparent
+                    ),
                     onCheckedChange = { turnOn ->
                         if (turnOn) {
                             if (JarvisController.isAttached) {
@@ -180,6 +216,13 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         Spacer(Modifier.width(10.dp))
                         Switch(
                             checked = shakeToWake,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF111111),
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFFE4E4E7),
+                                uncheckedBorderColor = Color.Transparent
+                            ),
                             onCheckedChange = { on ->
                                 P.shakeToWake.set(on)
                                 ShakeWakeDetector.sync(context)
@@ -190,39 +233,80 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         )
                     }
                     HorizontalDivider(color = Color(0xFFF0F0EE), thickness = 0.7.dp)
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.searchableSetting(
+                            SettingsSection.JARVIS,
+                            "Wake Word Trigger",
+                            hint = "Hands-free custom wake phrase like Hey Aura to activate Aura Voice even when locked.",
+                            keywords = "wake word phrase hey aura voice trigger hands-free"
+                        )
+                    ) {
                         Row(
                             Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(AuraIcons.Speech, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
+                            Icon(Icons.Outlined.Hearing, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(14.dp))
-                            Text(
-                                "Speech Speed",
-                                fontSize = 15.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = AuraIcons.Ink,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .searchableSetting(
-                                        SettingsSection.JARVIS,
-                                        "Speech Speed",
-                                        keywords = "tts rate voice speed speech dictation",
-                                        jarvis = "jarvis_voice_speed"
-                                    )
-                            )
-                            Text(
-                                "${String.format("%.1f", ttsRate)}x",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = AuraIcons.Muted
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    "Wake Word Trigger",
+                                    fontSize = 15.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = AuraIcons.Ink
+                                )
+                                Text(
+                                    when {
+                                        handsFree && voskListening -> "Listening · Say “${wakePhrase.ifBlank { "hey aura" }}”"
+                                        handsFree && !voskReady -> "Loading offline model · $voskStatus"
+                                        handsFree -> "Hands-free active · Starting listener"
+                                        else -> "Say a custom phrase to wake Aura hands-free"
+                                    },
+                                    fontSize = 12.sp,
+                                    lineHeight = 16.sp,
+                                    color = AuraIcons.Muted
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Switch(
+                                checked = handsFree && hotword == "phrase",
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFF111111),
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = Color(0xFFE4E4E7),
+                                    uncheckedBorderColor = Color.Transparent
+                                ),
+                                onCheckedChange = { turnOn ->
+                                    if (turnOn) {
+                                        if (!JarvisController.hasMic()) {
+                                            hasMic = false
+                                            wakeMicLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        } else {
+                                            hasMic = true
+                                            P.hotword.set("phrase")
+                                            P.voskWakeWordEnabled.set(true)
+                                            if (P.wakePhrase.value.isBlank()) P.wakePhrase.set("hey aura")
+                                            if (!P.voiceAssistant.value) JarvisController.setVoiceAssistant(true)
+                                            if (!P.enabled.value) JarvisController.setEnabled(true)
+                                            JarvisController.setHandsFree(true)
+                                            runCatching { JarvisService.start(context) }
+                                        }
+                                    } else {
+                                        P.voskWakeWordEnabled.set(false)
+                                        JarvisController.setHandsFree(false)
+                                    }
+                                }
                             )
                         }
-                        Slider(
-                            value = ttsRate,
-                            onValueChange = { P.ttsRate.set((Math.round(it * 10) / 10f)) },
-                            valueRange = 0.7f..1.6f
-                        )
+                        JField("Custom wake phrase(s), comma separated", wakePhrase) {
+                            P.wakePhrase.set(it.lowercase())
+                        }
+                        JSwitch(
+                            "Headset button",
+                            "One press talks (or sends), two presses stop.",
+                            headsetButton
+                        ) { P.headsetButton.set(it) }
                     }
                 }
             }
@@ -240,7 +324,6 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
             com.example.gemini.ui.settings.SettingsRowGroup(
                 listOf(
                     row(JarvisSettingsPage.LIVE_API, Icons.Outlined.Key, "Gemini Live API"),
-                    row(JarvisSettingsPage.WAKE, Icons.Outlined.Hearing, "Waking Aura"),
                     row(JarvisSettingsPage.PERSONALITY, Icons.Outlined.Tune, "Personality & you"),
                     row(JarvisSettingsPage.MEMORY, Icons.Outlined.BookmarkBorder, "Memory, Rules & Content Studio"),
                     row(JarvisSettingsPage.CONTACTS, Icons.Outlined.Contacts, "Contacts & Quick Dial"),
@@ -1041,26 +1124,26 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val voice by P.liveVoice.state.collectAsState()
 
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (apiKey.isNotBlank()) Color(0xFF22C55E) else Color(0xFFEF4444))
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(if (apiKey.isNotBlank()) Color(0xFF111111) else Color(0xFF9E9E9E))
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            if (apiKey.isNotBlank()) "API KEY CONFIGURED • READY" else "NO API KEY • ENTER BELOW",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (apiKey.isNotBlank()) Color(0xFF22C55E) else Color(0xFFEF4444)
+                            if (apiKey.isNotBlank()) "API key configured" else "No API key added",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (apiKey.isNotBlank()) Color(0xFF111111) else Color(0xFF71717A)
                         )
                     }
 
                     JField("Gemini API Key", apiKey, secret = true) { P.liveApiKey.set(it.trim()) }
-                    JHint("Enter your Gemini API key from Google AI Studio (aistudio.google.com). Free keys work seamlessly with Gemini 3.8 Live.")
+                    JHint("Key from aistudio.google.com")
 
                     Spacer(Modifier.height(8.dp))
                     Text("Live Model", fontSize = 13.sp, fontWeight = FontWeight.Medium)
@@ -1125,7 +1208,14 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         }
                         Switch(
                             checked = memoryEnabled,
-                            onCheckedChange = { com.example.gemini.data.memory.AuraMemoryV2.setEnabled(it) }
+                            onCheckedChange = { com.example.gemini.data.memory.AuraMemoryV2.setEnabled(it) },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = Color(0xFF111111),
+                                uncheckedThumbColor = Color.White,
+                                uncheckedTrackColor = Color(0xFFE4E4E7),
+                                uncheckedBorderColor = Color.Transparent
+                            )
                         )
                     }
 
@@ -1192,9 +1282,9 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                         item.category,
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
+                                        color = Color(0xFF71717A)
                                     )
-                                    Text(item.text, fontSize = 13.sp)
+                                    Text(item.text, fontSize = 13.sp, color = Color(0xFF111111))
                                 }
                                 IconButton(
                                     onClick = { com.example.gemini.data.memory.AuraMemoryV2.deleteMemory(item.id) },
@@ -1203,7 +1293,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                     Icon(
                                         Icons.Outlined.Delete,
                                         contentDescription = "Delete",
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = Color(0xFF52525B),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1306,7 +1396,9 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                     Toast.makeText(context, res.optString("message", "Done").take(140), Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            enabled = !busy
+                            enabled = !busy,
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
+                            shape = RoundedCornerShape(12.dp)
                         ) { Text("Today Trends", fontSize = 12.sp) }
 
                         OutlinedButton(
@@ -1393,28 +1485,28 @@ private fun WhatsAppAutoReplySettingsContent(cardBg: Color, cardBorder: BorderSt
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
     }
 
-    JCard(cardBg, cardBorder, "Notification Reader Permission") {
-        val statusColor = if (hasNotifAccess) Color(0xFF22C55E) else Color(0xFFEF4444)
+    JCard(cardBg, cardBorder, "Notification Access") {
+        val dotColor = if (hasNotifAccess) Color(0xFF111111) else Color(0xFF9E9E9E)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
-                    .size(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(statusColor)
+                    .size(8.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(dotColor)
             )
             Spacer(Modifier.width(8.dp))
             Text(
                 text = when {
-                    hasNotifAccess && listenerConnected -> "Notification Reader Active • Connected"
-                    hasNotifAccess -> "Notification Reader Allowed • Binding"
-                    else -> "Permission Required • Turn On Aura Notification Reader"
+                    hasNotifAccess && listenerConnected -> "Active · Connected"
+                    hasNotifAccess -> "Allowed · Binding"
+                    else -> "Permission required"
                 },
                 fontSize = 12.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = statusColor
+                fontWeight = FontWeight.Medium,
+                color = if (hasNotifAccess) Color(0xFF111111) else Color(0xFF71717A)
             )
         }
-        JHint("Aura uses Android Notification Listener + RemoteInput to read incoming WhatsApp messages and reply seamlessly without opening WhatsApp.")
+        JHint("Reads incoming WhatsApp notifications and replies in background.")
         OutlinedButton(
             onClick = {
                 runCatching {
@@ -1727,14 +1819,15 @@ private fun PhraseEditor(phrases: List<String>, other: List<String>, otherName: 
 
 @Composable
 private fun JCard(bg: Color, border: BorderStroke, title: String, content: @Composable ColumnScope.() -> Unit) {
-    Card(
+    Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = bg),
-        border = border
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 2.5.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000))
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title.isNotBlank()) Text(title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = JarvisCyan)
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (title.isNotBlank()) Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F))
             content()
         }
     }
@@ -1744,11 +1837,22 @@ private fun JCard(bg: Color, border: BorderStroke, title: String, content: @Comp
 private fun JSwitch(title: String, subtitle: String?, checked: Boolean, enabledSwitch: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            if (subtitle != null) Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF111111))
+            if (subtitle != null) Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFF71717A))
         }
-        Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabledSwitch)
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            enabled = enabledSwitch,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF111111),
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFFE4E4E7),
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 
@@ -1756,7 +1860,21 @@ private fun JSwitch(title: String, subtitle: String?, checked: Boolean, enabledS
 private fun JChips(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         options.forEach { (value, label) ->
-            FilterChip(selected = selected == value, onClick = { onSelect(value) }, label = { Text(label, fontSize = 12.sp) })
+            val isSel = selected == value
+            Surface(
+                onClick = { onSelect(value) },
+                shape = RoundedCornerShape(12.dp),
+                color = if (isSel) Color(0xFF111111) else Color(0xFFF4F4F2),
+                border = BorderStroke(0.6.dp, if (isSel) Color(0xFF111111) else Color(0x14000000))
+            ) {
+                Text(
+                    label,
+                    fontSize = 12.sp,
+                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                    color = if (isSel) Color.White else Color(0xFF1A1C1F),
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
+            }
         }
     }
 }
@@ -1764,7 +1882,17 @@ private fun JChips(options: List<Pair<String, String>>, selected: String, onSele
 @Composable
 private fun JField(label: String, value: String, secret: Boolean = false, onChange: (String) -> Unit) {
     OutlinedTextField(
-        value = value, onValueChange = onChange, label = { Text(label, fontSize = 12.sp) }, singleLine = true,
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label, fontSize = 12.sp) },
+        singleLine = true,
+        shape = RoundedCornerShape(14.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Color(0xFF111111),
+            unfocusedBorderColor = Color(0xFFE4E4E7),
+            focusedLabelColor = Color(0xFF111111),
+            cursorColor = Color(0xFF111111)
+        ),
         modifier = Modifier.fillMaxWidth(),
         visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None
     )

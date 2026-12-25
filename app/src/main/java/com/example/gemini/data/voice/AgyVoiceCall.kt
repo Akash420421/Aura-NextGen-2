@@ -169,10 +169,10 @@ object AgyVoiceCall {
      * Starts a call. [prepare] makes sure the chat exists on the hub and returns its id and the model the agent plans
      * with (a `Model` number); it runs after the call screen is up. A call already running is just brought back.
      */
-    fun start(context: Context, title: String, prepare: suspend () -> Pair<String, Int>) {
+    fun start(context: Context, title: String, minimized: Boolean = false, prepare: suspend () -> Pair<String, Int>) {
         val cur = _state.value
         if (cur.inCall || cur.phase == Phase.ENDING) {
-            _state.update { it.copy(minimized = false) }
+            _state.update { it.copy(minimized = minimized) }
             return
         }
         val app = context.applicationContext
@@ -192,6 +192,7 @@ object AgyVoiceCall {
             title = title,
             voice = voice,
             language = language,
+            minimized = minimized,
             statusText = "Getting the chat ready…",
             startedAtWall = System.currentTimeMillis(),
             log = carryLog
@@ -760,7 +761,13 @@ object AgyVoiceCall {
         s.job?.cancel()
         runCatching { s.ws?.cancel() }
         s.release()
-        if (session === s) session = null
+        if (session === s) {
+            session = null
+            // Restore offline wake-word only if no replacement call started and Live Voice isn't running
+            if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+                com.example.gemini.data.live.VoskWakeWordEngine.resumeAfterLiveSession()
+            }
+        }
         _micLevel.value = 0f
         _voiceLevel.value = 0f
         // the call service sees the call end and stops itself

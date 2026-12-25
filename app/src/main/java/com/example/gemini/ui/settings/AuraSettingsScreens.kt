@@ -259,11 +259,6 @@ fun CapabilitiesSubScreen(
         SettingsRowGroup(
             items = listOf(
                 SettingsRowItem(
-                    AuraIcons.Capabilities,
-                    AuraIcons.Ink,
-                    "Universal MCP Servers"
-                ) { onNavigate(SettingsSection.MCP) },
-                SettingsRowItem(
                     AuraIcons.Tune,
                     AuraIcons.Ink,
                     "Skills & Plugins"
@@ -328,7 +323,14 @@ fun NotificationsSubScreen(
                 Spacer(Modifier.width(10.dp))
                 Switch(
                     checked = vibrateOnDone,
-                    onCheckedChange = { com.example.gemini.data.agent.ChatCompletionMonitor.setVibrate(it) }
+                    onCheckedChange = { com.example.gemini.data.agent.ChatCompletionMonitor.setVibrate(it) },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF111111),
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        uncheckedBorderColor = Color.Transparent
+                    )
                 )
             }
         }
@@ -352,7 +354,17 @@ private fun CapabilityToggleRow(
             Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = AuraIcons.Muted)
         }
         Spacer(Modifier.width(8.dp))
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = Color(0xFF111111),
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = Color(0xFFE4E4E7),
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
     }
 }
 
@@ -419,7 +431,7 @@ fun ConnectorsSubScreen(
                         AuraIcons.Ink,
                         "GitHub",
                         ghVal,
-                        if (ghState.signedIn) QuotaGreen else null,
+                        AuraIcons.Muted,
                         iconRes = R.drawable.ic_github_mark
                     ) { onNavigate(SettingsSection.GITHUB) }
                 ),
@@ -618,7 +630,7 @@ fun ServersAndWorkspaceSubScreen(
     val checkpointSettings by com.example.gemini.data.checkpoint.ProjectCheckpoints.settings.collectAsState()
 
     val (serverValue, serverColor) = when {
-        isServerOnline && isBridgeOnline -> "Online" to QuotaGreen
+        isServerOnline && isBridgeOnline -> "Online" to AuraIcons.Ink
         isServerOnline || isBridgeOnline -> "Partial" to com.example.gemini.theme.AppColors.warning
         else -> "Offline" to com.example.gemini.theme.AppColors.danger
     }

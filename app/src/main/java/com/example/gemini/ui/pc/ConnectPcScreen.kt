@@ -136,21 +136,30 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
                     keywords = "vscode computer desktop remote ssh"
                 ).toggleRowSemantics(enabled, onToggleEnabled)
             ) {
-                Box(Modifier.size(38.dp).background(PcAccent.copy(alpha = 0.14f), RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Computer, null, tint = PcAccent, modifier = Modifier.size(22.dp))
-                }
+                Icon(Icons.Outlined.Computer, null, tint = Color(0xFF111111), modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Connect to PC", fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text("PC Pairing", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color(0xFF111111))
                     Text(
-                        "Use the agents running on your PC (Aura AI in VS Code) from this phone: the same chats on both.",
-                        fontSize = 12.sp, lineHeight = 16.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        "Use your PC's agents and chats on this phone.",
+                        fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFF71717A)
                     )
                 }
                 Spacer(Modifier.width(8.dp))
-                Switch(checked = enabled, onCheckedChange = onToggleEnabled, modifier = Modifier.mergedIntoRow())
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggleEnabled,
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = Color(0xFF111111),
+                        uncheckedThumbColor = Color.White,
+                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        uncheckedBorderColor = Color.Transparent
+                    ),
+                    modifier = Modifier.mergedIntoRow()
+                )
             }
-            if (!enabled) Hint("Turning this on adds a PC button to the side bar. Nothing connects until you pick a PC.")
+            if (!enabled) Hint("Adds a PC button in the sidebar when turned on.")
         }
 
         if (enabled) {

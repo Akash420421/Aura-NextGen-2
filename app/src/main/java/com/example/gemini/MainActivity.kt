@@ -450,10 +450,11 @@ class MainActivity : SafeComponentActivity() {
                                 (context as? android.app.Activity)?.finish()
                             } else {
                                 lastBackPressTime = currentTime
-                                com.example.gemini.ui.components.AppToastHelper.showToast(
+                                android.widget.Toast.makeText(
+                                    context,
                                     "Press back again to exit",
-                                    com.example.gemini.ui.components.ChatToastType.INFO
-                                )
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
 
@@ -477,6 +478,20 @@ class MainActivity : SafeComponentActivity() {
                         LaunchedEffect(currentViewMode) {
                             com.example.gemini.data.live.ChatContextBridge.syncViewModeFromUi(currentViewMode.name)
                             if (previousModeForFocus != currentViewMode) {
+                                if (previousModeForFocus == AppViewMode.BROWSER) {
+                                    // WebView can keep the IME open even after Compose leaves Browser view
+                                    runCatching {
+                                        com.example.gemini.ui.browser.BrowserSessionManager.instance.getActiveTab()?.webView?.clearFocus()
+                                        val act = context as? android.app.Activity
+                                        val decor = act?.window?.decorView
+                                        if (act != null && decor != null) {
+                                            androidx.core.view.WindowInsetsControllerCompat(act.window, decor)
+                                                .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+                                            val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                                            imm?.hideSoftInputFromWindow(decor.windowToken, 0)
+                                        }
+                                    }
+                                }
                                 val isKeyboardOpen = imeInsets.getBottom(density) > 0
                                 focusCoordinator.onScreenLeaving(previousModeForFocus, isKeyboardOpen)
                                 focusCoordinator.onScreenEntering(currentViewMode, isKeyboardOpen)

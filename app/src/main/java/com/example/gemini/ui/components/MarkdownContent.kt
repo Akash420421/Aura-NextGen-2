@@ -3024,9 +3024,9 @@ private fun buildRichAnnotatedString(
                 builder.pushStyle(
                     SpanStyle(
                         fontFamily = FontFamily.Monospace,
-                        background = com.example.gemini.theme.AppColors.warning.copy(alpha = 0.14f),
-                        fontWeight = FontWeight.SemiBold,
-                        color = ClaudeTerracotta,
+                        background = if (isDark) Color(0xFF27272A) else Color(0xFFF1F1EF),
+                        fontWeight = FontWeight.Medium,
+                        color = if (isDark) Color(0xFFF4F4F5) else Color(0xFF18181B),
                         fontSize = 12.5.sp
                     )
                 )

@@ -317,11 +317,41 @@ object YouTubeController {
      */
     suspend fun performPlayerAction(context: Context, action: String, seekSeconds: Int = 10): PlayResult {
         val normalized = action.trim().lowercase(Locale.ROOT)
+        // In-process background media session works even when screen is off/locked (no ADB/Shizuku/Accessibility needed)
+        val activeSession = com.example.gemini.data.media.YouTubeMediaSessionManager.playbackState.value
+        if (activeSession != null && normalized in setOf("play", "resume", "pause", "stop", "toggle", "play_pause", "next", "skip", "prev", "previous", "forward", "seek_forward", "rewind", "seek_back", "backward")) {
+            val ms = com.example.gemini.data.media.YouTubeMediaSessionManager
+            val msg = when (normalized) {
+                "next", "skip" -> { ms.next(); "Skipped to next track." }
+                "prev", "previous" -> { ms.previous(); "Went to previous track." }
+                "play", "resume" -> { ms.play(); "Resumed playback." }
+                "pause" -> { ms.pause(); "Paused playback." }
+                "stop" -> { ms.release(); "Stopped playback." }
+                "toggle", "play_pause" -> {
+                    if (activeSession.isPlaying) { ms.pause(); "Paused playback." } else { ms.play(); "Resumed playback." }
+                }
+                "forward", "seek_forward" -> {
+                    ms.seekTo((activeSession.positionMs + seekSeconds * 1000L).coerceAtMost(activeSession.durationMs.coerceAtLeast(0L)))
+                    "Seeked forward ${seekSeconds}s."
+                }
+                else -> {
+                    ms.seekTo((activeSession.positionMs - seekSeconds * 1000L).coerceAtLeast(0L))
+                    "Seeked back ${seekSeconds}s."
+                }
+            }
+            return PlayResult(true, null, msg)
+        }
         if (ChatContextBridge.isInBuiltBrowserActive()) {
             val activeUrl = BrowserSessionManager.instance.getActiveTab()?.let { it.webView?.url ?: it.url }.orEmpty().lowercase(Locale.ROOT)
             if (activeUrl.contains("youtube") || activeUrl.contains("youtu.be")) {
                 val res = BrowserSessionManager.instance.controlWebVideo(normalized, seekSeconds.toDouble())
                 return PlayResult(!res.startsWith("Failed", ignoreCase = true) && !res.startsWith("No ", ignoreCase = true), null, res)
+            }
+        }
+        // Standard MediaSession / AudioManager media key dispatch also works with screen off/locked without ADB/Shizuku
+        if (normalized in setOf("play", "resume", "pause", "stop", "toggle", "play_pause", "next", "skip", "prev", "previous", "forward", "seek_forward", "rewind", "seek_back", "backward")) {
+            if (sendMediaKey(context, normalized, seekSeconds)) {
+                return PlayResult(true, null, "Sent '$normalized' to active media player.")
             }
         }
 

@@ -996,7 +996,10 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         val normal = intercepted === withWebsite
         rememberCopies(chatId, refs)
         val placement = if (normal) hiddenPlacement(typed) else HiddenPlacement.FRONT
-        if (!jarvis.isAttached && content.isNotBlank()) {
+        if (content.isNotBlank() && com.example.gemini.data.memory.AuraMemoryV2.enabled.value) {
+            runCatching {
+                com.example.gemini.data.memory.AuraMemoryV2.learnFromConversation(content)
+            }
             com.example.gemini.data.memory.AuraMemoryV2.learnExplicitIdentityAsync(getApplication(), content)
         }
         val send: (String?) -> Unit = { memory ->

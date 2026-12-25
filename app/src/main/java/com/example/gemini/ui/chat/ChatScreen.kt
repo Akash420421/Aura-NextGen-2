@@ -3155,6 +3155,7 @@ fun ChatScreen(
                 } else {
                     0.dp
                 }
+                val jumpShadowPad = 10.dp
                 AnimatedVisibility(
                     visible = showScrollToBottom,
                     enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.8f, animationSpec = tween(150)),
@@ -3162,13 +3163,18 @@ fun ChatScreen(
                     modifier = Modifier
                         .align(jumpAlignment)
                         .padding(
-                            start = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.LEFT) jumpCfg.sideOffsetDp.dp else 0.dp,
-                            end = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.RIGHT) jumpCfg.sideOffsetDp.dp else 0.dp,
-                            bottom = jumpBottomBase + jumpCfg.bottomOffsetDp.dp
+                            start = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.LEFT) (jumpCfg.sideOffsetDp.dp - jumpShadowPad).coerceAtLeast(0.dp) else 0.dp,
+                            end = if (jumpCfg.position == com.example.gemini.data.preferences.JumpButtonPosition.RIGHT) (jumpCfg.sideOffsetDp.dp - jumpShadowPad).coerceAtLeast(0.dp) else 0.dp,
+                            bottom = (jumpBottomBase + jumpCfg.bottomOffsetDp.dp - jumpShadowPad).coerceAtLeast(0.dp)
                         )
-                        .graphicsLayer { alpha = jumpAlpha }
+                        .graphicsLayer {
+                            alpha = jumpAlpha
+                            clip = false
+                        }
                 ) {
                     val isDark = isAppInDarkTheme()
+                    // Extra padding inside AnimatedVisibility/graphicsLayer prevents Surface shadow clipping on fade/scale
+                    Box(modifier = Modifier.padding(jumpShadowPad)) {
                     Surface(
                         onClick = {
                             scope.launch {
@@ -3222,6 +3228,7 @@ fun ChatScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
                     }
                 }
 

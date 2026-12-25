@@ -69,17 +69,31 @@ internal object SettingsSearchData {
                 out += SettingsIndexEntry("page:${s.name}:$name", s, name, title, subtitle, "", null, Kind.PAGE, path(s, null, includeSelf = false))
             }
         }
+        val hiddenTitles = setOf(
+            "Group Chats by Workspace",
+            "Group Agent Steps",
+            "Fold after steps in a row",
+            "Show Message Stats",
+            "Show reply cost",
+            "Chat Header Icons",
+            "Floating App Switcher",
+            "Speech Speed",
+            "Universal MCP Servers",
+            "Waking Aura"
+        )
         val lines = GeneratedSettingsIndex.DATA.split('\n')
         for (i in 0 until GeneratedSettingsIndex.COUNT) {
             val f = lines.getOrNull(i)?.split('\t') ?: continue
             val section = GeneratedSettingsIndex.section(i)
             if (!available(section)) continue
+            val title = GeneratedSettingsIndex.title(i)
+            if (title in hiddenTitles) continue
             val page = f.getOrNull(1)?.takeIf { it.isNotEmpty() }
             out += SettingsIndexEntry(
                 id = f[0],
                 section = section,
                 page = page,
-                title = GeneratedSettingsIndex.title(i),
+                title = title,
                 hint = GeneratedSettingsIndex.hint(i),
                 keywords = f.getOrNull(2).orEmpty(),
                 jarvis = f.getOrNull(3)?.takeIf { it.isNotEmpty() },
@@ -95,8 +109,8 @@ internal object SettingsSearchData {
         val out = ArrayList<SettingsIndexEntry>()
         // Keep renamed / relocated settings searchable by both old and new names
         listOf(
-            SettingsIndexEntry("alias:speech_dictation", SettingsSection.JARVIS, null, "Speech & Dictation", "Shake to wake & speech speed slider", "speech dictation speed shake wake voice", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
-            SettingsIndexEntry("alias:speech_speed", SettingsSection.JARVIS, null, "Speech Speed", "0.7x–1.6x voice output rate", "tts rate voice speed dictation", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:speech_dictation", SettingsSection.JARVIS, null, "Speech & Dictation", "Shake to wake & wake word trigger", "speech dictation wake word shake voice", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:wake_word", SettingsSection.JARVIS, null, "Wake Word Trigger", "Hands-free custom phrase like Hey Aura", "wake phrase hey aura trigger voice hands-free", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
             SettingsIndexEntry("alias:shake_wake", SettingsSection.JARVIS, null, "Shake to Wake Aura Voice", "Two deliberate shakes wake Aura Voice", "shake wake gesture dictation", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
             SettingsIndexEntry("alias:vibrate_done", SettingsSection.NOTIFICATIONS, null, "Vibrate when a chat finishes", "Haptic buzz when a reply completes", "vibrate haptic notification alert", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),
             SettingsIndexEntry("alias:chat_alerts", SettingsSection.NOTIFICATIONS, null, "Chat notifications & alerts", "Background reply and approval notifications", "alerts push sound notifications", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),

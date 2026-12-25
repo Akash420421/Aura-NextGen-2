@@ -54,17 +54,14 @@ private fun clockTime(context: Context, ms: Long): String = android.text.format.
  */
 @Composable
 fun VoiceCallMarker(item: ChatFeedItem.VoiceCall, onOpen: () -> Unit) {
+    // Only show an active call chip while live; ended calls stay tucked cleanly in the Voice tab
+    if (!item.live) return
     val context = LocalContext.current
     val time = clockTime(context, item.startedAt)
-    val label = when {
-        item.live -> "Voice call started · $time"
-        item.durationMs != null -> "Voice call · $time · ${voiceCallLength(item.durationMs)}"
-        else -> "Voice call · $time"
-    }
     com.example.gemini.ui.components.WaveDivider(
-        label = label,
+        label = "Voice call · $time",
         icon = Icons.Rounded.HeadsetMic,
-        tint = if (item.live) GeminiBlue else null,
+        tint = androidx.compose.ui.graphics.Color(0xFF111111),
         onClick = onOpen
     )
 }

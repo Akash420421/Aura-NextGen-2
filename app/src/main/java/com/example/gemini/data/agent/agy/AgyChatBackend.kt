@@ -1761,31 +1761,62 @@ class AgyChatBackend(
             _currentConversation.value ?: error("no chat")
         }
         if (conv.cloudProjectId != null) throw com.example.gemini.data.voice.AgyVoiceCall.CallRefused(com.example.gemini.data.voice.AgyVoiceCall.CLOUD_CHAT_NO_VOICE)
-        val id = conv.id
+        var id = conv.id
         val modelEnum = AgyHubClient.resolveModelEnum(_selectedModelId.value)
         val ws = conv.workspaceUri.takeIf { it.isNotBlank() }?.let { if (it.startsWith("file://")) it else "file://$it" } ?: ""
-
-        // Always ensure cascade is registered/loaded on daemon language server before voice WebSocket connects
-        val startRes = agyHubClient.startCascade(cascadeId = id, modelEnum = modelEnum, workspaceUri = ws, cloudProjectId = conv.cloudProjectId)
-        if (startRes.isFailure) {
-            val err = startRes.exceptionOrNull()?.message.orEmpty()
-            if (err.contains("already exists", ignoreCase = true) ||
-                err.contains("already registered", ignoreCase = true) ||
-                err.contains("duplicate", ignoreCase = true)
-            ) {
-                Log.d("ChatViewModel", "Cascade $id already exists on daemon, adopting for voice call")
-                knownDaemonCascadeIds.add(id)
+        // Match upstream AntiGem v3: never call StartCascade on a chat that already exists on the hub,
+        // because restarting the hub can reject StartCascade with "database was initialized by another opener".
+        val onDaemon = knownDaemonCascadeIds.contains(id) || _conversations.value.any { it.id == id } || _messages.value.isNotEmpty()
+        if (!onDaemon) {
+            val startRes = agyHubClient.startCascade(cascadeId = id, modelEnum = modelEnum, workspaceUri = ws, cloudProjectId = conv.cloudProjectId)
+            if (startRes.isFailure) {
+                val err = startRes.exceptionOrNull()?.message.orEmpty()
+                val isAlreadyRegistered = err.contains("already exists", ignoreCase = true) ||
+                    err.contains("already registered", ignoreCase = true) ||
+                    err.contains("duplicate", ignoreCase = true)
+                val isOpenerConflict = err.contains("another opener", ignoreCase = true) ||
+                    err.contains("want trajectory ID", ignoreCase = true) ||
+                    err.contains("holds cascade ID", ignoreCase = true)
+                when {
+                    isAlreadyRegistered -> {
+                        Log.d("ChatViewModel", "Cascade $id already exists on daemon, adopting for voice call")
+                        knownDaemonCascadeIds.add(id)
+                    }
+                    isOpenerConflict -> {
+                        // Brand-new chat hit a stale opener lock on the restarted hub: spin up a clean cascade ID once
+                        val freshId = java.util.UUID.randomUUID().toString()
+                        Log.w("ChatViewModel", "Fresh chat cascade $id hit opener conflict; retrying with $freshId")
+                        agyHubClient.startCascade(cascadeId = freshId, modelEnum = modelEnum, workspaceUri = ws, cloudProjectId = conv.cloudProjectId).getOrThrow()
+                        id = freshId
+                        knownDaemonCascadeIds.add(id)
+                    }
+                    else -> startRes.getOrThrow()
+                }
             } else {
-                startRes.getOrThrow()
+                knownDaemonCascadeIds.add(id)
             }
-        } else {
-            knownDaemonCascadeIds.add(id)
         }
 
-        // no longer an unsaved "New Chat": the live stream may start (the hub names the chat later)
-        val named = conv.copy(title = if (conv.title == "New Chat") "Voice chat" else conv.title, workspaceUri = ws)
+        // Tag voice-call chats as VOICE without locking an auto-generated title as custom
+        val named = conv.copy(
+            id = id,
+            title = if (conv.title == "New Chat") "Voice chat" else conv.title,
+            workspaceUri = ws,
+            sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+        )
         withContext(Dispatchers.Main) {
-            if (_currentConversation.value?.id == id) _currentConversation.value = named
+            if (_currentConversation.value?.id == conv.id) _currentConversation.value = named
+            _conversations.value = _conversations.value.map {
+                if (it.id == conv.id || it.id == id) it.copy(sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE) else it
+            }
+        }
+        runCatching {
+            chatDb.updateSessionMetadata(
+                sessionId = id,
+                title = named.title,
+                sessionType = com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE,
+                customTitle = if (conv.hasCustomTitle) true else null
+            )
         }
         withContext(Dispatchers.Main) { startPersistentStream(id) }
         return id to planModelNumber()
@@ -2277,10 +2308,15 @@ class AgyChatBackend(
         if (titleDecision.needsHubReconcile && titleDecision.title.isNotBlank()) {
             scheduleTitleReconcile(incoming.id, titleDecision.title)
         }
+        val preservedType = if (
+            com.example.gemini.domain.model.SessionClassification.isVoiceSessionType(prev?.sessionType)
+        ) com.example.gemini.domain.model.SessionClassification.SESSION_TYPE_VOICE
+        else incoming.sessionType
         return incoming.copy(
             title = titleDecision.title.ifBlank { incoming.title },
             stepCount = preservedSteps,
-            hasCustomTitle = titleDecision.hasCustomTitle
+            hasCustomTitle = titleDecision.hasCustomTitle,
+            sessionType = preservedType
         )
     }
 

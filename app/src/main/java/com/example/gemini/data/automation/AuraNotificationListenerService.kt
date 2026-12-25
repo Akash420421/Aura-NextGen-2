@@ -29,6 +29,23 @@ class AuraNotificationListenerService : NotificationListenerService() {
         private const val TAG = "AuraNotifListener"
         private const val ANNOUNCE_DEDUPE_MS = 20_000L
 
+        data class BrowserIncomingAlert(
+            val key: String,
+            val appName: String,
+            val packageName: String,
+            val sender: String,
+            val text: String,
+            val timestampMs: Long,
+            val hasReplyAction: Boolean
+        )
+
+        private val _latestBrowserAlert = kotlinx.coroutines.flow.MutableStateFlow<BrowserIncomingAlert?>(null)
+        val latestBrowserAlert: kotlinx.coroutines.flow.StateFlow<BrowserIncomingAlert?> = _latestBrowserAlert
+
+        fun clearBrowserAlert() {
+            _latestBrowserAlert.value = null
+        }
+
         @Volatile
         var instance: AuraNotificationListenerService? = null
             private set
@@ -208,6 +225,35 @@ class AuraNotificationListenerService : NotificationListenerService() {
                     isGroupSummary = isGroupSummary,
                     isGroupConversation = isGroupConv
                 )
+            // Capture RemoteInput reply handle + context for Instagram, Telegram, SMS, Messenger, WhatsApp etc.
+            val genericReplyHandle = extractReplyActionHandle(sbn.key, notification)
+            val isDirectMessageApp = isWhatsApp || pkg.contains("instagram", true) ||
+                pkg.contains("telegram", true) || pkg.contains("messenger", true) ||
+                pkg.contains("orca", true) || pkg.contains("snapchat", true) ||
+                pkg.contains("mms", true) || pkg.contains("messaging", true)
+            if (isDirectMessageApp && (genericReplyHandle != null || !isGroupConv)) {
+                WhatsAppAutoReplyManager.recordLatestIncomingNotification(
+                    context = applicationContext,
+                    notificationKey = sbn.key,
+                    packageName = pkg,
+                    appLabel = extractedItem.appName,
+                    rawTitle = rawTitle,
+                    rawText = messageBody,
+                    conversationTitle = conversationTitle?.trim(),
+                    isGroupConversationExtra = isGroupConv,
+                    isGroupSummary = isGroupSummary,
+                    replyHandle = genericReplyHandle
+                )
+                _latestBrowserAlert.value = BrowserIncomingAlert(
+                    key = extractedItem.key,
+                    appName = extractedItem.appName,
+                    packageName = extractedItem.packageName,
+                    sender = extractedItem.resolvedSender(),
+                    text = extractedItem.resolvedBody().take(160),
+                    timestampMs = System.currentTimeMillis(),
+                    hasReplyAction = genericReplyHandle != null
+                )
+            }
             VoiceDiagnostics.logNotificationEvent(
                 "received",
                 "svc key=${extractedItem.key} pkg=${extractedItem.packageName} sender=${extractedItem.resolvedSender()}"

@@ -90,27 +90,36 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
             enabledInSettings -> Triple(Amber, "Not running", "The service is on but Android hasn't started it. Turn it off and on again.")
             else -> Triple(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), "Not allowed", "Grant the permissions below to use it")
         }
-        Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            shadowElevation = 2.5.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000))
+        ) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
-                    Icon(com.example.gemini.ui.icons.AuraIcons.TouchTap, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(28.dp))
+                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                    Icon(com.example.gemini.ui.icons.AuraIcons.TouchTap, null, tint = com.example.gemini.ui.icons.AuraIcons.Ink, modifier = Modifier.size(24.dp))
                 }
-                Spacer(Modifier.width(14.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text(subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f))
+                    Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+                    Text(subtitle, fontSize = 12.sp, color = Color(0xFF71717A))
                 }
             }
         }
 
-        Surface(shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.error.copy(alpha = 0.08f)) {
-            Row(Modifier.padding(14.dp)) {
-                Icon(Icons.Outlined.WarningAmber, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(20.dp))
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color(0xFFF6F6F4),
+            border = BorderStroke(0.6.dp, Color(0x12000000))
+        ) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.WarningAmber, null, tint = Color(0xFF111111), modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    "This gives AI agents full control of your phone: they can read everything on screen (including messages and passwords " +
-                        "you can see), tap, type and open or uninstall apps. Only allow it if you trust the agents you connect, and review what they do.",
-                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.8f)
+                    "Grants screen read, tap, type, and app control to connected AI agents.",
+                    fontSize = 12.sp,
+                    color = Color(0xFF52525B)
                 )
             }
         }

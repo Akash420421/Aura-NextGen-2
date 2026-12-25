@@ -311,6 +311,19 @@ fun BrowserScreen(
         } else if (activeTab?.webView?.canGoBack() == true) {
             activeTab.webView?.goBack()
         } else {
+            activeTab?.webView?.clearFocus()
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+            runCatching {
+                val act = context as? Activity
+                val decor = act?.window?.decorView
+                if (act != null && decor != null) {
+                    androidx.core.view.WindowInsetsControllerCompat(act.window, decor)
+                        .hide(androidx.core.view.WindowInsetsCompat.Type.ime())
+                    val imm = context.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                    imm?.hideSoftInputFromWindow(decor.windowToken, 0)
+                }
+            }
             onClose()
         }
     }
@@ -918,6 +931,80 @@ fun BrowserScreen(
                         }
                         // A page alert/confirm/prompt the tab is waiting on
                         com.example.gemini.ui.browser.mcp.BrowserJsDialogCard(tab)
+                    }
+                }
+            }
+
+            // Live in-browser notification pill for WhatsApp / Instagram / DM alerts
+            val browserAlert by com.example.gemini.data.automation.AuraNotificationListenerService.latestBrowserAlert.collectAsState()
+            val activeAlert = browserAlert?.takeIf { isVisible && System.currentTimeMillis() - it.timestampMs < 10_000L }
+            LaunchedEffect(activeAlert?.key, activeAlert?.timestampMs) {
+                if (activeAlert != null) {
+                    kotlinx.coroutines.delay(8_000L)
+                    if (com.example.gemini.data.automation.AuraNotificationListenerService.latestBrowserAlert.value?.key == activeAlert.key) {
+                        com.example.gemini.data.automation.AuraNotificationListenerService.clearBrowserAlert()
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = activeAlert != null,
+                enter = fadeIn() + slideInVertically { -it },
+                exit = fadeOut() + slideOutVertically { -it },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .zIndex(200f)
+            ) {
+                activeAlert?.let { alert ->
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = Color.White,
+                        shadowElevation = 6.dp,
+                        border = BorderStroke(0.6.dp, Color(0x16000000)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                Icons.Outlined.Notifications,
+                                contentDescription = null,
+                                tint = Color(0xFF111111),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = "${alert.appName} · ${alert.sender}",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color(0xFF111111),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (alert.text.isNotBlank()) {
+                                    Text(
+                                        text = alert.text,
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF52525B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = { com.example.gemini.data.automation.AuraNotificationListenerService.clearBrowserAlert() },
+                                modifier = Modifier.size(26.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Dismiss notification",
+                                    tint = Color(0xFF71717A),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

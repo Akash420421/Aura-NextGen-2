@@ -85,7 +85,7 @@ fun ContactsScreen(
                 Icon(
                     Icons.Outlined.Search,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
+                    tint = Color(0xFF9E9E9E),
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
@@ -109,7 +109,7 @@ fun ContactsScreen(
                             color = MaterialTheme.colorScheme.onSurface,
                             fontSize = 13.5.sp
                         ),
-                        cursorBrush = SolidColor(AppColors.accentTeal),
+                        cursorBrush = SolidColor(Color(0xFF111111)),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -165,10 +165,10 @@ fun ContactsScreen(
                     items(filteredContacts, key = { it.id }) { contact ->
                         Surface(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = cardBg,
-                            border = cardBorder,
-                            shadowElevation = 1.dp
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White,
+                            border = BorderStroke(0.6.dp, Color(0x12000000)),
+                            shadowElevation = 2.dp
                         ) {
                             Row(
                                 modifier = Modifier
@@ -176,23 +176,23 @@ fun ContactsScreen(
                                     .padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                // Avatar with initial
+                                // Monochrome Avatar with initial
                                 Box(
                                     modifier = Modifier
-                                        .size(44.dp)
+                                        .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(AppColors.accentTeal.copy(alpha = 0.15f)),
+                                        .background(Color(0xFFF2F2F0)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = contact.name.take(1).uppercase(),
-                                        fontSize = 18.sp,
+                                        fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = AppColors.accentTeal
+                                        color = Color(0xFF111111)
                                     )
                                 }
 
-                                Spacer(modifier = Modifier.width(14.dp))
+                                Spacer(modifier = Modifier.width(12.dp))
 
                                 // Contact Details
                                 Column(modifier = Modifier.weight(1f)) {
@@ -204,18 +204,18 @@ fun ContactsScreen(
                                             text = contact.name,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = Color(0xFF111111)
                                         )
                                         if (contact.autoReplyEnabled) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = AppColors.accentTeal.copy(alpha = 0.14f)
+                                                color = Color(0xFFF2F2F0)
                                             ) {
                                                 Text(
                                                     text = "Auto-Reply",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = AppColors.accentTeal,
+                                                    color = Color(0xFF111111),
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -224,7 +224,7 @@ fun ContactsScreen(
                                     Text(
                                         text = contact.number,
                                         fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = Color(0xFF71717A)
                                     )
 
                                     if (contact.aliases.isNotEmpty()) {
@@ -233,21 +233,16 @@ fun ContactsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(
-                                                text = "Nicknames: ",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                            )
                                             contact.aliases.forEach { alias ->
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = AppColors.accentIndigo.copy(alpha = 0.12f)
+                                                    color = Color(0xFFF4F4F2)
                                                 ) {
                                                     Text(
                                                         text = alias,
                                                         fontSize = 11.sp,
                                                         fontWeight = FontWeight.Medium,
-                                                        color = AppColors.accentIndigo,
+                                                        color = Color(0xFF3A3D42),
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                     )
                                                 }
@@ -348,74 +343,84 @@ private fun ContactEditDialog(
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            border = BorderStroke(0.6.dp, Color(0x14000000)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(22.dp)
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = if (initial == null) "Add Voice Contact" else "Edit Contact",
-                    fontSize = 18.sp,
+                    text = if (initial == null) "Add Contact" else "Edit Contact",
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = "Aura will use this to call or send WhatsApp messages.",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    color = Color(0xFF111111)
                 )
 
-                Spacer(modifier = Modifier.height(16.dp))
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = Color(0xFF111111),
+                    unfocusedBorderColor = Color(0xFFE4E4E7),
+                    focusedLabelColor = Color(0xFF111111),
+                    cursorColor = Color(0xFF111111)
+                )
 
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Contact Name (e.g. Akash Sharma)") },
+                    label = { Text("Name", fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    textStyle = TextStyle(fontSize = 13.5.sp),
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedTextField(
                     value = number,
                     onValueChange = { number = it },
-                    label = { Text("Phone Number (e.g. +91XXXXXXXXXX)") },
+                    label = { Text("Phone number", fontSize = 12.sp) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    textStyle = TextStyle(fontSize = 13.5.sp),
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                Spacer(modifier = Modifier.height(10.dp))
 
                 OutlinedTextField(
                     value = aliasesText,
                     onValueChange = { aliasesText = it },
-                    label = { Text("Nicknames / Aliases (comma-separated)") },
-                    placeholder = { Text("Bhai, Bhaiya, Akash, Bro") },
+                    label = { Text("Nicknames (comma-separated)", fontSize = 12.sp) },
+                    singleLine = true,
                     shape = RoundedCornerShape(12.dp),
+                    colors = fieldColors,
+                    textStyle = TextStyle(fontSize = 13.5.sp),
                     modifier = Modifier.fillMaxWidth()
                 )
-
-                Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(checked = isWhatsApp, onCheckedChange = { isWhatsApp = it })
-                    Text("WhatsApp Enabled", fontSize = 13.sp)
+                    Checkbox(
+                        checked = isWhatsApp,
+                        onCheckedChange = { isWhatsApp = it },
+                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                    )
+                    Text("WhatsApp", fontSize = 13.sp, color = Color(0xFF111111))
 
-                    Spacer(modifier = Modifier.width(16.dp))
+                    Spacer(modifier = Modifier.width(12.dp))
 
-                    Checkbox(checked = isPhone, onCheckedChange = { isPhone = it })
-                    Text("Direct Call", fontSize = 13.sp)
+                    Checkbox(
+                        checked = isPhone,
+                        onCheckedChange = { isPhone = it },
+                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                    )
+                    Text("Direct call", fontSize = 13.sp, color = Color(0xFF111111))
                 }
 
                 Row(
@@ -425,26 +430,18 @@ private fun ContactEditDialog(
                     Checkbox(
                         checked = autoReplyEnabled,
                         onCheckedChange = { autoReplyEnabled = it },
-                        enabled = isWhatsApp
+                        enabled = isWhatsApp,
+                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
                     )
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Allow Direct WhatsApp Auto-Reply", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                        Text(
-                            "Auto-replies via notifications without asking (groups & OTPs still confirm first)",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
+                    Text("Direct WhatsApp auto-reply", fontSize = 13.sp, color = Color(0xFF111111))
                 }
 
-                Spacer(modifier = Modifier.height(18.dp))
-
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                     horizontalArrangement = Arrangement.End
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("Cancel")
+                        Text("Cancel", color = Color(0xFF52525B))
                     }
                     Spacer(modifier = Modifier.width(8.dp))
                     Button(
@@ -453,11 +450,11 @@ private fun ContactEditDialog(
                             val aliasesList = aliasesText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                             onSave(name, number, aliasesList, isWhatsApp, isPhone, autoReplyEnabled)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = AppColors.accentTeal),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),
                         enabled = name.isNotBlank() && number.isNotBlank()
                     ) {
-                        Text("Save Contact", color = Color.White)
+                        Text("Save", color = Color.White)
                     }
                 }
             }

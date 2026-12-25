@@ -466,7 +466,8 @@ fun SettingsDialog(
             SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
-            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS -> false
+            SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS,
+            SettingsSection.TEAMS, SettingsSection.HOME_SCREEN, SettingsSection.JARVIS_WAKE -> false
             else -> true
         }
     }
@@ -1310,18 +1311,16 @@ private fun MainSettingsMenu(
                 )
             ),
             SettingsCategoryGroup(
-                title = "Voice, Teams & Alerts",
+                title = "Voice & Alerts",
                 items = listOf(
                     row(SettingsSection.JARVIS, AuraIcons.AuraVoice, AuraIcons.Ink, if (jarvisOn) "On" else "Off"),
-                    row(SettingsSection.TEAMS, AuraIcons.Teams, AuraIcons.Ink),
                     row(SettingsSection.NOTIFICATIONS, AuraIcons.Bell, AuraIcons.Ink)
                 )
             ),
             SettingsCategoryGroup(
-                title = "Appearance & Experience",
+                title = "Appearance",
                 items = listOf(
-                    row(SettingsSection.APPEARANCE, AuraIcons.Appearance, AuraIcons.Ink),
-                    row(SettingsSection.HOME_SCREEN, AuraIcons.HomeScreen, AuraIcons.Ink)
+                    row(SettingsSection.APPEARANCE, AuraIcons.Appearance, AuraIcons.Ink)
                 )
             ),
             SettingsCategoryGroup(
@@ -1997,10 +1996,10 @@ private fun TermuxApiSubScreen(cardBg: Color, cardBorder: BorderStroke) {
 private fun AppearanceGroupLabel(text: String) {
     Text(
         text = text,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.SemiBold,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp)
+        fontSize = 13.5.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color(0xFF1A1C1F),
+        modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
     )
 }
 
@@ -2066,517 +2065,10 @@ private fun AppearanceSubScreen(
             AuraCustomFontCard(cardBg = cardBg, cardBorder = cardBorder)
         }
 
-        AppearanceGroupLabel("Chat & Navigation")
-
-        // Group Chats By Workspace Switch
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier
-                .fillMaxWidth()
-                .searchableSetting(
-                    SettingsSection.APPEARANCE,
-                    "Group Chats by Workspace",
-                    hint = "Categorize chat history in drawer under workspace folders matching repository paths",
-                    keywords = "folders drawer project workspace",
-                    jarvis = "group_chats_by_workspace"
-                )
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                    Text(
-                        text = "Group Chats by Workspace",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "Categorize chat history in drawer under workspace folders matching repository paths",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-                Switch(
-                    checked = groupChatsByWorkspace,
-                    onCheckedChange = onToggleGroupChatsByWorkspace,
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = ClaudeTerracotta
-                    )
-                )
-            }
-        }
-
-        // Group Agent Steps Switch: runs of a reply's thinking and tool calls fold into one progress pill
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier.searchableSetting(
-                SettingsSection.APPEARANCE,
-                "Group Agent Steps",
-                hint = "Runs of thinking and tool calls fold into one progress pill",
-                keywords = "fold collapse tool calls pill",
-                jarvis = "group_agent_steps"
-            ).fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().toggleRowSemantics(groupAgentSteps, onToggleGroupAgentSteps),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Group Agent Steps",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Runs of thinking and tool calls fold into one progress pill",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Switch(
-                        checked = groupAgentSteps,
-                        modifier = Modifier.mergedIntoRow(),
-                        onCheckedChange = onToggleGroupAgentSteps,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
-                        )
-                    )
-                }
-                if (groupAgentSteps) {
-                    Spacer(modifier = Modifier.height(12.dp))
-                    Text(
-                        text = "Fold after steps in a row",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.searchableSetting(
-                            SettingsSection.APPEARANCE,
-                            "Fold after steps in a row",
-                            keywords = "group agent minimum pill",
-                            jarvis = "group_steps_min"
-                        ).fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        (1..6).forEach { n ->
-                            val isSelected = groupStepsMin == n
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .a11yMinTouchTarget(LocalTalkBackOn.current)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .selectable(selected = isSelected, role = Role.RadioButton) { onSetGroupStepsMin(n) },
-                                shape = RoundedCornerShape(8.dp),
-                                color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-                            ) {
-                                Box(
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "$n+",
-                                        fontSize = 11.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Message Stats Switch: token, cache and time stats under each reply
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column {
-                Row(
-                    modifier = Modifier
-                        .searchableSetting(
-                            SettingsSection.APPEARANCE,
-                            "Show Message Stats",
-                            hint = "Token counts, cache percentage and time under each reply",
-                            keywords = "tokens usage time",
-                            jarvis = "show_message_stats"
-                        )
-                        .fillMaxWidth()
-                        .padding(16.dp)
-                        .toggleRowSemantics(showMessageStats, onToggleShowMessageStats),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Show Message Stats",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Token counts, cache percentage and time under each reply",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Switch(
-                        checked = showMessageStats,
-                        modifier = Modifier.mergedIntoRow(),
-                        onCheckedChange = onToggleShowMessageStats,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
-                        )
-                    )
-                }
-
-                val showReplyCost by com.example.gemini.data.preferences.ReplyCostSetting.show.collectAsState()
-                val setReplyCost: (Boolean) -> Unit = { com.example.gemini.data.preferences.ReplyCostSetting.set(it) }
-                HorizontalDivider(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
-                )
-                Row(
-                    modifier = Modifier
-                        .searchableSetting(
-                            SettingsSection.APPEARANCE,
-                            "Show reply cost",
-                            hint = "What each reply cost when the agent reports usage",
-                            keywords = "price money dollars reply"
-                        )
-                        .fillMaxWidth()
-                        .alpha(if (showMessageStats) 1f else 0.45f)
-                        .padding(start = 28.dp, end = 16.dp, top = 12.dp, bottom = 12.dp)
-                        .toggleRowSemantics(showReplyCost, setReplyCost, enabled = showMessageStats),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                        Text(
-                            text = "Show reply cost",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "What each reply cost when the agent reports usage",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                        )
-                    }
-                    Switch(
-                        checked = showReplyCost,
-                        enabled = showMessageStats,
-                        modifier = Modifier.mergedIntoRow(),
-                        onCheckedChange = setReplyCost,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = ClaudeTerracotta
-                        )
-                    )
-                }
-            }
-        }
+        AppearanceGroupLabel("Navigation")
 
         // Jump-to-bottom button: single compact row opening its customization dialog
-        JumpButtonSettingRow(cardBg = cardBg, cardBorder = cardBorder)
-
-        // Chat Header Icons Card: shortcut buttons in the chat's top bar, next to the project
-        ChatHeaderIconsCard(
-            items = chatHeaderItems,
-            cardBg = cardBg,
-            cardBorder = cardBorder,
-            onSetItems = onSetChatHeaderItems
-        )
-
-        // Floating App Switcher Card
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = cardBg,
-            border = cardBorder,
-            modifier = Modifier
-                .fillMaxWidth()
-                .searchableSetting(
-                    SettingsSection.APPEARANCE,
-                    "Floating App Switcher",
-                    hint = "The floating pill across the whole app for switching between Chat, IDE, Terminal, Browser and Notes.",
-                    keywords = "pill dock floating bar orientation collapse"
-                )
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Floating App Switcher",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "The floating pill across the whole app for switching between Chat, IDE, Terminal, Browser and Notes. Choose its layout, items and their order.",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Layout Orientation Selector
-                Text(
-                    text = "Layout Orientation",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    val isVert = floatingSwitcherOrientation.equals("VERTICAL", ignoreCase = true)
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSetFloatingSwitcherOrientation("VERTICAL") },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (isVert) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Outlined.ExpandLess, contentDescription = null, tint = if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Vertical", fontSize = 12.sp, fontWeight = if (isVert) FontWeight.Bold else FontWeight.Normal, color = if (isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onSetFloatingSwitcherOrientation("HORIZONTAL") },
-                        shape = RoundedCornerShape(10.dp),
-                        color = if (!isVert) ClaudeTerracotta.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(1.dp, if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(Icons.Outlined.ChevronRight, contentDescription = null, tint = if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f), modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Horizontal", fontSize = 12.sp, fontWeight = if (!isVert) FontWeight.Bold else FontWeight.Normal, color = if (!isVert) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Auto-Collapse Timeout Selector
-                Text(
-                    text = "Auto-Collapse Timeout",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = "Automatically collapses into a small arrow handle after inactivity",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                val timeouts = listOf(0 to "Never", 3 to "3s", 5 to "5s", 10 to "10s", 15 to "15s")
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    timeouts.forEach { (sec, label) ->
-                        val isSelected = floatingSwitcherAutoCollapseSec == sec
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onSetFloatingSwitcherAutoCollapseSec(sec) },
-                            shape = RoundedCornerShape(8.dp),
-                            color = if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (isSelected) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.15f))
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    fontSize = 11.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) Color.White else MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
-                // Customize Items Order & Visibility
-                Text(
-                    text = "Customize Icons & Order",
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-
-                val allAvailable = listOf("chat", "ide", "terminal", "browser", "notes", "files")
-                val currentItems = floatingSwitcherItems.toMutableList()
-                val displayedList = currentItems + allAvailable.filterNot { currentItems.contains(it) }
-
-                displayedList.forEach { itemId ->
-                    val isEnabled = currentItems.contains(itemId)
-                    val itemLabel = when (itemId) {
-                        "chat" -> "Chat"
-                        "ide" -> "IDE (Code Editor)"
-                        "terminal" -> "Terminal"
-                        "browser" -> "Web Browser"
-                        "notes" -> "Notes & To-dos"
-                        "files" -> "Files (file explorer)"
-                        else -> itemId
-                    }
-                    val itemIcon = when (itemId) {
-                        "chat" -> Icons.Outlined.ChatBubbleOutline
-                        "ide" -> Icons.Outlined.Code
-                        "terminal" -> Icons.Outlined.Terminal
-                        "browser" -> Icons.Outlined.Language
-                        "notes" -> Icons.Outlined.EditNote
-                        "files" -> Icons.Outlined.FolderOpen
-                        else -> Icons.Outlined.ChatBubbleOutline
-                    }
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 3.dp),
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
-                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(
-                                    checked = isEnabled,
-                                    onCheckedChange = { checked ->
-                                        val updated = if (checked) {
-                                            currentItems + itemId
-                                        } else {
-                                            if (currentItems.size > 1) currentItems.filter { it != itemId } else currentItems
-                                        }
-                                        onSetFloatingSwitcherItems(updated)
-                                    },
-                                    colors = CheckboxDefaults.colors(checkedColor = ClaudeTerracotta),
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Icon(itemIcon, contentDescription = null, tint = if (isEnabled) ClaudeTerracotta else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f), modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = itemLabel,
-                                    fontSize = 12.sp,
-                                    color = if (isEnabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                                )
-                            }
-
-                            if (isEnabled) {
-                                val itemOrderIndex = currentItems.indexOf(itemId)
-                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    IconButton(
-                                        onClick = {
-                                            if (itemOrderIndex > 0) {
-                                                val copy = currentItems.toMutableList()
-                                                val temp = copy[itemOrderIndex]
-                                                copy[itemOrderIndex] = copy[itemOrderIndex - 1]
-                                                copy[itemOrderIndex - 1] = temp
-                                                onSetFloatingSwitcherItems(copy)
-                                            }
-                                        },
-                                        enabled = itemOrderIndex > 0,
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.ExpandLess, contentDescription = "Move Up", modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            if (itemOrderIndex < currentItems.size - 1) {
-                                                val copy = currentItems.toMutableList()
-                                                val temp = copy[itemOrderIndex]
-                                                copy[itemOrderIndex] = copy[itemOrderIndex + 1]
-                                                copy[itemOrderIndex + 1] = temp
-                                                onSetFloatingSwitcherItems(copy)
-                                            }
-                                        },
-                                        enabled = itemOrderIndex < currentItems.size - 1,
-                                        modifier = Modifier.size(26.dp)
-                                    ) {
-                                        Icon(Icons.Outlined.ExpandMore, contentDescription = "Move Down", modifier = Modifier.size(16.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                // Reset Position Button
-                OutlinedButton(
-                    onClick = onResetFloatingSwitcherPosition,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ClaudeTerracotta)
-                ) {
-                    Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Reset Screen Position to Right-Center", fontSize = 12.sp)
-                }
-            }
-        }
+        JumpButtonSettingRow(cardBg = Color.White, cardBorder = BorderStroke(0.6.dp, Color(0x12000000)))
     }
 }
 
@@ -2604,9 +2096,10 @@ private fun JumpButtonSettingRow(
     }
 
     Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = cardBg,
-        border = cardBorder,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 2.5.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
         modifier = Modifier
             .searchableSetting(
                 SettingsSection.APPEARANCE,
@@ -2615,13 +2108,13 @@ private fun JumpButtonSettingRow(
                 keywords = "scroll bottom arrow opacity fade position left right center gap height"
             )
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(20.dp))
             .clickable(role = Role.Button) { showDialog = true }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
@@ -2631,7 +2124,7 @@ private fun JumpButtonSettingRow(
                 Icon(
                     imageVector = Icons.Default.ArrowDownward,
                     contentDescription = null,
-                    tint = ClaudeTerracotta,
+                    tint = Color(0xFF111111),
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -2639,15 +2132,15 @@ private fun JumpButtonSettingRow(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Jump-to-bottom button",
-                    fontSize = 13.5.sp,
+                    fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = Color(0xFF111111)
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = summary,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    fontSize = 12.sp,
+                    color = Color(0xFF71717A),
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2655,7 +2148,7 @@ private fun JumpButtonSettingRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                tint = Color(0xFF9E9E9E),
                 modifier = Modifier.size(20.dp)
             )
         }

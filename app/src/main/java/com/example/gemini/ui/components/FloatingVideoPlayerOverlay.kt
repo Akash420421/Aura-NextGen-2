@@ -12,6 +12,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,8 +33,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import com.example.gemini.data.media.YouTubeMediaSessionManager
-import com.example.gemini.theme.ClaudeTerracotta
-import com.example.gemini.theme.isAppInDarkTheme
 import kotlin.math.roundToInt
 
 /**
@@ -61,12 +61,11 @@ fun FloatingVideoPlayerOverlay(
     val screenHeightPx = with(density) { configuration.screenHeightDp.dp.toPx() }
 
     var offsetX by remember { mutableStateOf(screenWidthPx - with(density) { 68.dp.toPx() }) }
-    var offsetY by remember { mutableStateOf(screenHeightPx * 0.25f) }
+    var offsetY by remember { mutableStateOf(screenHeightPx - with(density) { 184.dp.toPx() }) }
 
-    val isDark = isAppInDarkTheme()
-    val bgColor = com.example.gemini.theme.AppColors.card
-    val borderColor = com.example.gemini.theme.AppColors.border
-    val contentColor = com.example.gemini.theme.AppColors.onBackground
+    val bgColor = Color.White
+    val borderColor = Color(0x16000000)
+    val contentColor = Color(0xFF111111)
 
     Box(
         modifier = modifier
@@ -76,9 +75,10 @@ fun FloatingVideoPlayerOverlay(
         Box(
             modifier = Modifier
                 .offset {
+                    val cardWidthPx = with(density) { if (isExpanded) 316.dp.toPx() else 56.dp.toPx() }
                     IntOffset(
-                        x = offsetX.roundToInt().coerceIn(16, (screenWidthPx - with(density) { if (isExpanded) 290.dp.toPx() else 56.dp.toPx() }).toInt().coerceAtLeast(16)),
-                        y = offsetY.roundToInt().coerceIn(40, (screenHeightPx - with(density) { 120.dp.toPx() }).toInt().coerceAtLeast(40))
+                        x = offsetX.roundToInt().coerceIn(16, (screenWidthPx - cardWidthPx).toInt().coerceAtLeast(16)),
+                        y = offsetY.roundToInt().coerceIn(48, (screenHeightPx - with(density) { 130.dp.toPx() }).toInt().coerceAtLeast(48))
                     )
                 }
                 .pointerInput(isExpanded) {
@@ -90,14 +90,14 @@ fun FloatingVideoPlayerOverlay(
                 }
         ) {
             if (!isExpanded) {
-                // Compact Floating Circle Button
+                // Compact Floating Circle Button — dark fallback so white Play/Pause icon is always crisp
                 Surface(
                     onClick = { isExpanded = true },
                     shape = CircleShape,
-                    color = bgColor,
-                    border = BorderStroke(1.5.dp, Color(0xFFFF0000).copy(alpha = 0.85f)),
-                    shadowElevation = 8.dp,
-                    modifier = Modifier.size(50.dp)
+                    color = Color(0xFF18181B),
+                    border = BorderStroke(1.2.dp, Color.White.copy(alpha = 0.25f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
@@ -112,15 +112,13 @@ fun FloatingVideoPlayerOverlay(
                                     .fillMaxSize()
                                     .clip(CircleShape)
                             )
-                            // Translucent dark veil
                             Box(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .background(Color.Black.copy(alpha = 0.45f))
+                                    .background(Color.Black.copy(alpha = 0.42f))
                             )
                         }
 
-                        // Central Play/Pause badge
                         Icon(
                             imageVector = if (activeState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                             contentDescription = if (activeState.isPlaying) "Pause" else "Play",
@@ -128,43 +126,43 @@ fun FloatingVideoPlayerOverlay(
                             modifier = Modifier.size(22.dp)
                         )
 
-                        // Small YouTube Red Dot Indicator
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(3.dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFFF0000))
-                        )
+                        if (activeState.isPlaying) {
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.TopEnd)
+                                    .padding(4.dp)
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFEF4444))
+                            )
+                        }
                     }
                 }
             } else {
-                // Expanded Glassmorphic Control Card
+                // Clean monochrome floating media bar with Previous / -10s / Play-Pause / +10s / Next
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = bgColor.copy(alpha = 0.96f),
-                    border = BorderStroke(1.dp, borderColor),
-                    shadowElevation = 10.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    color = bgColor.copy(alpha = 0.98f),
+                    border = BorderStroke(0.6.dp, borderColor),
+                    shadowElevation = 8.dp,
                     modifier = Modifier
-                        .width(280.dp)
+                        .width(304.dp)
                         .wrapContentHeight()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(10.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Mini Video Thumbnail
                             Box(
                                 modifier = Modifier
-                                    .size(width = 44.dp, height = 28.dp)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(Color.Black),
+                                    .size(width = 40.dp, height = 26.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFF18181B)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (!activeState.thumbnailUrl.isNullOrBlank()) {
@@ -178,15 +176,14 @@ fun FloatingVideoPlayerOverlay(
                                     Icon(
                                         imageVector = Icons.Filled.PlayArrow,
                                         contentDescription = null,
-                                        tint = Color(0xFFFF0000),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = Color.White,
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
 
                             Spacer(modifier = Modifier.width(8.dp))
 
-                            // Title and Time info
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = activeState.title,
@@ -201,41 +198,38 @@ fun FloatingVideoPlayerOverlay(
                                 Text(
                                     text = "$posFormatted / $durFormatted",
                                     fontSize = 11.sp,
-                                    color = contentColor.copy(alpha = 0.65f)
+                                    color = Color(0xFF71717A)
                                 )
                             }
 
-                            // Header actions: Collapse & Close
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                // Collapse Button
                                 IconButton(
                                     onClick = { isExpanded = false },
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(26.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.ExpandLess,
                                         contentDescription = "Collapse",
-                                        tint = contentColor.copy(alpha = 0.6f),
-                                        modifier = Modifier.size(16.dp)
+                                        tint = Color(0xFF52525B),
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
 
-                                // Close / Stop Playback Button
                                 IconButton(
                                     onClick = {
                                         isExpanded = false
                                         YouTubeMediaSessionManager.release()
                                     },
-                                    modifier = Modifier.size(24.dp)
+                                    modifier = Modifier.size(26.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
                                         contentDescription = "Stop & Close",
-                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.75f),
-                                        modifier = Modifier.size(14.dp)
+                                        tint = Color(0xFF52525B),
+                                        modifier = Modifier.size(15.dp)
                                     )
                                 }
                             }
@@ -243,27 +237,37 @@ fun FloatingVideoPlayerOverlay(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Controls Row: Play/Pause, Seek Back/Forward
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.Center,
+                            horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Seek -10s
+                            IconButton(
+                                onClick = { YouTubeMediaSessionManager.previous() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipPrevious,
+                                    contentDescription = "Previous",
+                                    tint = Color(0xFF111111),
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+
                             OutlinedButton(
                                 onClick = {
                                     val newPos = (activeState.positionMs - 10000L).coerceAtLeast(0L)
                                     YouTubeMediaSessionManager.seekTo(newPos)
                                 },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.8.dp, Color(0xFFE4E4E7)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF111111)),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {
-                                Text("-10s", fontSize = 11.sp)
+                                Text("-10s", fontSize = 11.sp, fontWeight = FontWeight.Medium)
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            // Play / Pause Toggle
                             FilledIconButton(
                                 onClick = {
                                     if (activeState.isPlaying) {
@@ -273,30 +277,43 @@ fun FloatingVideoPlayerOverlay(
                                     }
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = if (activeState.isPlaying) Color(0xFFFF0000) else ClaudeTerracotta
+                                    containerColor = Color(0xFF111111),
+                                    contentColor = Color.White
                                 ),
-                                modifier = Modifier.size(34.dp)
+                                modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = if (activeState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (activeState.isPlaying) "Pause" else "Play",
                                     tint = Color.White,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
 
-                            Spacer(modifier = Modifier.width(10.dp))
-
-                            // Seek +10s
                             OutlinedButton(
                                 onClick = {
                                     val newPos = (activeState.positionMs + 10000L).coerceAtMost(activeState.durationMs.coerceAtLeast(0L))
                                     YouTubeMediaSessionManager.seekTo(newPos)
                                 },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(0.8.dp, Color(0xFFE4E4E7)),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF111111)),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {
-                                Text("+10s", fontSize = 11.sp)
+                                Text("+10s", fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                            }
+
+                            IconButton(
+                                onClick = { YouTubeMediaSessionManager.next() },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SkipNext,
+                                    contentDescription = "Next",
+                                    tint = Color(0xFF111111),
+                                    modifier = Modifier.size(22.dp)
+                                )
                             }
                         }
                     }

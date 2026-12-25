@@ -63,26 +63,54 @@ fun AdbConnectScreen(cardBg: Color, cardBorder: BorderStroke) {
 @Composable
 private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: BorderStroke) {
     val modes = DeviceAccess.Mode.entries
-    Card(shape = RoundedCornerShape(16.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 2.5.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000))
+    ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("How Aura AI reaches this phone", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                modes.forEachIndexed { i, m ->
-                    SegmentedButton(
-                        selected = m == mode,
+            Text("Connection mode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0xFFF3F3F1))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                modes.forEach { m ->
+                    val selected = m == mode
+                    Surface(
                         onClick = { DeviceAccess.setMode(m) },
-                        shape = SegmentedButtonDefaults.itemShape(i, modes.size)
-                    ) { Text(m.label) }
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (selected) Color.White else Color.Transparent,
+                        shadowElevation = if (selected) 1.5.dp else 0.dp,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                m.label,
+                                fontSize = 13.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) Color(0xFF111111) else Color(0xFF71717A)
+                            )
+                        }
+                    }
                 }
             }
-            Hint(
+            Text(
                 when (mode) {
-                    DeviceAccess.Mode.ADB -> "adb over Wireless debugging: pair once, then Aura AI connects by itself. Runs as the shell user."
-                    DeviceAccess.Mode.SHIZUKU -> "Through the Shizuku app, as the shell user (or root when Shizuku runs as root). No Wireless debugging pairing."
-                    DeviceAccess.Mode.ROOT -> "Through the phone's su (Magisk, KernelSU, APatch), as root. For rooted phones only."
-                }
+                    DeviceAccess.Mode.ADB -> "Wireless debugging (shell user)."
+                    DeviceAccess.Mode.SHIZUKU -> "Via Shizuku app (no pairing)."
+                    DeviceAccess.Mode.ROOT -> "Via su (rooted phones only)."
+                },
+                fontSize = 12.sp,
+                color = Color(0xFF71717A)
             )
-            Hint("Android Automation uses the mode picked here. In the terminal, any mode you set up can be used directly (adb, rish, su -c).")
         }
     }
 }

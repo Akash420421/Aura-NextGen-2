@@ -847,6 +847,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun startSession(context: Context, skipEnrollmentCheck: Boolean = false) {
         if (isLive()) return
+        // Exclusive single-mic guarantee: end any active Voice Call before opening Live Voice mic
+        if (com.example.gemini.data.voice.AgyVoiceCall.state.value.inCall) {
+            Log.i(TAG, "Ending active AgyVoiceCall before starting Live Voice (no dual-mic).")
+            com.example.gemini.data.voice.AgyVoiceCall.end()
+        }
         val app = context.applicationContext
         appContext = app
         val hasMic = ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
@@ -1096,7 +1101,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         ws.connect(scope)
     }
 
-    fun stopSession(preservePendingAccessibility: Boolean = false) {
+    private val handoffHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    private fun handoffMicToVoiceCall(ctx: Context, minimized: Boolean) {
+        val appCtx = ctx.applicationContext
+        handoffHandler.postDelayed({
+            // Stop Live Voice AND keep Vosk wake-word paused so AgyVoiceCall has exclusive mic ownership
+            stopSession(pauseWakeWord = true)
+            handoffHandler.postDelayed({
+                ChatContextBridge.startBackgroundVoiceCallIfPossible(appCtx, minimized = minimized)
+            }, 220L)
+        }, 700L)
+    }
+
+    fun stopSession(preservePendingAccessibility: Boolean = false, pauseWakeWord: Boolean = false) {
         Log.i(TAG, "Stopping live voice session (preservePendingAccessibility=$preservePendingAccessibility)...")
         keepSessionAliveByUser = false
         isPausedByFocusLoss = false
@@ -1152,7 +1170,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         _statusText.value = "Tap to Start"
         _spokenSentence.value = ""
         ChatContextBridge.endVoiceSessionConversation()
-        VoskWakeWordEngine.resumeAfterLiveSession()
+        if (pauseWakeWord) {
+            VoskWakeWordEngine.pauseForLiveSession()
+        } else {
+            VoskWakeWordEngine.resumeAfterLiveSession()
+        }
     }
 
     fun sendScreenFrame(jpegBytes: ByteArray) {
@@ -1243,7 +1265,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
-        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)`, `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`.\n")
+        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
+        sb.append("- Voice Call Control: Switching to Smart Advanced Mode starts Aura Voice Call in the background automatically. Use `voice_call_control(action=...)` to change call voice, language, speed, captions, mute, speaker/earpiece/Bluetooth output, maximize/minimize/end the call, or open Voice Call settings (`open_settings`).\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
         sb.append("- In-Built Browser (Smart Dual-Mode Routing): Tier 1 (Fast Voice API direct): use `open_in_app_browser(url, window_mode)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `close_in_app_browser()` for simple opening, YouTube/music playback, page reading, scrolling, and quick clicks. If the user simply says 'browser open karo' without specifying layout, concisely ask 'Floating small window mein kholun ya fullscreen mein?' before committing (or open directly if they said 'window'/'floating' vs 'fullscreen'). Tier 2 (High-Accuracy Handoff -> 'Browser Control' Chat): for complex/accuracy-critical multi-step workflows (DU SOL/portal logins, math CAPTCHAs, banking forms, course/exam MCQs), call `delegate_browser_task_to_chat(instruction, window_mode='floating')` so the Chat agent executes via DOM refs + verification inside a clean Floating Window while you narrate live progress and CAPTCHA/submit confirmations in Voice. NEVER submit payments, final forms, or uncertain MCQs without explicit user confirmation.\n")
@@ -1252,6 +1275,72 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Memory & Agent Self-Correction: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`, `get_learned_mistakes(context_filter)`, `record_user_correction(context, mistake, avoid_rule)`, `content_studio_action(action, query_or_url, recipe, language)`.\n\n")
 
         sb.append(AuraMemoryV2.getSystemPromptContext(lastUserUtterance))
+        // Live Personal Context Connectors (Location & Calendar) when enabled & permitted
+        val ctxForConnectors = appContext
+        if (ctxForConnectors != null) {
+            if (JarvisPreferences.locationConnectorEnabled.value) {
+                val locLine = runCatching {
+                    val hasFine = androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctxForConnectors, android.Manifest.permission.ACCESS_FINE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    val hasCoarse = androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctxForConnectors, android.Manifest.permission.ACCESS_COARSE_LOCATION
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!hasFine && !hasCoarse) return@runCatching null
+                    val lm = ctxForConnectors.getSystemService(android.location.LocationManager::class.java) ?: return@runCatching null
+                    val best = listOf(
+                        android.location.LocationManager.GPS_PROVIDER,
+                        android.location.LocationManager.NETWORK_PROVIDER,
+                        android.location.LocationManager.PASSIVE_PROVIDER
+                    ).mapNotNull { prov -> runCatching { lm.getLastKnownLocation(prov) }.getOrNull() }
+                        .maxByOrNull { it.time } ?: return@runCatching null
+                    val place = runCatching {
+                        @Suppress("DEPRECATION")
+                        android.location.Geocoder(ctxForConnectors, java.util.Locale.getDefault())
+                            .getFromLocation(best.latitude, best.longitude, 1)
+                            ?.firstOrNull()
+                            ?.let { addr ->
+                                listOfNotNull(addr.subLocality, addr.locality, addr.adminArea, addr.countryName)
+                                    .filter { it.isNotBlank() }
+                                    .distinct()
+                                    .joinToString(", ")
+                            }
+                    }.getOrNull()
+                    if (!place.isNullOrBlank()) "$place (${"%.4f".format(best.latitude)}, ${"%.4f".format(best.longitude)})"
+                    else "${"%.4f".format(best.latitude)}, ${"%.4f".format(best.longitude)}"
+                }.getOrNull()
+                if (!locLine.isNullOrBlank()) {
+                    sb.append("\n### Live Device Location (Location Connector ON)\n- Current approximate location: $locLine. Use this directly when the user asks where they are, weather, or nearby places.\n")
+                }
+            }
+            if (JarvisPreferences.calendarConnectorEnabled.value) {
+                val calLine = runCatching {
+                    val hasCal = androidx.core.content.ContextCompat.checkSelfPermission(
+                        ctxForConnectors, android.Manifest.permission.READ_CALENDAR
+                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                    if (!hasCal) return@runCatching null
+                    val now = System.currentTimeMillis()
+                    val list = mutableListOf<String>()
+                    ctxForConnectors.contentResolver.query(
+                        android.provider.CalendarContract.Events.CONTENT_URI,
+                        arrayOf(android.provider.CalendarContract.Events.TITLE, android.provider.CalendarContract.Events.DTSTART),
+                        "${android.provider.CalendarContract.Events.DTSTART} >= ? AND ${android.provider.CalendarContract.Events.DELETED} = 0",
+                        arrayOf(now.toString()),
+                        "${android.provider.CalendarContract.Events.DTSTART} ASC"
+                    )?.use { c ->
+                        while (c.moveToNext() && list.size < 3) {
+                            val title = c.getString(0).orEmpty().trim()
+                            val start = c.getLong(1)
+                            if (title.isNotBlank()) list += "$title (${java.text.SimpleDateFormat("EEE d MMM h:mm a", java.util.Locale.getDefault()).format(java.util.Date(start))})"
+                        }
+                    }
+                    list.takeIf { it.isNotEmpty() }?.joinToString("; ")
+                }.getOrNull()
+                if (!calLine.isNullOrBlank()) {
+                    sb.append("\n### Upcoming Calendar Events (Calendar Connector ON)\n- $calLine\n")
+                }
+            }
+        }
         sb.append(ChatContextBridge.getActiveChatPromptContext())
         when (_voiceBridgeMode.value) {
             VoiceBridgeMode.ADVANCED -> {
@@ -1833,7 +1922,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "get_device_status", "get_battery_level", "get_battery_status", "check_battery",
         "set_volume", "set_brightness", "set_flashlight", "set_alarm",
         "set_ringer_mode", "read_notifications", "system_action", "set_device_setting",
-        "media_playback_control", "close_in_app_browser",
+        "media_playback_control", "close_in_app_browser", "voice_call_control",
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
         "save_voice_contact", "get_voice_contacts",
         "save_memory", "forget_memory", "recall_memory", "list_memories",
@@ -2468,6 +2557,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val reqModel = args.optString("model", "").trim().takeIf { it.isNotBlank() }
                     // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
                     setVoiceBridgeMode(targetMode, announceToSocket = false, source = "tool", agent = reqAgent, model = reqModel)
+                    val bgCallNote = if (targetMode == VoiceBridgeMode.SMART_ADVANCED) {
+                        appContext?.let { ctx ->
+                            val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
+                            if (ready) {
+                                handoffMicToVoiceCall(ctx, minimized = true)
+                                " Handing off microphone: closing Live Voice Mode and starting Aura Voice Call in background so only one mode uses the mic."
+                            } else {
+                                " Voice Call note: $reason"
+                            }
+                        }.orEmpty()
+                    } else ""
                     val agentLabel = activeAdvancedAgentLabel()
                     JSONObject().apply {
                         put("status", "success")
@@ -2475,7 +2575,105 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         put("advanced_mode", targetMode != VoiceBridgeMode.NORMAL)
                         put("agent", agentLabel)
                         selectedAdvancedModelOverride?.let { put("model", it) }
-                        put("message", buildVoiceBridgeModeDirective(targetMode, agentLabel))
+                        put("message", buildVoiceBridgeModeDirective(targetMode, agentLabel) + bgCallNote)
+                    }
+                }
+
+                "voice_call_control" -> {
+                    val action = args.optString("action", "status").trim().lowercase(Locale.ROOT)
+                    val ctx = appContext ?: return JSONObject().put("status", "error").put("message", "App context not ready.")
+                    val call = com.example.gemini.data.voice.AgyVoiceCall
+                    val prefs = com.example.gemini.data.voice.AgyVoicePreferences
+                    prefs.init(ctx)
+                    when (action) {
+                        "start_background", "start" -> {
+                            val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
+                            if (ready) {
+                                handoffMicToVoiceCall(ctx, minimized = (action == "start_background"))
+                                JSONObject().put("status", "success").put("message", "Switching to Aura Voice Call and closing Live Voice Mode (exclusive single-mic handoff).")
+                            } else {
+                                JSONObject().put("status", "error").put("message", reason)
+                            }
+                        }
+                        "show", "maximize", "open" -> {
+                            call.setMinimized(false)
+                            JSONObject().put("status", "success").put("message", "Opened Voice Call screen.")
+                        }
+                        "minimize", "background", "hide" -> {
+                            call.setMinimized(true)
+                            JSONObject().put("status", "success").put("message", "Minimized Voice Call to background.")
+                        }
+                        "end", "stop", "hangup" -> {
+                            call.end()
+                            JSONObject().put("status", "success").put("message", "Ended Voice Call.")
+                        }
+                        "toggle_mute", "mute", "unmute" -> {
+                            val curMuted = call.state.value.muted
+                            if ((action == "mute" && !curMuted) || (action == "unmute" && curMuted) || action == "toggle_mute") {
+                                call.toggleMute()
+                            }
+                            JSONObject().put("status", "success").put("message", if (call.state.value.muted) "Voice Call muted." else "Voice Call unmuted.")
+                        }
+                        "set_captions", "captions" -> {
+                            val on = args.optBoolean("enabled", !prefs.captions.value)
+                            prefs.setCaptions(on)
+                            JSONObject().put("status", "success").put("message", "Voice Call captions ${if (on) "ON" else "OFF"}.")
+                        }
+                        "set_speed", "speed" -> {
+                            val sp = args.optDouble("speed", 1.0).coerceIn(0.75, 2.0)
+                            val snapped = prefs.speeds.minByOrNull { kotlin.math.abs(it - sp) } ?: 1.0
+                            call.setSpeed(snapped)
+                            JSONObject().put("status", "success").put("message", "Voice Call speed set to ${snapped}x.")
+                        }
+                        "set_voice", "voice" -> {
+                            val req = args.optString("voice", "").trim()
+                            val matched = prefs.voices.firstOrNull { it.name.equals(req, ignoreCase = true) }
+                                ?: prefs.voices.firstOrNull { it.name.contains(req, ignoreCase = true) }
+                            if (matched == null) {
+                                val available = prefs.voices.joinToString(", ") { it.name }
+                                JSONObject().put("status", "error").put("message", "Voice '$req' not found. Available voices: $available")
+                            } else {
+                                prefs.setVoice(matched.name)
+                                call.changeVoice(matched.name)
+                                JSONObject().put("status", "success").put("message", "Voice Call voice switched to ${matched.name}.")
+                            }
+                        }
+                        "set_language", "language" -> {
+                            val raw = args.optString("language", "").trim()
+                            val tag = when {
+                                raw.equals("auto", true) || raw.contains("phone", true) -> prefs.LANGUAGE_AUTO
+                                else -> prefs.languages.firstOrNull {
+                                    it.first.equals(raw, true) || it.second.contains(raw, true) || it.third.contains(raw, true)
+                                }?.first ?: raw
+                            }
+                            prefs.setLanguage(tag)
+                            call.switchTo(prefs.voice.value, tag)
+                            JSONObject().put("status", "success").put("message", "Voice Call language set to ${prefs.languageLabel(tag)}.")
+                        }
+                        "audio_output", "set_speaker", "speaker" -> {
+                            val raw = args.optString("output", "speaker").trim().lowercase(Locale.ROOT)
+                            val target = when {
+                                raw.contains("ear") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.EARPIECE
+                                raw.contains("blue") || raw.contains("bt") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.BLUETOOTH
+                                raw.contains("head") || raw.contains("wire") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.HEADPHONES
+                                else -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.SPEAKER
+                            }
+                            val ok = call.selectAudioOutput(target)
+                            JSONObject().put("status", if (ok) "success" else "error").put("message", if (ok) "Switched call audio to ${target.name.lowercase()}." else "Could not switch call audio right now.")
+                        }
+                        "open_settings", "settings" -> {
+                            call.setMinimized(true)
+                            val res = ChatContextBridge.navigateToInternalScreen("voice calls")
+                            JSONObject().put("status", if (res.success) "success" else "error").put("message", res.message)
+                        }
+                        else -> {
+                            val st = call.state.value
+                            val voices = prefs.voices.joinToString(", ") { it.name }
+                            JSONObject().put("status", "success").put(
+                                "message",
+                                "Voice Call status: phase=${st.phase}, active=${st.active}, minimized=${st.minimized}, voice=${st.voice}, language=${prefs.languageLabel(st.language)}, speed=${prefs.speed.value}x, captions=${prefs.captions.value}, muted=${st.muted}. Available voices: $voices."
+                            )
+                        }
                     }
                 }
 
@@ -3189,8 +3387,33 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val norm = action.trim().lowercase(Locale.ROOT)
                     val seekSec = args.optInt("seconds", args.optInt("seek_seconds", 10)).coerceIn(1, 300)
                     val inBuiltActive = ChatContextBridge.isInBuiltBrowserActive()
+                    val activeSession = com.example.gemini.data.media.YouTubeMediaSessionManager.playbackState.value
                     val shouldAlsoControlWeb = inBuiltActive ||
-                        norm in setOf("pause", "stop", "mute", "toggle", "play_pause")
+                        norm in setOf("pause", "stop", "mute", "toggle", "play_pause", "play", "resume", "next", "skip", "previous", "prev", "forward", "rewind")
+
+                    // Direct in-process media control works even with screen off / locked (no ADB or Shizuku required)
+                    if (activeSession != null && !inBuiltActive &&
+                        norm in setOf("next", "skip", "previous", "prev", "play", "resume", "pause", "stop", "toggle", "play_pause", "forward", "rewind")
+                    ) {
+                        val ms = com.example.gemini.data.media.YouTubeMediaSessionManager
+                        val handledMsg = when (norm) {
+                            "next", "skip" -> { ms.next(); "Skipped to next track in background player." }
+                            "previous", "prev" -> { ms.previous(); "Went to previous track in background player." }
+                            "play", "resume" -> { ms.play(); "Resumed background playback." }
+                            "pause" -> { ms.pause(); "Paused background playback." }
+                            "stop" -> { ms.release(); "Stopped background playback." }
+                            "toggle", "play_pause" -> {
+                                if (activeSession.isPlaying) { ms.pause(); "Paused background playback." }
+                                else { ms.play(); "Resumed background playback." }
+                            }
+                            "forward" -> { ms.seekTo((activeSession.positionMs + seekSec * 1000L).coerceAtMost(activeSession.durationMs.coerceAtLeast(0L))); "Seeked forward ${seekSec}s." }
+                            "rewind" -> { ms.seekTo((activeSession.positionMs - seekSec * 1000L).coerceAtLeast(0L)); "Seeked back ${seekSec}s." }
+                            else -> null
+                        }
+                        if (handledMsg != null) {
+                            return JSONObject().put("status", "success").put("message", handledMsg)
+                        }
+                    }
 
                     if (inBuiltActive) {
                         val msg = BrowserSessionManager.instance.controlWebVideo(action, seekSec.toDouble())

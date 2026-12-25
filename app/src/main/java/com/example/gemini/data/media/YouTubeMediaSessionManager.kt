@@ -503,9 +503,17 @@ object YouTubeMediaSessionManager {
 
     @Volatile
     private var isBrowserMedia: Boolean = false
+    @Volatile
+    private var trackSwitchGraceUntilMs: Long = 0L
 
-    private fun wakeBrowserWebView(wv: WebView) {
-        appContext?.let { MediaPlaybackService.pulseWakeLock(it) }
+    private fun remainingGraceMs(): Long {
+        val rem = trackSwitchGraceUntilMs - SystemClock.elapsedRealtime()
+        return if (rem > 0L) rem else 0L
+    }
+
+    private fun wakeBrowserWebView(wv: WebView, graceMs: Long = 15_000L) {
+        trackSwitchGraceUntilMs = maxOf(trackSwitchGraceUntilMs, SystemClock.elapsedRealtime() + graceMs)
+        appContext?.let { MediaPlaybackService.pulseWakeLock(it, graceMs) }
         runCatching {
             wv.onResume()
             wv.resumeTimers()
@@ -547,11 +555,11 @@ object YouTubeMediaSessionManager {
         runOnMainThread {
             val wv = activeWebView ?: return@runOnMainThread
             if (!isBrowserMedia) return@runOnMainThread
-            wakeBrowserWebView(wv)
+            // Keep WakeLock + WifiLock alive across transient pause/ended events while loading next track on locked screen
+            wakeBrowserWebView(wv, graceMs = 18_000L)
             wv.evaluateJavascript(
-                "(function(){if(window.__auraMediaControl){window.__auraMediaControl('next');return;}var mp=document.getElementById('movie_player');if(mp&&typeof mp.nextVideo==='function'){mp.nextVideo();return;}var b=document.querySelector('.ytp-next-button,.next-button,button[aria-label*=\"Next\" i]');if(b)b.click();})();",
-                null
-            )
+                "(function(){if(window.__auraMediaControl){return window.__auraMediaControl('next');}var mp=document.getElementById('movie_player');if(mp&&typeof mp.nextVideo==='function'){mp.nextVideo();return 'ok:next_video';}var b=document.querySelector('.ytp-next-button,.next-button,button[aria-label*=\"Next\" i]');if(b){b.click();return 'ok:clicked_next';}return 'none';})();"
+            ) { res -> Log.d(TAG, "Browser next() result=$res") }
         }
     }
 
@@ -559,11 +567,10 @@ object YouTubeMediaSessionManager {
         runOnMainThread {
             val wv = activeWebView ?: return@runOnMainThread
             if (!isBrowserMedia) return@runOnMainThread
-            wakeBrowserWebView(wv)
+            wakeBrowserWebView(wv, graceMs = 18_000L)
             wv.evaluateJavascript(
-                "(function(){if(window.__auraMediaControl){window.__auraMediaControl('previous');return;}var mp=document.getElementById('movie_player');if(mp&&typeof mp.previousVideo==='function'){mp.previousVideo();return;}var b=document.querySelector('.ytp-prev-button,.previous-button,button[aria-label*=\"Previous\" i]');if(b)b.click();})();",
-                null
-            )
+                "(function(){if(window.__auraMediaControl){return window.__auraMediaControl('previous');}var mp=document.getElementById('movie_player');if(mp&&typeof mp.previousVideo==='function'){mp.previousVideo();return 'ok:prev_video';}var b=document.querySelector('.ytp-prev-button,.previous-button,button[aria-label*=\"Previous\" i]');if(b){b.click();return 'ok:clicked_prev';}return 'none';})();"
+            ) { res -> Log.d(TAG, "Browser previous() result=$res") }
         }
     }
 
@@ -732,21 +739,24 @@ object YouTubeMediaSessionManager {
         when (state) {
             1 -> { // PLAYING
                 isPlaying = true
+                trackSwitchGraceUntilMs = 0L
                 updateMediaSessionState(PlaybackState.STATE_PLAYING, activePositionMs)
                 updateNotification(context)
             }
             2 -> { // PAUSED
                 isPlaying = false
                 updateMediaSessionState(PlaybackState.STATE_PAUSED, activePositionMs)
-                updateNotification(context)
+                updateNotification(context, graceMs = remainingGraceMs())
             }
             0 -> { // ENDED
                 isPlaying = false
                 updateMediaSessionState(PlaybackState.STATE_PAUSED, activePositionMs)
-                updateNotification(context, graceMs = 10_000L)
+                updateNotification(context, graceMs = maxOf(10_000L, remainingGraceMs()))
             }
             3 -> { // BUFFERING
                 updateMediaSessionState(PlaybackState.STATE_BUFFERING, activePositionMs)
+                val grace = remainingGraceMs()
+                if (grace > 0L) updateNotification(context, graceMs = grace)
             }
         }
         syncPlaybackState()

@@ -50,13 +50,13 @@ fun EngineWarmingUpView(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(Color(0xFFF2F2F0)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = Color(0xFF111111),
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -98,13 +98,13 @@ fun DrawerEngineWarmingUpView(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(ClaudeTerracotta.copy(alpha = 0.12f)),
+                .background(Color(0xFFF2F2F0)),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = ClaudeTerracotta,
+                tint = Color(0xFF111111),
                 modifier = Modifier.size(22.dp)
             )
         }
@@ -134,9 +134,9 @@ fun DrawerEngineWarmingUpView(
 @Composable
 fun shimmerBrush(): Brush {
     val shimmerColors = listOf(
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+        Color(0xFFEBEBE9),
+        Color(0xFFF7F7F5),
+        Color(0xFFEBEBE9)
     )
     val transition = rememberInfiniteTransition(label = "shimmerTransition")
     val translateAnim by transition.animateFloat(
@@ -176,7 +176,7 @@ fun ImageGeneratingSkeletonCard(
             Icon(
                 imageVector = Icons.Outlined.Image,
                 contentDescription = null,
-                tint = Color(0xFF2F6FED),
+                tint = Color(0xFF111111),
                 modifier = Modifier.size(16.dp)
             )
             Spacer(modifier = Modifier.width(8.dp))
@@ -189,8 +189,8 @@ fun ImageGeneratingSkeletonCard(
         }
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color(0xFFF2F1F5),
-            border = BorderStroke(1.dp, Color(0x0F000000)),
+            color = Color(0xFFF3F3F1),
+            border = BorderStroke(0.8.dp, Color(0x0E000000)),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(260.dp)
@@ -204,7 +204,7 @@ fun ImageGeneratingSkeletonCard(
                 Icon(
                     imageVector = Icons.Default.Image,
                     contentDescription = label,
-                    tint = Color(0xFF2F6FED).copy(alpha = 0.45f),
+                    tint = Color(0xFF111111).copy(alpha = 0.35f),
                     modifier = Modifier.size(44.dp)
                 )
             }
@@ -268,7 +268,7 @@ private fun ConversationLoadingSkeletonBody(
                 modifier = Modifier
                     .fillMaxWidth(0.88f)
                     .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .background(Color(0xFFF5F5F3))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -329,7 +329,7 @@ private fun ConversationLoadingSkeletonBody(
                 modifier = Modifier
                     .fillMaxWidth(0.92f)
                     .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 16.dp, bottomStart = 16.dp, bottomEnd = 16.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f))
+                    .background(Color(0xFFF5F5F3))
                     .padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

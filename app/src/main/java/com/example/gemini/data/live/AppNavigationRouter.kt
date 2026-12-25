@@ -206,6 +206,12 @@ object AppNavigationRouter {
         if (normalized.contains("memory") || normalized.contains("remembered fact")) {
             return NavTarget.Settings("JARVIS_MEMORY", "Persistent Memory")
         }
+        if (normalized.contains("voice call") ||
+            normalized.contains("agy_voice") ||
+            normalized.contains("call setting")
+        ) {
+            return NavTarget.Settings("AGY_VOICE", "Voice calls")
+        }
         if (normalized.contains("voice setting") ||
             normalized.contains("aura voice") ||
             normalized.contains("jarvis setting")
