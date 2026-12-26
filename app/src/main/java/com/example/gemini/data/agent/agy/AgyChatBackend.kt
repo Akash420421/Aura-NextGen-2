@@ -1766,7 +1766,15 @@ class AgyChatBackend(
         val ws = conv.workspaceUri.takeIf { it.isNotBlank() }?.let { if (it.startsWith("file://")) it else "file://$it" } ?: ""
         // Match upstream AntiGem v3: never call StartCascade on a chat that already exists on the hub,
         // because restarting the hub can reject StartCascade with "database was initialized by another opener".
-        val onDaemon = knownDaemonCascadeIds.contains(id) || _conversations.value.any { it.id == id } || _messages.value.isNotEmpty()
+        // Local Live Voice sessions exist only in the app store, so they still need a hub trajectory;
+        // count store membership as "on hub" only for regular chats, not local VOICE sessions.
+        val isLocalVoiceSession = com.example.gemini.domain.model.SessionClassification.isVoiceConversation(
+            conv = conv,
+            knownVoiceSessionIds = com.example.gemini.data.live.VoiceSessionStore.sessionIds(),
+            activeVoiceConvId = com.example.gemini.data.live.ChatContextBridge.activeVoiceConvId
+        )
+        val onDaemon = knownDaemonCascadeIds.contains(id) ||
+            (!isLocalVoiceSession && (_conversations.value.any { it.id == id } || _messages.value.isNotEmpty()))
         if (!onDaemon) {
             val startRes = agyHubClient.startCascade(cascadeId = id, modelEnum = modelEnum, workspaceUri = ws, cloudProjectId = conv.cloudProjectId)
             if (startRes.isFailure) {
