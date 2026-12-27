@@ -66,17 +66,9 @@ import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.outlined.DesktopWindows
-import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.window.Dialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -454,10 +446,6 @@ fun AuraVoiceActions(
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val isSharing by com.example.gemini.data.vision.ScreenCaptureManager.getInstance().isSharing.collectAsState()
     val currentLang by com.example.gemini.data.voice.AgyVoicePreferences.language.collectAsState()
-    val composerOpen by com.example.gemini.data.live.AuraLiveVoiceManager.voiceComposerOpen.collectAsState()
-    val composerDraft by com.example.gemini.data.live.AuraLiveVoiceManager.voiceComposerDraft.collectAsState()
-    val composerFromAi by com.example.gemini.data.live.AuraLiveVoiceManager.voiceComposerFromAi.collectAsState()
-    val context = LocalContext.current
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     val isLiveActive = com.example.gemini.data.live.AuraLiveVoiceManager.isLive()
@@ -488,208 +476,77 @@ fun AuraVoiceActions(
 
     val centerButtonShape = RoundedCornerShape(28.dp)
 
-    Column(
+    Row(
         modifier = modifier
             .fillMaxWidth()
-            .imePadding()
             .padding(horizontal = 24.dp)
             .padding(top = 0.dp, bottom = 16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.Top
     ) {
-        // Voice Mode's own keyboard + confirmation-gated Send button (never auto-sends drafts).
-        if (composerOpen || (composerFromAi && composerDraft.isNotBlank())) {
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
+        ) {
+            VoiceSideAction(
+                icon = Icons.Outlined.DesktopWindows,
+                label = if (isSharing) "Sharing" else "Screen",
+                iconTint = if (isSharing) Color(0xFF16A34A) else AuraIcons.Ink,
+                onClick = onScreen
+            )
+        }
+
+        // Offset center pill down slightly so side circular actions sit naturally elevated (~14dp higher)
+        Box(modifier = Modifier.padding(top = 14.dp)) {
             Surface(
-                shape = RoundedCornerShape(24.dp),
+                shape = centerButtonShape,
                 color = Color.White,
-                shadowElevation = 4.dp,
-                border = BorderStroke(0.8.dp, Color(0xFFE6E6E9)),
+                shadowElevation = 3.dp,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 12.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp)
-                ) {
-                    if (composerFromAi) {
-                        Text(
-                            text = "Draft ready — review & tap Send to confirm",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color(0xFF52525B),
-                            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp)
+                    .defaultMinSize(minWidth = 156.dp, minHeight = 56.dp)
+                    .height(56.dp)
+                    .clip(centerButtonShape)
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onTap = { onActionTap() },
+                            onDoubleTap = { onActionDoubleTap() }
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        OutlinedTextField(
-                            value = composerDraft,
-                            onValueChange = { com.example.gemini.data.live.AuraLiveVoiceManager.updateVoiceComposerDraft(it) },
-                            placeholder = {
-                                Text(
-                                    text = "Type to Aura…",
-                                    fontSize = 14.sp,
-                                    color = Color(0xFF8B8D98)
-                                )
-                            },
-                            maxLines = 4,
-                            shape = RoundedCornerShape(20.dp),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                            keyboardActions = KeyboardActions(
-                                onSend = {
-                                    com.example.gemini.data.live.AuraLiveVoiceManager.confirmSendVoiceComposerDraft(context, composerDraft)
-                                }
-                            ),
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedTextColor = Color(0xFF111111),
-                                unfocusedTextColor = Color(0xFF111111),
-                                cursorColor = Color(0xFF111111),
-                                focusedBorderColor = Color(0xFF111111),
-                                unfocusedBorderColor = Color(0xFFDCDCE0),
-                                focusedContainerColor = Color(0xFFFBFBFC),
-                                unfocusedContainerColor = Color(0xFFF7F7F9)
-                            ),
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        IconButton(
-                            onClick = { com.example.gemini.data.live.AuraLiveVoiceManager.closeVoiceComposer() },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(
-                                imageVector = AuraIcons.Close,
-                                contentDescription = "Close keyboard",
-                                tint = Color(0xFF52525B),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        Spacer(Modifier.width(2.dp))
-                        val canSend = composerDraft.isNotBlank()
-                        Surface(
-                            onClick = {
-                                if (canSend) {
-                                    com.example.gemini.data.live.AuraLiveVoiceManager.confirmSendVoiceComposerDraft(context, composerDraft)
-                                }
-                            },
-                            enabled = canSend,
-                            shape = CircleShape,
-                            color = if (canSend) Color(0xFF111111) else Color(0xFFE4E4E7),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send",
-                                    tint = if (canSend) Color.White else Color(0xFF8B8D98),
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        } else {
-            Surface(
-                onClick = { com.example.gemini.data.live.AuraLiveVoiceManager.openVoiceComposer() },
-                shape = RoundedCornerShape(999.dp),
-                color = Color.White,
-                shadowElevation = 2.dp,
-                border = BorderStroke(0.6.dp, Color(0xFFEAEAEF)),
-                modifier = Modifier.padding(bottom = 12.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 22.dp),
+                    horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
-                        imageVector = Icons.Outlined.Keyboard,
-                        contentDescription = "Type message",
-                        tint = AuraIcons.Ink,
-                        modifier = Modifier.size(16.dp)
+                        imageVector = iconVector,
+                        contentDescription = statusLabel,
+                        tint = accentColor,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (composerDraft.isNotBlank()) "Draft ready" else "Type",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = AuraIcons.Ink
+                        text = statusLabel,
+                        color = accentColor,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.Top
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                VoiceSideAction(
-                    icon = Icons.Outlined.DesktopWindows,
-                    label = if (isSharing) "Sharing" else "Screen",
-                    iconTint = if (isSharing) Color(0xFF16A34A) else AuraIcons.Ink,
-                    onClick = onScreen
-                )
-            }
-
-            // Offset center pill down slightly so side circular actions sit naturally elevated (~14dp higher)
-            Box(modifier = Modifier.padding(top = 14.dp)) {
-                Surface(
-                    shape = centerButtonShape,
-                    color = Color.White,
-                    shadowElevation = 3.dp,
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 156.dp, minHeight = 56.dp)
-                        .height(56.dp)
-                        .clip(centerButtonShape)
-                        .pointerInput(Unit) {
-                            detectTapGestures(
-                                onTap = { onActionTap() },
-                                onDoubleTap = { onActionDoubleTap() }
-                            )
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 22.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = iconVector,
-                            contentDescription = statusLabel,
-                            tint = accentColor,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = statusLabel,
-                            color = accentColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-
-            Box(
-                modifier = Modifier.weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                VoiceSideAction(
-                    icon = AuraIcons.Globe,
-                    label = languageLabel,
-                    iconTint = if (currentLang != com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO) Color(0xFF2F6FED) else AuraIcons.Ink,
-                    onClick = { showLanguageDialog = true }
-                )
-            }
+            VoiceSideAction(
+                icon = AuraIcons.Globe,
+                label = languageLabel,
+                iconTint = if (currentLang != com.example.gemini.data.voice.AgyVoicePreferences.LANGUAGE_AUTO) Color(0xFF2F6FED) else AuraIcons.Ink,
+                onClick = { showLanguageDialog = true }
+            )
         }
     }
 

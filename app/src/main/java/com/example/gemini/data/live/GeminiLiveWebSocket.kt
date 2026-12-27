@@ -2493,23 +2493,38 @@ class GeminiLiveWebSocket(
                 })
             })
 
-            // 43i-4. prepare_voice_message (stage a draft inside Voice Mode's own keyboard + Send confirmation bar)
+            // 43i-4. trigger_send (inbuilt deterministic Send trigger — zero screenshot guessing)
             put(JSONObject().apply {
-                put("name", "prepare_voice_message")
-                put("description", "Opens Voice Mode's built-in keyboard composer with a pre-filled draft message so the user can edit/review and explicitly tap Send to confirm. Never auto-sends. Use when the user asks to draft/type a message in Voice Mode before sending.")
+                put("name", "trigger_send")
+                put("description", "Directly triggers the Send / Submit / Search / Post action in the active external app or Aura's in-app browser WITHOUT taking screenshots or guessing coordinates. Messaging apps (WhatsApp/Instagram/Telegram/SMS/Discord/Gmail) use exact/scored Accessibility Send node first (avoiding newline on Enter) with post-send input-cleared verification; search/other apps use ACTION_IME_ENTER first with Send-node fallback. ALWAYS prefer this after type_text(submit=false) or whenever the user says 'send kar do' / 'bhej de'.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
-                        put("text", JSONObject().apply {
+                        put("expected_text", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Draft message text to stage for user confirmation.")
-                        })
-                        put("open_keyboard", JSONObject().apply {
-                            put("type", "BOOLEAN")
-                            put("description", "True (default) to display the Voice Mode composer immediately.")
+                            put("description", "Optional text expected to clear from the input box after sending (used to verify honesty).")
                         })
                     })
-                    put("required", JSONArray().put("text"))
+                })
+            })
+
+            // 43i-4b. jarvis_tool (full hidden-Jarvis coding & orchestration suite inside Live Voice Mode)
+            put(JSONObject().apply {
+                put("name", "jarvis_tool")
+                put("description", "Executes ANY advanced coding/orchestration tool from Aura's assistant core directly inside Live Voice Mode (no hidden assistant needed). Pass exact tool_name and optional JSON object string args_json. Available tools — Tasks & Approvals: jarvis_task_start, jarvis_task_list, jarvis_task_get, jarvis_task_reply, jarvis_task_answer, jarvis_task_stop, jarvis_task_open, jarvis_task_close, jarvis_list_permissions, jarvis_resolve_permission, jarvis_stop_all; Missions & Teams: jarvis_mission_set, jarvis_mission_update, jarvis_mission_get, jarvis_team_create, jarvis_team_list, jarvis_team_delete, jarvis_teams, jarvis_teams_send, jarvis_teams_answer; Chats & Models: jarvis_list_chats, jarvis_get_chat, jarvis_read_chat, jarvis_search_chats, jarvis_new_chat, jarvis_send_to_chat, jarvis_stop_chat, jarvis_open_chat, jarvis_rename_chat, jarvis_fork_chat, jarvis_delete_chat, jarvis_list_models, jarvis_set_model, jarvis_set_effort, jarvis_set_thinking, jarvis_set_permission_mode; IDE & GitHub: jarvis_ide_list_projects, jarvis_ide_open_project, jarvis_ide_open_file, jarvis_ide_close_file, jarvis_ide_get_open_files, jarvis_ide_search_code, jarvis_github_status, jarvis_github_list_repos, jarvis_github_clone, jarvis_github_create_repo; System/Usage/Settings/Extensions: jarvis_get_usage, jarvis_get_config, jarvis_get_health, jarvis_get_state, jarvis_get_setting, jarvis_set_setting, jarvis_open_settings, jarvis_open_screen, jarvis_open_url, jarvis_app_guide, jarvis_memory_read, jarvis_memory_write, jarvis_fetch_doc, jarvis_skill_list, jarvis_skill_install, jarvis_slash_list, jarvis_slash_save, jarvis_slash_delete, jarvis_context_list, jarvis_context_save, jarvis_context_delete.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("tool_name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Exact tool name (e.g. 'jarvis_task_start', 'jarvis_list_permissions', 'jarvis_ide_open_file', 'jarvis_github_clone', 'jarvis_get_usage').")
+                        })
+                        put("args_json", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "JSON object string of arguments for that tool (e.g. '{\"title\":\"Fix CI\",\"goal\":\"...\",\"agent\":\"claude\"}'). Defaults to '{}'.")
+                        })
+                    })
+                    put("required", JSONArray().put("tool_name"))
                 })
             })
 

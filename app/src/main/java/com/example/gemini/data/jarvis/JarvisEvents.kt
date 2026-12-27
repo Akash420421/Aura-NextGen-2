@@ -238,7 +238,8 @@ object JarvisEvents {
         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
             delay(1500)
             try {
-                if (!JarvisController.isAttached || !JarvisPreferences.enabled.value) continue
+                val liveVoiceActive = com.example.gemini.data.live.AuraLiveVoiceManager.isLive()
+                if (!JarvisController.isAttached || (!JarvisPreferences.enabled.value && !liveVoiceActive)) continue
                 val owners = (JarvisManagers.textKeys() + JarvisManagers.VOICE + queues.keys).distinct()
                 for (o in owners) runCatching { tick(o) }.onFailure { Log.w(TAG, "tick $o: ${it.message}") }
             } catch (e: Exception) {
@@ -257,6 +258,16 @@ object JarvisEvents {
             drain(owner).forEach { post(JarvisManagers.VOICE, it) }
             queues.remove(owner)
             inFlight.remove(owner)?.batch?.forEach { post(JarvisManagers.VOICE, it) }
+            return
+        }
+        val liveVoiceActive = com.example.gemini.data.live.AuraLiveVoiceManager.isLive()
+        // When Aura Live Voice Mode is active, deliver task events straight to Live Voice (never wake hidden Jarvis chat/TTS).
+        if (voice && liveVoiceActive && pending(owner) > 0) {
+            val batch = drain(owner)
+            if (batch.isNotEmpty()) {
+                droppedVoiceNotice = false
+                com.example.gemini.data.live.AuraLiveVoiceManager.onJarvisTaskEvents(batch)
+            }
             return
         }
         val chatOnly = !JarvisPreferences.voiceAssistant.value

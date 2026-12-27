@@ -156,7 +156,20 @@ class JarvisService : Service() {
             delay(380)
             val n = clicks
             clicks = 0
-            if (JarvisController.isAttached) JarvisController.onHeadsetClicks(n)
+            val live = com.example.gemini.data.live.AuraLiveVoiceManager
+            if (JarvisPreferences.headsetButton.value && (live.isLive() || !JarvisPreferences.enabled.value)) {
+                if (n <= 1) {
+                    when {
+                        !live.isLive() -> live.wakeFromPhrase(applicationContext)
+                        live.isSilentStandby() || live.phase.value == com.example.gemini.data.live.AuraLiveVoiceManager.Phase.MUTED -> live.unmute()
+                        else -> live.mute()
+                    }
+                } else {
+                    live.stopSession()
+                }
+            } else if (JarvisController.isAttached) {
+                JarvisController.onHeadsetClicks(n)
+            }
         }
     }
 

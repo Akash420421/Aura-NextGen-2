@@ -1396,33 +1396,16 @@ class AutomationAccessibilityService : AccessibilityService() {
         }
 
         // ==========================================
-        // STAGE 4: Optional Direct Submit (Zero Keyboard Tapping)
+        // STAGE 4: Inbuilt Deterministic Send Trigger (no screenshot guessing)
         // ==========================================
         var submitted = false
+        var submitMethod = "NONE"
         if (submit && injectionVerified) {
-            delay(200)
-            val targetPkg = targetNode.packageName?.toString().orEmpty().lowercase(Locale.ROOT)
-            val isInstagram = targetPkg.contains("instagram")
-            if (!isInstagram && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                submitted = targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-            }
-            if (!submitted) {
-                val sendBtn = findSendOrSubmitButtonAcrossRoots()
-                    ?: if (isInstagram) findSpatialSendButtonRightOf(targetNode) else null
-                if (sendBtn != null) {
-                    val clickOk = sendBtn.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-                    if (!clickOk) {
-                        val b = Rect()
-                        sendBtn.getBoundsInScreen(b)
-                        if (b.width() > 0) clickAt(b.exactCenterX(), b.exactCenterY(), 60L)
-                    }
-                    submitted = true
-                    Log.i(TAG, "directInjectText: Clicked Send / Post button directly.")
-                } else if (isInstagram && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    submitted = targetNode.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                }
-            }
-            delay(350)
+            delay(180)
+            val sendRes = triggerInbuiltSend(inputNode = targetNode, preSendText = textToType)
+            submitted = sendRes.sent
+            submitMethod = sendRes.method
+            if (submitted) delay(200)
         }
 
         // ==========================================
@@ -1431,7 +1414,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         lastTypeVerified = injectionVerified
         val finalStatus = if (injectionVerified) "SUCCESS" else "FAILED"
         val reason = if (injectionVerified) {
-            if (submitted) "Text injected via $injectionMethod and submitted" else "Text injected via $injectionMethod"
+            if (submitted) "Text injected via $injectionMethod and sent via $submitMethod"
+            else if (submit) "Text injected via $injectionMethod, but Send could not be verified — call trigger_send or check the screen"
+            else "Text injected via $injectionMethod"
         } else {
             "Target input field did not accept direct text injection"
         }
@@ -1536,42 +1521,222 @@ class AutomationAccessibilityService : AccessibilityService() {
         return candidates.maxByOrNull { it.second }?.first
     }
 
-    fun findSendOrSubmitButtonAcrossRoots(): AccessibilityNodeInfo? {
-        val roots = getAllRootNodes().filter { it.packageName != packageName }
-        for (r in roots) {
-            val btn = findSendOrSubmitButton(r)
-            if (btn != null) return btn
-        }
-        return null
+    data class InbuiltSendResult(
+        val sent: Boolean,
+        val verified: Boolean,
+        val method: String,
+        val reason: String
+    )
+
+    private val KNOWN_SEND_IDS = setOf(
+        "com.whatsapp:id/send",
+        "com.whatsapp.w4b:id/send",
+        "com.instagram.android:id/row_thread_composer_button_send",
+        "com.instagram.android:id/layout_comment_thread_post_button_click_area",
+        "com.instagram.android:id/layout_comment_thread_post_button_icon",
+        "org.telegram.messenger:id/chat_send_button",
+        "com.google.android.apps.messaging:id/send_message_button_icon",
+        "com.google.android.apps.messaging:id/compose_send_button",
+        "com.discord:id/chat_input_send_button",
+        "com.snapchat.android:id/chat_send_button",
+        "com.facebook.orca:id/composer_send_button",
+        "com.google.android.gm:id/send",
+        "com.twitter.android:id/button_tweet",
+        "com.linkedin.android:id/messaging_compose_send_button"
+    )
+
+    private fun isMessagingPackage(pkg: String): Boolean {
+        val p = pkg.lowercase(Locale.ROOT)
+        return p.contains("whatsapp") || p.contains("instagram") || p.contains("telegram") ||
+            p.contains("messaging") || p.contains("orca") || p.contains("discord") ||
+            p.contains("snapchat") || p.contains("twitter") || p.contains("linkedin") ||
+            p.contains("signal") || p.contains("slack")
     }
 
-    private fun findSendOrSubmitButton(node: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    private fun readNodeTextSafely(node: AccessibilityNodeInfo?): String? {
         if (node == null) return null
-        val desc = node.contentDescription?.toString()?.lowercase(Locale.ROOT) ?: ""
-        val text = node.text?.toString()?.lowercase(Locale.ROOT) ?: ""
-        val id = node.viewIdResourceName?.lowercase(Locale.ROOT) ?: ""
+        return runCatching {
+            node.refresh()
+            node.text?.toString()
+        }.getOrNull()
+    }
 
-        val isMic = desc.contains("voice") || desc.contains("mic") || desc.contains("record") ||
-            id.contains("voice_note") || desc.contains("like") || id.contains("like")
-        if (isMic) return null
-
-        val isSendOrSubmit = desc == "send" || desc == "send message" || desc == "search" || desc == "go" ||
-                desc == "submit" || desc == "done" || desc == "post" || desc == "post comment" ||
-                desc == "send comment" || desc.contains("bhejo") ||
-                text == "send" || text == "search" || text == "go" || text == "submit" || text == "done" || text == "post" ||
-                id.endsWith(":id/send") || id.contains("send_button") || id.contains("btn_send") ||
-                id.contains("compose_send") || id.contains("search_button") || id.contains("btn_search") ||
-                id.contains("post_button") || id.contains("comment_post") || id.contains("comment_send")
-
-        if (isSendOrSubmit && (node.isClickable || node.parent?.isClickable == true || node.isVisibleToUser)) {
-            return if (node.isClickable) node else (node.parent?.takeIf { it.isClickable } ?: node)
+    private fun findActiveEditableNode(): AccessibilityNodeInfo? {
+        val roots = getAllRootNodes().filter { it.packageName != packageName }
+        for (r in roots) {
+            runCatching { r.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()?.let { focused ->
+                if (focused.isEditable) return focused
+            }
         }
-        for (i in 0 until node.childCount) {
-            val child = node.getChild(i) ?: continue
-            val found = findSendOrSubmitButton(child)
-            if (found != null) return found
+        var bestWithText: AccessibilityNodeInfo? = null
+        var anyEditable: AccessibilityNodeInfo? = null
+        for (r in roots) {
+            val q = ArrayDeque<AccessibilityNodeInfo>()
+            q.add(r)
+            while (!q.isEmpty()) {
+                val n = q.removeFirst()
+                if (n.isEditable && n.isVisibleToUser) {
+                    if (anyEditable == null) anyEditable = n
+                    val t = n.text?.toString().orEmpty().trim()
+                    val showingHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                        runCatching { n.isShowingHintText }.getOrDefault(false)
+                    if (t.isNotEmpty() && !showingHint) {
+                        bestWithText = n
+                        break
+                    }
+                }
+                for (i in 0 until n.childCount) n.getChild(i)?.let { q.add(it) }
+            }
+            if (bestWithText != null) return bestWithText
         }
-        return null
+        return anyEditable
+    }
+
+    private fun isInputClearedAfterSend(inputNode: AccessibilityNodeInfo?, preText: String): Boolean {
+        if (inputNode == null || preText.isBlank()) return false
+        val after = readNodeTextSafely(inputNode)?.trim().orEmpty()
+        val isHint = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            runCatching { inputNode.isShowingHintText }.getOrDefault(false)
+        if (after.isEmpty() || isHint) return true
+        // Wait: on WhatsApp/Telegram, Enter inserts a newline instead of clearing; reject that as NOT sent.
+        val normalizedPre = preText.trim()
+        val normalizedAfter = after.trim()
+        if (normalizedAfter.startsWith(normalizedPre) && normalizedAfter.length >= normalizedPre.length) return false
+        return normalizedAfter != normalizedPre
+    }
+
+    private fun clickSendNode(btn: AccessibilityNodeInfo): Boolean {
+        val clickOk = runCatching { btn.performAction(AccessibilityNodeInfo.ACTION_CLICK) }.getOrDefault(false)
+        if (clickOk) return true
+        val b = Rect()
+        runCatching { btn.getBoundsInScreen(b) }
+        return if (b.width() > 0 && b.height() > 0) {
+            runCatching { clickAt(b.exactCenterX(), b.exactCenterY(), 55L); true }.getOrDefault(false)
+        } else false
+    }
+
+    private fun scoreSendNode(node: AccessibilityNodeInfo): Int {
+        val id = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+        val desc = node.contentDescription?.toString()?.lowercase(Locale.ROOT)?.trim().orEmpty()
+        val text = node.text?.toString()?.lowercase(Locale.ROOT)?.trim().orEmpty()
+        if (node.isEditable || !node.isVisibleToUser || !node.isEnabled) return 0
+        val excluded = listOf(
+            "voice", "mic", "record", "voice_note", "emoji", "gif", "sticker",
+            "camera", "attach", "like", "call", "video", "share", "cancel", "close", "back"
+        )
+        if (excluded.any { id.contains(it) || desc.contains(it) || text == it }) return 0
+        var score = 0
+        if (id in KNOWN_SEND_IDS) score = maxOf(score, 100)
+        if (id.endsWith(":id/send") || id.endsWith(":id/btn_send") || id.endsWith(":id/send_button") ||
+            id.endsWith(":id/chat_send_button") || id.endsWith(":id/compose_send")) score = maxOf(score, 92)
+        if (id.contains("send_button") || id.contains("btn_send") || id.contains("compose_send") ||
+            id.contains("comment_post") || id.contains("comment_send") || id.contains("post_button") ||
+            id.contains("button_tweet") || id.contains("search_button") || id.contains("btn_search")) score = maxOf(score, 80)
+        if (desc == "send" || desc == "send message" || desc == "post" || desc == "post comment" ||
+            desc == "send comment" || desc == "reply" || desc == "submit" || desc == "search" ||
+            desc == "go" || desc == "done" || desc == "tweet" || desc.contains("bhejo")) score = maxOf(score, 85)
+        if (text == "send" || text == "post" || text == "reply" || text == "submit" ||
+            text == "search" || text == "go" || text == "done" || text == "tweet" || text == "bhejo") score = maxOf(score, 78)
+        return score
+    }
+
+    /**
+     * Inbuilt deterministic Send trigger for external apps — zero screenshot guessing:
+     * - Messaging apps: exact/scored Send node FIRST (avoids Enter inserting newline), then IME_ENTER, then spatial fallback.
+     * - Search/other apps: ACTION_IME_ENTER FIRST, then scored Send node, then spatial fallback.
+     * - Verifies post-send input state honestly whenever pre-send text is present.
+     */
+    suspend fun triggerInbuiltSend(
+        inputNode: AccessibilityNodeInfo? = null,
+        preSendText: String = ""
+    ): InbuiltSendResult {
+        val target = inputNode ?: findActiveEditableNode()
+        val pkg = target?.packageName?.toString().orEmpty().ifBlank { foregroundPackage }.lowercase(Locale.ROOT)
+        val baseline = preSendText.ifBlank {
+            if (target != null && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    runCatching { target.isShowingHintText }.getOrDefault(false))) {
+                readNodeTextSafely(target).orEmpty()
+            } else ""
+        }
+        val canVerify = target != null && baseline.isNotBlank()
+        val isChatApp = isMessagingPackage(pkg)
+
+        suspend fun tryNode(): InbuiltSendResult? {
+            val btn = findSendOrSubmitButtonAcrossRoots() ?: return null
+            if (!clickSendNode(btn)) return null
+            delay(220)
+            val verified = if (canVerify) isInputClearedAfterSend(target, baseline) else true
+            if (canVerify && !verified) {
+                Log.w(TAG, "triggerInbuiltSend: Send node clicked on $pkg but input text is still present.")
+                return null
+            }
+            Log.i(TAG, "triggerInbuiltSend: Sent via INBUILT_SEND_NODE on $pkg (verified=$verified)")
+            return InbuiltSendResult(true, verified, "INBUILT_SEND_NODE", "Triggered Send button directly via Accessibility node ($pkg).")
+        }
+
+        suspend fun tryImeEnter(): InbuiltSendResult? {
+            if (target == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+            val ok = runCatching {
+                target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
+            }.getOrDefault(false)
+            if (!ok) return null
+            delay(220)
+            val verified = if (canVerify) isInputClearedAfterSend(target, baseline) else true
+            if (canVerify && !verified) {
+                Log.w(TAG, "triggerInbuiltSend: ACTION_IME_ENTER returned true on $pkg but input text did NOT clear (likely inserted newline).")
+                return null
+            }
+            Log.i(TAG, "triggerInbuiltSend: Sent via ACTION_IME_ENTER on $pkg (verified=$verified)")
+            return InbuiltSendResult(true, verified, "ACTION_IME_ENTER", "Triggered keyboard Send/Enter action directly ($pkg).")
+        }
+
+        suspend fun trySpatial(): InbuiltSendResult? {
+            if (target == null) return null
+            val btn = findSpatialSendButtonRightOf(target) ?: return null
+            if (!clickSendNode(btn)) return null
+            delay(220)
+            val verified = if (canVerify) isInputClearedAfterSend(target, baseline) else true
+            if (canVerify && !verified) return null
+            Log.i(TAG, "triggerInbuiltSend: Sent via SPATIAL_SEND_NODE on $pkg (verified=$verified)")
+            return InbuiltSendResult(true, verified, "SPATIAL_SEND_NODE", "Triggered right-of-input Send button directly ($pkg).")
+        }
+
+        val res = if (isChatApp) {
+            tryNode() ?: tryImeEnter() ?: trySpatial()
+        } else {
+            tryImeEnter() ?: tryNode() ?: trySpatial()
+        }
+        if (res != null) return res
+        return InbuiltSendResult(
+            sent = false,
+            verified = false,
+            method = "NONE",
+            reason = if (canVerify) "Could not verify message send on $pkg — text is still inside the input field."
+            else "No active Send button or IME Enter target found on $pkg."
+        )
+    }
+
+    fun findSendOrSubmitButtonAcrossRoots(): AccessibilityNodeInfo? {
+        val roots = getAllRootNodes().filter { it.packageName != packageName }
+        var best: AccessibilityNodeInfo? = null
+        var bestScore = 0
+        for (r in roots) {
+            val q = ArrayDeque<AccessibilityNodeInfo>()
+            q.add(r)
+            var visited = 0
+            while (!q.isEmpty() && visited < 450) {
+                val node = q.removeFirst()
+                visited++
+                val s = scoreSendNode(node)
+                if (s > bestScore && (node.isClickable || node.parent?.isClickable == true || node.isVisibleToUser)) {
+                    bestScore = s
+                    best = if (node.isClickable) node else (node.parent?.takeIf { it.isClickable } ?: node)
+                    if (bestScore >= 100) return best
+                }
+                for (i in 0 until node.childCount) node.getChild(i)?.let { q.add(it) }
+            }
+        }
+        return best
     }
 
     fun findSendButtonAcrossRoots(): AccessibilityNodeInfo? = findSendOrSubmitButtonAcrossRoots()

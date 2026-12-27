@@ -240,67 +240,73 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val _spokenSentence = MutableStateFlow("")
     val spokenSentence: StateFlow<String> = _spokenSentence.asStateFlow()
 
-    // Built-in Voice Mode keyboard & confirmation-gated Send bar (replaces direct text injection).
-    private val _voiceComposerOpen = MutableStateFlow(false)
-    val voiceComposerOpen: StateFlow<Boolean> = _voiceComposerOpen.asStateFlow()
-    private val _voiceComposerDraft = MutableStateFlow("")
-    val voiceComposerDraft: StateFlow<String> = _voiceComposerDraft.asStateFlow()
-    private val _voiceComposerFromAi = MutableStateFlow(false)
-    val voiceComposerFromAi: StateFlow<Boolean> = _voiceComposerFromAi.asStateFlow()
     @Volatile
     private var pendingInitialUserTurn: String? = null
+    @Volatile
+    private var lastLiveUsageWarnWindow: Long = 0L
+    private var usageMonitorJob: Job? = null
 
     data class VoiceTimerItem(val id: Int, val label: String, val endsAtMs: Long, val job: Job?)
     private val voiceTimerScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private val activeVoiceTimers = mutableListOf<VoiceTimerItem>()
     private val voiceTimerSeq = java.util.concurrent.atomic.AtomicInteger(0)
 
-    fun openVoiceComposer(prefill: String = "", fromAi: Boolean = false) {
-        if (prefill.isNotBlank()) _voiceComposerDraft.value = prefill
-        _voiceComposerFromAi.value = fromAi
-        _voiceComposerOpen.value = true
-    }
-
-    fun updateVoiceComposerDraft(text: String) {
-        _voiceComposerDraft.value = text
-    }
-
-    fun closeVoiceComposer() {
-        _voiceComposerOpen.value = false
-        _voiceComposerFromAi.value = false
-    }
-
-    /** Sends a typed/reviewed message ONLY after explicit user confirmation via the Send button or IME Send. */
-    fun confirmSendVoiceComposerDraft(context: Context, text: String): Boolean {
-        val clean = text.trim()
-        if (clean.isEmpty()) return false
-        val app = context.applicationContext
-        appContext = app
-        _voiceComposerDraft.value = ""
-        _voiceComposerFromAi.value = false
-        _voiceComposerOpen.value = false
-        if (silentStandbyActive) exitSilentStandby("composer_send")
-        if (_phase.value == Phase.MUTED) unmute()
-        lastUserUtterance = clean
-        lastUserUtteranceMs = System.currentTimeMillis()
-        _lastTranscript.value = clean
-        _spokenSentence.value = ""
-        ChatContextBridge.recordVoiceUserTurn(clean)
-        val ws = webSocket
-        if (isLive() && ws?.isSessionReady() == true) {
-            setPhase(Phase.THINKING, "Thinking...")
-            val ok = ws.sendUserTextTurn(clean, turnComplete = true)
-            if (!ok) {
-                pendingInitialUserTurn = clean
+    /** Delivers background JarvisTasks events (done/failed/stalled/approval/question/nudge) directly into Live Voice Mode. */
+    fun onJarvisTaskEvents(events: List<com.example.gemini.data.jarvis.JarvisEvents.Event>) {
+        if (events.isEmpty() || !isLive() || silentStandbyActive) return
+        val summary = buildString {
+            append("Background coding task update(s) from Aura Task Manager:\n")
+            events.forEach { ev ->
+                val title = ev.title.ifBlank { ev.taskId.take(8).ifBlank { "Mission" } }
+                val label = when (ev.kind) {
+                    "task_done" -> "DONE"
+                    "task_failed" -> "FAILED"
+                    "task_stalled" -> "STUCK (no progress)"
+                    "task_approval" -> "NEEDS APPROVAL [key=${ev.key}, risk=${ev.risk}]"
+                    "task_question" -> "ASKING QUESTION"
+                    "nudge" -> "MISSION NUDGE"
+                    "autopilot_paused" -> "AUTOPILOT PAUSED"
+                    else -> ev.kind.uppercase(Locale.ROOT)
+                }
+                append("- [$label] $title")
+                if (ev.team.isNotBlank()) append(" (team=${ev.team})")
+                if (ev.agent.isNotBlank()) append(" (agent=${ev.agent})")
+                if (ev.body.isNotBlank()) append(": ").append(ev.body.take(700))
+                append('\n')
             }
-            return ok
+            append("Tell the user clearly in 1-2 short natural sentences in their chosen language. For approvals/questions, ask the user before calling jarvis_tool('jarvis_resolve_permission' / 'jarvis_task_answer'). For cut replies, read full details via jarvis_tool('jarvis_read_chat') before claiming complete.")
         }
-        pendingInitialUserTurn = clean
-        if (!isLive()) startSession(app)
-        return true
+        if (!recordAnnouncementIfFresh(summary, windowMs = 15_000L)) return
+        scope?.launch(Dispatchers.IO) {
+            announceWhenIdle(summary, turnComplete = true)
+        }
     }
 
-    /** Wakes the real Aura Live Voice Mode (from "Hey Jarvis" / "Hey Aura" / Quick Settings tile). */
+    private fun startUsageLowMonitor() {
+        usageMonitorJob?.cancel()
+        val s = scope ?: return
+        usageMonitorJob = s.launch(Dispatchers.IO) {
+            while (isActive && isLive()) {
+                delay(60_000L)
+                if (!isActive || !isLive() || silentStandbyActive) continue
+                if (!JarvisPreferences.announceUsageLow.value) continue
+                val vm = ChatContextBridge.viewModel ?: continue
+                val w = vm.claudeBackend.rateLimits.value["five_hour"] ?: continue
+                val left = 1.0 - w.utilization
+                val window = w.resetsAt ?: 0L
+                if (left <= 0.15 && window != lastLiveUsageWarnWindow) {
+                    lastLiveUsageWarnWindow = window
+                    val pct = Math.round(left * 100).coerceAtLeast(0)
+                    announceWhenIdle(
+                        "Heads up: only about $pct percent of your 5-hour Claude usage limit is left. Briefly warn the user in their chosen language.",
+                        turnComplete = true
+                    )
+                }
+            }
+        }
+    }
+
+    /** Wakes the real Aura Live Voice Mode (from "Hey Jarvis" / "Hey Aura" / Quick Settings tile / headset button). */
     fun wakeFromPhrase(context: Context, trailingText: String = "") {
         val app = context.applicationContext
         appContext = app
@@ -1310,6 +1316,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         proactiveStatusJob?.cancel()
         proactiveStatusJob = null
+        usageMonitorJob?.cancel()
+        usageMonitorJob = null
         stopMapsNavigationMonitor()
         runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
         completionMonitorJob?.cancel()
@@ -1448,7 +1456,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
         sb.append("- Voice Call & Smart Advanced Control: Smart Advanced calling runs INSIDE the existing Voice Mode session (never a separate call screen/bubble/handoff). Use `voice_call_control(action=...)` to mute/unmute, change Live voice, language, captions, speed preference, speaker/headset routing, end the session, or open integrated Voice & Calling settings (`open_settings`).\n")
         sb.append("- Google Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. If the tool says the Google Maps API key is missing, tell the user to add it in Settings → Aura Voice & Speech → Gemini Live API. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
-        sb.append("- Voice Mode Keyboard, Timers & Workspace Core: Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. When the user wants to type/review a message before sending, call `prepare_voice_message(text)` to stage it inside Voice Mode's built-in keyboard + confirmation Send bar (never auto-send). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term assistant memory, health check, or switching screens use `aura_workspace_tools(action=...)`.\n")
+        sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
         sb.append("- In-Built Browser (Smart Dual-Mode Routing): Tier 1 (Fast Voice API direct): use `open_in_app_browser(url, window_mode)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `close_in_app_browser()` for simple opening, YouTube/music playback, page reading, scrolling, and quick clicks. If the user simply says 'browser open karo' without specifying layout, concisely ask 'Floating small window mein kholun ya fullscreen mein?' before committing (or open directly if they said 'window'/'floating' vs 'fullscreen'). Tier 2 (High-Accuracy Handoff -> 'Browser Control' Chat): for complex/accuracy-critical multi-step workflows (DU SOL/portal logins, math CAPTCHAs, banking forms, course/exam MCQs), call `delegate_browser_task_to_chat(instruction, window_mode='floating')` so the Chat agent executes via DOM refs + verification inside a clean Floating Window while you narrate live progress and CAPTCHA/submit confirmations in Voice. NEVER submit payments, final forms, or uncertain MCQs without explicit user confirmation.\n")
@@ -1856,6 +1864,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         when (status) {
             "LIVE" -> {
                 sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketReady)
+                startUsageLowMonitor()
                 val queued = pendingInitialUserTurn
                 if (!queued.isNullOrBlank()) {
                     pendingInitialUserTurn = null
@@ -2213,7 +2222,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "save_voice_contact", "get_voice_contacts",
         "save_memory", "forget_memory", "recall_memory", "list_memories",
         "switch_voice", "set_advanced_mode",
-        "prepare_voice_message", "voice_timer", "aura_workspace_tools"
+        "trigger_send", "voice_timer", "aura_workspace_tools"
     )
 
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
@@ -5821,22 +5830,84 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     }
                 }
 
-                "prepare_voice_message" -> {
-                    val draft = args.optString("text", "").trim()
-                    val openKb = args.optBoolean("open_keyboard", true)
-                    if (draft.isEmpty()) {
-                        JSONObject().put("status", "error").put("message", "Draft text cannot be empty.")
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            if (openKb) openVoiceComposer(prefill = draft, fromAi = true)
-                            else {
-                                _voiceComposerDraft.value = draft
-                                _voiceComposerFromAi.value = true
+                "trigger_send" -> {
+                    val expectedText = args.optString("expected_text", "")
+                    if (ChatContextBridge.isInBuiltBrowserActive()) {
+                        val js = """
+                            (function() {
+                              var el = document.activeElement;
+                              var btn = document.querySelector('button[type="submit"], input[type="submit"], button[aria-label*="send" i], button[aria-label*="submit" i], [role="button"][aria-label*="send" i]');
+                              if (btn && !btn.disabled) { btn.click(); return JSON.stringify({sent:true, method:'BROWSER_SUBMIT_BTN'}); }
+                              if (el && el.form && typeof el.form.requestSubmit === 'function') { el.form.requestSubmit(); return JSON.stringify({sent:true, method:'BROWSER_REQUEST_SUBMIT'}); }
+                              if (el) {
+                                el.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
+                                el.dispatchEvent(new KeyboardEvent('keyup', {key:'Enter', code:'Enter', keyCode:13, which:13, bubbles:true}));
+                                return JSON.stringify({sent:true, method:'BROWSER_ENTER_KEY'});
+                              }
+                              return JSON.stringify({sent:false, method:'NONE'});
+                            })();
+                        """.trimIndent()
+                        val wv = BrowserSessionManager.instance.getTab(null)?.webView
+                        val raw = if (wv != null) {
+                            kotlinx.coroutines.suspendCancellableCoroutine<String?> { cont ->
+                                wv.post {
+                                    wv.evaluateJavascript(js) { res ->
+                                        if (cont.isActive) cont.resumeWith(Result.success(res))
+                                    }
+                                }
                             }
-                            bringAuraToForeground(context)
+                        } else null
+                        val parsed = runCatching {
+                            val unquoted = raw?.let { org.json.JSONTokener(it).nextValue()?.toString() }.orEmpty()
+                            if (unquoted.startsWith("{")) JSONObject(unquoted) else JSONObject()
+                        }.getOrDefault(JSONObject())
+                        val sent = parsed.optBoolean("sent", false)
+                        val method = parsed.optString("method", "NONE")
+                        JSONObject()
+                            .put("status", if (sent) "SUCCESS" else "FAILED")
+                            .put("verified", sent)
+                            .put("method", method)
+                            .put("message", if (sent) "Triggered browser submit via $method." else "No active browser form/Send button found.")
+                    } else {
+                        val svc = AutomationAccessibilityService.instance
+                        if (svc == null) {
+                            JSONObject().put("status", "FAILED").put("verified", false)
+                                .put("message", "Accessibility Service is OFF; cannot trigger inbuilt Send.")
+                        } else {
+                            val res = svc.triggerInbuiltSend(preSendText = expectedText)
+                            JSONObject()
+                                .put("status", if (res.sent) "SUCCESS" else "FAILED")
+                                .put("verified", res.verified)
+                                .put("method", res.method)
+                                .put("message", res.reason)
                         }
-                        JSONObject().put("status", "success")
-                            .put("message", "Draft staged in Voice Mode keyboard composer. Ask the user to review and tap Send to confirm.")
+                    }
+                }
+
+                "jarvis_tool" -> {
+                    val toolName = args.optString("tool_name", "").trim()
+                    if (toolName.isEmpty()) {
+                        JSONObject().put("status", "error").put("message", "tool_name is required.")
+                    } else {
+                        val rawArgs = args.optString("args_json", "{}").trim().ifBlank { "{}" }
+                        val parsedArgs = runCatching { JSONObject(rawArgs) }.getOrElse {
+                            return JSONObject().put("status", "error").put("message", "args_json must be a valid JSON object string.")
+                        }
+                        val mcpRes = com.example.gemini.data.jarvis.JarvisMcp.callFromLiveVoice(
+                            context = context.applicationContext,
+                            name = toolName,
+                            args = parsedArgs
+                        )
+                        val isErr = mcpRes.optBoolean("isError", false)
+                        val contentText = mcpRes.optJSONArray("content")
+                            ?.optJSONObject(0)
+                            ?.optString("text")
+                            .orEmpty()
+                            .ifBlank { mcpRes.toString() }
+                        JSONObject()
+                            .put("status", if (isErr) "error" else "success")
+                            .put("tool", toolName)
+                            .put("message", contentText.take(6000))
                     }
                 }
 

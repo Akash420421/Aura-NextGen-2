@@ -397,9 +397,21 @@ object JarvisMcp {
 
     // ---------------- dispatcher
 
+    /**
+     * Direct gateway for Aura Live Voice Mode to invoke any coding/task/IDE/GitHub/chat/model/setting/permission/usage
+     * tool from JarvisMcp WITHOUT turning on the hidden Jarvis assistant, its poll loop, or its separate TTS voice.
+     */
+    suspend fun callFromLiveVoice(context: Context, name: String, args: JSONObject): JSONObject {
+        if (!JarvisController.isAttached) return error("The app is still starting. Try again in a moment.")
+        if (name in setOf("jarvis_speak", "jarvis_ask", "jarvis_ignore", "jarvis_new_session")) {
+            return error("$name is only for the legacy voice chat. In Live Voice Mode speak directly instead.")
+        }
+        return dispatch(context, name, JSONObject(args.toString()), caller = JarvisManagers.VOICE, textChat = false, fromLiveVoice = true)
+    }
+
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
         if (!JarvisController.isAttached) return error("The app is still starting. Try again in a moment.")
-        if (!JarvisPreferences.enabled.value) return error("Jarvis is turned off. The user can turn it on in Settings → Jarvis.")
+        if (!JarvisPreferences.enabled.value) return error("Jarvis is turned off. The user can turn it on in Settings → Aura Voice & Speech.")
         JarvisController.onToolCall(name)
         // which Jarvis chat is calling: the voice chat, or one of the Jarvis text chats (their status shows on their own strip)
         val session = args.optString("_mcp_session").ifBlank { null }
@@ -414,6 +426,17 @@ object JarvisMcp {
         val caller = who.key
         val textChat = caller != JarvisManagers.VOICE
         friendlyStatus(name, args)?.let { if (textChat) JarvisManagers.setStatus(caller, it) else JarvisController.postStatus(it, explicit = false) }
+        return dispatch(context, name, args, caller = caller, textChat = textChat, fromLiveVoice = false)
+    }
+
+    private suspend fun dispatch(
+        context: Context,
+        name: String,
+        args: JSONObject,
+        caller: String,
+        textChat: Boolean,
+        fromLiveVoice: Boolean
+    ): JSONObject {
         return try {
             when (name) {
                 "jarvis_speak" -> {
@@ -520,9 +543,9 @@ object JarvisMcp {
                     text("Opened $u.")
                 }
                 "jarvis_ide_search_code" -> ideSearchCode(args)
-                "jarvis_stop_all" -> if (textChat) {
-                    // a Jarvis text chat stops its own work only
-                    val mine = JarvisTasks.ownedBy(caller).filter { it.active }
+                "jarvis_stop_all" -> if (textChat || fromLiveVoice) {
+                    // stop delegated tasks without killing the active Live Voice Mode mic/session
+                    val mine = if (fromLiveVoice) JarvisTasks.activeTasks() else JarvisTasks.ownedBy(caller).filter { it.active }
                     mine.forEach { JarvisTasks.stop(it.id) }
                     text(if (mine.isEmpty()) "None of your tasks is running." else "Stopped ${mine.size} task${if (mine.size == 1) "" else "s"} of yours.")
                 } else { JarvisController.stopEverything(); text("Stopped.") }
