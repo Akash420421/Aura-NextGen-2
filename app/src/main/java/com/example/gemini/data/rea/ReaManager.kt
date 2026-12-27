@@ -51,9 +51,16 @@ object ReaManager {
     const val REA_HOMEPAGE = "https://github.com/morluto/rea"
 
     private const val TERMUX = "/data/data/com.termux/files"
-    const val LAUNCHER = "$TERMUX/usr/bin/rea-mcp"
+
+    /**
+     * The rea-mcp command agents start. Derived from this build's real prefix: upstream AntiGem hardcodes
+     * com.termux, but Aura runs as com.aura.ai, where that path does not exist and the MCP server never starts.
+     */
+    val LAUNCHER: String
+        get() = if (::appContext.isInitialized) File(prefix, "bin/rea-mcp").absolutePath else "$TERMUX/usr/bin/rea-mcp"
+
     private const val JAVA_BIN = "usr/lib/jvm/java-21-openjdk-arm64/bin/java"
-    private const val JADX_JAR = "root/tools/jadx-headless-mcp-0.7.1-all.jar"
+    private const val JADX_JAR = "root/tools/jadx-headless-mcp-0.8.0-all.jar"
     private const val GROUPS_ENV = "REA_GROUPS"
     private const val MODE_ENV = "REA_MODE"
     private const val DIRECT_GROUPS_ENV = "REA_DIRECT_GROUPS"
@@ -340,7 +347,18 @@ object ReaManager {
             _state.update { it.copy(progress = "Downloading $name (${i + 1}/${files.length()})…") }
             val target = File(shareDir, name)
             val partial = File(shareDir, "$name.part")
-            partial.writeText(httpGet(rawUrl(name)))
+            var downloaded = httpGet(rawUrl(name))
+            // Upstream scripts hardcode the com.termux prefix/home (shebang, P=, H=, bind mounts, the groups
+            // file default). On this com.aura.ai build those paths do not exist, so every step fails looking
+            // for a container under com.termux. Point them at this build's real prefix/home while downloading.
+            if (!name.endsWith(".json")) {
+                downloaded = downloaded
+                    .replace("/data/user/0/com.termux/files/home", home.absolutePath)
+                    .replace("/data/data/com.termux/files/home", home.absolutePath)
+                    .replace("/data/user/0/com.termux/files/usr", prefix.absolutePath)
+                    .replace("/data/data/com.termux/files/usr", prefix.absolutePath)
+            }
+            partial.writeText(downloaded)
             if (!partial.renameTo(target)) { partial.copyTo(target, overwrite = true); partial.delete() }
             if (!name.endsWith(".json")) runCatching { Os.chmod(target.absolutePath, 493) }
             appendLog("✓ $name")

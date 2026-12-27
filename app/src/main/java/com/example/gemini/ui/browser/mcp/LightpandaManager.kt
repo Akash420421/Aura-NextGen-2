@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Manages the optional external Lightpanda headless browser binary (`lightpanda-aarch64-linux`)
- * and bridges JSON-RPC 2.0 MCP calls over `lightpanda mcp --transport stdio`.
+ * and bridges JSON-RPC 2.0 MCP calls over `lightpanda mcp` (stdio by default).
  *
  * Downloaded on-demand into Aura's Linux runtime so zero GPL/AGPL native code ships in the APK.
  */
@@ -37,7 +37,7 @@ object LightpandaManager {
 
     const val INSTRUCTIONS =
         "Lightpanda is an ultra-fast headless browser MCP server (`lightpanda_mcp`) with zero-API-key Keenable web search (`search`), " +
-        "fast DOM inspection (`goto`, `interactive`, `content`, `links`, `evaluate`), interaction (`click`, `input`, `select`, `submit`), " +
+        "fast DOM inspection (`goto`, `tree`, `interactiveElements`, `markdown`, `html`, `links`, `evaluate`), interaction (`click`, `fill`, `selectOption`, `press`), " +
         "and PandaScript (`save`, `run`). Use Lightpanda for fast multi-page web research & extraction; use `browser_mcp` when the user needs the visible in-app WebView or logged-in media."
 
     sealed class InstallState {
@@ -325,17 +325,29 @@ object LightpandaManager {
             for ((fake, guest) in sysdata) {
                 args.add("--bind=${fake.absolutePath}:$guest")
             }
-            args.addAll(listOf("-w", "/root", "/root/.local/bin/lightpanda", "mcp", "--transport", "stdio"))
+            // `lightpanda mcp` defaults to stdio; there is no --transport flag (passing one is a fatal
+            // "unknown argument" error and the process closes stdout before answering anything).
+            args.addAll(listOf("-w", "/root", "/root/.local/bin/lightpanda", "mcp"))
+            // No system trust store is reachable from the guest / on Android, so point at the Ubuntu
+            // rootfs CA bundle or every HTTPS page fails with PeerFailedVerification.
+            if (File(ubuntuDir, "etc/ssl/certs/ca-certificates.crt").exists()) {
+                args.addAll(listOf("--ca-cert", "/etc/ssl/certs/ca-certificates.crt"))
+            }
             return args
         }
         // Native Termux: run through bundled glibc dynamic linker if available
         val prefix = LocalEnvironmentManager.getPrefixDir(context)
         val ldLinux = File(prefix, "glibc/lib/ld-linux-aarch64.so.1")
         val glibcLib = File(prefix, "glibc/lib")
+        // Same two fixes as the proot branch: stdio is the default (no --transport), and Android has no
+        // /etc/ssl/certs for the binary to load, so hand it the Termux CA bundle explicitly.
+        val caCert = File(prefix, "etc/ssl/certs/ca-certificates.crt")
+        val mcpArgs = mutableListOf(bin.absolutePath, "mcp")
+        if (caCert.exists()) mcpArgs.addAll(listOf("--ca-cert", caCert.absolutePath))
         return if (ldLinux.exists()) {
-            listOf(ldLinux.absolutePath, "--library-path", glibcLib.absolutePath, bin.absolutePath, "mcp", "--transport", "stdio")
+            listOf(ldLinux.absolutePath, "--library-path", glibcLib.absolutePath) + mcpArgs
         } else {
-            listOf(bin.absolutePath, "mcp", "--transport", "stdio")
+            mcpArgs
         }
     }
 
@@ -402,11 +414,12 @@ object LightpandaManager {
         }
         put(schema("search", "Fast web search without API key via Lightpanda + Keenable.", "query" to "Search query", required = listOf("query")))
         put(schema("goto", "Navigate Lightpanda headless session to URL.", "url" to "Target URL", required = listOf("url")))
-        put(schema("content", "Get clean Markdown/text content of current headless page."))
-        put(schema("interactive", "List interactive DOM elements and refs on current headless page."))
+        put(schema("markdown", "Get clean Markdown/text content of current headless page (or of `url` in one call).", "url" to "URL to open and read", "selector" to "CSS selector to scope to"))
+        put(schema("tree", "Semantic tree of the current page (roles, names, backendNodeIds)."))
+        put(schema("interactiveElements", "List interactive DOM elements and refs on current headless page."))
         put(schema("links", "Extract all links on current headless page."))
         put(schema("click", "Click an element matching selector/ref on current headless page.", "selector" to "CSS selector or ref", required = listOf("selector")))
-        put(schema("input", "Type value into an input element on current headless page.", "selector" to "CSS selector", "value" to "Text value", required = listOf("selector", "value")))
+        put(schema("fill", "Type value into an input element on current headless page.", "selector" to "CSS selector", "value" to "Text value", required = listOf("value")))
         put(schema("evaluate", "Evaluate JavaScript expression inside Lightpanda headless page.", "expression" to "JavaScript expression", required = listOf("expression")))
         put(schema("run", "Run a saved PandaScript automation script.", "name" to "Script name", required = listOf("name")))
     }
