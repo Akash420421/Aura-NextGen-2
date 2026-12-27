@@ -1651,7 +1651,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         preSendText: String = ""
     ): InbuiltSendResult {
         val target = inputNode ?: findActiveEditableNode()
-        val pkg = target?.packageName?.toString().orEmpty().ifBlank { foregroundPackage }.lowercase(Locale.ROOT)
+        val pkg = target?.packageName?.toString().orEmpty().ifBlank { foregroundPackage.orEmpty() }.lowercase(Locale.ROOT)
         val baseline = preSendText.ifBlank {
             if (target != null && !(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
                     runCatching { target.isShowingHintText }.getOrDefault(false))) {
