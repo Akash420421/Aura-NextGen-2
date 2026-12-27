@@ -68,6 +68,10 @@ type Manager struct {
 
 	jobMu sync.Mutex
 	job   *installJob
+
+	// Reset Limit: the identity history/pointer (identity.go), and a lock serializing reset/switch+restart.
+	idMu    sync.Mutex
+	resetMu sync.Mutex
 }
 
 func NewManager(homeDir, workspaceDir, binPath string) *Manager {
@@ -350,6 +354,8 @@ func (m *Manager) start() error {
 		"OPENCODE_CONFIG="+m.configPath(),
 		"OPENCODE_DISABLE_AUTOUPDATE=1",
 	)
+	// Reset Limit: a non-default identity redirects OpenCode's data/config/state dirs (fresh identity).
+	cmd.Env = append(cmd.Env, m.identityEnv()...)
 	procgroup.Setup(cmd)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -470,6 +476,9 @@ func (m *Manager) Call(ctx context.Context, method, path string, body interface{
 //	GET  /api/opencode/status             installed? version, binary, server running, recent log lines
 //	POST /api/opencode/start              start the server (no-op when running)
 //	POST /api/opencode/restart            restart the server (reloads providers and config)
+//	POST /api/opencode/reset-limit        fresh identity folder (keeps the old one), restart OpenCode on it
+//	GET  /api/opencode/identities         identity history (for switching back)
+//	POST /api/opencode/identities/switch  {"id"} switch back to an old identity, restart OpenCode
 //	GET|POST /api/opencode/custom-providers, PUT|DELETE /api/opencode/custom-providers/{id}
 //	POST /api/opencode/oauth-callback {"url"}    finishes a browser sign-in that came back to 127.0.0.1 (server mode)
 //	GET  /api/opencode/credentials       saved accounts per provider (active or not), without their secrets
@@ -497,6 +506,12 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true})
+	case path == "/reset-limit" && r.Method == http.MethodPost:
+		m.handleResetLimit(w, r)
+	case path == "/identities" && r.Method == http.MethodGet:
+		m.handleIdentities(w, r)
+	case path == "/identities/switch" && r.Method == http.MethodPost:
+		m.handleSwitchIdentity(w, r)
 	case path == "/oauth-callback" && r.Method == http.MethodPost:
 		m.handleOAuthCallback(w, r)
 	case path == "/credentials" && r.Method == http.MethodGet:
@@ -541,6 +556,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	m.mu.Unlock()
 	resp["running"] = running
 	resp["starting"] = starting
+	resp["identity"] = m.currentIdentity()
 	resp["logs"] = m.recentLogs(20)
 	writeJSON(w, http.StatusOK, resp)
 }

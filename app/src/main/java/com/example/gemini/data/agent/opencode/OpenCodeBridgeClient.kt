@@ -34,7 +34,37 @@ data class OpenCodeStatus(
     val version: String? = null,
     val error: String? = null,
     val logs: List<String>? = null,
-    val uptime_seconds: Long? = null
+    val uptime_seconds: Long? = null,
+    /** The local identity OpenCode is running on ("default" or a fresh one from Reset Limit). */
+    val identity: String? = null
+)
+
+/** One entry of the Reset Limit history (a local identity folder). */
+@Serializable
+data class OpenCodeIdentity(
+    val id: String,
+    val created: String = "",
+    val label: String = "",
+    val current: Boolean = false
+)
+
+@Serializable
+data class OpenCodeIdentitiesResponse(
+    val success: Boolean = false,
+    val error: String? = null,
+    val current: String = "default",
+    val identities: List<OpenCodeIdentity> = emptyList()
+)
+
+@Serializable
+data class OpenCodeResetLimitResponse(
+    val success: Boolean = false,
+    val error: String? = null,
+    val identity: String? = null,
+    val label: String? = null,
+    val previous: String? = null,
+    val launched: Boolean = false,
+    val message: String? = null
 )
 
 @Serializable
@@ -216,6 +246,43 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
     suspend fun restart(): Result<Unit> = runCatching {
         val r = OpenCodeJson.decodeFromString<SimpleResponse>(execute(Request.Builder().url(url("/restart")).post("{}".toRequestBody(jsonType)).build()))
         if (!r.success) error(r.error ?: "OpenCode did not restart")
+    }
+
+    // ---- Reset Limit: fresh local identity (old one kept in history)
+
+    /**
+     * Asks the bridge for a brand-new identity (a fresh data/config/state folder), keeping every old one untouched,
+     * then restarts OpenCode on it. The response's [OpenCodeResetLimitResponse.identity] is the new identity id.
+     */
+    suspend fun resetLimit(label: String? = null, copyAuth: Boolean = false): Result<OpenCodeResetLimitResponse> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject {
+            if (!label.isNullOrBlank()) put("label", kotlinx.serialization.json.JsonPrimitive(label))
+            put("copy_auth", kotlinx.serialization.json.JsonPrimitive(copyAuth))
+        }
+        val r = OpenCodeJson.decodeFromString<OpenCodeResetLimitResponse>(
+            execute(Request.Builder().url(url("/reset-limit")).post(body.toString().toRequestBody(jsonType)).build())
+        )
+        if (!r.success) error(r.error ?: "Limit reset failed")
+        r
+    }
+
+    /** The identity history, newest last, with the current one flagged. */
+    suspend fun identities(): Result<OpenCodeIdentitiesResponse> = runCatching {
+        val r = OpenCodeJson.decodeFromString<OpenCodeIdentitiesResponse>(
+            execute(Request.Builder().url(url("/identities")).get().build())
+        )
+        if (!r.success) error(r.error ?: "Could not load the identities")
+        r
+    }
+
+    /** Points OpenCode back at an old identity (the default one included) and restarts it. */
+    suspend fun switchIdentity(id: String): Result<String> = runCatching {
+        val body = kotlinx.serialization.json.buildJsonObject { put("id", kotlinx.serialization.json.JsonPrimitive(id)) }
+        val r = OpenCodeJson.decodeFromString<OpenCodeResetLimitResponse>(
+            execute(Request.Builder().url(url("/identities/switch")).post(body.toString().toRequestBody(jsonType)).build())
+        )
+        if (!r.success) error(r.error ?: "Could not switch the identity")
+        r.message ?: id
     }
 
     /** Starts installing ("install") or updating ("update") OpenCode on the server. */
