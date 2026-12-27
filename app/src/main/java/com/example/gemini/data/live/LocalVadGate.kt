@@ -230,12 +230,14 @@ class LocalVadGate(
     private val utteranceStream = mutableListOf<ByteArray>()
 
     private var inActiveTurn = false
+    private var activeTurnDurationMs = 0L
     private var speechActiveDurationMs = 0L
     private var totalUtteranceSpeechMs = 0L
     private var silenceTailMs = 0L
     private var utteranceRmsSumDb = 0.0
     private var utteranceFrameCount = 0
     private var onsetDipFrames = 0
+    private var quietBelowFloorMs = 0L
 
     // Separate sustained-speech duration tracker for speaking/barge-in evaluation
     private var speakingCandidateMs = 0L
@@ -247,12 +249,14 @@ class LocalVadGate(
         onsetFrames.clear()
         utteranceStream.clear()
         inActiveTurn = false
+        activeTurnDurationMs = 0L
         speechActiveDurationMs = 0L
         totalUtteranceSpeechMs = 0L
         silenceTailMs = 0L
         utteranceRmsSumDb = 0.0
         utteranceFrameCount = 0
         onsetDipFrames = 0
+        quietBelowFloorMs = 0L
         speakingCandidateMs = 0L
         speakingCandidateDipFrames = 0
     }
@@ -296,10 +300,11 @@ class LocalVadGate(
 
         val events = mutableListOf<VadGateEvent>()
 
-        // Update noise floor on all non-speech frames (idle or mid-turn) so steady background
-        // (TV/fan/road noise) adapts continuously instead of only between user turns.
-        if (!isAssistantSpeaking && !isFrameSpeech) {
-            updateNoiseFloor(rmsDb)
+        // Track ambient noise even when the DSP VAD mistakenly labels steady room noise as
+        // speech. Previously that froze the floor forever, so noise never crossed the energy
+        // threshold and an active turn had no 750ms silence tail to emit SpeechEnded.
+        if (!isAssistantSpeaking) {
+            updateNoiseFloor(rmsDb, prob, isFrameSpeech)
         }
 
         if (isAssistantSpeaking) {
@@ -336,6 +341,7 @@ class LocalVadGate(
                     val startRequiredMs = VoiceConfig.MIN_SPEECH_MS_TO_START_TURN + strength.startHoldBonusMs
                     if (speechActiveDurationMs >= startRequiredMs) {
                         inActiveTurn = true
+                        activeTurnDurationMs = 0L
                         silenceTailMs = 0L
                         totalUtteranceSpeechMs = speechActiveDurationMs
 
@@ -387,24 +393,28 @@ class LocalVadGate(
                     utteranceFrameCount++
                 } else {
                     silenceTailMs += VoiceConfig.FRAME_DURATION_MS
-                    if (silenceTailMs >= VoiceConfig.END_OF_SPEECH_SILENCE_MS) {
-                        val combinedPcm = flattenFrames(utteranceStream)
-                        val avgDb = (utteranceRmsSumDb / max(utteranceFrameCount, 1)).toFloat()
-                        events.add(
-                            VadGateEvent.SpeechEnded(
-                                totalSpeechMs = totalUtteranceSpeechMs,
-                                capturedPcm = combinedPcm,
-                                avgRmsDb = avgDb
-                            )
+                }
+                activeTurnDurationMs += VoiceConfig.FRAME_DURATION_MS
+                if (silenceTailMs >= VoiceConfig.END_OF_SPEECH_SILENCE_MS ||
+                    activeTurnDurationMs >= VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS
+                ) {
+                    val combinedPcm = flattenFrames(utteranceStream)
+                    val avgDb = (utteranceRmsSumDb / max(utteranceFrameCount, 1)).toFloat()
+                    events.add(
+                        VadGateEvent.SpeechEnded(
+                            totalSpeechMs = totalUtteranceSpeechMs,
+                            capturedPcm = combinedPcm,
+                            avgRmsDb = avgDb
                         )
-                        inActiveTurn = false
-                        speechActiveDurationMs = 0L
-                        totalUtteranceSpeechMs = 0L
-                        silenceTailMs = 0L
-                        utteranceRmsSumDb = 0.0
-                        utteranceFrameCount = 0
-                        utteranceStream.clear()
-                    }
+                    )
+                    inActiveTurn = false
+                    activeTurnDurationMs = 0L
+                    speechActiveDurationMs = 0L
+                    totalUtteranceSpeechMs = 0L
+                    silenceTailMs = 0L
+                    utteranceRmsSumDb = 0.0
+                    utteranceFrameCount = 0
+                    utteranceStream.clear()
                 }
             }
         }
@@ -442,6 +452,7 @@ class LocalVadGate(
         combinedSeed.addAll(seedFrames)
 
         inActiveTurn = true
+        activeTurnDurationMs = 0L
         silenceTailMs = 0L
         speechActiveDurationMs = (seedFrames.size * VoiceConfig.FRAME_DURATION_MS).toLong()
         totalUtteranceSpeechMs = max(speechActiveDurationMs, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
@@ -458,6 +469,7 @@ class LocalVadGate(
         if (!inActiveTurn) {
             onsetFrames.clear()
             speechActiveDurationMs = 0L
+            activeTurnDurationMs = 0L
             return null
         }
         val combined = flattenFrames(utteranceStream)
@@ -467,6 +479,7 @@ class LocalVadGate(
             avgRmsDb = if (utteranceFrameCount > 0) (utteranceRmsSumDb / utteranceFrameCount).toFloat() else noiseFloorDb
         )
         inActiveTurn = false
+        activeTurnDurationMs = 0L
         speechActiveDurationMs = 0L
         totalUtteranceSpeechMs = 0L
         silenceTailMs = 0L
@@ -483,16 +496,35 @@ class LocalVadGate(
         preRollRing.addLast(frame)
     }
 
-    private fun updateNoiseFloor(sampleDb: Float) {
+    private fun updateNoiseFloor(sampleDb: Float, vadProb: Float, isFrameSpeech: Boolean) {
         val boundedSample = sampleDb.coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
-        noiseFloorDb = if (boundedSample < noiseFloorDb) {
-            // Fast recovery when ambient noise stops
-            (noiseFloorDb * 0.88f + boundedSample * 0.12f)
+        if (boundedSample < noiseFloorDb) {
+            val dropDb = noiseFloorDb - boundedSample
+            if (dropDb >= VoiceConfig.NOISE_FLOOR_QUIET_DROP_DB) {
+                quietBelowFloorMs += VoiceConfig.FRAME_DURATION_MS
+            } else {
+                quietBelowFloorMs = 0L
+            }
+            // Stay slow through brief gaps between ambient bursts so the floor does not
+            // repeatedly collapse back down; only sustained quiet resets it quickly.
+            val alpha = if (quietBelowFloorMs >= VoiceConfig.NOISE_FLOOR_QUIET_RESET_MS) {
+                VoiceConfig.NOISE_FLOOR_FAST_DOWN_ALPHA
+            } else {
+                VoiceConfig.NOISE_FLOOR_DOWN_ALPHA
+            }
+            noiseFloorDb = (noiseFloorDb * (1f - alpha) + boundedSample * alpha)
                 .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
         } else {
-            // Slow adaptation to steady fans/AC
-            val a = VoiceConfig.NOISE_FLOOR_EMA_ALPHA
-            (noiseFloorDb * (1f - a) + boundedSample * a)
+            quietBelowFloorMs = 0L
+            val alpha = when {
+                !isFrameSpeech -> VoiceConfig.NOISE_FLOOR_EMA_ALPHA
+                // Ambient noise misclassified as speech still raises the floor, but confident
+                // speech only nudges it so genuine speech cannot self-raise the floor and cut out.
+                vadProb < VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_PROB ->
+                    VoiceConfig.NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA
+                else -> VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA
+            }
+            noiseFloorDb = (noiseFloorDb * (1f - alpha) + boundedSample * alpha)
                 .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
         }
     }

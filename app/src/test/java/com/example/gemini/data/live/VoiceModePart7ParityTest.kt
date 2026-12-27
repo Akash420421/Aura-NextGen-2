@@ -81,8 +81,63 @@ class VoiceModePart7ParityTest {
         assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("बोलना बंद करो"))
 
         assertNull(DeterministicVoiceCommand.classify("mute mat karo"))
+        assertNull(DeterministicVoiceCommand.classify("stop mat karo"))
         assertNull(DeterministicVoiceCommand.classify("media volume mute karo"))
         assertNull(DeterministicVoiceCommand.classify("जो अभी reel चल रही है उस पर कमेंट करो"))
+
+        // Mode switching & Hinglish/Devanagari variants
+        assertEquals(VoiceCommandAction.DISABLE_ADVANCED_MODE, DeterministicVoiceCommand.classify("normal mode me aaja"))
+        assertEquals(VoiceCommandAction.DISABLE_ADVANCED_MODE, DeterministicVoiceCommand.classify("normal mode mein aa jao"))
+        assertEquals(VoiceCommandAction.DISABLE_ADVANCED_MODE, DeterministicVoiceCommand.classify("नॉर्मल मोड में आ जाओ"))
+        assertEquals(VoiceCommandAction.DISABLE_ADVANCED_MODE, DeterministicVoiceCommand.classify("नॉर्मल मोड पर आ जाओ"))
+        assertEquals(VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE, DeterministicVoiceCommand.classify("smart advanced mode me aaja"))
+        assertEquals(VoiceCommandAction.ENABLE_ADVANCED_MODE, DeterministicVoiceCommand.classify("advanced mode me aaja"))
+
+        // Silent standby phrases that contain negation words ("mat"/"nahi"/"na")
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("mat bolo"))
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("मत बोलो"))
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("जब तक तेरा नाम नहीं लूं"))
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("जब तक मैं तेरा नाम नहीं लूं"))
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("जब तक तेरा नाम न लूं तब तक कुछ मत बोलो"))
+        assertEquals(VoiceCommandAction.STOP_PLAYBACK, DeterministicVoiceCommand.classify("jab tak tera naam na lun"))
+
+        // Deterministic media transport commands
+        assertEquals(VoiceCommandAction.PAUSE_MEDIA, DeterministicVoiceCommand.classify("gaana band karo"))
+        assertEquals(VoiceCommandAction.PAUSE_MEDIA, DeterministicVoiceCommand.classify("गाना बंद करो"))
+        assertEquals(VoiceCommandAction.PAUSE_MEDIA, DeterministicVoiceCommand.classify("गाने बंद करो"))
+        assertEquals(VoiceCommandAction.RESUME_MEDIA, DeterministicVoiceCommand.classify("gaana chalao"))
+        assertEquals(VoiceCommandAction.NEXT_MEDIA, DeterministicVoiceCommand.classify("gaana badal do"))
+        assertEquals(VoiceCommandAction.NEXT_MEDIA, DeterministicVoiceCommand.classify("अगला गाना"))
+        assertEquals(VoiceCommandAction.PREVIOUS_MEDIA, DeterministicVoiceCommand.classify("पिछला गाना"))
+    }
+
+    @Test
+    fun `auto live language resolves to concrete hi-IN code and forbids Spanish greeting drift`() {
+        assertEquals(
+            "hi-IN",
+            com.example.gemini.data.voice.AgyVoicePreferences.resolveLiveLanguageCode("auto")
+        )
+        assertEquals(
+            "hi-IN",
+            com.example.gemini.data.voice.AgyVoicePreferences.resolveLiveLanguageCode("")
+        )
+        assertEquals(
+            "en-US",
+            com.example.gemini.data.voice.AgyVoicePreferences.resolveLiveLanguageCode("en-US")
+        )
+        val directive = com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective("auto")
+        assertTrue(directive.contains("Hola"))
+        assertTrue(directive.contains("Hindi/Hinglish"))
+    }
+
+    @Test
+    fun `hasExplicitYouTubePlayIntent accepts Hinglish media requests and matching short titles`() {
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("गाने लगा।लगा दो भाई।", "popular hindi songs"))
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("Panchayat", "Panchayat songs"))
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("Baghban", "Baghban movie songs"))
+        assertTrue(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("DJ", "DJ songs"))
+        assertFalse(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("dekh raha hoon", "popular hindi songs"))
+        assertFalse(AuraLiveVoiceManager.hasExplicitYouTubePlayIntent("haan theek hai", "Kishore Kumar"))
     }
 
     @Test

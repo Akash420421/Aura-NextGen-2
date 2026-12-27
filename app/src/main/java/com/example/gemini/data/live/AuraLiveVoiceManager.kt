@@ -46,6 +46,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
@@ -132,6 +133,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (mode == VoiceBridgeMode.NORMAL) {
             selectedAdvancedModelOverride = null
             lastAdvancedPrompt = null
+            if (!suspendedForSmartCall) {
+                delegatedChatActiveInSession = false
+                advancedAgentConvId = null
+                proactiveStatusJob?.cancel()
+            }
         }
         val changed = _voiceBridgeMode.value != mode
         _voiceBridgeMode.value = mode
@@ -141,10 +147,48 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         val agentLabel = activeAdvancedAgentLabel()
         Log.i(TAG, "[VoiceBridgeMode] mode=$mode (changed=$changed, source=$source, agent=$agentLabel, model=${selectedAdvancedModelOverride ?: "default"})")
-        _statusText.value = when (mode) {
-            VoiceBridgeMode.ADVANCED -> "Advanced • $agentLabel"
-            VoiceBridgeMode.SMART_ADVANCED -> "Smart • $agentLabel"
-            VoiceBridgeMode.NORMAL -> if (isLive()) "Listening…" else "Tap to Start"
+        if (mode == VoiceBridgeMode.NORMAL && suspendedForSmartCall) {
+            returnFromSmartCallToNormal(reason = "mode_switch_normal")
+            return
+        }
+        if (mode == VoiceBridgeMode.SMART_ADVANCED && isLive() && !suspendedForSmartCall) {
+            val ctx = appContext
+            if (ctx != null) {
+                val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
+                if (ready) {
+                    handoffToSmartAdvancedCall(ctx, source = source, agentLabel = agentLabel)
+                    return
+                } else {
+                    Log.w(TAG, "[VoiceBridgeMode] Cannot hand off to AgyVoiceCall: $reason")
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(
+                            ctx,
+                            "Smart Call start nahi ho paaya ($reason) — hybrid Voice mode ON hai",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+        }
+        if (isLive() && (changed || source == "voice_tab_dot") && source != "voice_command_immediate") {
+            val reasonTag = "mode_switch_${mode.name.lowercase(Locale.ROOT)}"
+            actionExecutor.requestCancel(reasonTag)
+            currentTurnId.incrementAndGet()
+            lastFastPathFiredAtMs = 0L
+            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 450L
+            synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
+            sessionController.dispatch(VoiceSessionController.VoiceEvent.CancelTurn(reasonTag))
+        }
+        if (isLive()) {
+            // Never overwrite the real live status with a stale static "Listening…";
+            // keep the current phase base status and only refresh the mode prefix.
+            refreshStatusForCurrentPhase()
+        } else {
+            _statusText.value = when (mode) {
+                VoiceBridgeMode.ADVANCED -> "Advanced • $agentLabel"
+                VoiceBridgeMode.SMART_ADVANCED -> "Smart • $agentLabel"
+                VoiceBridgeMode.NORMAL -> "Tap to Start"
+            }
         }
         appContext?.let { ctx ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
@@ -156,8 +200,184 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
             }
         }
-        if (announceToSocket && isLive() && changed) {
+        if (announceToSocket && isLive() && (changed || source == "voice_command_immediate")) {
             webSocket?.sendExactDirectiveUpdate(buildVoiceBridgeModeDirective(mode, agentLabel), turnComplete = true)
+        }
+    }
+
+    private val smartCallWatcherScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    @Volatile
+    private var suspendedForSmartCall: Boolean = false
+    private var smartCallWatcherJob: Job? = null
+
+    fun isSuspendedForSmartCall(): Boolean = suspendedForSmartCall
+
+    /**
+     * Releases Gemini Live's mic/socket cleanly (keeping it paused in background) and hands off
+     * exclusive microphone access to AgyVoiceCall. Watches call captions so saying
+     * "normal mode me aaja" ends AgyVoiceCall and resumes Gemini Live automatically.
+     */
+    private fun handoffToSmartAdvancedCall(context: Context, source: String, agentLabel: String) {
+        val app = context.applicationContext
+        val preferCodex = (selectedAdvancedAgentOverride == com.example.gemini.domain.model.AgentKind.CODEX)
+        Log.i(TAG, "[SmartCallHandoff] Pausing Gemini Live & starting AgyVoiceCall (source=$source, agent=$agentLabel, preferCodex=$preferCodex)")
+        suspendedForSmartCall = true
+        keepSessionAliveByUser = false
+        isPausedByFocusLoss = false
+        pendingStartAfterEnrollment = false
+        pendingStartAfterAccessibility = false
+        notifPermissionPromptedThisAttempt = false
+        _showEnrollmentRequiredDialog.value = false
+        delegatedChatActiveInSession = false
+
+        val remainingUser = commitPendingUserTurnIfReady()
+        flushUserTurnForMemory(remainingUser, _spokenSentence.value)
+        synchronized(userTurnBufferLock) {
+            pendingUserTurnBuffer.clear()
+            hasPendingUserTurnToCommit = false
+            lastCommittedUserTurnForFastPath = ""
+        }
+        synchronized(assistantTurnBufferLock) {
+            currentAssistantTurnBuffer.clear()
+        }
+
+        proactiveStatusJob?.cancel(); proactiveStatusJob = null
+        usageMonitorJob?.cancel(); usageMonitorJob = null
+        stopMapsNavigationMonitor()
+        runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
+        completionMonitorJob?.cancel(); completionMonitorJob = null
+        eventBusMonitorJob?.cancel(); eventBusMonitorJob = null
+
+        if (ScreenCaptureManager.getInstance().isSharing.value) {
+            ScreenCaptureManager.getInstance().stopCapture()
+        }
+        AuraLiveVoiceService.stop(app)
+
+        sessionController.stopSession("handoff_to_smart_call")
+        notificationPipeline.clearAll()
+        actionExecutor.requestCancel("handoff_to_smart_call")
+        webSocket?.disconnect()
+        webSocket = null
+        scope?.cancel()
+        scope = null
+
+        silentStandbyActive = false
+        synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
+        silentStandbyTranscriptAtMs = 0L
+        lastProactiveSummary = ""
+        synchronized(recentAnnouncedReplies) { recentAnnouncedReplies.clear() }
+        sessionController.setSilentStandby(false)
+        VoskWakeWordEngine.pauseForLiveSession()
+        _phase.value = Phase.IDLE
+        currentBaseStatus = "Smart Call Active • $agentLabel"
+        _statusText.value = currentBaseStatus
+        _amplitude.value = 0f
+        _spokenSentence.value = ""
+
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            Toast.makeText(
+                app,
+                "Smart Call ON ($agentLabel) — 'normal mode me aaja' bolne par wapas aa jayega",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+
+        startSmartCallWatcher(app)
+
+        smartCallWatcherScope.launch {
+            delay(150L) // allow AudioRecord.release() before AgyVoiceCall opens the mic
+            if (!suspendedForSmartCall) return@launch
+            val (started, msg) = withContext(Dispatchers.Main) {
+                runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.openPanelForNextCall() }
+                bringAuraToForeground(app)
+                ChatContextBridge.startBackgroundVoiceCallIfPossible(
+                    context = app,
+                    minimized = false,
+                    preferCodex = preferCodex
+                )
+            }
+            if (!started) {
+                Log.w(TAG, "[SmartCallHandoff] Failed to launch AgyVoiceCall: $msg")
+                returnFromSmartCallToNormal(
+                    reason = "start_failed",
+                    toastMessage = "Smart Call start nahi hua ($msg) — Normal Voice Mode wapas on ho raha hai"
+                )
+            }
+        }
+    }
+
+    private fun startSmartCallWatcher(app: Context) {
+        smartCallWatcherJob?.cancel()
+        smartCallWatcherJob = smartCallWatcherScope.launch {
+            var sawCallActive = false
+            var lastTriggeredUserKey = -1L
+            com.example.gemini.data.voice.AgyVoiceCall.state.collect { st ->
+                if (!suspendedForSmartCall) return@collect
+                if (st.inCall) sawCallActive = true
+                val lastUser = st.lines.lastOrNull { it.role == com.example.gemini.data.voice.AgyVoiceCall.Role.USER }
+                if (lastUser != null && lastUser.key != lastTriggeredUserKey) {
+                    if (DeterministicVoiceCommand.classify(lastUser.text) == VoiceCommandAction.DISABLE_ADVANCED_MODE) {
+                        lastTriggeredUserKey = lastUser.key
+                        Log.i(TAG, "[SmartCallHandoff] Exit phrase heard in AgyVoiceCall: '${lastUser.text}'")
+                        returnFromSmartCallToNormal(reason = "voice_command")
+                        return@collect
+                    }
+                }
+                if (st.phase == com.example.gemini.data.voice.AgyVoiceCall.Phase.FAILED) {
+                    val err = st.error?.takeIf { it.isNotBlank() } ?: "Call failed"
+                    Log.w(TAG, "[SmartCallHandoff] AgyVoiceCall failed ($err) — restoring Normal Voice Mode")
+                    returnFromSmartCallToNormal(
+                        reason = "call_failed",
+                        toastMessage = "Smart Call fail hua ($err) — Normal Voice Mode wapas on"
+                    )
+                    return@collect
+                }
+                if (sawCallActive && !st.active && st.phase == com.example.gemini.data.voice.AgyVoiceCall.Phase.IDLE) {
+                    Log.i(TAG, "[SmartCallHandoff] AgyVoiceCall ended by user — staying stopped in Normal mode")
+                    suspendedForSmartCall = false
+                    _voiceBridgeMode.value = VoiceBridgeMode.NORMAL
+                    _advancedMode.value = false
+                    selectedAdvancedModelOverride = null
+                    lastAdvancedPrompt = null
+                    currentBaseStatus = "Tap to Start"
+                    _statusText.value = currentBaseStatus
+                    VoskWakeWordEngine.resumeAfterLiveSession()
+                    smartCallWatcherJob?.cancel()
+                    smartCallWatcherJob = null
+                }
+            }
+        }
+    }
+
+    private fun returnFromSmartCallToNormal(
+        reason: String,
+        toastMessage: String = "Normal Voice Mode wapas on ho gaya"
+    ) {
+        val app = appContext ?: return
+        if (!suspendedForSmartCall && reason != "mode_switch_normal") return
+        Log.i(TAG, "[SmartCallHandoff] Returning to Normal Gemini Live (reason=$reason)")
+        suspendedForSmartCall = false
+        val watcher = smartCallWatcherJob
+        smartCallWatcherJob = null
+        watcher?.cancel()
+
+        _voiceBridgeMode.value = VoiceBridgeMode.NORMAL
+        _advancedMode.value = false
+        selectedAdvancedModelOverride = null
+        lastAdvancedPrompt = null
+
+        smartCallWatcherScope.launch {
+            if (com.example.gemini.data.voice.AgyVoiceCall.state.value.active) {
+                com.example.gemini.data.voice.AgyVoiceCall.end()
+                withTimeoutOrNull(1800L) {
+                    com.example.gemini.data.voice.AgyVoiceCall.state.first { !it.active }
+                }
+                delay(150L)
+            }
+            withContext(Dispatchers.Main) {
+                Toast.makeText(app, toastMessage, Toast.LENGTH_SHORT).show()
+                startSession(app, skipEnrollmentCheck = true)
+            }
         }
     }
 
@@ -415,6 +635,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     @Volatile
     private var anyToolCalledInCurrentTurn = false
     private val currentTurnId = AtomicLong(1L)
+    @Volatile
+    private var dropStaleModelOutputUntilMs: Long = 0L
     @Volatile
     private var lastFastPathFiredAtMs: Long = 0L
 
@@ -752,10 +974,30 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
     }
 
+    @Volatile
+    private var currentBaseStatus: String = "Tap to Start"
+
+    private fun modeStatusPrefix(): String = when (_voiceBridgeMode.value) {
+        VoiceBridgeMode.ADVANCED -> "Advanced · "
+        VoiceBridgeMode.SMART_ADVANCED -> "Smart · "
+        VoiceBridgeMode.NORMAL -> ""
+    }
+
+    private fun decorateStatusWithMode(status: String): String {
+        val prefix = modeStatusPrefix()
+        if (prefix.isEmpty() || status.startsWith("Advanced") || status.startsWith("Smart")) return status
+        return prefix + status
+    }
+
+    private fun refreshStatusForCurrentPhase() {
+        _statusText.value = decorateStatusWithMode(currentBaseStatus)
+    }
+
     /** Single phase/status reducer so state and bottom status can never drift apart. */
     private fun setPhase(nextPhase: Phase, status: String = defaultPhaseStatus(nextPhase)) {
         _phase.value = nextPhase
-        _statusText.value = status
+        currentBaseStatus = status
+        _statusText.value = decorateStatusWithMode(status)
     }
 
     private fun enterSilentStandby(reason: String) {
@@ -1025,6 +1267,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun startSession(context: Context, skipEnrollmentCheck: Boolean = false) {
         if (isLive()) return
+        suspendedForSmartCall = false
+        dropStaleModelOutputUntilMs = 0L
+        smartCallWatcherJob?.cancel()
+        smartCallWatcherJob = null
         // Exclusive single-mic guarantee: end any active Voice Call before opening Live Voice mic
         if (com.example.gemini.data.voice.AgyVoiceCall.state.value.inCall) {
             Log.i(TAG, "Ending active AgyVoiceCall before starting Live Voice (no dual-mic).")
@@ -1230,7 +1476,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 } else rawPhase
                 val nextStatus = when (nextPhase) {
                     Phase.IDLE -> "Tap to Start"
-                    Phase.CONNECTING -> "Connecting..."
+                    Phase.CONNECTING -> {
+                        val cur = _statusText.value
+                        if (cur.contains("Reconnect", ignoreCase = true) ||
+                            cur.contains("COOLDOWN", ignoreCase = true) ||
+                            cur.contains("RETRY", ignoreCase = true)
+                        ) cur else "Connecting..."
+                    }
                     Phase.MUTED -> "Muted"
                     Phase.LISTENING -> when {
                         silentStandbyActive -> "Silent — say \"Aura\" to wake"
@@ -1292,6 +1544,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun stopSession(preservePendingAccessibility: Boolean = false, pauseWakeWord: Boolean = false) {
         Log.i(TAG, "Stopping live voice session (preservePendingAccessibility=$preservePendingAccessibility)...")
+        suspendedForSmartCall = false
+        dropStaleModelOutputUntilMs = 0L
+        smartCallWatcherJob?.cancel()
+        smartCallWatcherJob = null
         keepSessionAliveByUser = false
         isPausedByFocusLoss = false
         pendingStartAfterEnrollment = false
@@ -1454,7 +1710,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
         sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
-        sb.append("- Voice Call & Smart Advanced Control: Smart Advanced calling runs INSIDE the existing Voice Mode session (never a separate call screen/bubble/handoff). Use `voice_call_control(action=...)` to mute/unmute, change Live voice, language, captions, speed preference, speaker/headset routing, end the session, or open integrated Voice & Calling settings (`open_settings`).\n")
+        sb.append("- Voice Call & Smart Advanced Control: Switching to Smart Advanced mode hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' inside the call ends it and automatically resumes Normal Gemini Live. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
         sb.append("- Google Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. If the tool says the Google Maps API key is missing, tell the user to add it in Settings → Aura Voice & Speech → Gemini Live API. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
         sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
@@ -1890,12 +2146,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             "RECONNECTING...", "COOLDOWN • RETRYING" -> {
                 if (keepSessionAliveByUser) {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
+                    // Remember reconnect wording before SocketConnecting's notifyUi runs.
                     if (_phase.value != Phase.MUTED) {
-                        setPhase(Phase.CONNECTING, if (status.contains("COOLDOWN")) status else "Reconnecting...")
+                        val msg = if (status.contains("COOLDOWN")) status else "Reconnecting..."
+                        currentBaseStatus = msg
+                        setPhase(Phase.CONNECTING, msg)
                     }
                 }
             }
             "CLOSED", "IDLE", "OFFLINE" -> {
+                if (suspendedForSmartCall) {
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
+                    return
+                }
                 if (keepSessionAliveByUser) {
                     // Never end or stop foreground service on transient close or muted idle disconnects.
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
@@ -1910,13 +2173,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
             }
             else -> {
-                _statusText.value = status
+                if (keepSessionAliveByUser && _phase.value != Phase.MUTED) {
+                    setPhase(Phase.CONNECTING, status)
+                } else {
+                    _statusText.value = status
+                }
             }
         }
     }
 
     override fun onAudioDataReceived(pcmData: ByteArray) {
         if (silentStandbyActive) return
+        if (System.currentTimeMillis() < dropStaleModelOutputUntilMs) return
         if (hasPendingUserTurnToCommit) {
             commitPendingUserTurnIfReady()
         }
@@ -1925,6 +2193,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     override fun onAssistantTextReceived(textChunk: String) {
         if (silentStandbyActive) return
+        if (System.currentTimeMillis() < dropStaleModelOutputUntilMs) return
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
         if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
@@ -1988,14 +2257,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             Log.i(TAG, "Skipping user transcript actions: SpeakerGate rejected segment.")
             return
         }
-        // Immediate stop/quiet command -> enter persistent silent standby right away
-        // (covers barge-in during long speech without waiting for a model turn to end).
-        if (DeterministicVoiceCommand.classify(normalized) == VoiceCommandAction.STOP_PLAYBACK) {
-            Log.i(TAG, "[DeterministicCommand] Immediate silent standby for '$normalized'")
-            sessionController.dispatch(VoiceSessionController.VoiceEvent.FlushPlaybackForAction("deterministic_stop_immediate"))
-            enterSilentStandby("deterministic_stop_immediate")
-            return
-        }
         // Instant voice stop hook for continuous auto-scroll (#17) & autonomous task loop
         val lower = normalized.lowercase(Locale.ROOT)
         if (lower.contains("ruko") || lower.contains("stop") || lower.contains("bas karo") ||
@@ -2030,6 +2291,169 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         lastUserUtteranceMs = System.currentTimeMillis()
         _lastTranscript.value = snapshot
         _spokenSentence.value = ""
+        handleImmediateDeterministicCommandIfAny(snapshot)
+    }
+
+    @Volatile
+    private var immediateDeterministicUtterance: String = ""
+    @Volatile
+    private var immediateDeterministicAtMs: Long = 0L
+
+    private fun markImmediateDeterministicHandled(utterance: String) {
+        immediateDeterministicUtterance = utterance.trim().lowercase(Locale.ROOT)
+        immediateDeterministicAtMs = System.currentTimeMillis()
+    }
+
+    private fun consumeImmediateDeterministicHandled(utterance: String): Boolean {
+        val clean = utterance.trim().lowercase(Locale.ROOT)
+        val recent = System.currentTimeMillis() - immediateDeterministicAtMs < 12_000L
+        val tracked = immediateDeterministicUtterance
+        val match = recent && tracked.isNotBlank() &&
+            (tracked == clean || tracked.endsWith(clean) || clean.endsWith(tracked))
+        if (match) {
+            immediateDeterministicUtterance = ""
+            immediateDeterministicAtMs = 0L
+        }
+        return match
+    }
+
+    /**
+     * Deterministic mode/stop/mute/media commands are executed the moment the user transcript
+     * arrives instead of waiting for the model turn to finish. This makes "normal mode me aaja",
+     * "Smart Advanced mode", "pause/next gaana" etc. act immediately and flushes stale output.
+     */
+    private fun handleImmediateDeterministicCommandIfAny(utterance: String) {
+        val action = DeterministicVoiceCommand.classify(utterance) ?: return
+        if (sessionController.wasLastTurnRejectedBySpeakerGate()) return
+        // Do NOT execute media transport verbs mid-stream on partial chunks: a chunk like
+        // "play" at the start of "play kesariya song" would cancel the turn prematurely.
+        // Wait for onTurnCompleted() for media transport commands.
+        if (action == VoiceCommandAction.PAUSE_MEDIA ||
+            action == VoiceCommandAction.RESUME_MEDIA ||
+            action == VoiceCommandAction.NEXT_MEDIA ||
+            action == VoiceCommandAction.PREVIOUS_MEDIA
+        ) {
+            return
+        }
+        markImmediateDeterministicHandled(utterance)
+        synchronized(userTurnBufferLock) {
+            pendingUserTurnBuffer.clear()
+            hasPendingUserTurnToCommit = false
+            lastCommittedUserTurnForFastPath = ""
+        }
+        ChatContextBridge.recordVoiceUserTurn(utterance)
+        Log.i(TAG, "[DeterministicCommand] Immediate $action for '$utterance'")
+        currentTurnId.incrementAndGet()
+        dropStaleModelOutputUntilMs = System.currentTimeMillis() + 450L
+        lastFastPathFiredAtMs = 0L
+        synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
+        sessionController.dispatch(
+            VoiceSessionController.VoiceEvent.CancelTurn(
+                "deterministic_${action.name.lowercase(Locale.ROOT)}"
+            )
+        )
+        when (action) {
+            VoiceCommandAction.ENABLE_ADVANCED_MODE -> {
+                actionExecutor.requestCancel("voice_mode_switch_advanced")
+                setVoiceBridgeMode(
+                    VoiceBridgeMode.ADVANCED,
+                    announceToSocket = true,
+                    source = "voice_command_immediate"
+                )
+                _spokenSentence.value = "Advanced Mode ON (${activeAdvancedAgentLabel()})"
+            }
+            VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
+                actionExecutor.requestCancel("voice_mode_switch_smart")
+                setVoiceBridgeMode(
+                    VoiceBridgeMode.SMART_ADVANCED,
+                    announceToSocket = true,
+                    source = "voice_command_immediate"
+                )
+                if (!suspendedForSmartCall) {
+                    _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                }
+            }
+            VoiceCommandAction.DISABLE_ADVANCED_MODE -> {
+                actionExecutor.requestCancel("voice_mode_switch_normal")
+                setVoiceBridgeMode(
+                    VoiceBridgeMode.NORMAL,
+                    announceToSocket = true,
+                    source = "voice_command_immediate"
+                )
+                _spokenSentence.value = "Normal Voice Mode"
+            }
+            VoiceCommandAction.MUTE_MIC -> {
+                mute()
+                _spokenSentence.value = "Mic muted"
+                webSocket?.sendExactDirectiveUpdate(
+                    "[SYSTEM_ACTION_CONFIRMED] User asked to mute mic. Mic is now MUTED. Stay silent.",
+                    turnComplete = false
+                )
+                appContext?.let { ctx ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(ctx, "Mic muted", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            VoiceCommandAction.UNMUTE_MIC -> {
+                unmute()
+                _spokenSentence.value = "Listening"
+                webSocket?.sendExactDirectiveUpdate(
+                    "[SYSTEM_ACTION_CONFIRMED] User unmuted/woke voice. Resume listening now.",
+                    turnComplete = false
+                )
+            }
+            VoiceCommandAction.STOP_PLAYBACK -> {
+                _spokenSentence.value = "Silent"
+                enterSilentStandby("deterministic_stop_immediate")
+                appContext?.let { ctx ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(ctx, "Silent — say \"Aura\" to wake", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }
+            VoiceCommandAction.END_VOICE_SESSION -> {
+                appContext?.let { ctx ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        Toast.makeText(ctx, "Voice Mode ended", Toast.LENGTH_SHORT).show()
+                    }
+                }
+                stopSession()
+            }
+            VoiceCommandAction.PAUSE_MEDIA,
+            VoiceCommandAction.RESUME_MEDIA,
+            VoiceCommandAction.NEXT_MEDIA,
+            VoiceCommandAction.PREVIOUS_MEDIA -> Unit
+        }
+    }
+
+    private fun launchDeterministicMediaAction(action: VoiceCommandAction, utterance: String) {
+        val toolAction = when (action) {
+            VoiceCommandAction.PAUSE_MEDIA -> "pause"
+            VoiceCommandAction.RESUME_MEDIA -> "play"
+            VoiceCommandAction.NEXT_MEDIA -> "next"
+            VoiceCommandAction.PREVIOUS_MEDIA -> "previous"
+            else -> return
+        }
+        val s = scope ?: return
+        s.launch(Dispatchers.IO) {
+            val res = runCatching {
+                executeTool("media_playback_control", JSONObject().put("action", toolAction))
+            }.getOrElse { err ->
+                JSONObject().put("status", "error").put("message", err.message ?: "Media command failed")
+            }
+            val status = res.optString("status", "error")
+            val msg = res.optString("message", "Media action '$toolAction' executed.")
+            Log.i(TAG, "[DeterministicCommand] Media $toolAction -> $status: $msg")
+            if (isLive() && !silentStandbyActive) {
+                val prompt = "[SYSTEM_ACTION_CONFIRMED] User command '$utterance' was executed deterministically via media_playback_control(action=$toolAction). Result status=$status. Exact tool message: \"$msg\". Reply in ONE short Hinglish sentence stating exactly this result. Do NOT claim success if status is not success and do NOT invent playback details."
+                if (webSocket?.isSessionReady() == true) {
+                    webSocket?.sendExactDirectiveUpdate(prompt, turnComplete = true)
+                } else {
+                    announceSerialized(prompt, turnComplete = true)
+                }
+            }
+        }
     }
 
     override fun onInterrupted() {
@@ -2039,6 +2463,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         volumeToolCalledInCurrentTurn = false
         anyToolCalledInCurrentTurn = false
+        dropStaleModelOutputUntilMs = 0L
         currentTurnId.incrementAndGet()
         lastFastPathFiredAtMs = 0L
         val pendingUser = commitPendingUserTurnIfReady()
@@ -2063,10 +2488,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     override fun onTurnCompleted() {
         if (silentStandbyActive) {
+            dropStaleModelOutputUntilMs = 0L
             currentTurnId.incrementAndGet()
             synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
             return
         }
+        dropStaleModelOutputUntilMs = 0L
         val completedTurnId = currentTurnId.getAndIncrement()
         lastFastPathFiredAtMs = 0L
         val committedNow = commitPendingUserTurnIfReady()
@@ -2090,8 +2517,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val ranAnyTool = anyToolCalledInCurrentTurn
         volumeToolCalledInCurrentTurn = false
         anyToolCalledInCurrentTurn = false
-        if (completedUserTurn.isNotBlank() && !sessionController.wasLastTurnRejectedBySpeakerGate()) {
-            when (DeterministicVoiceCommand.classify(completedUserTurn)) {
+        val handledImmediately = completedUserTurn.isNotBlank() &&
+            consumeImmediateDeterministicHandled(completedUserTurn)
+        if (!handledImmediately && completedUserTurn.isNotBlank() &&
+            !sessionController.wasLastTurnRejectedBySpeakerGate()
+        ) {
+            val deterministicAction = DeterministicVoiceCommand.classify(completedUserTurn)
+            when (deterministicAction) {
                 VoiceCommandAction.ENABLE_ADVANCED_MODE -> {
                     Log.i(TAG, "[DeterministicCommand] Enabling Advanced Mode for '$completedUserTurn'")
                     sessionController.flushPlaybackForAction("deterministic_enable_advanced_mode")
@@ -2110,7 +2542,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         currentAssistantTurnBuffer.clear()
                     }
                     setVoiceBridgeMode(VoiceBridgeMode.SMART_ADVANCED, announceToSocket = true, source = "voice_command")
-                    _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                    if (!suspendedForSmartCall) {
+                        _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                    }
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
                 }
@@ -2184,10 +2618,27 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
                 }
+                VoiceCommandAction.PAUSE_MEDIA,
+                VoiceCommandAction.RESUME_MEDIA,
+                VoiceCommandAction.NEXT_MEDIA,
+                VoiceCommandAction.PREVIOUS_MEDIA -> {
+                    if (!ranAnyTool) {
+                        Log.i(TAG, "[DeterministicCommand] Media action $completedUserTurn (deferred path)")
+                        sessionController.flushPlaybackForAction("deterministic_media_turn_complete")
+                        synchronized(assistantTurnBufferLock) {
+                            currentAssistantTurnBuffer.clear()
+                        }
+                        launchDeterministicMediaAction(deterministicAction, completedUserTurn)
+                    } else {
+                        Log.i(TAG, "[DeterministicCommand] Skipping duplicate media action '$completedUserTurn' (tool already ran in turn)")
+                    }
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
                 null -> Unit
             }
         }
-        if (!ranVolumeTool && !ranAnyTool && completedUserTurn.isNotBlank() &&
+        if (!handledImmediately && !ranVolumeTool && !ranAnyTool && completedUserTurn.isNotBlank() &&
             !sessionController.wasLastTurnRejectedBySpeakerGate()
         ) {
             scope?.launch(Dispatchers.IO) {
@@ -2205,7 +2656,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 stopSession()
             }
         } else if (_phase.value != Phase.MUTED) {
-            _statusText.value = "Reconnecting..."
+            setPhase(Phase.CONNECTING, "Reconnecting...")
         }
     }
 
@@ -2868,9 +3319,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val reqModel = args.optString("model", "").trim().takeIf { it.isNotBlank() }
                     // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
                     setVoiceBridgeMode(targetMode, announceToSocket = false, source = "tool", agent = reqAgent, model = reqModel)
-                    val bgCallNote = if (targetMode == VoiceBridgeMode.SMART_ADVANCED) {
-                        " Voice Mode stays active (no separate call screen). Calling and advanced options are integrated inside Voice Mode; use `voice_call_control` for mute, voice, language, captions, audio output, or to end the session."
-                    } else ""
+                    val bgCallNote = when {
+                        targetMode == VoiceBridgeMode.SMART_ADVANCED && suspendedForSmartCall ->
+                            " Handed off to AgyVoiceCall / Smart Calling; Gemini Live is paused in the background. Say 'normal mode me aaja' anytime to return."
+                        targetMode == VoiceBridgeMode.SMART_ADVANCED ->
+                            " Smart Call couldn't launch yet, so hybrid Voice Mode stays active inside this session."
+                        else -> ""
+                    }
                     val agentLabel = activeAdvancedAgentLabel()
                     JSONObject().apply {
                         put("status", "success")
@@ -3775,10 +4230,32 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("message", "No explicit YouTube/song play command detected in user utterance ('$lastUserUtterance'). Answer naturally instead of opening YouTube.")
                     } else {
                         sessionController.flushPlaybackForAction("youtube_play")
+                        delay(80L)
+                        val wasExternalMusicActiveBefore = YouTubeController.isExternalMusicActive(context)
                         val playResult = YouTubeController.searchAndPlay(context, query)
+                        val preferInBuiltBrowser = playResult.message.orEmpty().contains("In-Built Browser", ignoreCase = true)
+                        var verified = playResult.playbackVerified
+                        if (playResult.success && !verified) {
+                            repeat(6) {
+                                delay(300L)
+                                if (YouTubeController.isPlaybackVerifiedAfterLaunch(context, wasExternalMusicActiveBefore, preferInBuiltBrowser)) {
+                                    verified = true
+                                    return@repeat
+                                }
+                            }
+                        }
+                        val baseMsg = playResult.message ?: "Opened YouTube."
+                        val honestMsg = if (verified) {
+                            baseMsg.replace("(playback start not yet verified)", "(playback verified active)")
+                                .replace("playback start not yet verified", "playback verified active")
+                        } else {
+                            "$baseMsg NOTE: Playback start is NOT verified yet. Report honestly in Hinglish that YouTube was opened/play was requested, and do NOT claim the audio is already playing."
+                        }
                         JSONObject().put("status", if (playResult.success) "SUCCESS" else "FAILED")
+                            .put("verified", verified)
+                            .put("playback_verified", verified)
                             .put("title", playResult.title.orEmpty())
-                            .put("message", playResult.message ?: "Opened YouTube.")
+                            .put("message", honestMsg)
                     }
                 }
 
@@ -6845,9 +7322,29 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (clean.isBlank()) return true
         val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
         val explicitMediaVerb = Regex(
-            """\b(play|chalao|chala|bajao|baja|laga|lagao|sunao|suna|youtube|yt|song|gaana|gana|music|video|bhajan|rap|reel|short|open|kholo)\b"""
+            """(?iu)\b(play|player|chalao|chala|chalado|bajao|baja|bajado|laga|lagao|lagado|lgao|sunao|suna|sunado|youtube|yt|song|songs|gaana|gana|gane|music|video|videos|bhajan|rap|reel|shorts?|open|kholo|khol|dikhao|dikha)\b|गाना|गाने|गीत|सॉन्ग|म्यूजिक|म्युजिक|चलाओ|चला\s*दो|बजाओ|बजा\s*दो|लगाओ|लगा\s*दो|सुनाओ|सुना\s*दो|वीडियो|यूट्यूब|खोलो|दिखाओ"""
         )
         if (explicitMediaVerb.containsMatchIn(clean)) return true
+        // Model often resolves short title-only replies ("Panchayat", "Baghban", "DJ") after asking
+        // which song/show to play. Accept a short content title that matches the query, but never
+        // casual conversational chatter ("dekh raha hoon", "haan theek hai").
+        val casualChatter = Regex(
+            """(?iu)\b(dekh|dekhna|raha|rahi|rahe|hoon|hu|hun|hai|hain|kya|kaise|kaisa|kyun|hello|hi|hey|haan|han|theek|thik|accha|achha|acha|ok|okay|mat|nahi|nahin|ruko|stop|cancel|batao|bata|samajh|sun|suno|naam|kaun|kahan|kab)\b"""
+        )
+        if (casualChatter.containsMatchIn(clean)) return false
+        val q = query.trim().lowercase(Locale.ROOT)
+        val uTokens = words.map { it.trim('.,!?;:"\'|') }.filter { it.length >= 2 }
+        val genericQueryWords = setOf("song", "songs", "gaana", "gana", "gane", "music", "movie", "video", "audio", "official", "full", "remix", "lyrics", "hd", "4k")
+        val qTokensRaw = q.split(Regex("\\s+")).map { it.trim('.,!?;:"\'|') }.filter { it.length >= 2 }
+        val qTokens = qTokensRaw.filterNot { it in genericQueryWords }.ifEmpty { qTokensRaw }
+        val overlap = if (qTokens.isEmpty() || uTokens.isEmpty()) 0 else qTokens.count { qt ->
+            uTokens.any { ut -> ut == qt || ut.contains(qt) || qt.contains(ut) }
+        }
+        val queryCoverage = if (qTokens.isEmpty()) 0f else overlap.toFloat() / qTokens.size
+        val userCoverage = if (uTokens.isEmpty()) 0f else overlap.toFloat() / uTokens.size
+        val titleLike = uTokens.size <= 6 && overlap >= 1 &&
+            (queryCoverage >= 0.5f || (uTokens.size <= 3 && userCoverage >= 0.99f))
+        if (titleLike) return true
         // Reject short conversational chatter ("dekh raha hoon", "haan", "theek hai") from hijacking Reels/screen
         return words.size >= 5
     }

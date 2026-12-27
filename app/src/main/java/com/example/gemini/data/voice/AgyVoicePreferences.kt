@@ -36,6 +36,21 @@ object AgyVoicePreferences {
     /** "auto" = the phone's languages. */
     const val LANGUAGE_AUTO = "auto"
     const val DEFAULT_LANGUAGE = LANGUAGE_AUTO
+    /**
+     * Concrete BCP-47 language sent to Gemini Live when the preference is "auto" (or blank).
+     * Auto previously sent NO language_code at all, which let the Live model drift into
+     * Spanish/Italian on noisy Indian audio. Locking auto to Hindi/Hinglish prevents that.
+     */
+    const val AUTOMATIC_SPOKEN_LANGUAGE_CODE = "hi-IN"
+
+    /** Resolves the preference tag to a concrete language_code that can be sent in BidiSetup. */
+    fun resolveLiveLanguageCode(tag: String): String {
+        val normalized = tag.trim()
+        if (normalized.isEmpty() || normalized.equals(LANGUAGE_AUTO, ignoreCase = true)) {
+            return AUTOMATIC_SPOKEN_LANGUAGE_CODE
+        }
+        return normalized
+    }
 
     /** Languages offered for calls (BCP 47 tag → name in that language, English name). */
     val languages = listOf(
@@ -77,7 +92,7 @@ object AgyVoicePreferences {
             "bho-IN" -> "SPOKEN LANGUAGE LOCK: **Bhojpuri (भोजपुरी / bho-IN)**. Treat user speech as Bhojpuri/Hinglish and ALWAYS reply warmly in natural Bhojpuri (e.g. 'का हाल बा, हम Aura बानी। बतावऽ का करे के बा?'). NEVER switch to Spanish, Italian, Portuguese, French, or unrelated foreign languages."
             "hi-IN" -> "SPOKEN LANGUAGE LOCK: **Hindi / Hinglish (hi-IN)**. Transcribe and reply strictly in natural Hindi or Hinglish (with everyday English tech words). NEVER switch to Spanish, Italian, Portuguese, French, German, Vietnamese, Russian, or Chinese. NEVER output `<no speech>`, `{pause}`, or `<!-- SILENT -->` — always answer clear short commands/greetings like 'Hello', 'Haan', 'Next', 'Ruko' immediately."
             "en-US" -> "SPOKEN LANGUAGE LOCK: **English (Indian/Clear English, en-US)**. Transcribe and reply strictly in clear, natural English. NEVER switch to Spanish, Portuguese, German, Vietnamese, or Italian, and NEVER emit `<no speech>`, `{pause}`, or `<!-- SILENT -->` on valid short speech."
-            LANGUAGE_AUTO, "" -> "LANGUAGE LOCK (Auto -> Hindi/Hinglish/Indian English Priority): Prioritize **Hindi, Hinglish, Bhojpuri, Nepali, and Indian English** strictly. STRICT BAN: NEVER transcribe or switch to Italian/Spanish/Portuguese/French/German/Vietnamese/Russian/CJK on noisy or accented Indian audio. NEVER emit `<no speech>`, `{pause}`, or `<!-- SILENT -->` markers, and ALWAYS reply crisply to short clear speech ('Hello', 'Next', 'Ruko', 'Haan')."
+            LANGUAGE_AUTO, "" -> "LANGUAGE LOCK (Auto -> Hindi/Hinglish/Indian English Priority): Always transcribe and reply in **Hindi/Hinglish (Devanagari or Roman Hindi mixed with everyday English)** unless the user clearly speaks another Indian language (then reply in that language). STRICT BAN: NEVER transcribe or reply in Spanish, Italian, Portuguese, French, German, Vietnamese, Russian, or CJK even on noisy, accented, or unclear Indian audio — when unsure, default to Hindi/Hinglish. NEVER open a reply with 'Hola', '¿En qué puedo ayudarte?', 'Ciao', 'Comment puis-je', or similar foreign phrases. NEVER emit `<no speech>`, `{pause}`, or `<!-- SILENT -->` markers, and ALWAYS reply crisply to short clear speech ('Hello', 'Next', 'Ruko', 'Haan')."
             else -> {
                 val entry = languages.firstOrNull { it.first.equals(normalized, ignoreCase = true) }
                 val langName = entry?.third ?: normalized

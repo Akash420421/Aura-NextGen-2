@@ -213,10 +213,14 @@ object ChatContextBridge {
     }
 
     /**
-     * Starts AgyVoiceCall in the background (minimized pill) so Smart Advanced Mode can run
-     * voice calling & live voice control without hijacking the current screen.
+     * Starts AgyVoiceCall (or Codex call when [preferCodex] is true) so Smart Advanced Mode can
+     * run the dedicated calling stack with exclusive mic access.
      */
-    fun startBackgroundVoiceCallIfPossible(context: Context, minimized: Boolean = true): Pair<Boolean, String> {
+    fun startBackgroundVoiceCallIfPossible(
+        context: Context,
+        minimized: Boolean = true,
+        preferCodex: Boolean = false
+    ): Pair<Boolean, String> {
         val (ready, reason) = canStartBackgroundVoiceCall(context)
         if (!ready) return false to reason
         val vm = viewModel ?: return false to "Aura chat controller is not ready yet."
@@ -227,10 +231,16 @@ object ChatContextBridge {
         }
         val title = vm.currentConversation.value?.title
             ?.takeIf { it.isNotBlank() && it != "New Chat" } ?: "Aura Smart Call"
+        if (preferCodex) {
+            com.example.gemini.data.voice.AgyVoiceCall.startCodex(context, title) {
+                vm.codexBackend.prepareVoiceCall()
+            }
+            return true to "Started Codex Voice Call ($title)."
+        }
         com.example.gemini.data.voice.AgyVoiceCall.start(context, title, minimized = minimized) {
             vm.agyBackend.prepareVoiceCall()
         }
-        return true to "Started Aura Voice Call in background ($title)."
+        return true to "Started Aura Voice Call ($title)."
     }
 
     fun startVoiceSessionConversation(): String {

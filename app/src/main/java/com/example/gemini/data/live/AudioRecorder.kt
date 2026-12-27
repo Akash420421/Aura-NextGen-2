@@ -70,6 +70,77 @@ class AudioRecorder(
     val isMuted = AtomicBoolean(false)
     @Volatile
     private var preferredDevice: AudioDeviceInfo? = null
+    @Volatile
+    private var activeCaptureSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION
+    @Volatile
+    private var echoCancellationRequired: Boolean = true
+
+    private fun sourceName(source: Int): String = when (source) {
+        MediaRecorder.AudioSource.VOICE_RECOGNITION -> "VOICE_RECOGNITION"
+        MediaRecorder.AudioSource.VOICE_COMMUNICATION -> "VOICE_COMMUNICATION"
+        MediaRecorder.AudioSource.MIC -> "MIC"
+        MediaRecorder.AudioSource.UNPROCESSED -> "UNPROCESSED"
+        else -> "SRC_$source"
+    }
+
+    /**
+     * Opens an initialized AudioRecord. Prefers raw-ish VOICE_RECOGNITION (least platform
+     * speech-killing processing) and falls back to VOICE_COMMUNICATION/MIC if unavailable.
+     */
+    private fun openInitializedRecord(bufferSize: Int, preferredSource: Int? = null): AudioRecord? {
+        val candidates = buildList {
+            if (preferredSource != null) add(preferredSource)
+            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            add(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            add(MediaRecorder.AudioSource.MIC)
+        }.distinct()
+        for (source in candidates) {
+            val record = runCatching {
+                AudioRecord(
+                    source,
+                    SAMPLE_RATE,
+                    CHANNEL_CONFIG,
+                    AUDIO_FORMAT,
+                    bufferSize
+                )
+            }.getOrNull()
+            if (record == null) {
+                Log.w(TAG, "AudioRecord create failed for source=${sourceName(source)}")
+                continue
+            }
+            if (record.state == AudioRecord.STATE_INITIALIZED) {
+                activeCaptureSource = source
+                if (source != MediaRecorder.AudioSource.VOICE_RECOGNITION) {
+                    Log.w(TAG, "Capture source fallback -> ${sourceName(source)}")
+                }
+                return record
+            }
+            Log.w(TAG, "AudioRecord init failed for source=${sourceName(source)} (state=${record.state})")
+            runCatching { record.release() }
+        }
+        return null
+    }
+
+    /** Enables/disables platform AEC (should be on for loudspeaker, optional for headset). */
+    fun setEchoCancellationRequired(required: Boolean) {
+        if (echoCancellationRequired == required) return
+        echoCancellationRequired = required
+        val existing = echoCanceler
+        if (existing != null) {
+            runCatching {
+                existing.enabled = required
+                if (!required) {
+                    runCatching { existing.release() }
+                    echoCanceler = null
+                }
+            }.onFailure { Log.w(TAG, "Failed to toggle AcousticEchoCanceler: ${it.message}") }
+            return
+        }
+        if (required) {
+            val sessionId = audioRecord?.audioSessionId ?: return
+            attachAecOnly(sessionId)
+        }
+    }
 
     fun isYieldedForExternalMic(): Boolean = yieldedToExternalMic.get()
 
@@ -141,17 +212,9 @@ class AudioRecorder(
         val bufferSize = maxOf(minBufferSize * 4, 32000)
 
         return try {
-            val record = AudioRecord(
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                SAMPLE_RATE,
-                CHANNEL_CONFIG,
-                AUDIO_FORMAT,
-                bufferSize
-            )
-
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                Log.e(TAG, "AudioRecord initialization failed")
-                record.release()
+            val record = openInitializedRecord(bufferSize)
+            if (record == null) {
+                Log.e(TAG, "AudioRecord initialization failed for all capture sources")
                 return false
             }
 
@@ -167,6 +230,7 @@ class AudioRecorder(
             record.startRecording()
             audioRecord = record
             isRecording.set(true)
+            Log.i(TAG, "AudioRecorder started source=${sourceName(activeCaptureSource)} session=${record.audioSessionId}")
 
             // Consumer coroutine decouples DSP/VAD/network work from the real-time AudioRecord read thread.
             consumerJob = scope.launch(Dispatchers.Default) {
@@ -240,22 +304,15 @@ class AudioRecorder(
                         if (!isActive || !isRecording.get()) break
                         delay(400)
                         try {
-                            val newRecord = AudioRecord(
-                                MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                                SAMPLE_RATE,
-                                CHANNEL_CONFIG,
-                                AUDIO_FORMAT,
-                                bufferSize
-                            )
-                            if (newRecord.state == AudioRecord.STATE_INITIALIZED) {
+                            val newRecord = openInitializedRecord(bufferSize, activeCaptureSource)
+                            if (newRecord != null) {
                                 attachEffects(newRecord.audioSessionId)
                                 applyPreferredDevice(newRecord)
                                 newRecord.startRecording()
                                 currentRecord = newRecord
                                 audioRecord = newRecord
-                                Log.i(TAG, "AudioRecord successfully auto-recovered and restarted!")
+                                Log.i(TAG, "AudioRecord successfully auto-recovered and restarted (source=${sourceName(activeCaptureSource)})!")
                             } else {
-                                newRecord.release()
                                 delay(1000)
                             }
                         } catch (e: Exception) {
@@ -272,75 +329,54 @@ class AudioRecorder(
         }
     }
 
+    private fun attachAecOnly(sessionId: Int): Boolean {
+        val aecAvail = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
+        if (!aecAvail || !echoCancellationRequired) return false
+        var aecOn = false
+        runCatching {
+            releaseAecOnly()
+            echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
+                enabled = true
+                val controlled = runCatching { hasControl() }.getOrDefault(false)
+                aecOn = controlled && enabled
+                if (!aecOn) {
+                    runCatching { release() }
+                    echoCanceler = null
+                }
+            }
+        }.onFailure { e ->
+            Log.w(TAG, "Failed to attach AcousticEchoCanceler: ${e.message}")
+        }
+        return aecOn
+    }
+
+    private fun releaseAecOnly() {
+        try { echoCanceler?.release() } catch (_: Exception) {}
+        echoCanceler = null
+    }
+
     private fun attachEffects(sessionId: Int) {
         releaseEffects()
 
         val aecAvail = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
-        var aecOn = false
-        if (aecAvail) {
-            runCatching {
-                echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
-                    enabled = true
-                    val controlled = runCatching { hasControl() }.getOrDefault(false)
-                    aecOn = controlled && enabled
-                    if (!aecOn) {
-                        runCatching { release() }
-                        echoCanceler = null
-                    }
-                }
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to attach AcousticEchoCanceler: ${e.message}")
-            }
-        }
-
+        // Platform NS/AGC can crush soft speech and add pumping artefacts, so keep them OFF.
+        // AEC is only enabled when needed (loudspeaker / no headset) to suppress self-echo.
+        val aecOn = attachAecOnly(sessionId)
         val nsAvail = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)
-        var nsOn = false
-        if (nsAvail) {
-            runCatching {
-                noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
-                    enabled = true
-                    val controlled = runCatching { hasControl() }.getOrDefault(false)
-                    nsOn = controlled && enabled
-                    if (!nsOn) {
-                        runCatching { release() }
-                        noiseSuppressor = null
-                    }
-                }
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to attach NoiseSuppressor: ${e.message}")
-            }
-        }
-
         val agcAvail = runCatching { AutomaticGainControl.isAvailable() }.getOrDefault(false)
-        var agcOn = false
-        if (agcAvail) {
-            runCatching {
-                automaticGainControl = AutomaticGainControl.create(sessionId)?.apply {
-                    enabled = true
-                    val controlled = runCatching { hasControl() }.getOrDefault(false)
-                    agcOn = controlled && enabled
-                    if (!agcOn) {
-                        runCatching { release() }
-                        automaticGainControl = null
-                    }
-                }
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to attach AutomaticGainControl: ${e.message}")
-            }
-        }
 
         val report = AudioEffectsReport(
             sessionId = sessionId,
             aecAvailable = aecAvail,
             aecEnabled = aecOn,
             nsAvailable = nsAvail,
-            nsEnabled = nsOn,
+            nsEnabled = false,
             agcAvailable = agcAvail,
-            agcEnabled = agcOn
+            agcEnabled = false
         )
         lastEffectsReport.set(report)
-        Log.i(TAG, "AudioEffects attached: ${report.summaryString()}")
-        VoiceDiagnostics.logVoice('I', "audio_effects ${report.summaryString()}")
+        Log.i(TAG, "AudioEffects attached (source=${sourceName(activeCaptureSource)}): ${report.summaryString()}")
+        VoiceDiagnostics.logVoice('I', "audio_effects source=${sourceName(activeCaptureSource)} ${report.summaryString()}")
         onEffectsReported(report)
     }
 

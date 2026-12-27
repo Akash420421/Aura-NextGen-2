@@ -115,8 +115,13 @@ class AuraLiveVoiceService : Service() {
                     if (wakeLock?.isHeld != true) wakeLock?.acquire(WAKELOCK_TIMEOUT_MS)
                 }
 
+                val liveStatus = AuraLiveVoiceManager.statusText.value
                 val status = when (phase) {
-                    AuraLiveVoiceManager.Phase.CONNECTING -> "Connecting to Gemini Live..."
+                    AuraLiveVoiceManager.Phase.CONNECTING -> when {
+                        liveStatus.contains("Reconnect", ignoreCase = true) -> liveStatus
+                        liveStatus.contains("COOLDOWN", ignoreCase = true) -> liveStatus
+                        else -> "Connecting to Gemini Live..."
+                    }
                     AuraLiveVoiceManager.Phase.IDLE_READY -> "Voice Mode active"
                     AuraLiveVoiceManager.Phase.LISTENING -> "Listening..."
                     AuraLiveVoiceManager.Phase.THINKING -> "Thinking..."

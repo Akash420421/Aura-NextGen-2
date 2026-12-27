@@ -154,13 +154,17 @@ class NonSpeechAcousticFilter {
 
         consecutiveTransientFrames = 0
 
+        // Voiced speech-like frames (clear harmonic formants above the soft floor) must NOT be
+        // swallowed by the ambient floor even when an earlier noise burst raised the floor.
+        val voicedSpeechLike = harmonicVoicingRatio >= 0.42f && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB
+
         // Stationary unvoiced / low-voicing ambient noise adapts the floor cleanly (up & down)
         // on EVERY frame (including speech turns), so steady TV/room/fan hum raises the floor and
         // never keeps triggering empty "Thinking..." loops, while voiced speech passes.
-        if (harmonicVoicingRatio < 0.52f) {
+        if (harmonicVoicingRatio < 0.52f && !voicedSpeechLike) {
             ambientFloorRms = ambientFloorRms * 0.96f + rms * 0.04f
         }
-        if (rms < ambientFloorRms * 1.55f && harmonicVoicingRatio < 0.58f) {
+        if (!voicedSpeechLike && rms < ambientFloorRms * 1.55f && harmonicVoicingRatio < 0.58f) {
             ambientFloorRms = ambientFloorRms * 0.94f + rms * 0.06f
             return FrameAnalysis(
                 verdict = FrameVerdict.SILENCE_OR_AMBIENT,
@@ -175,7 +179,7 @@ class NonSpeechAcousticFilter {
 
         // Only genuine voiced speech gets the quiet-speech boost; steady low-voicing background
         // (TV/music/room hum) stays unamplified so VAD never picks it up.
-        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.55f) {
+        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.42f) {
             applySafeSoftSpeechBoost(pcm16k, rms, peakAbs)
         } else {
             pcm16k

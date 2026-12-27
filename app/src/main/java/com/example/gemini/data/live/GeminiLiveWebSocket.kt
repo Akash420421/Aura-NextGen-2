@@ -312,9 +312,9 @@ class GeminiLiveWebSocket(
     private fun sendSetupMessage(ws: WebSocket) {
         val effectivePrompt = promptProvider?.invoke() ?: systemPrompt
         val tier = setupCompatTier
-        val effectiveLang = languageCode.trim().takeIf {
-            it.isNotEmpty() && !it.equals("auto", ignoreCase = true)
-        }
+        // Always resolve to a concrete BCP-47 code: "auto" used to be dropped entirely,
+        // letting the Live model drift into Spanish/Italian. Auto now locks to Hindi/Hinglish.
+        val effectiveLang = com.example.gemini.data.voice.AgyVoicePreferences.resolveLiveLanguageCode(languageCode)
         val (sensLevel, dynMode, filterStrength) = vadSensitivityProvider()
         val vadStartSensitivity = VoiceSensitivityGate.geminiStartSensitivity(
             sensitivityLevel = sensLevel,
@@ -330,7 +330,10 @@ class GeminiLiveWebSocket(
                 put("generation_config", JSONObject().apply {
                     put("response_modalities", JSONArray().put("AUDIO"))
                     put("speech_config", JSONObject().apply {
-                        if (tier == 0 && effectiveLang != null) {
+                        // Always send the locked language_code on tier 0 (including auto -> hi-IN).
+                        // If a model rejects language_code with 1008, tier 1 drops it while still
+                        // preserving manual VAD and context window compression.
+                        if (tier == 0 && effectiveLang.isNotBlank()) {
                             put("language_code", effectiveLang)
                         }
                         put("voice_config", JSONObject().apply {
@@ -381,7 +384,7 @@ class GeminiLiveWebSocket(
             })
         }
         val json = setup.toString()
-        Log.d(TAG, "Sending BidiSetup payload to Gemini Live (compatTier=$tier, manualVad=${tier <= 1}, lang=${effectiveLang ?: "auto"})")
+        Log.d(TAG, "Sending BidiSetup payload to Gemini Live (compatTier=$tier, manualVad=${tier <= 1}, lang=$effectiveLang)")
         sendSerialized(json, ws)
     }
 
@@ -2625,7 +2628,7 @@ class GeminiLiveWebSocket(
             // 43k. set_advanced_mode (3-mode VoiceBridgeMode: normal, advanced, smart_advanced)
             put(JSONObject().apply {
                 put("name", "set_advanced_mode")
-                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router that STAYS in the existing Voice Mode session and keeps its single UI/voice: native quick browser/UI/ADB actions + calling controls directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent; never starts a separate call UI). Call when user requests switching voice mode or confirming agent/model.")
+                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' ends the call and resumes Normal Gemini Live automatically). Call when user requests switching voice mode or confirming agent/model.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {

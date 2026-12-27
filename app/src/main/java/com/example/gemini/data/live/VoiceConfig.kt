@@ -73,6 +73,20 @@ object VoiceConfig {
     const val MIN_NOISE_FLOOR_DB = -72.0f
     const val MAX_NOISE_FLOOR_DB = -22.0f
     const val NOISE_FLOOR_EMA_ALPHA = 0.04f
+    // Ambient noise can be misclassified as speech by the lightweight DSP VAD. Frames below
+    // confident-speech probability still adapt the floor, while confident speech barely moves it.
+    // Downward tracking stays slow through brief quiet gaps so ambient bursts cannot keep pulling
+    // the floor back down; sustained real quiet still resets it quickly.
+    const val NOISE_FLOOR_CONFIDENT_SPEECH_PROB = 0.90f
+    const val NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA = 0.06f
+    const val NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA = 0.001f
+    const val NOISE_FLOOR_DOWN_ALPHA = 0.005f
+    const val NOISE_FLOOR_FAST_DOWN_ALPHA = 0.12f
+    const val NOISE_FLOOR_QUIET_RESET_MS = 1500L
+    const val NOISE_FLOOR_QUIET_DROP_DB = 3.0f
+    // Last-resort closure so persistent misclassified noise can never hold a turn open until
+    // the 25s state watchdog fires and drops the utterance.
+    const val MAX_ACTIVE_TURN_DURATION_MS = 12_000L
     const val MIN_ABSOLUTE_SPEECH_RMS_DB = -55.0f
     const val SOFT_SPEECH_ABS_FLOOR_DB = -62.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L

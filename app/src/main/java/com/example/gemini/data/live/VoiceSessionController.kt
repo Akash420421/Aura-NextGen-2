@@ -47,7 +47,8 @@ data class VoiceNotificationSpeechTask(
     val summaryLabel: String,
     val promptForModel: String,
     val isSummaryPrompt: Boolean = false,
-    val enqueuedAtMs: Long = 0L
+    val enqueuedAtMs: Long = 0L,
+    val enqueuedAtEpoch: Long = -1L
 )
 
 data class VoiceUiCallbacks(
@@ -115,8 +116,12 @@ class VoiceSessionController(
         data class EnqueueSerializedDirective(
             val prompt: String,
             val turnComplete: Boolean,
-            val isInformational: Boolean
+            val isInformational: Boolean,
+            val epoch: Long = -1L
         ) : VoiceEvent()
+
+        /** Flush/cancel the current turn, playback, queued announcements and VAD state (deterministic commands). */
+        data class CancelTurn(val reason: String) : VoiceEvent()
 
         data object PumpNotificationQueue : VoiceEvent()
         data class StateTimeout(val expectedState: VoiceState, val generation: Long) : VoiceEvent()
@@ -200,6 +205,7 @@ class VoiceSessionController(
     private var lastUserSpeechEndedAtMs: Long = 0L
     private var awaitingFirstAudioAfterSpeech: Boolean = false
     private var sessionActive: Boolean = false
+    private var userInteractionEpoch: Long = 0L
 
     private val spokenSentenceBuf = StringBuilder()
     private val notificationQueue = ArrayDeque<VoiceNotificationSpeechTask>()
@@ -341,11 +347,7 @@ class VoiceSessionController(
         when (event) {
             is VoiceEvent.StartSession -> handleStartSession(event)
             is VoiceEvent.StopSession -> handleStopSession(event.reason)
-            is VoiceEvent.SocketConnecting -> {
-                if (!sessionActive) return
-                isConnecting = true
-                notifyUi()
-            }
+            is VoiceEvent.SocketConnecting -> handleSocketConnecting()
             is VoiceEvent.SocketReady -> handleSocketReady()
             is VoiceEvent.SocketDisconnected -> handleSocketDisconnected(event.isFatal)
             is VoiceEvent.SetMuted -> handleSetMuted(event.muted)
@@ -362,6 +364,8 @@ class VoiceSessionController(
             is VoiceEvent.AudioRouteChanged -> {
                 lastRouteInfo = event.routeInfo
                 applyPreferredAudioDevices()
+                // AEC is needed on loudspeaker to prevent self-echo, but can be relaxed on a headset.
+                audioRecorder?.setEchoCancellationRequired(event.routeInfo.isHeadsetConnected != true)
                 evaluateAecBanner()
             }
             is VoiceEvent.AudioEffectsChanged -> {
@@ -403,6 +407,7 @@ class VoiceSessionController(
             }
             is VoiceEvent.EnqueueNotificationTask -> handleEnqueueNotification(event.task)
             is VoiceEvent.EnqueueSerializedDirective -> handleEnqueueDirective(event)
+            is VoiceEvent.CancelTurn -> handleCancelTurn(event.reason)
             is VoiceEvent.PumpNotificationQueue -> {
                 notifPumpJob = null
                 tryDispatchNextQueuedOutput()
@@ -420,6 +425,7 @@ class VoiceSessionController(
         if (sessionActive) return
         sessionActive = true
         isConnecting = true
+        userInteractionEpoch = 0L
         mutedByUser = false
         silentStandby = false
         pausedByFocusLoss = false
@@ -540,9 +546,71 @@ class VoiceSessionController(
         router.getPreferredInputDevice()?.let { audioRecorder?.setPreferredDevice(it) }
     }
 
+    private fun handleSocketConnecting() {
+        if (!sessionActive) return
+        isConnecting = true
+        val staleTurnInProgress = currentState != VoiceState.IDLE && currentState != VoiceState.LISTENING
+        if (staleTurnInProgress) {
+            // Reconnect while a turn was active: flush stale playback/VAD so the session
+            // never resumes a half-open turn after reconnecting.
+            audioPlayer?.flush()
+            headsetRouter?.endAssistantPlayback()
+            localVadGate.forceCloseOpenTurn()
+            localVadGate.reset()
+            acousticFilter.reset()
+            bargeInPolicy.reset()
+            resetSpeakerPreStream()
+            spokenSentenceBuf.clear()
+            uiCallbacks?.onSpokenSentenceUpdated("")
+            currentTurnIsNotificationReadout = false
+            bargeInTurnAwaitingTranscript = false
+            awaitingFirstAudioAfterSpeech = false
+            uiCallbacks?.onAmplitudeChanged(0f)
+            transitionTo(VoiceState.LISTENING, "socket_connecting_reset")
+        } else {
+            notifyUi()
+        }
+    }
+
+    private fun handleCancelTurn(reason: String) {
+        if (!sessionActive) return
+        val wasUserSpeaking = currentState == VoiceState.USER_SPEAKING
+        audioPlayer?.flush()
+        headsetRouter?.endAssistantPlayback()
+        localVadGate.forceCloseOpenTurn()
+        localVadGate.reset()
+        acousticFilter.reset()
+        bargeInPolicy.reset()
+        resetSpeakerPreStream()
+        if (wasUserSpeaking && transport?.isManualActivityControl() == true) {
+            transport?.sendActivityEnd()
+        }
+        pendingSpeechTracker.clearRemainder()
+        pendingSpeechTracker.markTurnFinishedWithoutInterrupt()
+        spokenSentenceBuf.clear()
+        uiCallbacks?.onSpokenSentenceUpdated("")
+        streamedFramesDuringAssistantTurn = false
+        currentTurnIsNotificationReadout = false
+        bargeInTurnAwaitingTranscript = false
+        awaitingFirstAudioAfterSpeech = false
+        lastUserSpeechEndedAtMs = 0L
+        ownerVerifiedLeaseExpiresAtMs = 0L
+        notificationQueue.clear()
+        directiveQueue.clear()
+        VoiceDiagnostics.updateNotificationQueueSize(0)
+        uiCallbacks?.onAmplitudeChanged(0f)
+        if (isConnecting) {
+            notifyUi()
+        } else {
+            transitionTo(VoiceState.LISTENING, "cancel_turn_$reason")
+        }
+    }
+
     private fun handleSocketReady() {
         if (!sessionActive) return
         isConnecting = false
+        localVadGate.reset()
+        acousticFilter.reset()
         applyPreferredAudioDevices()
         val started = actorScope?.let {
             val rec = audioRecorder ?: return@let false
@@ -593,6 +661,8 @@ class VoiceSessionController(
             handleStopSession("fatal_socket_disconnect")
         } else {
             isConnecting = true
+            localVadGate.reset()
+            acousticFilter.reset()
             transitionTo(VoiceState.LISTENING, "socket_reconnecting_reset")
         }
     }
@@ -749,6 +819,12 @@ class VoiceSessionController(
     private fun handleMicFrame(event: VoiceEvent.MicFrameCaptured) {
         if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
         if (currentState == VoiceState.IDLE) return
+        // Transport not ready: never open local speech turns on frames that cannot be sent
+        // (that used to leave the UI stuck in "Hearing you..." / "Processing...").
+        if (transport?.isSessionReady() != true) {
+            uiCallbacks?.onAmplitudeChanged(0f)
+            return
+        }
 
         val assistantTalking = (currentState == VoiceState.SPEAKING ||
             currentState == VoiceState.NOTIFICATION_READOUT ||
@@ -850,6 +926,7 @@ class VoiceSessionController(
                 rawFrame = event.pcm16k,
                 amplitude = event.amplitude,
                 acoustic = acoustic ?: acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost),
+                vadDecision = vadDecision,
                 speakerLockActive = speakerLockActive,
                 effectiveRmsDb = vadDecision.rmsDb
             )
@@ -1160,6 +1237,8 @@ class VoiceSessionController(
 
     private fun handleUserTranscript(normalizedText: String, rawText: String) {
         if (!sessionActive || silentStandby) return
+        userInteractionEpoch++
+        purgeStaleQueuedOutput()
         VoiceDiagnostics.logTranscript("IN", normalizedText)
         val lower = normalizedText.lowercase(Locale.ROOT).trim()
 
@@ -1203,7 +1282,11 @@ class VoiceSessionController(
         while (notificationQueue.size >= VoiceConfig.NOTIF_MAX_QUEUE_SIZE) {
             notificationQueue.removeFirst()
         }
-        val queuedTask = if (task.enqueuedAtMs > 0L) task else task.copy(enqueuedAtMs = now)
+        val stampedEpoch = if (task.enqueuedAtEpoch >= 0L) task.enqueuedAtEpoch else userInteractionEpoch
+        val queuedTask = task.copy(
+            enqueuedAtMs = if (task.enqueuedAtMs > 0L) task.enqueuedAtMs else now,
+            enqueuedAtEpoch = stampedEpoch
+        )
         notificationQueue.addLast(queuedTask)
         VoiceDiagnostics.recordNotificationQueued()
         VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
@@ -1213,8 +1296,25 @@ class VoiceSessionController(
 
     private fun handleEnqueueDirective(ev: VoiceEvent.EnqueueSerializedDirective) {
         if (!sessionActive) return
-        directiveQueue.addLast(ev)
+        val stamped = if (ev.epoch >= 0L) ev else ev.copy(epoch = userInteractionEpoch)
+        directiveQueue.addLast(stamped)
         scheduleNotificationPump()
+    }
+
+    private fun purgeStaleQueuedOutput() {
+        val droppedNotifications = notificationQueue.count {
+            it.enqueuedAtEpoch >= 0L && it.enqueuedAtEpoch < userInteractionEpoch
+        }
+        if (droppedNotifications > 0) {
+            notificationQueue.removeAll { it.enqueuedAtEpoch >= 0L && it.enqueuedAtEpoch < userInteractionEpoch }
+            VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
+            VoiceDiagnostics.logNotificationEvent("stale_dropped", "count=$droppedNotifications newEpoch=$userInteractionEpoch")
+        }
+        val droppedDirectives = directiveQueue.count { it.epoch >= 0L && it.epoch < userInteractionEpoch }
+        if (droppedDirectives > 0) {
+            directiveQueue.removeAll { it.epoch >= 0L && it.epoch < userInteractionEpoch }
+            VoiceDiagnostics.logVoice('I', "stale_directives_dropped count=$droppedDirectives newEpoch=$userInteractionEpoch")
+        }
     }
 
     internal fun notificationQueueSizeForTest(): Int = notificationQueue.size
@@ -1246,6 +1346,7 @@ class VoiceSessionController(
         if (audioPlayer?.isPlaying() == true) return
         val ws = transport ?: return
         if (!ws.isSessionReady()) return
+        purgeStaleQueuedOutput()
 
         // Prioritize explicit system/CA directives first, then FIFO notifications one-by-one
         if (directiveQueue.isNotEmpty()) {
@@ -1284,15 +1385,27 @@ class VoiceSessionController(
         rawFrame: ByteArray,
         amplitude: Float,
         acoustic: NonSpeechAcousticFilter.FrameAnalysis,
+        vadDecision: VadFrameDecision,
         speakerLockActive: Boolean,
         effectiveRmsDb: Float = acoustic.rmsDb
     ) {
         if (continuousPreRollRing.size >= VoiceConfig.PRE_ROLL_FRAMES) {
             continuousPreRollRing.removeFirst()
         }
-        continuousPreRollRing.addLast(acoustic.processedPcm.copyOf())
+        // If the spectral VAD confirms speech but the acoustic prefilter was overly
+        // conservative (raised ambient floor), keep the frame as speech-like instead of
+        // dropping the utterance silently.
+        val vadSpeechLike = acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT &&
+            vadDecision.isFrameSpeech &&
+            vadDecision.rmsDb >= VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB
+        val effectivePcm = if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT) {
+            rawFrame
+        } else {
+            acoustic.processedPcm
+        }
+        continuousPreRollRing.addLast(effectivePcm.copyOf())
 
-        if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT) {
+        if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT && !vadSpeechLike) {
             continuousSilenceRunFrames++
             if (continuousSpeechOnsetFrames > 0) {
                 continuousSpeechDipFrames++
@@ -1386,7 +1499,7 @@ class VoiceSessionController(
                 }
                 continuousPreRollRing.clear()
             } else {
-                ws.sendAudioChunk(acoustic.processedPcm)
+                ws.sendAudioChunk(effectivePcm)
             }
             continuousStreamedAnySpeech = true
             uiCallbacks?.onAmplitudeChanged(amplitude.coerceAtLeast(0.18f))
@@ -1402,7 +1515,7 @@ class VoiceSessionController(
             pendingSpeakerFrameCount = 0
             ownerStage1Tried = false
         }
-        pendingSpeakerFrames.add(acoustic.processedPcm.copyOf())
+        pendingSpeakerFrames.add(effectivePcm.copyOf())
         pendingSpeakerRmsSumDb += maxOf(acoustic.rmsDb, effectiveRmsDb).toDouble()
         pendingSpeakerFrameCount++
         uiCallbacks?.onAmplitudeChanged(amplitude * 0.45f)
@@ -1681,6 +1794,7 @@ class VoiceSessionController(
     }
 
     private fun notifyUi() {
-        uiCallbacks?.onStateVisualChanged(currentState, mutedByUser, isConnecting)
+        val connectingNow = isConnecting || (sessionActive && transport?.isSessionReady() != true)
+        uiCallbacks?.onStateVisualChanged(currentState, mutedByUser, connectingNow)
     }
 }

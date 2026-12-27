@@ -24,7 +24,36 @@ object YouTubeController {
 
     private const val TAG = "YouTubeController"
 
-    data class PlayResult(val success: Boolean, val title: String?, val message: String?)
+    data class PlayResult(
+        val success: Boolean,
+        val title: String?,
+        val message: String?,
+        /** True only when actual playback state was confirmed on-device, not just an app/deep-link launch. */
+        val playbackVerified: Boolean = false
+    )
+
+    fun isExternalMusicActive(context: Context): Boolean {
+        return runCatching {
+            val am = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+            am?.isMusicActive == true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Best-effort on-device playback verification after launching YouTube or the in-built browser.
+     * Avoids false positives when unrelated music was already playing before launch.
+     */
+    fun isPlaybackVerifiedAfterLaunch(
+        context: Context,
+        wasExternalMusicActiveBefore: Boolean,
+        preferInBuiltBrowser: Boolean
+    ): Boolean {
+        val inBuiltPlaying = runCatching {
+            com.example.gemini.data.media.YouTubeMediaSessionManager.playbackState.value?.isPlaying == true
+        }.getOrDefault(false)
+        if (preferInBuiltBrowser) return inBuiltPlaying
+        return inBuiltPlaying || (!wasExternalMusicActiveBefore && isExternalMusicActive(context))
+    }
 
     private val CURATED_HIT_SONGS = listOf(
         "Kesariya Arijit Singh official video song",
@@ -128,7 +157,7 @@ object YouTubeController {
             AutomationAccessibilityService.instance?.armYouTubeAdSkipWatcher(90_000L)
             val played = playVideoId(context, videoId)
             if (played) {
-                return PlayResult(true, resolvedTitle, "Playing \"$resolvedTitle\" on YouTube (auto ad-skip armed).")
+                return PlayResult(true, resolvedTitle, "Opened YouTube video \"$resolvedTitle\" (auto ad-skip armed; playback start not yet verified).")
             }
         }
 
@@ -144,7 +173,7 @@ object YouTubeController {
             }
             val started = ActivityLauncherHelper.startActivitySafely(context, intent)
             if (started) {
-                PlayResult(true, resolvedTitle, "Opening \"$resolvedTitle\" on YouTube.")
+                PlayResult(true, resolvedTitle, "Opening YouTube search for \"$resolvedTitle\" (playback start not yet verified).")
             } else {
                 playInBackgroundBrowser(context, effectiveQuery, resolved)
             }
@@ -170,7 +199,7 @@ object YouTubeController {
         return try {
             BrowserSessionManager.instance.openUrl(url, newTab = false)
             ChatContextBridge.requestViewMode("BROWSER")
-            PlayResult(true, title, "Playing \"$title\" in Aura In-Built Browser ($url).")
+            PlayResult(true, title, "Opened \"$title\" in Aura In-Built Browser ($url; playback start not yet verified).")
         } catch (e: Exception) {
             Log.e(TAG, "In-built browser playback failed, falling back to YouTube intent", e)
             searchYouTube(context, cleanQ)

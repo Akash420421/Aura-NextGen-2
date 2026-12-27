@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -444,12 +445,13 @@ fun AuraVoiceActions(
     modifier: Modifier = Modifier
 ) {
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
+    val liveStatus by com.example.gemini.data.live.AuraLiveVoiceManager.statusText.collectAsState()
     val isSharing by com.example.gemini.data.vision.ScreenCaptureManager.getInstance().isSharing.collectAsState()
     val currentLang by com.example.gemini.data.voice.AgyVoicePreferences.language.collectAsState()
     var showLanguageDialog by remember { mutableStateOf(false) }
 
     val isLiveActive = com.example.gemini.data.live.AuraLiveVoiceManager.isLive()
-    val (statusLabel, accentColor, iconVector) = when (livePhase) {
+    val (fallbackStatusLabel, accentColor, iconVector) = when (livePhase) {
         com.example.gemini.data.live.AuraLiveVoiceManager.Phase.CONNECTING ->
             Triple("Connecting…", Color(0xFFD97706), Icons.Default.HourglassEmpty)
         com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE_READY ->
@@ -467,6 +469,15 @@ fun AuraVoiceActions(
         com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE ->
             if (isLiveActive) Triple("Speak to ask", Color(0xFF475569), Icons.Rounded.Mic)
             else Triple("Start", AuraBlue, Icons.Rounded.Mic)
+    }
+    // Use the manager's single source of truth for live statuses so stuck/hearing/standby
+    // states are visible instead of always collapsing to a static "Listening…".
+    val statusLabel = if (livePhase != com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE &&
+        liveStatus.isNotBlank()
+    ) {
+        liveStatus
+    } else {
+        fallbackStatusLabel
     }
 
     val languageLabel = remember(currentLang) {
@@ -531,7 +542,9 @@ fun AuraVoiceActions(
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 190.dp)
                     )
                 }
             }

@@ -201,6 +201,98 @@ class LocalVadGateTest {
     }
 
     @Test
+    fun `background noise misclassified as speech cannot freeze floor or hold turn open`() {
+        VoiceDiagnostics.debugEnabled = false
+        var fixedProb = 0.82f // DSP VAD mistakenly confident on steady room noise
+        val fakeEngine = object : LocalVadEngine {
+            override val name: String = "FixedProbAmbientVad"
+            override fun probability(pcm16kFrame: ByteArray, length: Int): Float = fixedProb
+        }
+        val gate = LocalVadGate(fakeEngine, clockMs = { 1000L })
+        val initialFloor = gate.noiseFloorDb
+
+        // Ambient noise frames are above the initial floor and get called "speech".
+        var lastDecision: VadFrameDecision? = null
+        repeat(100) { idx ->
+            lastDecision = gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = idx), isAssistantSpeaking = false)
+        }
+        assertTrue("Expected misclassified ambient noise to still raise floor", gate.noiseFloorDb > initialFloor + 6f)
+        assertFalse("Any transient ambient turn should already have closed", lastDecision?.inActiveSpeechTurn == true)
+
+        // Now a genuine voiced utterance opens a turn.
+        fixedProb = 0.97f
+        val events = mutableListOf<VadGateEvent>()
+        repeat(20) { idx ->
+            events.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx), isAssistantSpeaking = false).events)
+        }
+        assertTrue(events.any { it is VadGateEvent.SpeechStarted })
+
+        // Room noise returns (still misclassified by probability, but now above the adapted floor).
+        fixedProb = 0.82f
+        repeat(40) { idx ->
+            events.addAll(gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = 100 + idx), isAssistantSpeaking = false).events)
+        }
+        assertTrue(
+            "Expected turn to close after 750ms of ambient noise once noise floor adapted",
+            events.any { it is VadGateEvent.SpeechEnded }
+        )
+    }
+
+    @Test
+    fun `confident continuous speech does not self-close from floor adaptation`() {
+        VoiceDiagnostics.debugEnabled = false
+        val fakeEngine = object : LocalVadEngine {
+            override val name: String = "FixedProbSpeechVad"
+            override fun probability(pcm16kFrame: ByteArray, length: Int): Float = 0.97f
+        }
+        val gate = LocalVadGate(fakeEngine, clockMs = { 1000L })
+        val events = mutableListOf<VadGateEvent>()
+        repeat(150) { idx -> // 3s continuous confident speech
+            events.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx), isAssistantSpeaking = false).events)
+        }
+        assertTrue(events.any { it is VadGateEvent.SpeechStarted })
+        assertTrue("Confident speech must not be cut off while speaking", events.none { it is VadGateEvent.SpeechEnded })
+    }
+
+    @Test
+    fun `confident speech only nudges noise floor very slowly`() {
+        VoiceDiagnostics.debugEnabled = false
+        val fakeEngine = object : LocalVadEngine {
+            override val name: String = "FixedProbSpeechVad"
+            override fun probability(pcm16kFrame: ByteArray, length: Int): Float = 0.97f
+        }
+        val gate = LocalVadGate(fakeEngine, clockMs = { 1000L })
+        val initialFloor = gate.noiseFloorDb
+        repeat(50) { idx ->
+            gate.processFrame(speechFormantFrame(frameIdx = idx), isAssistantSpeaking = false)
+        }
+        assertTrue("Confident speech must not drag floor up aggressively", gate.noiseFloorDb < initialFloor + 2f)
+    }
+
+    @Test
+    fun `persistent confident noise is force-closed at max active turn duration`() {
+        VoiceDiagnostics.debugEnabled = false
+        val fakeEngine = object : LocalVadEngine {
+            override val name: String = "FixedProbAmbientVad"
+            override fun probability(pcm16kFrame: ByteArray, length: Int): Float = 0.97f
+        }
+        val gate = LocalVadGate(fakeEngine, clockMs = { 1000L })
+        val events = mutableListOf<VadGateEvent>()
+        var lastDecision: VadFrameDecision? = null
+        val framesToReachMaxTurn = (VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS / VoiceConfig.FRAME_DURATION_MS).toInt() + 6
+        repeat(framesToReachMaxTurn) { idx ->
+            lastDecision = gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = idx), isAssistantSpeaking = false)
+            events.addAll(lastDecision!!.events)
+        }
+        assertTrue(events.any { it is VadGateEvent.SpeechStarted })
+        assertTrue(
+            "Persistent misclassified noise must emit SpeechEnded at max turn duration",
+            events.any { it is VadGateEvent.SpeechEnded }
+        )
+        assertFalse("Turn should already be closed on the max-duration frame", lastDecision?.inActiveSpeechTurn == true)
+    }
+
+    @Test
     fun `HindiAsrNormalizer strips nospeech XML tags completely`() {
         assertEquals("", HindiAsrNormalizer.stripSystemNoiseTags("<nospeech></nospeech>"))
         assertEquals("", HindiAsrNormalizer.stripSystemNoiseTags("  <nospeech> [music] </nospeech>  "))
