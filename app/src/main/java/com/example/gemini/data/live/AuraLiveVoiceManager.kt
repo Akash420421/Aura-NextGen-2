@@ -7333,9 +7333,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         )
         if (casualChatter.containsMatchIn(clean)) return false
         val q = query.trim().lowercase(Locale.ROOT)
-        val uTokens = words.map { it.trim('.,!?;:"\'|') }.filter { it.length >= 2 }
+        val trimChars = charArrayOf('.', ',', '!', '?', ';', ':', '"', '\'', '|')
+        val uTokens = words.map { it.trim(*trimChars) }.filter { it.length >= 2 }
         val genericQueryWords = setOf("song", "songs", "gaana", "gana", "gane", "music", "movie", "video", "audio", "official", "full", "remix", "lyrics", "hd", "4k")
-        val qTokensRaw = q.split(Regex("\\s+")).map { it.trim('.,!?;:"\'|') }.filter { it.length >= 2 }
+        val qTokensRaw = q.split(Regex("\\s+")).map { it.trim(*trimChars) }.filter { it.length >= 2 }
         val qTokens = qTokensRaw.filterNot { it in genericQueryWords }.ifEmpty { qTokensRaw }
         val overlap = if (qTokens.isEmpty() || uTokens.isEmpty()) 0 else qTokens.count { qt ->
             uTokens.any { ut -> ut == qt || ut.contains(qt) || qt.contains(ut) }
