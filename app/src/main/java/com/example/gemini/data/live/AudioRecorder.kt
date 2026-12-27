@@ -1,6 +1,7 @@
 package com.example.gemini.data.live
 
 import android.annotation.SuppressLint
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -67,8 +68,26 @@ class AudioRecorder(
     private val lastFrameReceivedAtMs = AtomicLong(0L)
     private val yieldedToExternalMic = AtomicBoolean(false)
     val isMuted = AtomicBoolean(false)
+    @Volatile
+    private var preferredDevice: AudioDeviceInfo? = null
 
     fun isYieldedForExternalMic(): Boolean = yieldedToExternalMic.get()
+
+    /** Routes capture to headset/BT mic or built-in mic and keeps it across auto-recovery. */
+    fun setPreferredDevice(device: AudioDeviceInfo?) {
+        preferredDevice = device
+        if (device == null) return
+        val rec = audioRecord ?: return
+        runCatching {
+            if (rec.state == AudioRecord.STATE_INITIALIZED) rec.setPreferredDevice(device)
+        }.onFailure { Log.w(TAG, "AudioRecord setPreferredDevice failed: ${it.message}") }
+    }
+
+    private fun applyPreferredDevice(record: AudioRecord) {
+        val device = preferredDevice ?: return
+        runCatching { record.setPreferredDevice(device) }
+            .onFailure { Log.w(TAG, "AudioRecord setPreferredDevice failed: ${it.message}") }
+    }
 
     fun setMuted(muted: Boolean) {
         isMuted.set(muted)
@@ -137,6 +156,7 @@ class AudioRecorder(
             }
 
             attachEffects(record.audioSessionId)
+            applyPreferredDevice(record)
 
             val channel = Channel<ByteArray>(
                 capacity = VoiceConfig.CAPTURE_RING_CAPACITY_FRAMES,
@@ -229,6 +249,7 @@ class AudioRecorder(
                             )
                             if (newRecord.state == AudioRecord.STATE_INITIALIZED) {
                                 attachEffects(newRecord.audioSessionId)
+                                applyPreferredDevice(newRecord)
                                 newRecord.startRecording()
                                 currentRecord = newRecord
                                 audioRecord = newRecord
@@ -260,7 +281,12 @@ class AudioRecorder(
             runCatching {
                 echoCanceler = AcousticEchoCanceler.create(sessionId)?.apply {
                     enabled = true
-                    aecOn = enabled
+                    val controlled = runCatching { hasControl() }.getOrDefault(false)
+                    aecOn = controlled && enabled
+                    if (!aecOn) {
+                        runCatching { release() }
+                        echoCanceler = null
+                    }
                 }
             }.onFailure { e ->
                 Log.w(TAG, "Failed to attach AcousticEchoCanceler: ${e.message}")
@@ -273,7 +299,12 @@ class AudioRecorder(
             runCatching {
                 noiseSuppressor = NoiseSuppressor.create(sessionId)?.apply {
                     enabled = true
-                    nsOn = enabled
+                    val controlled = runCatching { hasControl() }.getOrDefault(false)
+                    nsOn = controlled && enabled
+                    if (!nsOn) {
+                        runCatching { release() }
+                        noiseSuppressor = null
+                    }
                 }
             }.onFailure { e ->
                 Log.w(TAG, "Failed to attach NoiseSuppressor: ${e.message}")
@@ -286,7 +317,12 @@ class AudioRecorder(
             runCatching {
                 automaticGainControl = AutomaticGainControl.create(sessionId)?.apply {
                     enabled = true
-                    agcOn = enabled
+                    val controlled = runCatching { hasControl() }.getOrDefault(false)
+                    agcOn = controlled && enabled
+                    if (!agcOn) {
+                        runCatching { release() }
+                        automaticGainControl = null
+                    }
                 }
             }.onFailure { e ->
                 Log.w(TAG, "Failed to attach AutomaticGainControl: ${e.message}")

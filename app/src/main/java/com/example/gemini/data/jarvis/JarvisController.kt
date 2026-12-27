@@ -2258,14 +2258,12 @@ object JarvisController {
             stopWake()
             val m = wakeRegex().find(text)
             val rest = if (m != null) text.substring(m.range.last + 1).trim(' ', ',', '.', '!', '?') else ""
-            scope.launch {
-                when {
-                    // auto send: what followed the wake phrase goes out as it is
-                    rest.length > 2 && JarvisPreferences.autoSend.value -> { inConversation = true; expectingReply = false; cue(1); deliver(rest, Origin.WAKE) }
-                    // manual send: it opens the normal capture with those words in it, sent like anything else
-                    rest.length > 2 -> startListening(initial = rest, origin = Origin.WAKE)
-                    else -> startListening(origin = Origin.WAKE)
-                }
+            scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                // Always wake the real Aura Live Voice Mode instead of the hidden Jarvis assistant.
+                com.example.gemini.data.live.AuraLiveVoiceManager.wakeFromPhrase(
+                    context = app,
+                    trailingText = if (rest.length > 2) rest else ""
+                )
             }
         }
     }
@@ -2285,11 +2283,9 @@ object JarvisController {
                 onWake = { matchedPhrase ->
                     wakeRunning = false
                     stopWake()
-                    scope.launch {
-                        inConversation = true
-                        expectingReply = false
-                        cue(1)
-                        startListening(origin = Origin.WAKE)
+                    scope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                        // Always route "Hey Jarvis" / "Hey Aura" wake words to the real Live Voice Mode.
+                        com.example.gemini.data.live.AuraLiveVoiceManager.wakeFromPhrase(app)
                     }
                 },
                 onError = { err ->

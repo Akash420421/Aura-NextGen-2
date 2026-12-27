@@ -70,6 +70,8 @@ class GeminiLiveWebSocket(
 
     private var sessionRenewalJob: Job? = null
     private var reconnectJob: Job? = null
+    private val isConnectingSocket = AtomicBoolean(false)
+    private val wsQueueDropThresholdBytes = 1_500_000L
     @Volatile private var setupCompatTier: Int = 0
     @Volatile private var consecutiveReconnects: Int = 0
     private val hasCompletedInitialSetup = AtomicBoolean(false)
@@ -93,6 +95,7 @@ class GeminiLiveWebSocket(
         consecutiveReconnects = 0
         isConnected.set(false)
         isSetupComplete.set(false)
+        isConnectingSocket.set(false)
         val oldSocket = webSocket
         webSocket = null
         runCatching { oldSocket?.close(1000, "Voice switch to $cleaned") }
@@ -103,15 +106,25 @@ class GeminiLiveWebSocket(
     }
 
     private fun sendSerialized(payload: String, targetSocket: WebSocket? = webSocket): Boolean {
+        if (targetSocket == null) return false
         return synchronized(sendLock) {
-            targetSocket?.send(payload) == true
+            try {
+                targetSocket.send(payload)
+            } catch (e: Exception) {
+                Log.w(TAG, "sendSerialized failed: ${e.message}")
+                false
+            }
         }
     }
 
     fun connect(scope: CoroutineScope) {
         coroutineScope = scope
+        reconnectJob?.cancel()
+        reconnectJob = null
         hasCompletedInitialSetup.set(false)
         setupCompatTier = 0
+        consecutiveReconnects = 0
+        isConnectingSocket.set(false)
         isManuallyStopped.set(false)
         initiateConnection()
     }
@@ -127,12 +140,16 @@ class GeminiLiveWebSocket(
     }
 
     private fun initiateConnection() {
+        if (isManuallyStopped.get()) return
         if (apiKey.isBlank()) {
+            isConnectingSocket.set(false)
             Log.e(TAG, "Gemini API Key is empty. Aborting connection.")
             listener.onError("Gemini API Key is missing. Please configure it in Settings.", isFatal = true, errorCode = "API_KEY_MISSING")
             listener.onConnectionStateChanged("OFFLINE")
             return
         }
+        if (isConnected.get()) return
+        if (!isConnectingSocket.compareAndSet(false, true)) return
 
         listener.onConnectionStateChanged("CONNECTING...")
 
@@ -146,6 +163,10 @@ class GeminiLiveWebSocket(
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     Log.d(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup (voice=$voiceName)...")
+                    isConnectingSocket.set(false)
+                    consecutiveReconnects = 0
+                    reconnectJob?.cancel()
+                    reconnectJob = null
                     isConnected.set(true)
                     isSetupComplete.set(false)
                     listener.onConnectionStateChanged("CONFIGURING...")
@@ -164,12 +185,16 @@ class GeminiLiveWebSocket(
 
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     Log.d(TAG, "WebSocket closing: $code / $reason")
-                    webSocket.close(1000, null)
+                    // Preserve the server's close code/reason instead of masking everything as 1000/null.
+                    val safeCode = if (code in 1000..4999 && code != 1005 && code != 1006 && code != 1015) code else 1000
+                    val safeReason = reason.take(120).ifBlank { null }
+                    runCatching { webSocket.close(safeCode, safeReason) }
                 }
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
                     Log.d(TAG, "WebSocket closed: $code / $reason")
+                    isConnectingSocket.set(false)
                     isConnected.set(false)
                     isSetupComplete.set(false)
                     stopTimers()
@@ -233,6 +258,7 @@ class GeminiLiveWebSocket(
                     val responseBody = try { response?.body?.string() } catch (_: Exception) { null }
                     val errorMsg = t.message ?: "WebSocket connection failure"
                     Log.e(TAG, "WebSocket failure: code=$code, errorMsg=$errorMsg, body=$responseBody", t)
+                    isConnectingSocket.set(false)
                     isConnected.set(false)
                     isSetupComplete.set(false)
                     stopTimers()
@@ -272,6 +298,7 @@ class GeminiLiveWebSocket(
             })
         } catch (e: Exception) {
             Log.e(TAG, "Error initiating WebSocket: ${e.message}", e)
+            isConnectingSocket.set(false)
             if (!isManuallyStopped.get()) {
                 listener.onError("Connection issue: ${e.message}. Reconnecting...", isFatal = false, errorCode = "CONNECTION_RETRY")
                 listener.onConnectionStateChanged("RECONNECTING...")
@@ -2404,6 +2431,163 @@ class GeminiLiveWebSocket(
                 })
             })
 
+            // 43i-2. google_maps_navigation (Google Maps REST: places search, routes, turn-by-turn)
+            put(JSONObject().apply {
+                put("name", "google_maps_navigation")
+                put("description", "Google Maps voice navigation inside Aura's in-app browser. Use for any location/route/directions request (e.g. 'petrol pump kahan hai', 'nearby ATM', 'X tak route batao', 'navigate to ...'). Actions: 'search_places' (find nearby places and show them in in-app Maps), 'navigate' (build driving/walking/transit route, open map UI, start turn-by-turn voice updates), 'next_step'/'status' (current instruction), 'reroute' (recalculate from current location), 'stop' (cancel navigation). Requires Google Maps API key configured in Settings -> Aura Voice & Speech -> Gemini Live API; if missing, instruct user to add it there.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: 'search_places', 'navigate', 'next_step', 'status', 'reroute', 'stop'.")
+                        })
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Place/category search text (e.g. 'petrol pump', 'ATM', 'Dominos').")
+                        })
+                        put("destination", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Destination place name/address for navigate.")
+                        })
+                        put("origin", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional starting place; defaults to current GPS/network location.")
+                        })
+                        put("place_index", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Which search result (0-based) to navigate to; default 0 (top result).")
+                        })
+                        put("mode", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Travel mode: 'driving' (default), 'walking', 'bicycling', or 'transit'.")
+                        })
+                    })
+                })
+            })
+
+            // 43i-3. gallery_photos (open/search gallery photos & screenshots)
+            put(JSONObject().apply {
+                put("name", "gallery_photos")
+                put("description", "Opens or searches the user's gallery photos/screenshots on device. Actions: 'latest' (open newest photo or screenshot), 'search' (find by filename/album keyword and open match), 'open_gallery' (open Aura gallery screen). Use for 'gallery kholo', 'latest photo dikhao', 'screenshot dikhao', 'X wali photo dhundo'.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: 'latest', 'search', 'open_gallery'.")
+                        })
+                        put("query", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Photo filename/album keyword for search.")
+                        })
+                        put("screenshots_only", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True to look only at screenshots.")
+                        })
+                        put("index", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "0 for latest, 1 for second latest, etc.")
+                        })
+                    })
+                })
+            })
+
+            // 43i-4. prepare_voice_message (stage a draft inside Voice Mode's own keyboard + Send confirmation bar)
+            put(JSONObject().apply {
+                put("name", "prepare_voice_message")
+                put("description", "Opens Voice Mode's built-in keyboard composer with a pre-filled draft message so the user can edit/review and explicitly tap Send to confirm. Never auto-sends. Use when the user asks to draft/type a message in Voice Mode before sending.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("text", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Draft message text to stage for user confirmation.")
+                        })
+                        put("open_keyboard", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True (default) to display the Voice Mode composer immediately.")
+                        })
+                    })
+                    put("required", JSONArray().put("text"))
+                })
+            })
+
+            // 43i-5. voice_timer (Live-native cooking/reminder timers announced via Live Voice)
+            put(JSONObject().apply {
+                put("name", "voice_timer")
+                put("description", "Sets, lists, or cancels voice timers inside Live Voice Mode (e.g. '5 minute ka timer lagao', 'chai timer', 'timers dikhao', 'timer cancel karo').")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: 'set', 'list', 'cancel'.")
+                        })
+                        put("minutes", JSONObject().apply {
+                            put("type", "NUMBER")
+                            put("description", "Minutes for 'set' (decimals allowed, e.g. 0.5 = 30s).")
+                        })
+                        put("seconds", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Additional seconds for 'set'.")
+                        })
+                        put("label", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional label (e.g. 'Chai', 'Laundry', 'Break').")
+                        })
+                        put("id", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Timer id to cancel.")
+                        })
+                        put("all", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True to cancel all active timers.")
+                        })
+                    })
+                    put("required", JSONArray().put("action"))
+                })
+            })
+
+            // 43i-6. aura_workspace_tools (Teams, missions, persistent memory, app guide, system health)
+            put(JSONObject().apply {
+                put("name", "aura_workspace_tools")
+                put("description", "Unified workspace tools integrated from Aura's assistant core into Live Voice Mode: AI Teams ('teams_overview', 'teams_send', 'teams_answer'), Mission planning ('mission_get', 'mission_set', 'mission_update'), Role teams ('team_list', 'team_create', 'team_delete'), Aura App Guide ('app_guide'), long-term assistant memory ('memory_read', 'memory_write'), system health ('health'), and screen navigation ('open_screen').")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "One of: 'teams_overview', 'teams_send', 'teams_answer', 'mission_get', 'mission_set', 'mission_update', 'team_list', 'team_create', 'team_delete', 'app_guide', 'memory_read', 'memory_write', 'health', 'open_screen'.")
+                        })
+                        put("to", JSONObject().apply { put("type", "STRING"); put("description", "Target AI team name/id for teams_send.") })
+                        put("text", JSONObject().apply { put("type", "STRING"); put("description", "Message or memory text.") })
+                        put("title", JSONObject().apply { put("type", "STRING"); put("description", "Optional task title for teams_send.") })
+                        put("as_task", JSONObject().apply { put("type", "BOOLEAN"); put("description", "True to dispatch teams_send as a new task.") })
+                        put("id", JSONObject().apply { put("type", "STRING"); put("description", "Item id for teams_answer.") })
+                        put("reply_action", JSONObject().apply { put("type", "STRING"); put("description", "Action for teams_answer (approve/reject/answer).") })
+                        put("goal", JSONObject().apply { put("type", "STRING"); put("description", "Mission goal for mission_set.") })
+                        put("done_when", JSONObject().apply { put("type", "STRING"); put("description", "Completion condition for mission_set.") })
+                        put("steps", JSONObject().apply { put("type", "STRING"); put("description", "Newline-separated mission steps for mission_set.") })
+                        put("step", JSONObject().apply { put("type", "INTEGER"); put("description", "1-based step number for mission_update.") })
+                        put("step_status", JSONObject().apply { put("type", "STRING"); put("description", "Step status: 'todo', 'doing', 'done', or 'blocked'.") })
+                        put("status", JSONObject().apply { put("type", "STRING"); put("description", "Mission status: 'active', 'done', or 'paused'.") })
+                        put("note", JSONObject().apply { put("type", "STRING"); put("description", "Short note for mission_update.") })
+                        put("notes", JSONObject().apply { put("type", "STRING"); put("description", "Longer mission notes for mission_update.") })
+                        put("autopilot", JSONObject().apply { put("type", "BOOLEAN"); put("description", "Optional autopilot flag for mission_set/update.") })
+                        put("name", JSONObject().apply { put("type", "STRING"); put("description", "Role team name for team_create/team_delete.") })
+                        put("agent", JSONObject().apply { put("type", "STRING"); put("description", "Agent kind for team_create (antigravity/claude/codex/opencode/dsh/zcode/api_key).") })
+                        put("model", JSONObject().apply { put("type", "STRING"); put("description", "Optional model for team_create.") })
+                        put("role", JSONObject().apply { put("type", "STRING"); put("description", "Role instructions for team_create.") })
+                        put("project", JSONObject().apply { put("type", "STRING"); put("description", "Optional project path/name for team_create.") })
+                        put("query", JSONObject().apply { put("type", "STRING"); put("description", "Topic/question for app_guide.") })
+                        put("mode", JSONObject().apply { put("type", "STRING"); put("description", "Memory write mode: 'replace' or 'append'.") })
+                        put("screen", JSONObject().apply { put("type", "STRING"); put("description", "Screen name for open_screen (chat/ide/terminal/browser/notes/files/settings).") })
+                    })
+                    put("required", JSONArray().put("action"))
+                })
+            })
+
             // 43j. switch_voice (Dynamic live voice switcher)
             put(JSONObject().apply {
                 put("name", "switch_voice")
@@ -2426,7 +2610,7 @@ class GeminiLiveWebSocket(
             // 43k. set_advanced_mode (3-mode VoiceBridgeMode: normal, advanced, smart_advanced)
             put(JSONObject().apply {
                 put("name", "set_advanced_mode")
-                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router AND automatically starts Aura Voice Call in background: native quick browser/UI/ADB actions directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent). Call when user requests switching voice mode or confirming agent/model.")
+                put("description", "Switches Voice Mode across 3 bridge modes: 'normal' (direct fast Gemini Live), 'advanced' (direct pure-relay bridge to a chosen Chat Agent + optional model; ask user which agent/model if not specified before switching), and 'smart_advanced' (hybrid auto-router that STAYS in the existing Voice Mode session and keeps its single UI/voice: native quick browser/UI/ADB actions + calling controls directly in Voice, heavy coding/terminal/build/complex form tasks delegated to Chat Agent; never starts a separate call UI). Call when user requests switching voice mode or confirming agent/model.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -2453,7 +2637,7 @@ class GeminiLiveWebSocket(
             // 43k-2. voice_call_control (Control background Voice Call settings & UI by voice)
             put(JSONObject().apply {
                 put("name", "voice_call_control")
-                put("description", "Controls the Aura Voice Call feature & its settings live by voice: start_background, show/maximize, minimize, end, status, set_voice, set_language, set_speed (0.75 to 1.5), set_captions (true/false), toggle_mute, audio_output (speaker/earpiece/bluetooth/headphones), or open_settings (opens Voice Call settings page).")
+                put("description", "Controls calling & advanced voice options INSIDE the existing Voice Mode live session (no separate Voice Call screen or bubble). Actions: start, status, set_voice, set_language, set_speed (0.75 to 2.0), set_captions (true/false), mute/unmute/toggle_mute, audio_output (speaker/bluetooth/headphones), minimize, end, or open_settings (opens integrated Voice & Calling settings).")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -2962,6 +3146,34 @@ class GeminiLiveWebSocket(
         }
     }
 
+    /**
+     * Sends a plain typed user turn into the active Gemini Live session (used by Voice Mode's
+     * built-in keyboard + confirmation Send button and trailing wake-phrase commands).
+     */
+    fun sendUserTextTurn(text: String, turnComplete: Boolean = true): Boolean {
+        val clean = text.trim()
+        if (!isConnected.get() || !isSetupComplete.get() || clean.isEmpty()) return false
+        return try {
+            val msg = JSONObject().apply {
+                put("client_content", JSONObject().apply {
+                    put("turns", JSONArray().put(JSONObject().apply {
+                        put("role", "user")
+                        put("parts", JSONArray().put(JSONObject().apply {
+                            put("text", clean)
+                        }))
+                    }))
+                    put("turn_complete", turnComplete)
+                })
+            }
+            val ok = sendSerialized(msg.toString())
+            VoiceDiagnostics.logVoice('I', "ws_send user_text turnComplete=$turnComplete len=${clean.length} ok=$ok")
+            ok
+        } catch (e: Exception) {
+            Log.e(TAG, "sendUserTextTurn failed: ${e.message}", e)
+            false
+        }
+    }
+
     fun sendActivityStart() {
         if (!isConnected.get() || !isSetupComplete.get() || !isManualActivityControlActive()) return
         try {
@@ -2984,11 +3196,16 @@ class GeminiLiveWebSocket(
 
     fun sendAudioChunk(pcm16k: ByteArray) {
         if (!isConnected.get() || !isSetupComplete.get() || pcm16k.isEmpty()) return
+        val ws = webSocket ?: return
+        if (ws.queueSize() > wsQueueDropThresholdBytes) {
+            Log.w(TAG, "Dropping audio chunk: outbound queue=${ws.queueSize()} bytes")
+            return
+        }
 
         try {
             val base64Audio = Base64.encodeToString(pcm16k, Base64.NO_WRAP)
             val json = "{\"realtimeInput\":{\"audio\":{\"mimeType\":\"audio/pcm;rate=16000\",\"data\":\"$base64Audio\"}}}"
-            sendSerialized(json)
+            sendSerialized(json, ws)
         } catch (e: Exception) {
             Log.e(TAG, "Error sending audio chunk: ${e.message}")
         }
@@ -2999,6 +3216,8 @@ class GeminiLiveWebSocket(
 
     fun sendMediaChunk(jpegBytes: ByteArray, forceImmediate: Boolean = false) {
         if (!isConnected.get() || !isSetupComplete.get() || jpegBytes.isEmpty()) return
+        val ws = webSocket ?: return
+        if (ws.queueSize() > wsQueueDropThresholdBytes) return
 
         val now = android.os.SystemClock.elapsedRealtime()
         val minGap = if (forceImmediate) 120L else 1000L
@@ -3010,7 +3229,7 @@ class GeminiLiveWebSocket(
         try {
             val base64Image = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
             val json = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$base64Image\"}}}"
-            sendSerialized(json)
+            sendSerialized(json, ws)
             mediaChunksSent++
             if (mediaChunksSent % 10 == 1) {
                 Log.i(TAG, "Sent video frame #$mediaChunksSent to Gemini Live (${jpegBytes.size / 1024} KB)")
@@ -3036,8 +3255,9 @@ class GeminiLiveWebSocket(
         if (isManuallyStopped.get()) return
         val attempt = consecutiveReconnects
         consecutiveReconnects = attempt + 1
-        // Exponential backoff capped at 15s; never permanently drops an active/muted voice session.
-        val backoffMs = minOf(15_000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceAtMost(4)))
+        // Exponential backoff capped at 15s with small jitter; never permanently drops an active/muted voice session.
+        val baseBackoffMs = minOf(15_000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceIn(0, 4)))
+        val backoffMs = baseBackoffMs + kotlin.random.Random.nextLong(0L, 250L)
         reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
             delay(backoffMs)
             if (!isManuallyStopped.get()) {
@@ -3057,7 +3277,9 @@ class GeminiLiveWebSocket(
         stopTimers()
         reconnectJob?.cancel()
         reconnectJob = null
+        isConnectingSocket.set(false)
         isConnected.set(false)
+        isSetupComplete.set(false)
 
         try {
             webSocket?.close(1000, "Client stopped session")

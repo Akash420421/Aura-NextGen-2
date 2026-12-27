@@ -1179,6 +1179,47 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                     com.example.gemini.ui.components.MicSensitivityControls()
                 }
+
+                JCard(cardBg, cardBorder, "Voice Mode Calling & Turn-by-Turn Maps") {
+                    val mapsKey by P.mapsApiKey.state.collectAsState()
+                    val agyPrefs = com.example.gemini.data.voice.AgyVoicePreferences
+                    val callSpeed by agyPrefs.speed.collectAsState()
+                    val callCaptions by agyPrefs.captions.collectAsState()
+                    val callSpeaker by agyPrefs.speaker.collectAsState()
+
+                    Text(
+                        "Calling runs inside Voice Mode (no separate call screen or bubble). Smart Advanced, AEC, headset routing, captions and call preferences share this same live session.",
+                        fontSize = 12.sp,
+                        lineHeight = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                    )
+                    Spacer(Modifier.height(6.dp))
+
+                    JField("Google Maps API Key (Places + Directions)", mapsKey, secret = true) { P.mapsApiKey.set(it.trim()) }
+                    JHint("Optional separate Google Cloud key with Places API and Directions API enabled. Used for 'petrol pump kahan hai', route display in Aura's in-app browser, and voice turn-by-turn guidance.")
+
+                    Spacer(Modifier.height(8.dp))
+                    JSwitch(
+                        title = "Live captions",
+                        subtitle = "Show captions/transcript preference for Voice Mode calls.",
+                        checked = callCaptions
+                    ) { agyPrefs.setCaptions(it) }
+
+                    JSwitch(
+                        title = "Loudspeaker output",
+                        subtitle = "Prefer speaker; Bluetooth/wired headset is still auto-preferred when connected.",
+                        checked = callSpeaker
+                    ) { agyPrefs.setSpeaker(it) }
+
+                    Spacer(Modifier.height(8.dp))
+                    Text("Call pacing preference", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    JChips(
+                        listOf("0.75" to "0.75x", "1.0" to "1.0x", "1.25" to "1.25x", "1.5" to "1.5x", "1.75" to "1.75x", "2.0" to "2.0x"),
+                        callSpeed.toString()
+                    ) { chosen ->
+                        chosen.toDoubleOrNull()?.let { agyPrefs.setSpeed(it) }
+                    }
+                }
             }
             JarvisSettingsPage.MEMORY -> {
                 JCard(cardBg, cardBorder, "Persistent Memory") {

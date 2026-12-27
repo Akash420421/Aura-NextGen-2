@@ -315,13 +315,16 @@ fun BoxScope.ChatScreenOverlays(
 
     val voiceCall by com.example.gemini.data.voice.AgyVoiceCall.state.collectAsState()
     // the Antigravity voice call screen (Back minimizes it to the pill above the message box)
-    com.example.gemini.ui.voice.AgyVoiceCallScreen(
-        agentWorking = ctx.isActivelyRunning && currentConv?.id == voiceCall.conversationId,
-        onOpenAgySettings = {
-            overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.AGY_CLI
-            overlay.showSettingsDialog = true
-        }
-    )
+    // Smart Advanced calling runs inside Live Voice Mode's existing UI, so suppress any separate call screen while live.
+    if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+        com.example.gemini.ui.voice.AgyVoiceCallScreen(
+            agentWorking = ctx.isActivelyRunning && currentConv?.id == voiceCall.conversationId,
+            onOpenAgySettings = {
+                overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.AGY_CLI
+                overlay.showSettingsDialog = true
+            }
+        )
+    }
 
     ModelAndThinkingSheetsOverlay(viewModel, overlay, ctx)
     SettingsDialogOverlay(viewModel, overlay, ctx)

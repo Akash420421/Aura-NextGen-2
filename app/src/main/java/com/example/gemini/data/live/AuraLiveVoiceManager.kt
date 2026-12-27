@@ -240,6 +240,89 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val _spokenSentence = MutableStateFlow("")
     val spokenSentence: StateFlow<String> = _spokenSentence.asStateFlow()
 
+    // Built-in Voice Mode keyboard & confirmation-gated Send bar (replaces direct text injection).
+    private val _voiceComposerOpen = MutableStateFlow(false)
+    val voiceComposerOpen: StateFlow<Boolean> = _voiceComposerOpen.asStateFlow()
+    private val _voiceComposerDraft = MutableStateFlow("")
+    val voiceComposerDraft: StateFlow<String> = _voiceComposerDraft.asStateFlow()
+    private val _voiceComposerFromAi = MutableStateFlow(false)
+    val voiceComposerFromAi: StateFlow<Boolean> = _voiceComposerFromAi.asStateFlow()
+    @Volatile
+    private var pendingInitialUserTurn: String? = null
+
+    data class VoiceTimerItem(val id: Int, val label: String, val endsAtMs: Long, val job: Job?)
+    private val voiceTimerScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private val activeVoiceTimers = mutableListOf<VoiceTimerItem>()
+    private val voiceTimerSeq = java.util.concurrent.atomic.AtomicInteger(0)
+
+    fun openVoiceComposer(prefill: String = "", fromAi: Boolean = false) {
+        if (prefill.isNotBlank()) _voiceComposerDraft.value = prefill
+        _voiceComposerFromAi.value = fromAi
+        _voiceComposerOpen.value = true
+    }
+
+    fun updateVoiceComposerDraft(text: String) {
+        _voiceComposerDraft.value = text
+    }
+
+    fun closeVoiceComposer() {
+        _voiceComposerOpen.value = false
+        _voiceComposerFromAi.value = false
+    }
+
+    /** Sends a typed/reviewed message ONLY after explicit user confirmation via the Send button or IME Send. */
+    fun confirmSendVoiceComposerDraft(context: Context, text: String): Boolean {
+        val clean = text.trim()
+        if (clean.isEmpty()) return false
+        val app = context.applicationContext
+        appContext = app
+        _voiceComposerDraft.value = ""
+        _voiceComposerFromAi.value = false
+        _voiceComposerOpen.value = false
+        if (silentStandbyActive) exitSilentStandby("composer_send")
+        if (_phase.value == Phase.MUTED) unmute()
+        lastUserUtterance = clean
+        lastUserUtteranceMs = System.currentTimeMillis()
+        _lastTranscript.value = clean
+        _spokenSentence.value = ""
+        ChatContextBridge.recordVoiceUserTurn(clean)
+        val ws = webSocket
+        if (isLive() && ws?.isSessionReady() == true) {
+            setPhase(Phase.THINKING, "Thinking...")
+            val ok = ws.sendUserTextTurn(clean, turnComplete = true)
+            if (!ok) {
+                pendingInitialUserTurn = clean
+            }
+            return ok
+        }
+        pendingInitialUserTurn = clean
+        if (!isLive()) startSession(app)
+        return true
+    }
+
+    /** Wakes the real Aura Live Voice Mode (from "Hey Jarvis" / "Hey Aura" / Quick Settings tile). */
+    fun wakeFromPhrase(context: Context, trailingText: String = "") {
+        val app = context.applicationContext
+        appContext = app
+        val cleanTrailing = trailingText.trim()
+        if (cleanTrailing.isNotEmpty()) pendingInitialUserTurn = cleanTrailing
+        if (!isLive()) {
+            startSession(app)
+            return
+        }
+        if (silentStandbyActive) exitSilentStandby("wake_phrase")
+        if (_phase.value == Phase.MUTED) unmute()
+        if (cleanTrailing.isNotEmpty() && webSocket?.isSessionReady() == true) {
+            pendingInitialUserTurn = null
+            lastUserUtterance = cleanTrailing
+            lastUserUtteranceMs = System.currentTimeMillis()
+            _lastTranscript.value = cleanTrailing
+            ChatContextBridge.recordVoiceUserTurn(cleanTrailing)
+            setPhase(Phase.THINKING, "Thinking...")
+            webSocket?.sendUserTextTurn(cleanTrailing, turnComplete = true)
+        }
+    }
+
     private val speakerGate = DefaultSpeakerGate(
         extractor = VoskSpeakerEmbeddingExtractor(),
         enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value },
@@ -311,6 +394,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     // Serializes all tool calls so multi-step app automation runs strictly step-by-step
     private val toolExecutionMutex = Mutex()
     private var proactiveStatusJob: Job? = null
+    private var mapsNavigationJob: Job? = null
     private var completionMonitorJob: Job? = null
     private var eventBusMonitorJob: Job? = null
     private var lastAnnouncedStatusHash: Int = 0
@@ -457,6 +541,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val lastSpeechVerifyAtMs = AtomicLong(0L)
     private val lastAnnouncedReplyHash = AtomicLong(0L)
     private val lastAnnouncedReplyAtMs = AtomicLong(0L)
+    private val recentAnnouncedReplies = ArrayDeque<Pair<Long, Int>>()
+    private val announcementMutex = Mutex()
+    @Volatile
+    private var silentStandbyActive: Boolean = false
+    private val silentStandbyTranscriptBuf = StringBuilder()
+    @Volatile
+    private var silentStandbyTranscriptAtMs: Long = 0L
+    @Volatile
+    private var lastProactiveSummary: String = ""
 
     fun enrollVoiceSample(pcm16kSegment: ByteArray): Boolean = speakerGate.enrollSample(pcm16kSegment)
     fun isVoiceEnrolled(): Boolean = speakerGate.isEnrolled || OwnerVoiceManager.hasEnrolledProfile()
@@ -636,6 +729,69 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun isLive(): Boolean = _phase.value != Phase.IDLE
 
+    fun isSilentStandby(): Boolean = silentStandbyActive
+
+    private fun defaultPhaseStatus(phase: Phase): String = when (phase) {
+        Phase.IDLE -> "Tap to Start"
+        Phase.CONNECTING -> "Connecting..."
+        Phase.MUTED -> "Muted"
+        Phase.LISTENING -> if (silentStandbyActive) "Silent — say \"Aura\" to wake" else "Listening..."
+        Phase.THINKING -> "Thinking..."
+        Phase.WORKING -> activeToolStatusText
+        Phase.SPEAKING -> "Speaking..."
+        Phase.IDLE_READY -> when {
+            silentStandbyActive -> "Silent — say \"Aura\" to wake"
+            isPausedByFocusLoss -> "Mic paused (resuming...)"
+            else -> "Speak to ask"
+        }
+    }
+
+    /** Single phase/status reducer so state and bottom status can never drift apart. */
+    private fun setPhase(nextPhase: Phase, status: String = defaultPhaseStatus(nextPhase)) {
+        _phase.value = nextPhase
+        _statusText.value = status
+    }
+
+    private fun enterSilentStandby(reason: String) {
+        if (!isLive()) return
+        silentStandbyActive = true
+        synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
+        silentStandbyTranscriptAtMs = 0L
+        actionExecutor.requestCancel("silent_standby_$reason")
+        com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("silent_standby_$reason")
+        AutomationAccessibilityService.instance?.stopContinuousScroll("silent_standby_$reason")
+        stopMapsNavigationMonitor()
+        runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
+        sessionController.flushPlaybackForAction("silent_standby_$reason")
+        sessionController.setSilentStandby(true)
+        webSocket?.sendExactDirectiveUpdate(
+            "[SILENT_STANDBY_ON] User asked Aura to stop/be quiet. Do not speak, do not call tools, and ignore all room/TV/background speech until [SILENT_STANDBY_END] arrives.",
+            turnComplete = false
+        )
+        synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
+        synchronized(userTurnBufferLock) {
+            pendingUserTurnBuffer.clear()
+            hasPendingUserTurnToCommit = false
+            lastCommittedUserTurnForFastPath = ""
+        }
+        _spokenSentence.value = ""
+        _amplitude.value = 0f
+        setPhase(Phase.LISTENING, "Silent — say \"Aura\" to wake")
+    }
+
+    private fun exitSilentStandby(reason: String) {
+        if (!silentStandbyActive) return
+        silentStandbyActive = false
+        synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
+        silentStandbyTranscriptAtMs = 0L
+        sessionController.setSilentStandby(false)
+        setPhase(Phase.LISTENING, "Listening...")
+        webSocket?.sendExactDirectiveUpdate(
+            "[SILENT_STANDBY_END] Wake/unmute phrase detected ($reason). Resume normal listening and respond to the user now.",
+            turnComplete = false
+        )
+    }
+
     fun toggleMute() {
         if (_phase.value == Phase.MUTED) {
             unmute()
@@ -646,23 +802,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     fun mute() {
         if (isLive() && _phase.value != Phase.MUTED) {
+            val wasSilent = silentStandbyActive
+            silentStandbyActive = false
+            sessionController.setSilentStandby(false)
+            if (wasSilent) {
+                webSocket?.sendExactDirectiveUpdate(
+                    "[SILENT_STANDBY_END] User muted the microphone. Remain silent until unmuted.",
+                    turnComplete = false
+                )
+            }
             sessionController.setMuted(true)
-            _phase.value = Phase.MUTED
-            _statusText.value = "Muted"
+            setPhase(Phase.MUTED, "Muted")
             _amplitude.value = 0f
         }
     }
 
     fun unmute() {
-        if (_phase.value == Phase.MUTED) {
+        val wasMuted = _phase.value == Phase.MUTED
+        val wasSilent = silentStandbyActive
+        if (wasMuted) {
             isPausedByFocusLoss = false
             sessionController.setMuted(false)
-            appContext?.let { ctx ->
-                runCatching { AuraLiveVoiceService.start(ctx) }
+        }
+        if (wasSilent) {
+            exitSilentStandby("explicit_unmute")
+        }
+        if (wasMuted || wasSilent) {
+            if (isLive()) {
+                isPausedByFocusLoss = false
+                appContext?.let { ctx ->
+                    runCatching { AuraLiveVoiceService.start(ctx) }
+                }
+                webSocket?.ensureConnectedIfNeeded(scope)
+                if (_phase.value != Phase.LISTENING) setPhase(Phase.LISTENING, "Listening...")
             }
-            webSocket?.ensureConnectedIfNeeded(scope)
-            _phase.value = Phase.LISTENING
-            _statusText.value = "Listening..."
         }
     }
 
@@ -801,8 +974,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val wasPending = pendingStartAfterAccessibility
         pendingStartAfterAccessibility = false
         if (!isLive() && wasPending) {
-            _phase.value = Phase.IDLE
-            _statusText.value = "Accessibility is still OFF — Voice Mode stayed stopped"
+            setPhase(Phase.IDLE, "Accessibility is still OFF — Voice Mode stayed stopped")
             android.os.Handler(android.os.Looper.getMainLooper()).post {
                 Toast.makeText(
                     context.applicationContext,
@@ -871,8 +1043,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         )) {
             VoiceStartBlocker.MISSING_MIC -> {
                 keepSessionAliveByUser = false
-                _phase.value = Phase.IDLE
-                _statusText.value = "Microphone permission required"
+                setPhase(Phase.IDLE, "Microphone permission required")
                 com.example.gemini.data.permissions.AuraPermissionGate.request(
                     context = app,
                     type = com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.RECORD_AUDIO,
@@ -887,8 +1058,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             VoiceStartBlocker.MISSING_NOTIFICATION -> {
                 notifPermissionPromptedThisAttempt = true
                 keepSessionAliveByUser = false
-                _phase.value = Phase.IDLE
-                _statusText.value = "Notification permission required"
+                setPhase(Phase.IDLE, "Notification permission required")
                 com.example.gemini.data.permissions.AuraPermissionGate.request(
                     context = app,
                     type = com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.POST_NOTIFICATIONS,
@@ -903,8 +1073,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             VoiceStartBlocker.MISSING_ACCESSIBILITY -> {
                 pendingStartAfterAccessibility = true
                 keepSessionAliveByUser = false
-                _phase.value = Phase.IDLE
-                _statusText.value = "Enable Accessibility to start Voice Mode"
+                setPhase(Phase.IDLE, "Enable Accessibility to start Voice Mode")
                 com.example.gemini.data.permissions.AuraPermissionGate.setAccessibilityNotGrantedHandler { ctx ->
                     onAccessibilityGateNotGranted(ctx)
                 }
@@ -972,7 +1141,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (apiKey.isBlank()) {
             _statusText.value = "Enter Gemini API Key in Settings"
             Log.e(TAG, "No API key configured in JarvisPreferences")
-            Toast.makeText(context, "Please enter your Gemini API Key in Settings → Jarvis → Live API", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Please enter your Gemini API Key in Settings → Aura Voice & Speech → Gemini Live API", Toast.LENGTH_LONG).show()
             return
         }
 
@@ -980,8 +1149,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         this.scope = scope
         activeToolCount = 0
 
-        _phase.value = Phase.CONNECTING
-        _statusText.value = "Connecting to Gemini Live..."
+        silentStandbyActive = false
+        synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
+        silentStandbyTranscriptAtMs = 0L
+        lastProactiveSummary = ""
+        setPhase(Phase.CONNECTING, "Connecting to Gemini Live...")
 
         // Play high-tech sci-fi wake chime
         JarvisSoundEffects.playWakeSound()
@@ -1026,7 +1198,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         val uiCallbacks = VoiceUiCallbacks(
             onStateVisualChanged = { vs, muted, connecting ->
-                val nextPhase = when {
+                val rawPhase = when {
                     vs == VoiceState.IDLE -> if (keepSessionAliveByUser || (connecting && webSocket != null)) {
                         if (muted) Phase.MUTED else Phase.CONNECTING
                     } else {
@@ -1045,17 +1217,30 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     vs == VoiceState.LISTENING -> if (activeToolCount > 0) Phase.WORKING else Phase.IDLE_READY
                     else -> Phase.IDLE_READY
                 }
-                _phase.value = nextPhase
-                _statusText.value = when (nextPhase) {
+                // Silent standby ignores all voices/echo until wake; keep the UI visibly silent
+                // even while local VAD/controller state changes underneath.
+                val nextPhase = if (silentStandbyActive && !muted && !connecting && vs != VoiceState.IDLE) {
+                    Phase.LISTENING
+                } else rawPhase
+                val nextStatus = when (nextPhase) {
                     Phase.IDLE -> "Tap to Start"
                     Phase.CONNECTING -> "Connecting..."
                     Phase.MUTED -> "Muted"
-                    Phase.LISTENING -> if (vs == VoiceState.USER_SPEAKING) "Hearing you..." else "Listening..."
+                    Phase.LISTENING -> when {
+                        silentStandbyActive -> "Silent — say \"Aura\" to wake"
+                        vs == VoiceState.USER_SPEAKING -> "Hearing you..."
+                        else -> "Listening..."
+                    }
                     Phase.THINKING -> "Thinking..."
                     Phase.WORKING -> activeToolStatusText
                     Phase.SPEAKING -> if (vs == VoiceState.NOTIFICATION_READOUT) "Reading notification..." else "Speaking..."
-                    Phase.IDLE_READY -> if (isPausedByFocusLoss) "Mic paused (resuming...)" else "Speak to ask"
+                    Phase.IDLE_READY -> when {
+                        silentStandbyActive -> "Silent — say \"Aura\" to wake"
+                        isPausedByFocusLoss -> "Mic paused (resuming...)"
+                        else -> "Speak to ask"
+                    }
                 }
+                setPhase(nextPhase, nextStatus)
             },
             onAmplitudeChanged = { amp -> _amplitude.value = amp },
             onSpokenSentenceUpdated = { sentence ->
@@ -1087,10 +1272,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             },
             onFocusPausedChanged = { paused ->
                 isPausedByFocusLoss = paused
-                if (!paused && _phase.value == Phase.IDLE_READY) {
-                    _statusText.value = "Speak to ask"
-                } else if (paused && _phase.value == Phase.IDLE_READY) {
-                    _statusText.value = "Mic paused (resuming...)"
+                if (_phase.value == Phase.IDLE_READY) {
+                    _statusText.value = if (paused) "Mic paused (resuming...)" else "Speak to ask"
                 }
             }
         )
@@ -1099,19 +1282,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         startCompletionMonitor(scope)
         AuraLiveVoiceService.start(context)
         ws.connect(scope)
-    }
-
-    private val handoffHandler = android.os.Handler(android.os.Looper.getMainLooper())
-
-    private fun handoffMicToVoiceCall(ctx: Context, minimized: Boolean) {
-        val appCtx = ctx.applicationContext
-        handoffHandler.postDelayed({
-            // Stop Live Voice AND keep Vosk wake-word paused so AgyVoiceCall has exclusive mic ownership
-            stopSession(pauseWakeWord = true)
-            handoffHandler.postDelayed({
-                ChatContextBridge.startBackgroundVoiceCallIfPossible(appCtx, minimized = minimized)
-            }, 220L)
-        }, 700L)
     }
 
     fun stopSession(preservePendingAccessibility: Boolean = false, pauseWakeWord: Boolean = false) {
@@ -1140,6 +1310,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         proactiveStatusJob?.cancel()
         proactiveStatusJob = null
+        stopMapsNavigationMonitor()
+        runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
         completionMonitorJob?.cancel()
         completionMonitorJob = null
         eventBusMonitorJob?.cancel()
@@ -1165,9 +1337,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         scope?.cancel()
         scope = null
 
-        _phase.value = Phase.IDLE
+        silentStandbyActive = false
+        synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
+        silentStandbyTranscriptAtMs = 0L
+        lastProactiveSummary = ""
+        synchronized(recentAnnouncedReplies) { recentAnnouncedReplies.clear() }
+        sessionController.setSilentStandby(false)
+        setPhase(Phase.IDLE, "Tap to Start")
         _amplitude.value = 0f
-        _statusText.value = "Tap to Start"
         _spokenSentence.value = ""
         ChatContextBridge.endVoiceSessionConversation()
         if (pauseWakeWord) {
@@ -1202,10 +1379,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     private fun buildReconnectContextSummary(): String? {
-        if (lastCommittedTurnCount <= 0 && lastUserUtterance.isBlank()) return null
+        if (!silentStandbyActive && lastCommittedTurnCount <= 0 && lastUserUtterance.isBlank()) return null
         return buildString {
             append("[SILENT_RECONNECT_CONTEXT] WebSocket reconnected cleanly. ")
             append("Current local time: ").append(formatLocalDateTime()).append(". ")
+            if (silentStandbyActive) {
+                append("[SILENT_STANDBY_ON] Silent standby is still active after reconnect: do NOT speak, do NOT call tools, ignore room/TV speech until [SILENT_STANDBY_END] arrives. ")
+            }
             if (lastUserUtterance.isNotBlank()) {
                 append("Last user request: \"").append(lastUserUtterance.take(220)).append("\". ")
             }
@@ -1266,7 +1446,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
         sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
-        sb.append("- Voice Call Control: Switching to Smart Advanced Mode starts Aura Voice Call in the background automatically. Use `voice_call_control(action=...)` to change call voice, language, speed, captions, mute, speaker/earpiece/Bluetooth output, maximize/minimize/end the call, or open Voice Call settings (`open_settings`).\n")
+        sb.append("- Voice Call & Smart Advanced Control: Smart Advanced calling runs INSIDE the existing Voice Mode session (never a separate call screen/bubble/handoff). Use `voice_call_control(action=...)` to mute/unmute, change Live voice, language, captions, speed preference, speaker/headset routing, end the session, or open integrated Voice & Calling settings (`open_settings`).\n")
+        sb.append("- Google Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. If the tool says the Google Maps API key is missing, tell the user to add it in Settings → Aura Voice & Speech → Gemini Live API. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
+        sb.append("- Voice Mode Keyboard, Timers & Workspace Core: Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. When the user wants to type/review a message before sending, call `prepare_voice_message(text)` to stage it inside Voice Mode's built-in keyboard + confirmation Send bar (never auto-send). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term assistant memory, health check, or switching screens use `aura_workspace_tools(action=...)`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
         sb.append("- In-Built Browser (Smart Dual-Mode Routing): Tier 1 (Fast Voice API direct): use `open_in_app_browser(url, window_mode)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `close_in_app_browser()` for simple opening, YouTube/music playback, page reading, scrolling, and quick clicks. If the user simply says 'browser open karo' without specifying layout, concisely ask 'Floating small window mein kholun ya fullscreen mein?' before committing (or open directly if they said 'window'/'floating' vs 'fullscreen'). Tier 2 (High-Accuracy Handoff -> 'Browser Control' Chat): for complex/accuracy-critical multi-step workflows (DU SOL/portal logins, math CAPTCHAs, banking forms, course/exam MCQs), call `delegate_browser_task_to_chat(instruction, window_mode='floating')` so the Chat agent executes via DOM refs + verification inside a clean Floating Window while you narrate live progress and CAPTCHA/submit confirmations in Voice. NEVER submit payments, final forms, or uncertain MCQs without explicit user confirmation.\n")
@@ -1382,18 +1564,52 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return sb.toString()
     }
 
-    private suspend fun waitUntilVoiceIdleForMonitor() {
-        val deadline = System.currentTimeMillis() + 12_000L
-        while (isLive() && System.currentTimeMillis() < deadline) {
-            val st = voiceState.value
-            if (activeToolCount == 0 &&
-                st != VoiceState.USER_SPEAKING &&
-                st != VoiceState.SPEAKING_BARGE_IN_PENDING &&
-                st != VoiceState.PROCESSING
-            ) {
-                return
+    private suspend fun waitUntilVoiceIdleForMonitor(maxWaitMs: Long = 28_000L) {
+        val deadline = System.currentTimeMillis() + maxWaitMs
+        while (isLive() && !silentStandbyActive && System.currentTimeMillis() < deadline) {
+            if (isVoiceIdleForAnnouncement()) {
+                delay(120L)
+                if (isVoiceIdleForAnnouncement()) return
             }
-            delay(250L)
+            delay(200L)
+        }
+    }
+
+    private fun isVoiceIdleForAnnouncement(): Boolean {
+        if (activeToolCount > 0) return false
+        if (sessionController.isPlaybackActive()) return false
+        val st = voiceState.value
+        return st != VoiceState.USER_SPEAKING &&
+            st != VoiceState.SPEAKING_BARGE_IN_PENDING &&
+            st != VoiceState.PROCESSING &&
+            st != VoiceState.SPEAKING &&
+            st != VoiceState.NOTIFICATION_READOUT
+    }
+
+    private fun recordAnnouncementIfFresh(text: String, windowMs: Long = 20_000L): Boolean {
+        val normalized = text.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+        if (normalized.isBlank()) return false
+        val hash = normalized.hashCode()
+        val now = System.currentTimeMillis()
+        synchronized(recentAnnouncedReplies) {
+            while (recentAnnouncedReplies.isNotEmpty() &&
+                now - recentAnnouncedReplies.first().first > windowMs
+            ) {
+                recentAnnouncedReplies.removeFirst()
+            }
+            if (recentAnnouncedReplies.any { it.second == hash }) return false
+            recentAnnouncedReplies.addLast(now to hash)
+            while (recentAnnouncedReplies.size > 16) recentAnnouncedReplies.removeFirst()
+        }
+        return true
+    }
+
+    private suspend fun announceWhenIdle(prompt: String, turnComplete: Boolean = true, maxWaitMs: Long = 28_000L) {
+        if (!isLive() || silentStandbyActive) return
+        announcementMutex.withLock {
+            if (!isLive() || silentStandbyActive) return@withLock
+            waitUntilVoiceIdleForMonitor(maxWaitMs)
+            if (isLive() && !silentStandbyActive) announceSerialized(prompt, turnComplete = turnComplete)
         }
     }
 
@@ -1415,12 +1631,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
                 proactiveStatusJob?.cancel()
                 val exactReply = ChatContextBridge.extractExactAgentReplyForVoice(event.id, event.title)
-                val now = System.currentTimeMillis()
-                val replyHash = exactReply.hashCode().toLong()
-                if (lastAnnouncedReplyHash.get() == replyHash && now - lastAnnouncedReplyAtMs.get() < 3000L) {
+                if (!recordAnnouncementIfFresh(exactReply)) {
+                    Log.d(TAG, "Suppressed duplicate agent reply announcement.")
                     return@collect
                 }
-                lastAnnouncedReplyHash.set(replyHash)
+                val now = System.currentTimeMillis()
+                lastAnnouncedReplyHash.set(exactReply.hashCode().toLong())
                 lastAnnouncedReplyAtMs.set(now)
                 val statusMsg = if (isAdvancedReply) {
                     val agentLabel = ChatContextBridge.formatAgentLabel(event.agent)
@@ -1429,7 +1645,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         appendLine("<AGENT_RESPONSE>")
                         appendLine(exactReply)
                         appendLine("</AGENT_RESPONSE>")
-                        append("Read and relay this reply faithfully in your natural human voice in the user's chosen language. Preserve exact facts, questions, choices/options, errors, blockers, commands, and next steps. Do NOT claim complete if anything is pending or failed.")
+                        append("Say clearly first in the user's chosen language: \"Jo task diya tha, uska reply aa gaya.\" Then read this COMPLETE reply word-for-word in your natural human voice without skipping, summarizing, or adding extra commentary; preserve exact facts, questions, choices/options, errors, blockers, commands, and next steps. Do NOT claim complete if anything is pending or failed, and NEVER repeat yourself or add canned filler.")
                     }
                 } else {
                     buildString {
@@ -1437,11 +1653,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         appendLine("<AGENT_RESPONSE>")
                         appendLine(exactReply)
                         appendLine("</AGENT_RESPONSE>")
-                        append("Tell the user FAITHFULLY what the agent actually replied. NEVER summarize as 'complete' if there is any pending question, choice/option, permission/approval needed, error, blocker, or next step required to move forward — clearly state those exact critical points in the user's chosen language.")
+                        append("Tell the user FAITHFULLY what the agent actually replied. NEVER summarize as 'complete' if there is any pending question, choice/option, permission/approval needed, error, blocker, or next step required to move forward — clearly state those exact critical points in the user's chosen language. Do not repeat an update that was already spoken.")
                     }
                 }
-                waitUntilVoiceIdleForMonitor()
-                announceSerialized(statusMsg, turnComplete = true)
+                announceWhenIdle(statusMsg, turnComplete = true)
             }
         }
         // Structured AuraAgentEventBus listener for proactive voice announcements (#8, #13)
@@ -1497,7 +1712,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 VoiceNotificationSpeechTask(
                                     id = "wa_replied_${ev.messageId}",
                                     summaryLabel = "WhatsApp Auto-Reply",
-                                    promptForModel = "Direct WhatsApp Auto-Reply sent in background to '${ev.senderName}' (for \"${ev.incomingText.take(120)}\"): sent \"${ev.sentReply}\". Inform the user in 1 crisp Hindi/Hinglish sentence."
+                                    promptForModel = "Direct WhatsApp Auto-Reply sent in background to '${ev.senderName}' (for \"${ev.incomingText.take(120)}\"), sent \"${ev.sentReply}\". Inform the user in 1 crisp Hindi/Hinglish sentence."
                                 )
                             )
                         )
@@ -1518,8 +1733,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         return@collect
                     }
                 }
-                waitUntilVoiceIdleForMonitor()
-                announceSerialized(promptUpdate, turnComplete = true)
+                if (!recordAnnouncementIfFresh(promptUpdate)) return@collect
+                announceWhenIdle(promptUpdate, turnComplete = true)
             }
         }
     }
@@ -1598,25 +1813,36 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         proactiveStatusJob?.cancel()
         if (_voiceBridgeMode.value == VoiceBridgeMode.ADVANCED) return
         val currentScope = scope ?: return
+        lastProactiveSummary = ""
         lastAnnouncedStatusHash = 0
         proactiveStatusJob = currentScope.launch(Dispatchers.IO) {
             var checks = 0
-            while (isActive && isLive() && checks < 25) {
+            while (isActive && isLive() && !silentStandbyActive && checks < 25) {
                 delay(14_000L)
+                if (!isActive || !isLive() || silentStandbyActive) break
                 checks++
-                val summary = ChatContextBridge.checkActiveTaskStatus()
-                val hash = summary.hashCode()
-                if (hash != lastAnnouncedStatusHash) {
-                    lastAnnouncedStatusHash = hash
-                    announceSerialized(
-                        "Live task progress update (#$checks): $summary. Give the user a brief factual 1-sentence progress update in their chosen language.",
+                val summary = ChatContextBridge.checkActiveTaskStatus().trim()
+                val normalized = summary.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
+                val changed = normalized.isNotBlank() && normalized != lastProactiveSummary
+                val done = summary.contains("Completed", ignoreCase = true) ||
+                    summary.contains("No active background task", ignoreCase = true) ||
+                    summary.contains("finished", ignoreCase = true) ||
+                    summary.contains("failed", ignoreCase = true)
+                if (changed) {
+                    val previous = lastProactiveSummary
+                    lastProactiveSummary = normalized
+                    lastAnnouncedStatusHash = normalized.hashCode()
+                    val deltaNote = if (previous.isBlank()) {
+                        "Give the user ONLY the fresh verified facts from this check."
+                    } else {
+                        "Report ONLY what changed since the previous check; if the only change is no change, stay silent."
+                    }
+                    announceWhenIdle(
+                        "Live task status check (#$checks, ${formatLocalDateTime()}): $summary. $deltaNote Give a brief factual 1-sentence update in the user's chosen language with concrete numbers/names; NEVER say a canned line like 'main aapki kya madad kar sakti hoon' or repeat an earlier status. If there is nothing new, output nothing.",
                         turnComplete = true
                     )
                 }
-                val isDone = summary.contains("Completed", ignoreCase = true) ||
-                             summary.contains("No active background task", ignoreCase = true) ||
-                             summary.contains("finished", ignoreCase = true)
-                if (isDone) break
+                if (done) break
             }
         }
     }
@@ -1630,20 +1856,33 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         when (status) {
             "LIVE" -> {
                 sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketReady)
+                val queued = pendingInitialUserTurn
+                if (!queued.isNullOrBlank()) {
+                    pendingInitialUserTurn = null
+                    scope?.launch(Dispatchers.Main) {
+                        delay(250L)
+                        if (isLive() && webSocket?.isSessionReady() == true) {
+                            lastUserUtterance = queued
+                            lastUserUtteranceMs = System.currentTimeMillis()
+                            _lastTranscript.value = queued
+                            ChatContextBridge.recordVoiceUserTurn(queued)
+                            setPhase(Phase.THINKING, "Thinking...")
+                            webSocket?.sendUserTextTurn(queued, turnComplete = true)
+                        }
+                    }
+                }
             }
             "CONFIGURING...", "CONNECTING..." -> {
                 sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
                 if (_phase.value != Phase.MUTED) {
-                    _phase.value = Phase.CONNECTING
-                    _statusText.value = "Connecting..."
+                    setPhase(Phase.CONNECTING, "Connecting...")
                 }
             }
             "RECONNECTING...", "COOLDOWN • RETRYING" -> {
                 if (keepSessionAliveByUser) {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
                     if (_phase.value != Phase.MUTED) {
-                        _phase.value = Phase.CONNECTING
-                        _statusText.value = if (status.contains("COOLDOWN")) status else "Reconnecting..."
+                        setPhase(Phase.CONNECTING, if (status.contains("COOLDOWN")) status else "Reconnecting...")
                     }
                 }
             }
@@ -1652,14 +1891,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     // Never end or stop foreground service on transient close or muted idle disconnects.
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
                     if (_phase.value != Phase.MUTED) {
-                        _phase.value = Phase.CONNECTING
-                        _statusText.value = "Reconnecting..."
+                        setPhase(Phase.CONNECTING, "Reconnecting...")
                     }
                 } else {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketDisconnected(isFatal = false))
                     if (_phase.value != Phase.IDLE) {
-                        _phase.value = Phase.IDLE
-                        _statusText.value = "Tap to Start"
+                        setPhase(Phase.IDLE, "Tap to Start")
                     }
                 }
             }
@@ -1670,6 +1907,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onAudioDataReceived(pcmData: ByteArray) {
+        if (silentStandbyActive) return
         if (hasPendingUserTurnToCommit) {
             commitPendingUserTurnIfReady()
         }
@@ -1677,6 +1915,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onAssistantTextReceived(textChunk: String) {
+        if (silentStandbyActive) return
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
         if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
         val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
@@ -1715,9 +1954,37 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val normalized = HindiAsrNormalizer.normalize(cleanedRaw, hint)
         if (normalized.isBlank() || HindiAsrNormalizer.isNoiseOrForeignHallucination(normalized, activeLangTag)) return
 
+        if (silentStandbyActive) {
+            val now = System.currentTimeMillis()
+            val combined = synchronized(silentStandbyTranscriptBuf) {
+                if (now - silentStandbyTranscriptAtMs > 6500L) silentStandbyTranscriptBuf.setLength(0)
+                silentStandbyTranscriptAtMs = now
+                silentStandbyTranscriptBuf.append(' ').append(normalized)
+                silentStandbyTranscriptBuf.toString().trim()
+            }
+            val wake = DeterministicVoiceCommand.isWakePhrase(combined) ||
+                DeterministicVoiceCommand.isUnmuteCommand(combined) ||
+                DeterministicVoiceCommand.isWakePhrase(normalized) ||
+                DeterministicVoiceCommand.isUnmuteCommand(normalized)
+            if (!wake) {
+                Log.d(TAG, "Silent standby: ignoring transcript '${normalized.take(80)}'")
+                return
+            }
+            Log.i(TAG, "Silent standby wake/unmute detected: '${normalized.take(80)}'")
+            exitSilentStandby("wake_phrase")
+        }
+
         sessionController.dispatch(VoiceSessionController.VoiceEvent.UserTranscript(normalized, cleanedRaw))
         if (sessionController.wasLastTurnRejectedBySpeakerGate()) {
             Log.i(TAG, "Skipping user transcript actions: SpeakerGate rejected segment.")
+            return
+        }
+        // Immediate stop/quiet command -> enter persistent silent standby right away
+        // (covers barge-in during long speech without waiting for a model turn to end).
+        if (DeterministicVoiceCommand.classify(normalized) == VoiceCommandAction.STOP_PLAYBACK) {
+            Log.i(TAG, "[DeterministicCommand] Immediate silent standby for '$normalized'")
+            sessionController.dispatch(VoiceSessionController.VoiceEvent.FlushPlaybackForAction("deterministic_stop_immediate"))
+            enterSilentStandby("deterministic_stop_immediate")
             return
         }
         // Instant voice stop hook for continuous auto-scroll (#17) & autonomous task loop
@@ -1757,6 +2024,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onInterrupted() {
+        if (silentStandbyActive) {
+            synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
+            return
+        }
         volumeToolCalledInCurrentTurn = false
         anyToolCalledInCurrentTurn = false
         currentTurnId.incrementAndGet()
@@ -1782,6 +2053,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     override fun onTurnCompleted() {
+        if (silentStandbyActive) {
+            currentTurnId.incrementAndGet()
+            synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
+            return
+        }
         val completedTurnId = currentTurnId.getAndIncrement()
         lastFastPathFiredAtMs = 0L
         val committedNow = commitPendingUserTurnIfReady()
@@ -1870,20 +2146,30 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
                 }
-                VoiceCommandAction.STOP_PLAYBACK -> {
-                    Log.i(TAG, "[DeterministicCommand] Stopping active playback/action for '$completedUserTurn'")
-                    actionExecutor.requestCancel("deterministic_voice_stop")
-                    com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("deterministic_voice_stop")
-                    AutomationAccessibilityService.instance?.stopContinuousScroll("deterministic_voice_stop")
-                    sessionController.flushPlaybackForAction("deterministic_voice_stop")
+                VoiceCommandAction.UNMUTE_MIC -> {
+                    Log.i(TAG, "[DeterministicCommand] Unmuting for '$completedUserTurn'")
+                    unmute()
                     synchronized(assistantTurnBufferLock) {
                         currentAssistantTurnBuffer.clear()
                     }
-                    _spokenSentence.value = "Stopped"
-                    _statusText.value = "Stopped — Speak to ask"
+                    _spokenSentence.value = "Listening"
+                    webSocket?.sendExactDirectiveUpdate(
+                        "[SYSTEM_ACTION_CONFIRMED] User unmuted/woke voice. Resume listening now.",
+                        turnComplete = false
+                    )
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
+                    return
+                }
+                VoiceCommandAction.STOP_PLAYBACK -> {
+                    Log.i(TAG, "[DeterministicCommand] Entering silent standby for '$completedUserTurn'")
+                    synchronized(assistantTurnBufferLock) {
+                        currentAssistantTurnBuffer.clear()
+                    }
+                    _spokenSentence.value = "Silent"
+                    enterSilentStandby("stop_command")
                     appContext?.let { ctx ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            Toast.makeText(ctx, "Stopped", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "Silent — say \"Aura\" to wake", Toast.LENGTH_SHORT).show()
                         }
                     }
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
@@ -1926,11 +2212,27 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
         "save_voice_contact", "get_voice_contacts",
         "save_memory", "forget_memory", "recall_memory", "list_memories",
-        "switch_voice", "set_advanced_mode"
+        "switch_voice", "set_advanced_mode",
+        "prepare_voice_message", "voice_timer", "aura_workspace_tools"
     )
 
     override fun onToolCallsBatch(calls: List<GeminiLiveWebSocket.ToolCallItem>) {
         if (calls.isEmpty()) return
+        if (silentStandbyActive) {
+            Log.i(TAG, "Silent standby active: blocking tool batch ${calls.map { it.name }}")
+            val ignored = JSONArray()
+            for (c in calls) {
+                ignored.put(JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("response", JSONObject()
+                        .put("status", "ignored")
+                        .put("message", "Voice Mode is in silent standby until the user says the wake phrase. Do not act or speak."))
+                })
+            }
+            webSocket?.sendToolResponses(ignored)
+            return
+        }
         if (hasPendingUserTurnToCommit) {
             commitPendingUserTurnIfReady()
         }
@@ -1995,10 +2297,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val allFast = calls.all { it.name in FAST_DEVICE_TOOLS }
         val statusMsg = if (calls.size > 1) "Working (${calls.size} steps)..." else "Executing ${calls.first().name}..."
         activeToolStatusText = statusMsg
-        _statusText.value = statusMsg
         if (!allFast) {
             activeToolCount++
-            _phase.value = Phase.WORKING
+            setPhase(Phase.WORKING, statusMsg)
+        } else {
+            _statusText.value = statusMsg
         }
         sessionController.dispatch(
             VoiceSessionController.VoiceEvent.ActionExecutionStateChanged(
@@ -2011,6 +2314,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             val runBatch: suspend () -> Unit = {
                 val responsesArray = JSONArray()
                 for ((index, call) in calls.withIndex()) {
+                    if (silentStandbyActive) {
+                        responsesArray.put(JSONObject().apply {
+                            put("id", call.id)
+                            put("name", call.name)
+                            put("response", JSONObject()
+                                .put("status", "ignored")
+                                .put("message", "Voice Mode entered silent standby; remaining steps skipped."))
+                        })
+                        continue
+                    }
                     withContext(Dispatchers.Main) {
                         val stepText = if (calls.size > 1) {
                             "Step ${index + 1}/${calls.size}: ${call.name}..."
@@ -2018,8 +2331,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             "Executing ${call.name}..."
                         }
                         activeToolStatusText = stepText
-                        if (!allFast) _phase.value = Phase.WORKING
-                        _statusText.value = stepText
+                        if (!allFast) setPhase(Phase.WORKING, stepText) else _statusText.value = stepText
                     }
                     val result = executeTool(call.name, call.args)
                     val summary = result.optString("message", result.optString("status", "executed"))
@@ -2036,9 +2348,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 webSocket?.sendToolResponses(responsesArray)
 
                 withContext(Dispatchers.Main) {
-                    if (_phase.value != Phase.SPEAKING && _phase.value != Phase.MUTED) {
-                        _phase.value = Phase.THINKING
-                        _statusText.value = "Thinking..."
+                    if (!silentStandbyActive && _phase.value != Phase.SPEAKING && _phase.value != Phase.MUTED) {
+                        setPhase(Phase.THINKING, "Thinking...")
                     }
                 }
             }
@@ -2234,10 +2545,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (prompt.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Task prompt cannot be empty.")
                     } else {
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.THINKING
-                            _statusText.value = "Starting in new chat..."
-                        }
+                        setPhase(Phase.THINKING, "Starting in new chat...")
                         val reply = ChatContextBridge.startNewChatTask(prompt)
                         startProactiveTaskProgressMonitor()
                         JSONObject().apply {
@@ -2475,10 +2783,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (prompt.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Image prompt cannot be empty.")
                     } else {
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.WORKING
-                            _statusText.value = "Generating image..."
-                        }
+                        setPhase(Phase.WORKING, "Generating image...")
                         val genRes = VoiceImageGenerator.generateAndSave(context, prompt, aspectRatio)
                         if (genRes.success) {
                             com.example.gemini.data.remote.HubMediaResolver.clearFailed(genRes.filePath)
@@ -2531,10 +2836,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (prompt.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Task prompt cannot be empty.")
                     } else {
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.THINKING
-                            _statusText.value = "Working on it..."
-                        }
+                        setPhase(Phase.THINKING, "Working on it...")
                         val reply = ChatContextBridge.startNewChatTask(prompt)
                         startProactiveTaskProgressMonitor()
                         JSONObject().apply {
@@ -2558,15 +2860,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
                     setVoiceBridgeMode(targetMode, announceToSocket = false, source = "tool", agent = reqAgent, model = reqModel)
                     val bgCallNote = if (targetMode == VoiceBridgeMode.SMART_ADVANCED) {
-                        appContext?.let { ctx ->
-                            val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
-                            if (ready) {
-                                handoffMicToVoiceCall(ctx, minimized = true)
-                                " Handing off microphone: closing Live Voice Mode and starting Aura Voice Call in background so only one mode uses the mic."
-                            } else {
-                                " Voice Call note: $reason"
-                            }
-                        }.orEmpty()
+                        " Voice Mode stays active (no separate call screen). Calling and advanced options are integrated inside Voice Mode; use `voice_call_control` for mute, voice, language, captions, audio output, or to end the session."
                     } else ""
                     val agentLabel = activeAdvancedAgentLabel()
                     JSONObject().apply {
@@ -2585,94 +2879,201 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val call = com.example.gemini.data.voice.AgyVoiceCall
                     val prefs = com.example.gemini.data.voice.AgyVoicePreferences
                     prefs.init(ctx)
-                    when (action) {
-                        "start_background", "start" -> {
-                            val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
-                            if (ready) {
-                                handoffMicToVoiceCall(ctx, minimized = (action == "start_background"))
-                                JSONObject().put("status", "success").put("message", "Switching to Aura Voice Call and closing Live Voice Mode (exclusive single-mic handoff).")
-                            } else {
-                                JSONObject().put("status", "error").put("message", reason)
+                    if (isLive()) {
+                        // Smart Advanced / Live Voice: calling options run inside the existing Voice Mode session
+                        when (action) {
+                            "start_background", "start", "show", "maximize", "open" -> {
+                                bringAuraToForeground(ctx)
+                                JSONObject().put("status", "success")
+                                    .put("message", "Voice Mode is already active — Smart Advanced calling runs inside it. No separate call screen is needed.")
+                            }
+                            "minimize", "background", "hide" -> {
+                                JSONObject().put("status", "success")
+                                    .put("message", "Voice Mode keeps listening in the background.")
+                            }
+                            "end", "stop", "hangup" -> {
+                                stopSession()
+                                JSONObject().put("status", "success").put("message", "Ended Voice Mode session.")
+                            }
+                            "toggle_mute", "mute", "unmute" -> {
+                                when (action) {
+                                    "mute" -> if (_phase.value != Phase.MUTED) mute()
+                                    "unmute" -> if (_phase.value == Phase.MUTED || silentStandbyActive) unmute()
+                                    else -> toggleMute()
+                                }
+                                val mutedNow = _phase.value == Phase.MUTED
+                                JSONObject().put("status", "success")
+                                    .put("muted", mutedNow)
+                                    .put("message", if (mutedNow) "Voice Mode muted." else "Voice Mode microphone active.")
+                            }
+                            "set_captions", "captions" -> {
+                                val on = args.optBoolean("enabled", !prefs.captions.value)
+                                prefs.setCaptions(on)
+                                JSONObject().put("status", "success")
+                                    .put("captions", on)
+                                    .put("message", "Live captions/transcript ${if (on) "ON" else "OFF"}.")
+                            }
+                            "set_speed", "speed" -> {
+                                val sp = args.optDouble("speed", 1.0).coerceIn(0.75, 2.0)
+                                val snapped = prefs.speeds.minByOrNull { kotlin.math.abs(it - sp) } ?: 1.0
+                                prefs.setSpeed(snapped)
+                                JSONObject().put("status", "success")
+                                    .put("speed", snapped)
+                                    .put("message", "Saved call speed preference ${snapped}x (Gemini Live keeps its natural real-time pace).")
+                            }
+                            "set_voice", "voice" -> {
+                                val req = args.optString("voice", "").trim()
+                                val reqGender = args.optString("gender", "").trim()
+                                val direct = GeminiConstants.SUPPORTED_VOICES.firstOrNull { it.equals(req, ignoreCase = true) }
+                                val mappedFromAgy = prefs.voices.firstOrNull { it.name.equals(req, ignoreCase = true) }?.let { v ->
+                                    when (v.name.lowercase(Locale.ROOT)) {
+                                        "fola", "cleo", "lora", "tari" -> "Aoede"
+                                        "arlo", "neno" -> "Charon"
+                                        "finn", "gero" -> "Orus"
+                                        "olin" -> "Puck"
+                                        else -> null
+                                    }
+                                }
+                                val requested = direct ?: mappedFromAgy ?: req
+                                val (targetVoice, targetPersona) = if (direct != null || mappedFromAgy != null) {
+                                    requested to if (requested in GeminiConstants.FEMALE_VOICES) "female" else "male"
+                                } else {
+                                    GeminiConstants.resolveDynamicVoiceTarget(requested, reqGender, JarvisPreferences.liveVoice.value)
+                                }
+                                JarvisPreferences.permanentMaleVoice.set(false)
+                                JarvisPreferences.liveVoice.set(targetVoice)
+                                JarvisPreferences.ttsVoice.set(targetVoice)
+                                JarvisPreferences.persona.set(targetPersona)
+                                sessionController.flushPlaybackForAction("voice_call_control_set_voice")
+                                webSocket?.switchVoiceAndReconnect(targetVoice)
+                                JSONObject().put("status", "success")
+                                    .put("voice", targetVoice)
+                                    .put("message", "Voice Mode voice switched to $targetVoice.")
+                            }
+                            "set_language", "language" -> {
+                                val raw = args.optString("language", "").trim()
+                                val tag = when {
+                                    raw.equals("auto", true) || raw.contains("phone", true) -> prefs.LANGUAGE_AUTO
+                                    else -> prefs.languages.firstOrNull {
+                                        it.first.equals(raw, true) || it.second.contains(raw, true) || it.third.contains(raw, true)
+                                    }?.first ?: raw
+                                }
+                                prefs.setLanguage(tag)
+                                if (tag != prefs.LANGUAGE_AUTO) onSpokenLanguageChanged(tag)
+                                JSONObject().put("status", "success")
+                                    .put("language", tag)
+                                    .put("message", "Voice Mode language set to ${prefs.languageLabel(tag)}.")
+                            }
+                            "audio_output", "set_speaker", "speaker" -> {
+                                val raw = args.optString("output", "speaker").trim().lowercase(Locale.ROOT)
+                                val autoRoute = HeadsetAudioRouter.describeBestRouteSummary(ctx)
+                                val wantsSpeaker = !raw.contains("blue") && !raw.contains("bt") && !raw.contains("head") && !raw.contains("wire") && !raw.contains("ear")
+                                prefs.setSpeaker(wantsSpeaker)
+                                JSONObject().put("status", "success")
+                                    .put("output", raw)
+                                    .put("message", "Audio routing: $autoRoute. Voice Mode automatically prefers Bluetooth/wired headset when connected and falls back to speaker; preference saved.")
+                            }
+                            "open_settings", "settings" -> {
+                                val res = ChatContextBridge.navigateToInternalScreen("live api settings")
+                                JSONObject().put("status", if (res.success) "success" else "error").put("message", res.message)
+                            }
+                            else -> {
+                                val btSummary = HeadsetAudioRouter.describeBestRouteSummary(ctx)
+                                val liveVoice = JarvisPreferences.liveVoice.value.ifBlank { GeminiConstants.DEFAULT_VOICE }
+                                val spec = "Live Voice Mode status: phase=${_phase.value}, bridge=${_voiceBridgeMode.value}, agent=${activeAdvancedAgentLabel()}, voice=$liveVoice, language=${prefs.languageLabel(com.example.gemini.data.voice.AgyVoicePreferences.language.value)}, muted=${_phase.value == Phase.MUTED}, silentStandby=$silentStandbyActive, captions=${prefs.captions.value}, micSensitivity=${JarvisPreferences.micSensitivityLevel.value}, aecWarning=${sessionController.aecUnavailableBanner.value}, audioRoute=$btSummary. Separate Voice Call screen is not used; calling controls run inside Voice Mode."
+                                JSONObject().put("status", "success").put("message", spec)
                             }
                         }
-                        "show", "maximize", "open" -> {
-                            call.setMinimized(false)
-                            JSONObject().put("status", "success").put("message", "Opened Voice Call screen.")
-                        }
-                        "minimize", "background", "hide" -> {
-                            call.setMinimized(true)
-                            JSONObject().put("status", "success").put("message", "Minimized Voice Call to background.")
-                        }
-                        "end", "stop", "hangup" -> {
-                            call.end()
-                            JSONObject().put("status", "success").put("message", "Ended Voice Call.")
-                        }
-                        "toggle_mute", "mute", "unmute" -> {
-                            val curMuted = call.state.value.muted
-                            if ((action == "mute" && !curMuted) || (action == "unmute" && curMuted) || action == "toggle_mute") {
-                                call.toggleMute()
+                    } else {
+                        when (action) {
+                            "start_background", "start" -> {
+                                withContext(Dispatchers.Main) { startSession(ctx) }
+                                JSONObject().put("status", "success")
+                                    .put("message", "Started Voice Mode. Smart Advanced calling controls run inside Voice Mode; no separate call screen.")
                             }
-                            JSONObject().put("status", "success").put("message", if (call.state.value.muted) "Voice Call muted." else "Voice Call unmuted.")
-                        }
-                        "set_captions", "captions" -> {
-                            val on = args.optBoolean("enabled", !prefs.captions.value)
-                            prefs.setCaptions(on)
-                            JSONObject().put("status", "success").put("message", "Voice Call captions ${if (on) "ON" else "OFF"}.")
-                        }
-                        "set_speed", "speed" -> {
-                            val sp = args.optDouble("speed", 1.0).coerceIn(0.75, 2.0)
-                            val snapped = prefs.speeds.minByOrNull { kotlin.math.abs(it - sp) } ?: 1.0
-                            call.setSpeed(snapped)
-                            JSONObject().put("status", "success").put("message", "Voice Call speed set to ${snapped}x.")
-                        }
-                        "set_voice", "voice" -> {
-                            val req = args.optString("voice", "").trim()
-                            val matched = prefs.voices.firstOrNull { it.name.equals(req, ignoreCase = true) }
-                                ?: prefs.voices.firstOrNull { it.name.contains(req, ignoreCase = true) }
-                            if (matched == null) {
-                                val available = prefs.voices.joinToString(", ") { it.name }
-                                JSONObject().put("status", "error").put("message", "Voice '$req' not found. Available voices: $available")
-                            } else {
-                                prefs.setVoice(matched.name)
-                                call.changeVoice(matched.name)
-                                JSONObject().put("status", "success").put("message", "Voice Call voice switched to ${matched.name}.")
+                            "show", "maximize", "open" -> {
+                                if (call.state.value.active) {
+                                    call.setMinimized(false)
+                                    JSONObject().put("status", "success").put("message", "Opened Voice Call screen.")
+                                } else {
+                                    bringAuraToForeground(ctx)
+                                    JSONObject().put("status", "success").put("message", "Voice Mode is not active. Tap Start Voice to begin.")
+                                }
                             }
-                        }
-                        "set_language", "language" -> {
-                            val raw = args.optString("language", "").trim()
-                            val tag = when {
-                                raw.equals("auto", true) || raw.contains("phone", true) -> prefs.LANGUAGE_AUTO
-                                else -> prefs.languages.firstOrNull {
-                                    it.first.equals(raw, true) || it.second.contains(raw, true) || it.third.contains(raw, true)
-                                }?.first ?: raw
+                            "minimize", "background", "hide" -> {
+                                call.setMinimized(true)
+                                JSONObject().put("status", "success").put("message", "Minimized Voice Call to background.")
                             }
-                            prefs.setLanguage(tag)
-                            call.switchTo(prefs.voice.value, tag)
-                            JSONObject().put("status", "success").put("message", "Voice Call language set to ${prefs.languageLabel(tag)}.")
-                        }
-                        "audio_output", "set_speaker", "speaker" -> {
-                            val raw = args.optString("output", "speaker").trim().lowercase(Locale.ROOT)
-                            val target = when {
-                                raw.contains("ear") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.EARPIECE
-                                raw.contains("blue") || raw.contains("bt") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.BLUETOOTH
-                                raw.contains("head") || raw.contains("wire") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.HEADPHONES
-                                else -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.SPEAKER
+                            "end", "stop", "hangup" -> {
+                                call.end()
+                                JSONObject().put("status", "success").put("message", "Ended Voice Call.")
                             }
-                            val ok = call.selectAudioOutput(target)
-                            JSONObject().put("status", if (ok) "success" else "error").put("message", if (ok) "Switched call audio to ${target.name.lowercase()}." else "Could not switch call audio right now.")
-                        }
-                        "open_settings", "settings" -> {
-                            call.setMinimized(true)
-                            val res = ChatContextBridge.navigateToInternalScreen("voice calls")
-                            JSONObject().put("status", if (res.success) "success" else "error").put("message", res.message)
-                        }
-                        else -> {
-                            val st = call.state.value
-                            val voices = prefs.voices.joinToString(", ") { it.name }
-                            JSONObject().put("status", "success").put(
-                                "message",
-                                "Voice Call status: phase=${st.phase}, active=${st.active}, minimized=${st.minimized}, voice=${st.voice}, language=${prefs.languageLabel(st.language)}, speed=${prefs.speed.value}x, captions=${prefs.captions.value}, muted=${st.muted}. Available voices: $voices."
-                            )
+                            "toggle_mute", "mute", "unmute" -> {
+                                val curMuted = call.state.value.muted
+                                if ((action == "mute" && !curMuted) || (action == "unmute" && curMuted) || action == "toggle_mute") {
+                                    call.toggleMute()
+                                }
+                                JSONObject().put("status", "success").put("message", if (call.state.value.muted) "Voice Call muted." else "Voice Call unmuted.")
+                            }
+                            "set_captions", "captions" -> {
+                                val on = args.optBoolean("enabled", !prefs.captions.value)
+                                prefs.setCaptions(on)
+                                JSONObject().put("status", "success").put("message", "Voice Call captions ${if (on) "ON" else "OFF"}.")
+                            }
+                            "set_speed", "speed" -> {
+                                val sp = args.optDouble("speed", 1.0).coerceIn(0.75, 2.0)
+                                val snapped = prefs.speeds.minByOrNull { kotlin.math.abs(it - sp) } ?: 1.0
+                                call.setSpeed(snapped)
+                                JSONObject().put("status", "success").put("message", "Voice Call speed set to ${snapped}x.")
+                            }
+                            "set_voice", "voice" -> {
+                                val req = args.optString("voice", "").trim()
+                                val matched = prefs.voices.firstOrNull { it.name.equals(req, ignoreCase = true) }
+                                    ?: prefs.voices.firstOrNull { it.name.contains(req, ignoreCase = true) }
+                                if (matched == null) {
+                                    val available = prefs.voices.joinToString(", ") { it.name }
+                                    JSONObject().put("status", "error").put("message", "Voice '$req' not found. Available voices: $available")
+                                } else {
+                                    prefs.setVoice(matched.name)
+                                    call.changeVoice(matched.name)
+                                    JSONObject().put("status", "success").put("message", "Voice Call voice switched to ${matched.name}.")
+                                }
+                            }
+                            "set_language", "language" -> {
+                                val raw = args.optString("language", "").trim()
+                                val tag = when {
+                                    raw.equals("auto", true) || raw.contains("phone", true) -> prefs.LANGUAGE_AUTO
+                                    else -> prefs.languages.firstOrNull {
+                                        it.first.equals(raw, true) || it.second.contains(raw, true) || it.third.contains(raw, true)
+                                    }?.first ?: raw
+                                }
+                                prefs.setLanguage(tag)
+                                call.switchTo(prefs.voice.value, tag)
+                                JSONObject().put("status", "success").put("message", "Voice Call language set to ${prefs.languageLabel(tag)}.")
+                            }
+                            "audio_output", "set_speaker", "speaker" -> {
+                                val raw = args.optString("output", "speaker").trim().lowercase(Locale.ROOT)
+                                val target = when {
+                                    raw.contains("ear") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.EARPIECE
+                                    raw.contains("blue") || raw.contains("bt") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.BLUETOOTH
+                                    raw.contains("head") || raw.contains("wire") -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.HEADPHONES
+                                    else -> com.example.gemini.data.voice.AgyVoiceCall.AudioOutput.SPEAKER
+                                }
+                                val ok = call.selectAudioOutput(target)
+                                JSONObject().put("status", if (ok) "success" else "error").put("message", if (ok) "Switched call audio to ${target.name.lowercase()}." else "Could not switch call audio right now.")
+                            }
+                            "open_settings", "settings" -> {
+                                val res = ChatContextBridge.navigateToInternalScreen("voice call settings")
+                                JSONObject().put("status", if (res.success) "success" else "error").put("message", res.message)
+                            }
+                            else -> {
+                                val st = call.state.value
+                                val voices = prefs.voices.joinToString(", ") { it.name }
+                                JSONObject().put("status", "success").put(
+                                    "message",
+                                    "Voice Mode is not active. Legacy Voice Call state: phase=${st.phase}, active=${st.active}, voice=${st.voice}. Say 'start voice mode' or call voice_call_control(action='start') to start Voice Mode with integrated calling. Available call voices for legacy mode: $voices."
+                                )
+                            }
                         }
                     }
                 }
@@ -2684,10 +3085,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (prompt.isBlank()) {
                         JSONObject().put("status", "error").put("message", "Prompt cannot be empty.")
                     } else {
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.THINKING
-                            _statusText.value = "Sending to ${activeAdvancedAgentLabel()}..."
-                        }
+                        setPhase(Phase.THINKING, "Sending to ${activeAdvancedAgentLabel()}...")
                         val prevPrompt = lastAdvancedPrompt
                         lastAdvancedPrompt = prompt
                         val res = ChatContextBridge.sendToAdvancedAgentChat(
@@ -3887,14 +4285,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                     turnComplete = true
                                 )
                             }
-                            withContext(Dispatchers.Main) {
-                                _phase.value = Phase.WORKING
-                                _statusText.value = "Plan ${planStep.id}/${planSteps.size} (try $attempt): $action..."
-                            }
+                            setPhase(Phase.WORKING, "Plan ${planStep.id}/${planSteps.size} (try $attempt): $action...")
                             val stepResult: JSONObject = when (action) {
                                 "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
                                 "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)
-                                "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot" -> executeTool(action, stepObj)
+                                "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot", "google_maps_navigation", "gallery_photos" -> executeTool(action, stepObj)
                                 "answer_chat_question", "submit_chat_question", "answer_questionnaire" -> executeTool("answer_chat_question", stepObj)
                                 "navigate_app_screen", "open_drawer", "close_drawer", "open_plugins", "open_settings", "open_gallery", "open_customize" -> executeTool(action, stepObj)
                                 "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
@@ -4493,10 +4888,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("message", "Screen share is NOT web research. Call `request_screen_share` tool directly instead of `delegate_research_to_chat`.")
                     } else {
                         val (prompt, usedLast30) = BuiltInChromeEngine.formatDelegatedResearchPrompt(rawQuery, useLast30)
-                        withContext(Dispatchers.Main) {
-                            _phase.value = Phase.THINKING
-                            _statusText.value = "Delegating research to Chat..."
-                        }
+                        setPhase(Phase.THINKING, "Delegating research to Chat...")
                         val reply = ChatContextBridge.startNewChatTask(prompt)
                         startProactiveTaskProgressMonitor()
                         JSONObject()
@@ -5262,6 +5654,415 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     }
                 }
 
+                "gallery_photos" -> {
+                    val action = args.optString("action", "latest").trim().lowercase(Locale.ROOT)
+                    val utterLower = lastUserUtterance.lowercase(Locale.ROOT)
+                    val screenshotsOnly = if (args.has("screenshots_only")) {
+                        args.optBoolean("screenshots_only", false)
+                    } else {
+                        utterLower.contains("screenshot")
+                    }
+                    when (action) {
+                        "open_gallery", "gallery", "open" -> {
+                            val navRes = ChatContextBridge.navigateToInternalScreen("images gallery")
+                            if (navRes.success) bringAuraToForeground(context)
+                            JSONObject().apply {
+                                put("status", if (navRes.success) "success" else "error")
+                                put("message", navRes.message)
+                            }
+                        }
+                        "search", "find" -> {
+                            val q = args.optString("query", "").trim()
+                            if (q.isBlank()) {
+                                JSONObject().put("status", "error").put("message", "Photo search query is required.")
+                            } else {
+                                withContext(Dispatchers.IO) {
+                                    com.example.gemini.data.automation.FoneClawSystemTools.searchGalleryPhotos(
+                                        context = context,
+                                        query = q,
+                                        limit = args.optInt("limit", 10).coerceIn(1, 30),
+                                        screenshotsOnly = screenshotsOnly,
+                                        openFirst = args.optBoolean("open", true)
+                                    )
+                                }
+                            }
+                        }
+                        else -> {
+                            val idx = args.optInt("index", 0).coerceAtLeast(0) + 1
+                            withContext(Dispatchers.IO) {
+                                com.example.gemini.data.automation.FoneClawSystemTools.openLatestMediaOrScreenshot(
+                                    context = context,
+                                    screenshotsOnly = screenshotsOnly,
+                                    oneBasedIndex = idx
+                                )
+                            }
+                        }
+                    }
+                }
+
+                "google_maps_navigation" -> {
+                    val action = args.optString("action", "navigate").trim().lowercase(Locale.ROOT)
+                    when (action) {
+                        "search_places", "search", "find", "nearby" -> {
+                            val q = args.optString("query", "").ifBlank { args.optString("destination", "") }.trim()
+                            val res = withContext(Dispatchers.IO) {
+                                GoogleMapsVoiceNavigator.searchPlaces(
+                                    context = context.applicationContext,
+                                    query = q,
+                                    limit = args.optInt("limit", 3).coerceIn(1, 5)
+                                )
+                            }
+                            if (res.optString("status") == "success") {
+                                val opened = openMapUrlInApp(context, res.optString("map_url"))
+                                res.put("map_opened", opened)
+                            }
+                            res
+                        }
+                        "navigate", "directions", "route", "go" -> {
+                            val dest = args.optString("destination", "").ifBlank { args.optString("query", "") }.trim()
+                            if (dest.isBlank() && !args.has("lat") && !args.has("lng") && args.optString("destination_place_id", "").isBlank()) {
+                                JSONObject().put("status", "error").put("message", "Destination is required for navigation.")
+                            } else {
+                                val modeRaw = args.optString("mode", "driving").ifBlank { "driving" }
+                                val placeIdx = args.optInt("place_index", 0).coerceAtLeast(0)
+                                val hasLatLng = args.has("lat") && args.has("lng")
+                                val placeId = args.optString("destination_place_id", "").trim()
+                                val res = withContext(Dispatchers.IO) {
+                                    when {
+                                        hasLatLng -> GoogleMapsVoiceNavigator.buildDirections(
+                                            context = context.applicationContext,
+                                            destination = dest,
+                                            destinationLatLng = GoogleMapsVoiceNavigator.LatLng(
+                                                args.optDouble("lat"),
+                                                args.optDouble("lng")
+                                            ),
+                                            originQuery = args.optString("origin", "").trim(),
+                                            modeRaw = modeRaw,
+                                            destinationLabel = dest
+                                        )
+                                        placeId.isNotBlank() -> GoogleMapsVoiceNavigator.buildDirections(
+                                            context = context.applicationContext,
+                                            destination = dest,
+                                            destinationPlaceId = placeId,
+                                            originQuery = args.optString("origin", "").trim(),
+                                            modeRaw = modeRaw,
+                                            destinationLabel = dest
+                                        )
+                                        else -> {
+                                            val search = GoogleMapsVoiceNavigator.searchPlaces(
+                                                context = context.applicationContext,
+                                                query = dest,
+                                                limit = (placeIdx + 1).coerceAtMost(5)
+                                            )
+                                            val places = search.optJSONArray("places")
+                                            if (search.optString("status") == "success" && places != null && places.length() > 0) {
+                                                val chosen = places.optJSONObject(placeIdx.coerceAtMost(places.length() - 1))
+                                                    ?: places.optJSONObject(0)
+                                                if (chosen != null) {
+                                                    GoogleMapsVoiceNavigator.followDestinationPlace(
+                                                        context = context.applicationContext,
+                                                        placeJson = chosen,
+                                                        mode = modeRaw
+                                                    )
+                                                } else {
+                                                    GoogleMapsVoiceNavigator.buildDirections(
+                                                        context = context.applicationContext,
+                                                        destination = dest,
+                                                        originQuery = args.optString("origin", "").trim(),
+                                                        modeRaw = modeRaw
+                                                    )
+                                                }
+                                            } else {
+                                                GoogleMapsVoiceNavigator.buildDirections(
+                                                    context = context.applicationContext,
+                                                    destination = dest,
+                                                    originQuery = args.optString("origin", "").trim(),
+                                                    modeRaw = modeRaw
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (res.optString("status") == "success") {
+                                    val opened = openMapUrlInApp(context, res.optString("map_url"))
+                                    res.put("map_opened", opened)
+                                    startMapsNavigationMonitor()
+                                }
+                                res
+                            }
+                        }
+                        "next_step", "next", "where" -> {
+                            GoogleMapsVoiceNavigator.nextInstructionJson()
+                                ?: JSONObject().put("status", "error").put("message", "No active navigation right now.")
+                        }
+                        "status" -> {
+                            GoogleMapsVoiceNavigator.nextInstructionJson()?.put("status", "success")
+                                ?: JSONObject().put("status", "success").put("message", "No active navigation right now.")
+                        }
+                        "reroute", "recalculate" -> {
+                            val res = withContext(Dispatchers.IO) {
+                                GoogleMapsVoiceNavigator.reroute(context.applicationContext)
+                            }
+                            if (res != null) {
+                                val opened = openMapUrlInApp(context, res.optString("map_url"))
+                                res.put("map_opened", opened)
+                                startMapsNavigationMonitor()
+                                res
+                            } else {
+                                JSONObject().put("status", "error").put("message", "No active navigation route to recalculate.")
+                            }
+                        }
+                        "stop", "cancel", "end" -> {
+                            stopMapsNavigationMonitor()
+                            withContext(Dispatchers.IO) { GoogleMapsVoiceNavigator.stopNavigation() }
+                        }
+                        else -> JSONObject().put("status", "error")
+                            .put("message", "Unknown maps action '$action'. Use search_places, navigate, next_step, status, reroute, or stop.")
+                    }
+                }
+
+                "prepare_voice_message" -> {
+                    val draft = args.optString("text", "").trim()
+                    val openKb = args.optBoolean("open_keyboard", true)
+                    if (draft.isEmpty()) {
+                        JSONObject().put("status", "error").put("message", "Draft text cannot be empty.")
+                    } else {
+                        withContext(Dispatchers.Main) {
+                            if (openKb) openVoiceComposer(prefill = draft, fromAi = true)
+                            else {
+                                _voiceComposerDraft.value = draft
+                                _voiceComposerFromAi.value = true
+                            }
+                            bringAuraToForeground(context)
+                        }
+                        JSONObject().put("status", "success")
+                            .put("message", "Draft staged in Voice Mode keyboard composer. Ask the user to review and tap Send to confirm.")
+                    }
+                }
+
+                "voice_timer" -> {
+                    val action = args.optString("action", "list").trim().lowercase(Locale.ROOT)
+                    when (action) {
+                        "set", "start", "add" -> {
+                            val totalSec = Math.round(args.optDouble("minutes", 0.0) * 60.0).toInt() + args.optInt("seconds", 0)
+                            if (totalSec !in 1..(24 * 3600)) {
+                                JSONObject().put("status", "error").put("message", "Timer duration must be between 1 second and 24 hours.")
+                            } else {
+                                val label = args.optString("label", "").trim()
+                                val id = voiceTimerSeq.incrementAndGet()
+                                val endsAt = System.currentTimeMillis() + totalSec * 1000L
+                                val job = voiceTimerScope.launch {
+                                    delay(totalSec * 1000L)
+                                    val removed = synchronized(activeVoiceTimers) {
+                                        activeVoiceTimers.removeAll { it.id == id }
+                                    }
+                                    if (!removed) return@launch
+                                    val spokenLabel = label.ifBlank { "timer" }
+                                    JarvisSoundEffects.playWakeSound()
+                                    if (isLive() && !silentStandbyActive) {
+                                        announceWhenIdle(
+                                            "Timer done: '$spokenLabel'. Tell the user right now in their chosen language that their timer is done.",
+                                            turnComplete = true
+                                        )
+                                    } else {
+                                        appContext?.let { ctx ->
+                                            Toast.makeText(ctx, "Timer done: $spokenLabel", Toast.LENGTH_LONG).show()
+                                        }
+                                    }
+                                }
+                                synchronized(activeVoiceTimers) {
+                                    activeVoiceTimers.add(VoiceTimerItem(id, label, endsAt, job))
+                                }
+                                val span = if (totalSec >= 60) "${totalSec / 60} min ${totalSec % 60} s" else "${totalSec} s"
+                                JSONObject().put("status", "success")
+                                    .put("id", id)
+                                    .put("message", "Timer #$id set for $span${if (label.isNotBlank()) " ($label)" else ""}.")
+                            }
+                        }
+                        "cancel", "stop", "remove", "delete" -> {
+                            val cancelAll = args.optBoolean("all", false)
+                            val targetId = args.optInt("id", -1)
+                            val count = synchronized(activeVoiceTimers) {
+                                if (cancelAll) {
+                                    val c = activeVoiceTimers.size
+                                    activeVoiceTimers.forEach { it.job?.cancel() }
+                                    activeVoiceTimers.clear()
+                                    c
+                                } else {
+                                    val idx = activeVoiceTimers.indexOfFirst { it.id == targetId }
+                                    if (idx >= 0) {
+                                        activeVoiceTimers.removeAt(idx).job?.cancel()
+                                        1
+                                    } else 0
+                                }
+                            }
+                            if (count > 0) JSONObject().put("status", "success").put("message", "Cancelled $count timer(s).")
+                            else JSONObject().put("status", "error").put("message", "No matching active timer found.")
+                        }
+                        else -> {
+                            val now = System.currentTimeMillis()
+                            val arr = JSONArray()
+                            synchronized(activeVoiceTimers) {
+                                activeVoiceTimers.forEach { t ->
+                                    val leftSec = ((t.endsAtMs - now) / 1000L).coerceAtLeast(0L)
+                                    arr.put(JSONObject().apply {
+                                        put("id", t.id)
+                                        put("label", t.label)
+                                        put("seconds_left", leftSec)
+                                    })
+                                }
+                            }
+                            JSONObject().put("status", "success")
+                                .put("timers", arr)
+                                .put("message", if (arr.length() == 0) "No active timers." else "${arr.length()} active timer(s).")
+                        }
+                    }
+                }
+
+                "aura_workspace_tools" -> {
+                    val action = args.optString("action", "").trim().lowercase(Locale.ROOT)
+                    val app = context.applicationContext
+                    runCatching { com.example.gemini.data.jarvis.JarvisManagers.init(app) }
+                    val mgrKey = com.example.gemini.data.jarvis.JarvisManagers.VOICE
+                    when (action) {
+                        "teams_overview" -> {
+                            JSONObject().put("status", "success")
+                                .put("message", com.example.gemini.data.teams.JarvisTeams.overview())
+                        }
+                        "teams_send" -> {
+                            val res = com.example.gemini.data.teams.JarvisTeams.send(
+                                args.optString("to"),
+                                args.optString("text"),
+                                args.optBoolean("as_task", false),
+                                args.optString("title").ifBlank { null }
+                            )
+                            res.fold(
+                                onSuccess = { JSONObject().put("status", "success").put("message", it) },
+                                onFailure = { JSONObject().put("status", "error").put("message", it.message ?: "teams_send failed") }
+                            )
+                        }
+                        "teams_answer" -> {
+                            val res = com.example.gemini.data.teams.JarvisTeams.answer(
+                                args.optString("id"),
+                                args.optString("reply_action"),
+                                args.optString("text").ifBlank { null }
+                            )
+                            res.fold(
+                                onSuccess = { JSONObject().put("status", "success").put("message", it) },
+                                onFailure = { JSONObject().put("status", "error").put("message", it.message ?: "teams_answer failed") }
+                            )
+                        }
+                        "mission_get" -> {
+                            JSONObject().put("status", "success")
+                                .put("message", com.example.gemini.data.jarvis.JarvisManagers.brief(mgrKey))
+                        }
+                        "mission_set" -> {
+                            val goal = args.optString("goal", "").trim()
+                            val steps = args.optString("steps", "")
+                                .lines()
+                                .map { it.trim().removePrefix("- ").removePrefix("* ") }
+                                .filter { it.isNotEmpty() }
+                            val auto = if (args.has("autopilot")) args.optBoolean("autopilot") else null
+                            com.example.gemini.data.jarvis.JarvisManagers.setMission(
+                                mgrKey,
+                                goal,
+                                args.optString("done_when", ""),
+                                steps,
+                                auto
+                            )
+                            JSONObject().put("status", "success")
+                                .put("message", "Mission saved: ${goal.ifBlank { "(steps updated)" }}")
+                        }
+                        "mission_update" -> {
+                            val step = if (args.has("step")) args.optInt("step") else null
+                            val auto = if (args.has("autopilot")) args.optBoolean("autopilot") else null
+                            val summary = com.example.gemini.data.jarvis.JarvisManagers.updateMission(
+                                key = mgrKey,
+                                step = step,
+                                stepStatus = args.optString("step_status").ifBlank { null },
+                                note = args.optString("note").ifBlank { null },
+                                addSteps = emptyList(),
+                                status = args.optString("status").ifBlank { null },
+                                autopilot = auto,
+                                notes = args.optString("notes").ifBlank { null }
+                            )
+                            JSONObject().put("status", "success").put("message", summary)
+                        }
+                        "team_list" -> {
+                            val teams = com.example.gemini.data.jarvis.JarvisManagers.of(mgrKey).teams
+                            val msg = if (teams.isEmpty()) "No role teams configured yet."
+                            else teams.joinToString("; ") { "${it.name} (${it.agent.name}${if (it.model.isNotBlank()) "/${it.model}" else ""})" }
+                            JSONObject().put("status", "success").put("message", msg)
+                        }
+                        "team_create" -> {
+                            val teamName = args.optString("name", "").trim()
+                            if (teamName.isEmpty()) {
+                                JSONObject().put("status", "error").put("message", "Team name is required.")
+                            } else {
+                                val kind = ChatContextBridge.parseAgentKind(args.optString("agent"))
+                                    ?: com.example.gemini.domain.model.AgentKind.AGY
+                                val team = com.example.gemini.data.jarvis.JarvisManagers.Team(
+                                    name = teamName,
+                                    agent = kind,
+                                    model = args.optString("model", "").trim(),
+                                    role = args.optString("role", "").trim(),
+                                    project = args.optString("project", "").trim()
+                                )
+                                com.example.gemini.data.jarvis.JarvisManagers.upsertTeam(mgrKey, team)
+                                JSONObject().put("status", "success").put("message", "Saved role team '$teamName' (${kind.name}).")
+                            }
+                        }
+                        "team_delete" -> {
+                            val teamName = args.optString("name", "").trim()
+                            val removed = com.example.gemini.data.jarvis.JarvisManagers.removeTeam(mgrKey, teamName)
+                            JSONObject().put("status", if (removed) "success" else "error")
+                                .put("message", if (removed) "Removed team '$teamName'." else "No team named '$teamName'.")
+                        }
+                        "app_guide" -> {
+                            val q = args.optString("query", "overview").trim().ifBlank { "overview" }
+                            val matches = com.example.gemini.data.jarvis.JarvisAppGuide.lookup(q)
+                            val body = if (matches.isEmpty()) "Topics: ${com.example.gemini.data.jarvis.JarvisAppGuide.topics().joinToString(", ")}"
+                            else matches.joinToString("\n\n") { "[${it.topic}]\n${it.text}" }
+                            JSONObject().put("status", "success").put("message", body)
+                        }
+                        "memory_read" -> {
+                            JSONObject().put("status", "success")
+                                .put("message", JarvisPreferences.memory.value.ifBlank { "(empty)" })
+                        }
+                        "memory_write" -> {
+                            val t = args.optString("text", "").trim()
+                            val next = if (args.optString("mode") == "append" && JarvisPreferences.memory.value.isNotBlank()) {
+                                JarvisPreferences.memory.value + "\n" + t
+                            } else t
+                            JarvisPreferences.memory.set(next.take(4000))
+                            JSONObject().put("status", "success").put("message", "Assistant memory saved.")
+                        }
+                        "health" -> {
+                            val vm = ChatContextBridge.viewModel
+                            val sys = vm?.agyBackend?.systemConnectionState?.value
+                            val bridge = if (sys?.isBridgeOnline == true) "online" else "offline"
+                            val hub = if (sys?.isHubOnline == true) "online" else "offline"
+                            val fileSrv = com.example.gemini.data.daemon.TermuxDaemonManager.status.value.name.lowercase(Locale.ROOT)
+                            val route = HeadsetAudioRouter.describeBestRouteSummary(app)
+                            JSONObject().put("status", "success")
+                                .put("message", "Health: bridge=$bridge, hub=$hub, file_server=$fileSrv, live_phase=${_phase.value}, silentStandby=$silentStandbyActive, audioRoute=$route.")
+                        }
+                        "open_screen" -> {
+                            val raw = args.optString("screen", "").trim()
+                            val lower = raw.lowercase(Locale.ROOT)
+                            if (lower in listOf("chat", "ide", "terminal", "browser", "notes", "files")) {
+                                ChatContextBridge.requestViewMode(lower.uppercase(Locale.ROOT))
+                                bringAuraToForeground(app)
+                                JSONObject().put("status", "success").put("message", "Opened $lower screen.")
+                            } else {
+                                val nav = ChatContextBridge.navigateToInternalScreen(raw)
+                                JSONObject().put("status", if (nav.success) "success" else "error").put("message", nav.message)
+                            }
+                        }
+                        else -> JSONObject().put("status", "error").put("message", "Unknown workspace action '$action'.")
+                    }
+                }
+
                 "task_completed" -> {
                     val summary = args.optString("summary", "Task completed.")
                     JSONObject().put("status", "success").put("message", summary)
@@ -5269,6 +6070,66 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 else -> null
         }
+    }
+
+    private suspend fun openMapUrlInApp(context: Context, url: String): Boolean {
+        val clean = url.trim()
+        if (clean.isBlank()) return false
+        return runCatching {
+            withContext(Dispatchers.Main) {
+                BrowserSessionManager.instance.openUrl(clean, newTab = false)
+                runCatching { com.example.gemini.ui.browser.FloatingBrowserState.onEnteredFullScreenBrowser() }
+                ChatContextBridge.requestViewMode("BROWSER")
+                bringAuraToForeground(context)
+            }
+            delay(220L)
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun startMapsNavigationMonitor() {
+        mapsNavigationJob?.cancel()
+        val ctx = appContext ?: return
+        val currentScope = scope ?: return
+        mapsNavigationJob = currentScope.launch(Dispatchers.IO) {
+            while (isActive && isLive() && !silentStandbyActive) {
+                delay(4_000L)
+                if (!isActive || !isLive() || silentStandbyActive) break
+                if (GoogleMapsVoiceNavigator.activeRoute == null) break
+                val appCtx = ctx.applicationContext
+                val update = withContext(Dispatchers.IO) { GoogleMapsVoiceNavigator.checkProgress(appCtx) }
+                if (update != null) {
+                    if (update.arrived) {
+                        announceWhenIdle(
+                            "Navigation update: ${update.instruction} Tell the user clearly in their chosen language that they have arrived and navigation ended.",
+                            turnComplete = true
+                        )
+                        break
+                    } else {
+                        announceWhenIdle(
+                            "Navigation turn-by-turn update: ${update.instruction}. Speak this navigation instruction immediately and clearly in the user's chosen language without adding extra chatter.",
+                            turnComplete = true
+                        )
+                    }
+                } else if (GoogleMapsVoiceNavigator.shouldReroute()) {
+                    val rerouteRes = withContext(Dispatchers.IO) { GoogleMapsVoiceNavigator.reroute(appCtx) }
+                    if (rerouteRes != null) {
+                        val mapUrl = rerouteRes.optString("map_url")
+                        if (mapUrl.isNotBlank()) openMapUrlInApp(ctx, mapUrl)
+                        val first = rerouteRes.optString("first_instruction")
+                        announceWhenIdle(
+                            "Route recalculated after leaving the path: $first. Tell the user briefly in their language that the route was updated and give this next turn instruction.",
+                            turnComplete = true
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopMapsNavigationMonitor() {
+        mapsNavigationJob?.cancel()
+        mapsNavigationJob = null
     }
 
     private suspend fun ensureBrowserOpen(context: Context) {

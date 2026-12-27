@@ -155,12 +155,12 @@ class NonSpeechAcousticFilter {
         consecutiveTransientFrames = 0
 
         // Stationary unvoiced / low-voicing ambient noise adapts the floor cleanly (up & down)
-        // so steady room/fan hum never keeps triggering empty "Thinking..." loops, while harmonic
-        // soft speech (>= 0.52 voicing) passes unobstructed.
-        if (harmonicVoicingRatio < 0.45f && rms < 0.04f) {
+        // on EVERY frame (including speech turns), so steady TV/room/fan hum raises the floor and
+        // never keeps triggering empty "Thinking..." loops, while voiced speech passes.
+        if (harmonicVoicingRatio < 0.52f) {
             ambientFloorRms = ambientFloorRms * 0.96f + rms * 0.04f
         }
-        if (rms < ambientFloorRms * 1.45f && harmonicVoicingRatio < 0.52f) {
+        if (rms < ambientFloorRms * 1.55f && harmonicVoicingRatio < 0.58f) {
             ambientFloorRms = ambientFloorRms * 0.94f + rms * 0.06f
             return FrameAnalysis(
                 verdict = FrameVerdict.SILENCE_OR_AMBIENT,
@@ -173,7 +173,13 @@ class NonSpeechAcousticFilter {
             )
         }
 
-        val outputPcm = if (softBoostEnabled) applySafeSoftSpeechBoost(pcm16k, rms, peakAbs) else pcm16k
+        // Only genuine voiced speech gets the quiet-speech boost; steady low-voicing background
+        // (TV/music/room hum) stays unamplified so VAD never picks it up.
+        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.55f) {
+            applySafeSoftSpeechBoost(pcm16k, rms, peakAbs)
+        } else {
+            pcm16k
+        }
         return FrameAnalysis(
             verdict = FrameVerdict.SPEECH_CANDIDATE,
             rms = rms,
@@ -191,7 +197,7 @@ class NonSpeechAcousticFilter {
      */
     fun applySafeSoftSpeechBoost(pcm16k: ByteArray, rms: Float, peakAbs: Float): ByteArray {
         if (rms < 0.0008f || rms >= 0.048f) return pcm16k
-        val desiredGain = (0.072f / rms).coerceIn(1.0f, 2.4f)
+        val desiredGain = (0.060f / rms).coerceIn(1.0f, 1.8f)
         val safePeakGain = if (peakAbs > 1e-4f) (0.85f / peakAbs).coerceAtMost(desiredGain) else desiredGain
         val gain = max(1.0f, min(desiredGain, safePeakGain))
         if (gain <= 1.05f) return pcm16k

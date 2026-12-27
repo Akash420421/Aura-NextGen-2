@@ -446,4 +446,100 @@ object FoneClawSystemTools {
             .put("name", matchedName)
             .put("message", if (opened) "Opened '$matchedName' on screen." else "Found '$matchedName', but no viewer handled image preview.")
     }
+    /**
+     * Searches gallery photos/screenshots in MediaStore by filename, album or relative path keyword.
+     * When openFirst is true and a match exists, opens the newest match in the system image viewer.
+     */
+    fun searchGalleryPhotos(
+        context: Context,
+        query: String = "",
+        limit: Int = 10,
+        screenshotsOnly: Boolean = false,
+        openFirst: Boolean = true
+    ): JSONObject {
+        if (!AuraPermissionGate.isGranted(context, AuraPermissionGate.PermissionType.READ_MEDIA_IMAGES)) {
+            AuraPermissionGate.requestMediaImagesPermission(context, "searching gallery photos and screenshots")
+            return JSONObject().put("status", "permission_required").put("permission", "READ_MEDIA_IMAGES")
+                .put("message", "Photos & Media permission popup screen par dikha diya hai.")
+        }
+        val q = query.trim().lowercase(Locale.ROOT)
+        val capped = limit.coerceIn(1, 30)
+        val clauses = mutableListOf<String>()
+        val args = mutableListOf<String>()
+        if (q.isNotBlank()) {
+            clauses += "(LOWER(${MediaStore.Images.Media.DISPLAY_NAME}) LIKE ? OR LOWER(${MediaStore.Images.Media.RELATIVE_PATH}) LIKE ?)"
+            args += "%$q%"
+            args += "%$q%"
+        }
+        if (screenshotsOnly) {
+            clauses += "(LOWER(${MediaStore.Images.Media.DISPLAY_NAME}) LIKE '%screenshot%' OR LOWER(${MediaStore.Images.Media.RELATIVE_PATH}) LIKE '%screenshot%')"
+        }
+        val selection = clauses.takeIf { it.isNotEmpty() }?.joinToString(" AND ")
+        val photos = JSONArray()
+        var firstUri: Uri? = null
+        var firstUriName = ""
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(
+                    MediaStore.Images.Media._ID,
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    MediaStore.Images.Media.DATE_MODIFIED
+                ),
+                selection,
+                args.takeIf { it.isNotEmpty() }?.toTypedArray(),
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+            )?.use { c ->
+                val idI = c.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
+                val nameI = c.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
+                val relI = c.getColumnIndex(MediaStore.Images.Media.RELATIVE_PATH)
+                val dateI = c.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                while (c.moveToNext() && photos.length() < capped) {
+                    val id = c.getLong(idI)
+                    val name = c.getString(nameI).orEmpty()
+                    val rel = if (relI >= 0) c.getString(relI).orEmpty() else ""
+                    val modified = if (dateI >= 0) c.getLong(dateI) * 1000L else 0L
+                    val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id.toString())
+                    if (firstUri == null) {
+                        firstUri = uri
+                        firstUriName = name
+                    }
+                    photos.put(JSONObject().apply {
+                        put("name", name)
+                        put("album", rel)
+                        put("date", fmtTime(modified))
+                        put("uri", uri.toString())
+                    })
+                }
+            }
+        }
+        if (photos.length() == 0) {
+            return JSONObject().put("status", "not_found").put("count", 0).put("photos", photos)
+                .put("message", if (q.isBlank()) "No matching gallery photos found." else "No gallery photo found matching '$query'.")
+        }
+        var opened = false
+        if (openFirst && firstUri != null) {
+            val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(firstUri, "image/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            opened = ActivityLauncherHelper.startActivitySafely(context, viewIntent)
+        }
+        val summary = buildString {
+            append("Found ${photos.length()} gallery photo(s)")
+            if (q.isNotBlank()) append(" matching '$query'")
+            append(": ")
+            append((0 until photos.length()).joinToString(", ") { i ->
+                val o = photos.getJSONObject(i)
+                o.optString("name") + if (o.optString("album").isNotBlank()) " (${o.optString("album")})" else ""
+            })
+            if (opened) append(". Opened '$firstUriName' on screen.") else append(".")
+        }
+        return JSONObject().put("status", "success").put("count", photos.length())
+            .put("photos", photos).put("opened", opened)
+            .put("opened_name", if (opened) firstUriName else "")
+            .put("message", summary)
+    }
+
 }

@@ -78,7 +78,10 @@ class AgyVoiceCallService : Service() {
         }
         // the Voice call tile shows the call; the floating call window follows it
         VoiceCallTileService.refresh(this)
-        com.example.gemini.ui.voice.AgyVoiceBubble.attach(this)
+        // Smart Advanced calling runs inside Live Voice Mode; never mount a separate call bubble while it is active.
+        if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+            com.example.gemini.ui.voice.AgyVoiceBubble.attach(this)
+        }
         return START_NOT_STICKY
     }
 

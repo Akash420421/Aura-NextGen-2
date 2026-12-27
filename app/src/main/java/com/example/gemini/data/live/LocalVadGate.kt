@@ -268,7 +268,8 @@ class LocalVadGate(
         pcm16kFrame: ByteArray,
         length: Int = pcm16kFrame.size,
         isAssistantSpeaking: Boolean,
-        stateLabel: String = if (isAssistantSpeaking) "SPEAKING" else "LISTENING"
+        stateLabel: String = if (isAssistantSpeaking) "SPEAKING" else "LISTENING",
+        extraStrictEcho: Boolean = false
     ): VadFrameDecision {
         val frameCopy = if (length == pcm16kFrame.size) pcm16kFrame.copyOf() else pcm16kFrame.copyOf(length)
         val rmsDb = computeRmsDb(frameCopy)
@@ -279,22 +280,25 @@ class LocalVadGate(
         // 1.0 gives -0.05 prob ease, 0.72 gives 0.0 offset, 0.0 adds +0.14 strictness.
         val sliderOffset = ((0.72f - sensitivityLevel.coerceIn(0f, 1f)) * 0.20f).coerceIn(-0.05f, 0.14f)
 
+        val echoProbBonus = if (extraStrictEcho) VoiceConfig.ASSISTANT_ECHO_GUARD_PROB_BONUS else 0f
+        val echoMarginBonus = if (extraStrictEcho) VoiceConfig.ASSISTANT_ECHO_GUARD_MARGIN_DB else 0f
         val probThreshold = if (isAssistantSpeaking) {
-            (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING + strength.speakingProbBoost + sliderOffset)
+            (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING + strength.speakingProbBoost + sliderOffset + echoProbBonus)
                 .coerceIn(0.65f, 0.96f)
         } else {
             (VoiceConfig.SPEECH_PROB_THRESHOLD_IDLE + strength.idleProbBoost + sliderOffset)
                 .coerceIn(0.42f, 0.90f)
         }
 
-        val requiredMarginDb = VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB + strength.rmsMarginBonusDb
+        val requiredMarginDb = VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB + strength.rmsMarginBonusDb + echoMarginBonus
         val energyThresholdDb = max(VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB, noiseFloorDb + requiredMarginDb)
         val isFrameSpeech = prob >= probThreshold && rmsDb >= energyThresholdDb
 
         val events = mutableListOf<VadGateEvent>()
 
-        // Update noise floor ONLY on non-speech frames when assistant isn't speaking into room
-        if (!isAssistantSpeaking && !inActiveTurn && !isFrameSpeech) {
+        // Update noise floor on all non-speech frames (idle or mid-turn) so steady background
+        // (TV/fan/road noise) adapts continuously instead of only between user turns.
+        if (!isAssistantSpeaking && !isFrameSpeech) {
             updateNoiseFloor(rmsDb)
         }
 

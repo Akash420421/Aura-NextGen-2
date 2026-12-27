@@ -190,8 +190,12 @@ class BargeInPolicy(
         val elapsedPendingMs = nowMs - pendingStartedAtMs
         val sustainedMs = decision.consecutiveSpeechMs
         val speakerLock = speakerGate.isEnabled && speakerGate.isEnrolled
-        val confirmRequiredMs = if (speakerLock) max(VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN, 320L) else VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN
-        val timeoutLimitMs = if (speakerLock) max(VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS, 600L) else VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS
+        val confirmRequiredMs = if (speakerLock) {
+            max(VoiceConfig.BARGE_IN_CONFIRM_SPEAKER_LOCK_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
+        } else {
+            max(VoiceConfig.BARGE_IN_CONFIRM_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
+        }
+        val timeoutLimitMs = max(VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS, confirmRequiredMs + 250L)
 
         // Class C confirmation threshold reached (240 ms normal / >= 320 ms when x-vector owner lock active)
         if (sustainedMs >= confirmRequiredMs) {

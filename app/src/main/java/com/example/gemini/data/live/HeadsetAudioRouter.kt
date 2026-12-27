@@ -108,6 +108,35 @@ class HeadsetAudioRouter(
 
     companion object {
         private const val TAG = "HeadsetAudioRouter"
+
+        /** Human-readable summary of currently connected output/input devices for status replies. */
+        fun describeBestRouteSummary(context: Context): String {
+            val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                ?: return "speaker"
+            val outputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }.getOrDefault(emptyArray())
+            val inputs = runCatching { am.getDevices(AudioManager.GET_DEVICES_INPUTS) }.getOrDefault(emptyArray())
+            fun isBt(type: Int): Boolean = type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+                type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                type == AudioDeviceInfo.TYPE_BLE_SPEAKER ||
+                type == AudioDeviceInfo.TYPE_HEARING_AID
+            fun isWired(type: Int): Boolean = type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                type == AudioDeviceInfo.TYPE_USB_DEVICE
+            val btOut = outputs.firstOrNull { isBt(it.type) }
+            val wiredOut = outputs.firstOrNull { isWired(it.type) }
+            val speakerOut = outputs.any { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            val headsetMic = inputs.any { isBt(it.type) || isWired(it.type) }
+            val parts = mutableListOf<String>()
+            when {
+                btOut != null -> parts += "Bluetooth output (${btOut.productName?.toString().orEmpty().ifBlank { "earbuds" }})"
+                wiredOut != null -> parts += "Wired/USB output"
+                else -> parts += if (speakerOut) "Speaker" else "Default output"
+            }
+            parts += if (headsetMic) "headset mic preferred" else "built-in mic"
+            return parts.joinToString(", ")
+        }
     }
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -125,6 +154,18 @@ class HeadsetAudioRouter(
     private var cachedIsHeadsetConnected = false
     @Volatile
     private var cachedRouteInfo = AudioRouteInfo(AudioRouteType.SPEAKER, false, "Speaker")
+    @Volatile
+    private var preferredOutputDevice: AudioDeviceInfo? = null
+    @Volatile
+    private var preferredInputDevice: AudioDeviceInfo? = null
+    @Volatile
+    private var lastCommunicationDeviceId: Int = -1
+
+    /** Actual routable output selected for assistant playback (BT earbuds > wired/USB > speaker). */
+    fun getPreferredOutputDevice(): AudioDeviceInfo? = preferredOutputDevice
+
+    /** Actual routable input selected for mic capture (headset mic when present, else built-in mic). */
+    fun getPreferredInputDevice(): AudioDeviceInfo? = preferredInputDevice
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -288,40 +329,125 @@ class HeadsetAudioRouter(
         }
     }
 
+    private fun outputPriority(type: Int): Int? = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 10
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> 12
+        AudioDeviceInfo.TYPE_HEARING_AID -> 14
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 16
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 20
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 22
+        AudioDeviceInfo.TYPE_USB_HEADSET -> 24
+        AudioDeviceInfo.TYPE_USB_DEVICE -> 26
+        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 90
+        else -> null
+    }
+
+    private fun inputPriority(type: Int): Int? = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 10
+        AudioDeviceInfo.TYPE_BLE_HEADSET -> 12
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 20
+        AudioDeviceInfo.TYPE_USB_HEADSET -> 24
+        AudioDeviceInfo.TYPE_USB_DEVICE -> 26
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> 90
+        else -> null
+    }
+
+    private fun isBluetoothDeviceType(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_HEARING_AID -> true
+        else -> false
+    }
+
+    private fun isWiredDeviceType(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+        AudioDeviceInfo.TYPE_USB_HEADSET -> true
+        else -> false
+    }
+
+    private fun isHeadsetType(type: Int): Boolean = isBluetoothDeviceType(type) || isWiredDeviceType(type)
+
     @Suppress("DEPRECATION")
     private fun routeToOptimalAudio() {
         try {
-            var btName = ""
-            var wiredName = ""
+            val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+            val inputDevices = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
+                .getOrDefault(emptyArray())
+
+            val headsetOutputs = outputDevices.filter { isHeadsetType(it.type) }
+            val bestHeadsetOutput = headsetOutputs.minByOrNull { outputPriority(it.type) ?: 100 }
+            val bestOutput = bestHeadsetOutput
+                ?: outputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    .minByOrNull { outputPriority(it.type) ?: 100 }
+                ?: outputDevices.minByOrNull { outputPriority(it.type) ?: 100 }
+
             var hasBtHeadset = false
             var hasWiredHeadset = false
-
-            val devices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
-            for (dev in devices) {
-                when (dev.type) {
-                    AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-                    AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-                    AudioDeviceInfo.TYPE_BLE_HEADSET,
-                    AudioDeviceInfo.TYPE_HEARING_AID -> {
-                        hasBtHeadset = true
-                        if (btName.isBlank()) btName = dev.productName?.toString().orEmpty()
-                    }
-                    AudioDeviceInfo.TYPE_WIRED_HEADSET,
-                    AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-                    AudioDeviceInfo.TYPE_USB_HEADSET -> {
-                        hasWiredHeadset = true
-                        if (wiredName.isBlank()) wiredName = dev.productName?.toString().orEmpty()
-                    }
+            var btName = ""
+            var wiredName = ""
+            for (dev in headsetOutputs) {
+                if (isBluetoothDeviceType(dev.type)) {
+                    hasBtHeadset = true
+                    if (btName.isBlank()) btName = dev.productName?.toString().orEmpty()
+                } else if (isWiredDeviceType(dev.type)) {
+                    hasWiredHeadset = true
+                    if (wiredName.isBlank()) wiredName = dev.productName?.toString().orEmpty()
                 }
             }
-            if (devices.isEmpty()) {
+            if (headsetOutputs.isEmpty() && outputDevices.isEmpty()) {
                 hasBtHeadset = runCatching { audioManager.isBluetoothA2dpOn || audioManager.isBluetoothScoOn }.getOrDefault(false)
                 hasWiredHeadset = runCatching { audioManager.isWiredHeadsetOn }.getOrDefault(false)
             }
 
-            cachedIsHeadsetConnected = hasBtHeadset || hasWiredHeadset
+            val headsetConnected = hasBtHeadset || hasWiredHeadset
+            val wantBluetoothInput = hasBtHeadset && !hasWiredHeadset ||
+                (hasBtHeadset && bestOutput?.type?.let { isBluetoothDeviceType(it) } == true)
+            val compatibleInputs = if (headsetConnected) {
+                inputDevices.filter { dev ->
+                    val type = dev.type
+                    when {
+                        wantBluetoothInput && isBluetoothDeviceType(type) -> true
+                        isWiredDeviceType(type) -> true
+                        type == AudioDeviceInfo.TYPE_USB_HEADSET || type == AudioDeviceInfo.TYPE_USB_DEVICE -> true
+                        else -> false
+                    }
+                }
+            } else {
+                emptyList()
+            }
+            val bestInput = compatibleInputs.minByOrNull { inputPriority(it.type) ?: 100 }
+                ?: inputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
+                    .minByOrNull { inputPriority(it.type) ?: 100 }
+                ?: inputDevices.minByOrNull { inputPriority(it.type) ?: 100 }
+
+            preferredOutputDevice = bestOutput
+            preferredInputDevice = bestInput
+
+            cachedIsHeadsetConnected = headsetConnected
             if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
                 audioManager.mode = AudioManager.MODE_NORMAL
+            }
+
+            // Prefer the actual communication device (BT SCO/BLE earbuds or wired headset) on S+.
+            // Best-effort only; AudioRecord/AudioTrack also receive explicit setPreferredDevice().
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                runCatching {
+                    val commDevice = if (headsetConnected) bestOutput else null
+                    if (commDevice != null) {
+                        if (lastCommunicationDeviceId != commDevice.id) {
+                            if (audioManager.setCommunicationDevice(commDevice)) {
+                                lastCommunicationDeviceId = commDevice.id
+                                VoiceDiagnostics.logVoice('I', "comm_device_set type=${commDevice.type} name=${commDevice.productName}")
+                            }
+                        }
+                    } else if (lastCommunicationDeviceId != -1) {
+                        audioManager.clearCommunicationDevice()
+                        lastCommunicationDeviceId = -1
+                        VoiceDiagnostics.logVoice('I', "comm_device_cleared")
+                    }
+                }.onFailure { Log.w(TAG, "setCommunicationDevice failed: ${it.message}") }
             }
 
             val newInfo = when {
@@ -333,7 +459,7 @@ class HeadsetAudioRouter(
             val routeChanged = newInfo != cachedRouteInfo
             cachedRouteInfo = newInfo
             if (routeChanged) {
-                Log.i(TAG, "Audio route updated -> ${newInfo.routeType.name} (${newInfo.deviceName})")
+                Log.i(TAG, "Audio route updated -> ${newInfo.routeType.name} (${newInfo.deviceName}) out=${bestOutput?.type}/${bestOutput?.productName} in=${bestInput?.type}/${bestInput?.productName}")
                 VoiceDiagnostics.updateRouteAndEffects(
                     aecStatus = VoiceDiagnostics.snapshot.value.aecStatus,
                     routeLabel = "${newInfo.routeType.name}(${newInfo.deviceName})"
@@ -356,6 +482,9 @@ class HeadsetAudioRouter(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 try { audioManager.clearCommunicationDevice() } catch (_: Exception) {}
             }
+            preferredOutputDevice = null
+            preferredInputDevice = null
+            lastCommunicationDeviceId = -1
             focusPolicy.onSessionStop()
         } catch (e: Exception) {
             Log.e(TAG, "Error releasing HeadsetAudioRouter: ${e.message}")

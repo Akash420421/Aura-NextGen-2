@@ -92,6 +92,7 @@ class VoiceSessionController(
         data object SocketReady : VoiceEvent()
         data class SocketDisconnected(val isFatal: Boolean) : VoiceEvent()
         data class SetMuted(val muted: Boolean) : VoiceEvent()
+        data class SetSilentStandby(val enabled: Boolean) : VoiceEvent()
         data class MicFrameCaptured(
             val pcm16k: ByteArray,
             val amplitude: Float,
@@ -157,6 +158,7 @@ class VoiceSessionController(
     private var prePendingState: VoiceState = VoiceState.SPEAKING
     private var isConnecting: Boolean = false
     private var mutedByUser: Boolean = false
+    private var silentStandby: Boolean = false
     private var pausedByFocusLoss: Boolean = false
     private var isActionRunning: Boolean = false
     private var speakerPreStreamState: SpeakerPreStreamState = SpeakerPreStreamState.IDLE
@@ -191,6 +193,7 @@ class VoiceSessionController(
     private var bargeInTurnAwaitingTranscript: Boolean = false
     private var bargeInInterruptTimeMs: Long = 0L
     private var bargeInCapturedSpeechMs: Long = 0L
+    private var bargeInCooldownUntilMs: Long = 0L
     private var speakerTurnRejected: Boolean = false
     private var pendingResumeAfterBackchannel: Boolean = false
     private var lastTurnEndedAtMs: Long = 0L
@@ -256,6 +259,13 @@ class VoiceSessionController(
         dispatch(VoiceEvent.SetMuted(muted))
     }
 
+    fun setSilentStandby(enabled: Boolean) {
+        dispatch(VoiceEvent.SetSilentStandby(enabled))
+    }
+
+    fun isPlaybackActive(): Boolean = audioPlayer?.isPlaying() == true
+    fun isSilentStandby(): Boolean = silentStandby
+
     fun syncPreferencesIntoGate() {
         runCatching {
             val (sensitivity, strength) = vadSettingsProvider()
@@ -286,6 +296,7 @@ class VoiceSessionController(
         sessionActive = true
         isConnecting = false
         mutedByUser = false
+        silentStandby = false
         pausedByFocusLoss = false
         speakerTurnRejected = false
         resetSpeakerPreStream()
@@ -338,6 +349,7 @@ class VoiceSessionController(
             is VoiceEvent.SocketReady -> handleSocketReady()
             is VoiceEvent.SocketDisconnected -> handleSocketDisconnected(event.isFatal)
             is VoiceEvent.SetMuted -> handleSetMuted(event.muted)
+            is VoiceEvent.SetSilentStandby -> handleSetSilentStandby(event.enabled)
             is VoiceEvent.MicFrameCaptured -> handleMicFrame(event)
             is VoiceEvent.ModelAudioChunk -> handleModelAudio(event.pcm24k)
             is VoiceEvent.ModelTextChunk -> handleModelText(event.text)
@@ -349,6 +361,7 @@ class VoiceSessionController(
             is VoiceEvent.AudioFocusChanged -> handleAudioFocusChanged(event.focusState)
             is VoiceEvent.AudioRouteChanged -> {
                 lastRouteInfo = event.routeInfo
+                applyPreferredAudioDevices()
                 evaluateAecBanner()
             }
             is VoiceEvent.AudioEffectsChanged -> {
@@ -408,6 +421,7 @@ class VoiceSessionController(
         sessionActive = true
         isConnecting = true
         mutedByUser = false
+        silentStandby = false
         pausedByFocusLoss = false
         isActionRunning = false
         _isMuted.value = false
@@ -426,6 +440,7 @@ class VoiceSessionController(
         lastModelAudioEnqueueMs = 0L
         lastModelAudioBurstStartMs = 0L
         bargeInCapturedSpeechMs = 0L
+        bargeInCooldownUntilMs = 0L
         lastUserSpeechEndedAtMs = 0L
         awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
@@ -475,6 +490,7 @@ class VoiceSessionController(
         sessionActive = false
         isConnecting = false
         mutedByUser = false
+        silentStandby = false
         pausedByFocusLoss = false
         _isMuted.value = false
         _aecUnavailableBanner.value = false
@@ -493,6 +509,7 @@ class VoiceSessionController(
         lastModelAudioEnqueueMs = 0L
         lastModelAudioBurstStartMs = 0L
         bargeInCapturedSpeechMs = 0L
+        bargeInCooldownUntilMs = 0L
         lastUserSpeechEndedAtMs = 0L
         awaitingFirstAudioAfterSpeech = false
         bargeInPolicy.reset()
@@ -517,9 +534,16 @@ class VoiceSessionController(
         uiCallbacks = null
     }
 
+    private fun applyPreferredAudioDevices() {
+        val router = headsetRouter ?: return
+        router.getPreferredOutputDevice()?.let { audioPlayer?.setPreferredDevice(it) }
+        router.getPreferredInputDevice()?.let { audioRecorder?.setPreferredDevice(it) }
+    }
+
     private fun handleSocketReady() {
         if (!sessionActive) return
         isConnecting = false
+        applyPreferredAudioDevices()
         val started = actorScope?.let {
             val rec = audioRecorder ?: return@let false
             rec.ensureCapturing(it) || rec.start(it)
@@ -531,6 +555,7 @@ class VoiceSessionController(
             return
         }
         headsetRouter?.reassert("socket_ready", forceFocus = false)
+        applyPreferredAudioDevices()
         pausedByFocusLoss = false
         uiCallbacks?.onFocusPausedChanged(false)
         audioRecorder?.setMuted(mutedByUser)
@@ -543,6 +568,7 @@ class VoiceSessionController(
     private fun handleReassertAudio(reason: String) {
         if (!sessionActive) return
         headsetRouter?.reassert(reason, forceFocus = false)
+        applyPreferredAudioDevices()
         if (!mutedByUser) {
             val restarted = actorScope?.let { audioRecorder?.ensureCapturing(it) } ?: true
             if (!restarted) {
@@ -577,6 +603,7 @@ class VoiceSessionController(
         _isMuted.value = muted
         if (!muted) {
             headsetRouter?.reassert("user_unmuted", forceFocus = false)
+            applyPreferredAudioDevices()
             pausedByFocusLoss = false
             uiCallbacks?.onFocusPausedChanged(false)
             actorScope?.let { audioRecorder?.ensureCapturing(it) }
@@ -601,6 +628,46 @@ class VoiceSessionController(
             }
         } else {
             notifyUi()
+            scheduleNotificationPump()
+        }
+    }
+
+    private fun handleSetSilentStandby(enabled: Boolean) {
+        if (!sessionActive) return
+        if (silentStandby == enabled) return
+        silentStandby = enabled
+        if (enabled) {
+            audioPlayer?.flush()
+            headsetRouter?.endAssistantPlayback()
+            bargeInPolicy.reset()
+            localVadGate.resetSpeakingCandidate()
+            resetSpeakerPreStream()
+            streamedFramesDuringAssistantTurn = false
+            currentTurnIsNotificationReadout = false
+            notificationQueue.clear()
+            directiveQueue.clear()
+            VoiceDiagnostics.updateNotificationQueueSize(0)
+            uiCallbacks?.onAmplitudeChanged(0f)
+            uiCallbacks?.onFocusPausedChanged(false)
+            if (currentState != VoiceState.LISTENING && currentState != VoiceState.IDLE) {
+                transitionTo(VoiceState.LISTENING, "silent_standby_on")
+            } else {
+                notifyUi()
+            }
+        } else {
+            headsetRouter?.reassert("silent_standby_off", forceFocus = false)
+            applyPreferredAudioDevices()
+            pausedByFocusLoss = false
+            uiCallbacks?.onFocusPausedChanged(false)
+            actorScope?.let { audioRecorder?.ensureCapturing(it) }
+            audioRecorder?.setMuted(mutedByUser)
+            localVadGate.reset()
+            resetSpeakerPreStream()
+            if (currentState != VoiceState.LISTENING) {
+                transitionTo(VoiceState.LISTENING, "silent_standby_off")
+            } else {
+                notifyUi()
+            }
             scheduleNotificationPump()
         }
     }
@@ -698,9 +765,9 @@ class VoiceSessionController(
 
         // Echo guard for LOCAL barge-in evaluation: only cover onset burst (90ms) after playback starts
         // so sustained mid-turn human speech on loudspeaker is never blocked continuously.
+        val isHeadset = lastRouteInfo?.isHeadsetConnected == true
         var suppressLocalBargeEval = false
         if (assistantTalking && !manualControl) {
-            val isHeadset = lastRouteInfo?.isHeadsetConnected == true
             val withinAedp = !isHeadset && (clockMs() - lastModelAudioBurstStartMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
             suppressLocalBargeEval = withinAedp &&
                 currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
@@ -711,11 +778,17 @@ class VoiceSessionController(
             pcm16kFrame = acoustic?.processedPcm ?: event.pcm16k,
             length = (acoustic?.processedPcm ?: event.pcm16k).size,
             isAssistantSpeaking = assistantTalking,
-            stateLabel = currentState.name
+            stateLabel = currentState.name,
+            extraStrictEcho = assistantTalking && !isHeadset
         )
 
         if (assistantTalking) {
             val frameForBarge = acoustic?.processedPcm ?: event.pcm16k
+            val nowMs = clockMs()
+            if (nowMs < bargeInCooldownUntilMs) {
+                localVadGate.resetSpeakingCandidate()
+                return
+            }
             if (isCough || suppressLocalBargeEval) {
                 return
             }
@@ -723,7 +796,7 @@ class VoiceSessionController(
                 inPendingState = (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING),
                 frame = frameForBarge,
                 decision = vadDecision,
-                nowMs = clockMs()
+                nowMs = nowMs
             )
             when (action) {
                 is BargeInAction.Ignore -> Unit
@@ -902,8 +975,10 @@ class VoiceSessionController(
         currentTurnIsNotificationReadout = false
         bargeInTurnAwaitingTranscript = true
         bargeInInterruptTimeMs = clockMs()
+        bargeInCooldownUntilMs = bargeInInterruptTimeMs + VoiceConfig.BARGE_IN_COOLDOWN_MS
         bargeInCapturedSpeechMs = (action.capturedFrames.size * VoiceConfig.FRAME_DURATION_MS).toLong()
         ownerVerifiedLeaseExpiresAtMs = 0L
+        streamedFramesDuringAssistantTurn = false
 
         VoiceDiagnostics.logBargeIn("confirmed", "CLASS_C", action.reason)
         spokenSentenceBuf.clear()
@@ -945,6 +1020,7 @@ class VoiceSessionController(
         if (wasAssistantTalking) {
             bargeInTurnAwaitingTranscript = true
             bargeInInterruptTimeMs = clockMs()
+            bargeInCooldownUntilMs = bargeInInterruptTimeMs + VoiceConfig.BARGE_IN_COOLDOWN_MS
             bargeInCapturedSpeechMs = 0L
             VoiceDiagnostics.logBargeIn("confirmed", "SERVER_VAD", "server_interrupted_honored")
         }
@@ -954,7 +1030,7 @@ class VoiceSessionController(
     }
 
     private fun handleModelAudio(pcm24k: ByteArray) {
-        if (!sessionActive || mutedByUser || pausedByFocusLoss) return
+        if (!sessionActive || mutedByUser || pausedByFocusLoss || silentStandby) return
         if (speakerTurnRejected) return
 
         val player = audioPlayer ?: return
@@ -1003,7 +1079,7 @@ class VoiceSessionController(
     }
 
     private fun handleModelTurnComplete() {
-        if (!sessionActive) return
+        if (!sessionActive || silentStandby) return
         resetSpeakerPreStream()
         ownerVerifiedLeaseExpiresAtMs = 0L
         audioPlayer?.notifyTurnComplete()
@@ -1015,7 +1091,7 @@ class VoiceSessionController(
     }
 
     private fun handlePlaybackStateChanged(isPlaying: Boolean) {
-        if (!sessionActive) return
+        if (!sessionActive || silentStandby) return
         if (isPlaying) {
             headsetRouter?.beginAssistantPlayback()
         }
@@ -1036,7 +1112,7 @@ class VoiceSessionController(
     }
 
     private fun handlePlaybackCompleted() {
-        if (!sessionActive) return
+        if (!sessionActive || silentStandby) return
         headsetRouter?.endAssistantPlayback()
         finalizeCompletedAssistantTurn()
     }
@@ -1083,7 +1159,7 @@ class VoiceSessionController(
     }
 
     private fun handleUserTranscript(normalizedText: String, rawText: String) {
-        if (!sessionActive) return
+        if (!sessionActive || silentStandby) return
         VoiceDiagnostics.logTranscript("IN", normalizedText)
         val lower = normalizedText.lowercase(Locale.ROOT).trim()
 
@@ -1154,7 +1230,7 @@ class VoiceSessionController(
     }
 
     private fun tryDispatchNextQueuedOutput() {
-        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
+        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting || silentStandby) return
         if (currentState != VoiceState.LISTENING) return
         if (speakerPreStreamState == SpeakerPreStreamState.VERIFYING || continuousSpeechOnsetFrames > 0) return
         val now = clockMs()

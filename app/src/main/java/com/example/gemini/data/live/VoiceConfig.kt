@@ -56,6 +56,17 @@ object VoiceConfig {
     const val MIN_SPEECH_MS_TO_START_TURN = 120L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
+    // Sustained speech needed before interrupting; longer than the old 240/320ms so TV/echo
+    // bursts and accidental "hmm" sounds do not cut Aura off.
+    const val BARGE_IN_CONFIRM_MS = 380L
+    const val BARGE_IN_CONFIRM_SPEAKER_LOCK_MS = 440L
+    // After an interrupt, ignore further barge-in evaluation briefly so the same noise burst
+    // or echo cannot re-trigger a second cut-off.
+    const val BARGE_IN_COOLDOWN_MS = 700L
+    // While Aura's own audio is playing on loudspeaker (no headset), raise barge-in bar to
+    // reject speaker echo / nearby TV bleed reliably.
+    const val ASSISTANT_ECHO_GUARD_PROB_BONUS = 0.12f
+    const val ASSISTANT_ECHO_GUARD_MARGIN_DB = 3.0f
     const val END_OF_SPEECH_SILENCE_MS = 750L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 4.5f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f

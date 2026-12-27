@@ -77,6 +77,8 @@ object JarvisPreferences {
     val liveApiKey = pref("live_api_key", "")
     val liveModel = pref("live_model", "models/gemini-3.8-live")
     val liveVoice = pref("live_voice", "Charon")
+    /** Optional Google Maps Places/Directions REST API key for Voice Mode navigation. */
+    val mapsApiKey = pref("maps_api_key", "")
     val permanentMaleVoice = pref("permanent_male_voice", false)
     /** Dynamic auto-sensitivity adjusts voice pickup threshold from room ambient noise floor. */
     val micDynamicSensitivity = pref("mic_dynamic_sensitivity", true)

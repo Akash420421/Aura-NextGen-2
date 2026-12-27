@@ -1,8 +1,10 @@
 package com.example.gemini.data.live
 
 import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -29,6 +31,13 @@ class AudioPlayer(
     private val isPaused = AtomicBoolean(false)
     private val isTurnComplete = AtomicBoolean(false)
     private val bytesPlayedInTurn = AtomicLong(0L)
+    private val turnBytesWritten = AtomicLong(0L)
+    @Volatile
+    private var turnStartHeadFrames: Long = Long.MIN_VALUE
+    @Volatile
+    private var emptyQueueSinceMs: Long = 0L
+    @Volatile
+    private var preferredDevice: AudioDeviceInfo? = null
     @Volatile
     private var currentGain: Float = VoiceConfig.FULL_PLAYBACK_GAIN
     @Volatile
@@ -67,8 +76,26 @@ class AudioPlayer(
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
+        preferredDevice?.let { dev ->
+            runCatching { track.setPreferredDevice(dev) }
+                .onFailure { Log.w(TAG, "setPreferredDevice failed: ${it.message}") }
+        }
         runCatching { track.setVolume(currentGain) }
         audioTrack = track
+    }
+
+    /**
+     * Routes assistant playback to the active headset/earbuds or back to loudspeaker.
+     * Safe to call from any thread; stored so recreated AudioTrack instances keep the route.
+     */
+    fun setPreferredDevice(device: AudioDeviceInfo?) {
+        preferredDevice = device
+        if (device == null) return
+        synchronized(trackLock) {
+            runCatching {
+                audioTrack?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }?.setPreferredDevice(device)
+            }
+        }
     }
 
     fun notifyTurnComplete() {
@@ -77,6 +104,9 @@ class AudioPlayer(
 
     fun resetTurnProgress() {
         bytesPlayedInTurn.set(0L)
+        turnBytesWritten.set(0L)
+        turnStartHeadFrames = Long.MIN_VALUE
+        emptyQueueSinceMs = 0L
         lastVoiceSample = 0
         agcGain = 1.0f
     }
@@ -209,6 +239,9 @@ class AudioPlayer(
                             isTurnComplete.set(false)
                             isPlayingState.set(true)
                             silenceCounter = 0
+                            emptyQueueSinceMs = 0L
+                            turnStartHeadFrames = currentPlaybackHeadFrames()
+                            turnBytesWritten.set(0L)
                             VoiceDiagnostics.logPlayback("started", "bytes=${firstChunk.size}")
                             onPlaybackStateChanged(true)
 
@@ -238,15 +271,25 @@ class AudioPlayer(
                     val chunk = audioQueue.poll(12, TimeUnit.MILLISECONDS)
                     if (chunk != null && chunk.isNotEmpty()) {
                         silenceCounter = 0
+                        emptyQueueSinceMs = 0L
                         val amplitude = AudioUtils.calculateRmsNormalized(chunk, chunk.size)
                         onPlaybackAmplitude(amplitude * currentGain)
                         writeToTrack(chunk)
                     } else {
                         silenceCounter++
+                        val nowMs = SystemClock.uptimeMillis()
+                        if (emptyQueueSinceMs == 0L) emptyQueueSinceMs = nowMs
                         // Clean turn completion:
-                        // 1. If Gemini signaled turnComplete: wait 7 cycles (~84ms) of empty queue
-                        // 2. If generating: wait 32 cycles (~384ms) to tolerate packet jitter
-                        val shouldFinish = (isTurnComplete.get() && silenceCounter >= 7) || (silenceCounter >= 32)
+                        // 1. If Gemini signaled turnComplete: wait until the queue has been quiet
+                        //    for ~84ms AND AudioTrack has actually drained its buffered frames, so
+                        //    status never flips to LISTENING/IDLE while the last sentence still plays.
+                        // 2. If generating: wait 32 cycles (~384ms) to tolerate packet jitter.
+                        val completeSignaled = isTurnComplete.get()
+                        val draining = completeSignaled && hasBufferedTrackAudio()
+                        val drainElapsedMs = nowMs - emptyQueueSinceMs
+                        val shouldFinish = (completeSignaled && silenceCounter >= 7 && !draining) ||
+                            (completeSignaled && draining && drainElapsedMs >= 4000L) ||
+                            (!completeSignaled && silenceCounter >= 32)
 
                         if (shouldFinish && isPlayingState.get()) {
                             isPlayingState.set(false)
@@ -358,6 +401,9 @@ class AudioPlayer(
         lastVoiceSample = 0
         isPaused.set(false)
         isTurnComplete.set(true)
+        turnBytesWritten.set(0L)
+        turnStartHeadFrames = Long.MIN_VALUE
+        emptyQueueSinceMs = 0L
         currentGain = VoiceConfig.FULL_PLAYBACK_GAIN
         synchronized(trackLock) {
             try {
@@ -414,12 +460,35 @@ class AudioPlayer(
         }
     }
 
+    private fun currentPlaybackHeadFrames(): Long = synchronized(trackLock) {
+        runCatching {
+            audioTrack?.let { (it.playbackHeadPosition.toLong() and 0xFFFFFFFFL) }
+        }.getOrNull() ?: 0L
+    }
+
+    /**
+     * True while AudioTrack still holds written frames that have not reached the speaker.
+     * Uses the unsigned 32-bit playback head position vs. frames written in the current turn.
+     */
+    private fun hasBufferedTrackAudio(): Boolean {
+        val writtenFrames = turnBytesWritten.get() / 2L
+        if (writtenFrames <= 0L) return false
+        val head = currentPlaybackHeadFrames()
+        val start = if (turnStartHeadFrames == Long.MIN_VALUE) head else turnStartHeadFrames
+        val playedFrames = (head - start).coerceAtLeast(0L).coerceAtMost(writtenFrames)
+        val pendingFrames = writtenFrames - playedFrames
+        // ~10-21ms of tail slack avoids waiting on the very last buffered sample.
+        return pendingFrames > 512L
+    }
+
     private fun writeToTrack(chunk: ByteArray) {
         synchronized(trackLock) {
             var track = audioTrack
             if (track == null || track.state != AudioTrack.STATE_INITIALIZED) {
                 initAudioTrack()
                 track = audioTrack
+                turnStartHeadFrames = 0L
+                turnBytesWritten.set(0L)
             }
             track?.let { t ->
                 if (t.state == AudioTrack.STATE_INITIALIZED && t.playState != AudioTrack.PLAYSTATE_PLAYING) {
@@ -431,10 +500,13 @@ class AudioPlayer(
                 val written = t.write(chunk, 0, chunk.size)
                 if (written > 0) {
                     bytesPlayedInTurn.addAndGet(written.toLong())
+                    turnBytesWritten.addAndGet(written.toLong())
                 } else if (written < 0) {
                     Log.w(TAG, "AudioTrack write failed ($written). Reinitializing AudioTrack...")
                     try { t.release() } catch (_: Exception) {}
                     initAudioTrack()
+                    turnStartHeadFrames = 0L
+                    turnBytesWritten.set(0L)
                     audioTrack?.let { reloaded ->
                         try {
                             if (reloaded.state == AudioTrack.STATE_INITIALIZED) {
@@ -443,6 +515,7 @@ class AudioPlayer(
                                 val retryWritten = reloaded.write(chunk, 0, chunk.size)
                                 if (retryWritten > 0) {
                                     bytesPlayedInTurn.addAndGet(retryWritten.toLong())
+                                    turnBytesWritten.addAndGet(retryWritten.toLong())
                                 }
                             }
                         } catch (e: Exception) {

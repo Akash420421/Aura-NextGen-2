@@ -170,6 +170,10 @@ object AgyVoiceCall {
      * with (a `Model` number); it runs after the call screen is up. A call already running is just brought back.
      */
     fun start(context: Context, title: String, minimized: Boolean = false, prepare: suspend () -> Pair<String, Int>) {
+        if (com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+            // Smart Advanced calling runs inside the existing Live Voice Mode UI; never start a second mic/session.
+            return
+        }
         val cur = _state.value
         if (cur.inCall || cur.phase == Phase.ENDING) {
             _state.update { it.copy(minimized = minimized) }
@@ -254,6 +258,10 @@ object AgyVoiceCall {
         title: String,
         prepare: suspend () -> Pair<String, (WebSocketListener) -> WebSocket>
     ) {
+        if (com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+            // Smart Advanced calling runs inside the existing Live Voice Mode UI; never start a second mic/session.
+            return
+        }
         val cur = _state.value
         if (cur.inCall || cur.phase == Phase.ENDING) {
             _state.update { it.copy(minimized = false) }

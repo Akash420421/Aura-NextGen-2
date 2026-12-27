@@ -4,6 +4,7 @@ import java.util.Locale
 
 enum class VoiceCommandAction {
     MUTE_MIC,
+    UNMUTE_MIC,
     STOP_PLAYBACK,
     END_VOICE_SESSION,
     ENABLE_ADVANCED_MODE,
@@ -41,6 +42,30 @@ object DeterministicVoiceCommand {
         "mute kar de",
         "mic band karo",
         "mike band karo"
+    )
+
+    private val EXACT_UNMUTE_MIC = setOf(
+        "unmute",
+        "unmute karo",
+        "unmute kar do",
+        "mic on",
+        "mic on karo",
+        "mic chalu karo",
+        "mike on karo",
+        "wake up",
+        "wake up aura",
+        "hello aura",
+        "hey aura",
+        "hi aura",
+        "ok aura",
+        "aura",
+        "jarvis",
+        "hey jarvis",
+        "ok jarvis",
+        "okay jarvis",
+        "hi jarvis",
+        "hello jarvis",
+        "suno jarvis"
     )
 
     private val EXACT_END_SESSION = setOf(
@@ -96,6 +121,15 @@ object DeterministicVoiceCommand {
         "roko",
         "bas karo",
         "bolna band karo",
+        "rehne do",
+        "rehne do ab",
+        "rehne do yaar",
+        "rehne do abhi",
+        "chhodo",
+        "chhod do",
+        "chhod do ab",
+        "chhodo yaar",
+        "mat bolo",
         "chup",
         "chup ho ja",
         "chup ho jao",
@@ -237,9 +271,33 @@ object DeterministicVoiceCommand {
             normalized in EXACT_ENABLE_SMART_ADVANCED -> VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE
             normalized in EXACT_ENABLE_ADVANCED -> VoiceCommandAction.ENABLE_ADVANCED_MODE
             normalized in EXACT_MUTE_MIC -> VoiceCommandAction.MUTE_MIC
+            normalized in EXACT_UNMUTE_MIC -> VoiceCommandAction.UNMUTE_MIC
             normalized in EXACT_STOP_PLAYBACK -> VoiceCommandAction.STOP_PLAYBACK
             else -> null
         }
+    }
+
+    private val WAKE_PHRASE_REGEX = Regex(
+        """\b(?:hello|hey|hi|ok|okay|suno)\s+(?:aura|aurora|ora|jarvis)\b|\b(?:^|\s)(?:aura|jarvis)(?:$|\s|[,.!?])""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** True when the utterance contains the wake phrase ("hello aura" / "Aura" / "hey jarvis"). */
+    fun isWakePhrase(rawUtterance: String): Boolean {
+        if (rawUtterance.isBlank()) return false
+        val normalized = HindiAsrNormalizer.normalize(mapDevanagariControlPhrases(rawUtterance.trim()))
+            .lowercase(Locale.ROOT)
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (normalized.isBlank()) return false
+        if (normalized == "aura" || normalized == "aurora" || normalized == "jarvis") return true
+        return WAKE_PHRASE_REGEX.containsMatchIn(normalized)
+    }
+
+    /** True when the utterance is an explicit unmute/listen-again command (works during silent standby). */
+    fun isUnmuteCommand(rawUtterance: String): Boolean {
+        val action = classify(rawUtterance)
+        return action == VoiceCommandAction.UNMUTE_MIC
     }
 
     private fun mapDevanagariControlPhrases(input: String): String {
@@ -250,7 +308,8 @@ object DeterministicVoiceCommand {
             .replace(Regex("""(?iu)\b(?:voice(?:\s*mode)?|session)\s*(?:बंद|ऑफ)\s*(?:कर\s*दो|कर\s*दे|करो)?(?![\u0900-\u097F])"""), "voice mode band karo")
             .replace(Regex("""(?<![\u0900-\u097F])(?:म्यूट\s*हो\s*जाओ|म्यूट\s*हो\s*जा|म्यूट\s*कर\s*दो|म्यूट\s*करो|माइक\s*म्यूट\s*करो|माइक\s*म्यूट|म्यूट)(?![\u0900-\u097F])"""), "mute")
             .replace(Regex("""(?<![\u0900-\u097F])(?:कट\s*कर\s*के|कट\s*करके|कट\s*कर\s*दे|कट\s*कर\s*दो|कट\s*करो|कट\s*कर|कॉल\s*कट\s*करो|कॉल\s*काट\s*दो|फोन\s*काट\s*दो|काट\s*दो)(?![\u0900-\u097F])"""), "cut karke")
-            .replace(Regex("""(?<![\u0900-\u097F])(?:चुप\s*हो\s*जाओ|चुप\s*हो\s*जा|चुप\s*रहो|चुप\s*रह|चुप|बोलना\s*बंद\s*करो|बंद\s*करो\s*बोलना|शांत\s*हो\s*जा|रुक\s*जाओ|रुक\s*जा|रुको|बस\s*करो|रोक\s*दो|स्टॉप)(?![\u0900-\u097F])"""), "stop")
+            .replace(Regex("""(?<![\u0900-\u097F])(?:चुप\s*हो\s*जाओ|चुप\s*हो\s*जा|चुप\s*रहो|चुप\s*रह|चुप|बोलना\s*बंद\s*करो|बंद\s*करो\s*बोलना|शांत\s*हो\s*जा|रुक\s*जाओ|रुक\s*जा|रुको|बस\s*करो|रोक\s*दो|रहने\s*दो|रहने\s*दो\s*अब|छोड़\s*दो|छोड़ो|स्टॉप)(?![\u0900-\u097F])"""), "stop")
+            .replace(Regex("""(?<![\u0900-\u097F])(?:अनम्यूट|माइक\s*(?:चालू|ऑन)\s*करो|वेक\s*अप|जागो|हैलो\s*औरा|हे\s*जार्विस|ओके\s*जार्विस|सुनो\s*जार्विस|जार्विस)(?![\u0900-\u097F])"""), "unmute")
             .replace(Regex("""(?iu)(?:स्विच\s*(?:टू\s*)?)?(?:स्मार्ट\s*(?:एडवांस्ड|एडवांस|advanced)|एडवांस्ड|एडवांस|smart\s*advanced|advanced|smart|स्मार्ट|हाइब्रिड|hybrid)\s*मोड\s*(?:ऑफ|बंद)(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "advanced mode off")
             .replace(Regex("""(?iu)(?:स्विच\s*(?:टू\s*)?)?(?:स्मार्ट\s*(?:एडवांस्ड|एडवांस|advanced)?|smart\s*advanced|हाइब्रिड|hybrid)\s*मोड(?!\s*(?:ऑफ|बंद|off\b))(?:\s*(?:ऑन|चालू|स्टार्ट|में\s*स्विच|में\s*जाओ))?(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "switch smart advanced mode")
             .replace(Regex("""(?iu)(?:स्विच\s*(?:टू\s*)?)?(?:एडवांस्ड|एडवांस|advanced)\s*मोड(?!\s*(?:ऑफ|बंद|off\b))(?:\s*(?:ऑन|चालू|स्टार्ट|में\s*स्विच|में\s*जाओ))?(?:\s*(?:कर\s*दो|कर\s*दे|करो))?"""), "switch advanced mode")

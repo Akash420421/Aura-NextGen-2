@@ -176,7 +176,10 @@ class MainActivity : SafeComponentActivity() {
         })
         runCatching { com.example.gemini.data.voice.AgyVoicePreferences.init(this) }
         runCatching { com.example.gemini.data.voice.VoiceCallLauncher.publishShortcut(this) }
-        runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
+        // Smart Advanced calling runs inside Live Voice Mode; never mount a separate call bubble while it is active.
+        if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
+            runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
+        }
 
         setContent {
             val useDarkTheme = com.example.gemini.theme.resolveAppDarkTheme()
@@ -957,7 +960,8 @@ class MainActivity : SafeComponentActivity() {
         intent.removeExtra(com.example.gemini.data.jarvis.JarvisTileService.EXTRA_TALK)
         if (!com.example.gemini.data.security.AppIntentKey.isTrusted(this, intent, com.example.gemini.data.security.AppIntentKey.JARVIS_TALK)) return
         window.decorView.postDelayed({
-            if (com.example.gemini.data.jarvis.JarvisController.isAttached) com.example.gemini.data.jarvis.JarvisController.startListening()
+            // Wake the real Aura Live Voice Mode instead of the hidden Jarvis assistant.
+            com.example.gemini.data.live.AuraLiveVoiceManager.wakeFromPhrase(this)
         }, 700)
     }
 
