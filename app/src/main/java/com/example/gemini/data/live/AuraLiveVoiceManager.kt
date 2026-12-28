@@ -2777,7 +2777,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 lower.contains("music") || lower.contains("video") || lower.trim() in setOf("post", "pos", "poz", "paus", "post kar", "post karo", "post kar do", "post kar de", "pos kar", "pos karo"))
         if (looksLikeMisheardPause &&
             (ChatContextBridge.isInBuiltBrowserActive() ||
-                com.example.gemini.data.media.YouTubeMediaSessionManager.state.value.isPlaying ||
+                com.example.gemini.data.media.YouTubeMediaSessionManager.isCurrentlyPlaying() ||
                 (appContext?.let { YouTubeController.isExternalMusicActive(it) } == true))
         ) {
             launchDeterministicMediaAction(VoiceCommandAction.PAUSE_MEDIA, normalized)
@@ -7347,14 +7347,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             while (System.currentTimeMillis() < deadline) {
                 val svc = AutomationAccessibilityService.instance
                 if (svc != null && svc.foregroundPackage == mapsPkg) {
-                    val nodes = svc.getUiSnapshot()
                     for (lbl in labels) {
-                        val hit = nodes.firstOrNull { n ->
-                            n.text.equals(lbl, true) || n.contentDescription.equals(lbl, true) ||
-                                n.text.contains(lbl, true) || n.contentDescription.contains(lbl, true)
-                        }
-                        if (hit != null && svc.clickAt(hit.centerX, hit.centerY)) {
-                            return hit.text.ifBlank { hit.contentDescription }.ifBlank { lbl }
+                        if (svc.clickNodeWithText(lbl)) {
+                            return lbl
                         }
                     }
                 }
@@ -7460,7 +7455,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 val hit = clickMapsText(listOf("Add stop", "स्टॉप जोड़ें", "Search along route", "Search"), 2500L)
                 if (hit != null) {
                     delay(400L)
-                    AutomationAccessibilityService.instance?.typeText(stop, submit = true)
+                    AutomationAccessibilityService.instance?.typeText(stop)
                     JSONObject().put("status", "success").put("message", "Google Maps me stop '$stop' search/add kar diya.")
                 } else {
                     val ok = launchMapsAppUri("geo:0,0?q=${enc(stop)}")
@@ -7497,8 +7492,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             "next_step", "status", "read_eta" -> {
                 val svc = AutomationAccessibilityService.instance
                 if (svc != null && svc.foregroundPackage == mapsPkg) {
-                    val lines = svc.getUiSnapshot()
-                        .map { it.text.ifBlank { it.contentDescription }.trim() }
+                    val snap = svc.readScreenContent(includeAllWindows = false, maxBlocks = 60)
+                    val lines = snap.blocks
+                        .map { it.text.trim() }
                         .filter { it.length in 2..90 }
                         .distinct()
                         .take(12)

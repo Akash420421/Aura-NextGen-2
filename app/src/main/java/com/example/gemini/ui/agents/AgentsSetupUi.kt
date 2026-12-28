@@ -2,6 +2,8 @@ package com.example.gemini.ui.agents
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
