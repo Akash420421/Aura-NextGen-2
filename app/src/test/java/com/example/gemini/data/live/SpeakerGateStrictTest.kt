@@ -98,6 +98,22 @@ class SpeakerGateStrictTest {
         val nonStrictDecision = nonStrictGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
         assertFalse(nonStrictDecision.allowed)
         assertEquals("embedding_unavailable_deny", nonStrictDecision.reason)
+
+        // Manual-mode verify stage must wait until >= OWNER_EARLY_VERIFY_MS (320ms) so valid owner
+        // speech is never prematurely discarded as short_segment_deny.
+        assertTrue(VoiceConfig.OWNER_EARLY_VERIFY_MS >= VoiceConfig.SPEAKER_MIN_SEGMENT_MS)
+        val ownerMatchingGate = DefaultSpeakerGate(
+            extractor = object : SpeakerEmbeddingExtractor {
+                override val usesCosineDistanceThreshold: Boolean = true
+                override fun extractEmbedding(pcm16k: ByteArray): FloatArray? = owner128
+            },
+            enabledProvider = { true },
+            profileLoader = { owner128 },
+            samplesLoader = { listOf(owner128) },
+            strictModeProvider = { false }
+        )
+        assertFalse(ownerMatchingGate.allow(pcmDuration(260L), rmsDb = -25f, noiseFloorDb = -55f).allowed)
+        assertTrue(ownerMatchingGate.allow(pcmDuration(VoiceConfig.OWNER_EARLY_VERIFY_MS), rmsDb = -25f, noiseFloorDb = -55f).allowed)
     }
 
     @Test

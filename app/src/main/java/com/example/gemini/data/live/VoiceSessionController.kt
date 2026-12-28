@@ -1612,6 +1612,8 @@ class VoiceSessionController(
             )
             if (dec.allowed) {
                 acceptContinuousOwnerTurn(ws, now, amplitude)
+            } else if (dec.reason == "short_segment_deny") {
+                // Keep buffering until SpeakerGate has enough speech duration to verify.
             } else if (dec.reason == "not_enrolled_deny") {
                 rejectContinuousOwnerTurn(dec.reason, notifyHint = true)
             } else if (strict) {
@@ -1640,7 +1642,7 @@ class VoiceSessionController(
     private fun evaluateManualVerifyStage(ws: VoiceAudioTransport, amplitude: Float) {
         val strict = strictOwnerGateProvider()
         val bufferedMs = bufferedSpeakerDurationMs()
-        val minMs = VoiceConfig.SPEAKER_MIN_SEGMENT_MS
+        val minMs = maxOf(VoiceConfig.SPEAKER_MIN_SEGMENT_MS, VoiceConfig.OWNER_EARLY_VERIFY_MS)
         if (!ownerStage1Tried && bufferedMs >= minMs) {
             val avgDb = (pendingSpeakerRmsSumDb / pendingSpeakerFrameCount.coerceAtLeast(1)).toFloat()
             val dec = speakerGate.allow(
@@ -1659,6 +1661,9 @@ class VoiceSessionController(
                 pendingSpeakerPreRoll = emptyList()
                 pendingSpeakerFrames.clear()
                 ownerStage1Tried = false
+            } else if (dec.reason == "short_segment_deny") {
+                // Never permanently reject an active utterance just because SpeakerGate needs more frames.
+                return
             } else if (dec.reason == "not_enrolled_deny") {
                 speakerPreStreamState = SpeakerPreStreamState.REJECTED
                 speakerTurnRejected = true
