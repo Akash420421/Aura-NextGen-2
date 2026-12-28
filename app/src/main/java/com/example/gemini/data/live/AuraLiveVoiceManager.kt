@@ -7493,8 +7493,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 val svc = AutomationAccessibilityService.instance
                 if (svc != null && svc.foregroundPackage == mapsPkg) {
                     val snap = svc.readScreenContent(includeAllWindows = false, maxBlocks = 60)
-                    val lines = snap.blocks
-                        .map { it.text.trim() }
+                    val lines = snap.readableLines
+                        .map { it.trim() }
                         .filter { it.length in 2..90 }
                         .distinct()
                         .take(12)
