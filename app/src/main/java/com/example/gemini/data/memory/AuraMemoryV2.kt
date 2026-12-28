@@ -502,11 +502,24 @@ object AuraMemoryV2 {
             }
         }
 
-        // 6. Profession
-        (Regex("(?i)\\b(?:i\\s+work\\s+as|i\\s+am\\s+a|main\\s+ek|main)\\s+([a-zA-Z\\s]{3,32}?)\\s+(?:hoon|hun|hu|kaam\\s+karta\\s+(?:hoon|hun|hu)|kaam\\s+karti\\s+(?:hoon|hun|hu))(?:[.,!]|$)")
-            .find(clean))?.let { m ->
+        // 6. Profession (require explicit profession cue — never match casual "main ... hun" across chatter)
+        (Regex("(?i)\\b(?:i\\s+work\\s+as|i\\s+am\\s+a|main\\s+ek)\\s+([a-zA-Z\\s]{3,28}?)\\s+(?:hoon|hun|hu|kaam\\s+karta\\s+(?:hoon|hun|hu)|kaam\\s+karti\\s+(?:hoon|hun|hu))?(?:[.,!]|$)")
+            .find(clean)
+            ?: Regex("(?i)\\bmain\\s+([a-zA-Z\\s]{3,28}?)\\s+kaam\\s+kart[ai]\\s+(?:hoon|hun|hu)(?:[.,!]|$)")
+                .find(clean))?.let { m ->
             val job = m.groupValues[1].trim()
-            if (job.length in 3..32 && job.lowercase() !in setOf("student", "user", "insaan", "aadmi", "ghar", "yahan", "idhar")) {
+            val jobLower = job.lowercase(Locale.ROOT)
+            val invalidJobTokens = setOf(
+                "hi", "hun", "hoon", "hu", "to", "dal", "leta", "leti", "kar", "raha", "rahi",
+                "tha", "thi", "mein", "me", "ko", "se", "pe", "bhi", "nahi", "kuch", "rakh", "dekh",
+                "bhej", "khol", "lag", "you", "nickname"
+            )
+            val words = jobLower.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (job.length in 3..28 &&
+                words.size in 1..4 &&
+                words.none { it in invalidJobTokens } &&
+                jobLower !in setOf("student", "user", "insaan", "aadmi", "ghar", "yahan", "idhar")
+            ) {
                 rememberFact("User works as $job", AuraMemoryItem.CATEGORY_PERSONAL, "user_profession")
             }
         }
@@ -675,7 +688,7 @@ object AuraMemoryV2 {
             append("\"category\": \"PERSONAL|PREFERENCE|CONTACT|ROUTINE|PROJECT|NOTE\", \"topic_key\": \"short_snake_case_key_or_empty\"}]}")
         }
 
-        for (model in listOf("gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash")) {
+        for (model in listOf("gemini-3.5-flash-lite", "gemini-3.8-flash")) {
             val payload = JSONObject().apply {
                 put("contents", JSONArray().apply {
                     put(JSONObject().apply {
@@ -862,6 +875,12 @@ object AuraMemoryV2 {
         val trimmed = text.trim()
         if (trimmed.length < 4) return true
         val lower = trimmed.lowercase(Locale.ROOT)
+        if (lower.startsWith("user works as ")) {
+            val value = lower.removePrefix("user works as ").trim()
+            val words = value.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val junk = setOf("hi", "hun", "hoon", "hu", "dal", "leta", "leti", "nickname", "raha", "rahi", "kar", "kuch", "nahi")
+            if (words.size > 4 || words.any { it in junk }) return true
+        }
         if (lower.startsWith("user develops with ")) {
             val value = lower.removePrefix("user develops with ").trim()
             if (value in setOf(

@@ -5,6 +5,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -16,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.gemini.ui.browser.BrowserExtension
 import com.example.gemini.ui.browser.BrowserExtensionManager
@@ -102,44 +104,89 @@ fun WebViewExtensionsScreen(onChanged: () -> Unit) {
         manager.lastError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (manager.extensions.isEmpty()) Text("No plugins installed. Choose a ZIP containing manifest.json plus a background worker, a skills/ folder, or both.")
         manager.extensions.forEach { extension ->
+            var descExpanded by remember(extension.id) { mutableStateOf(false) }
+            var descOverflows by remember(extension.id, extension.description) { mutableStateOf(false) }
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PluginIcon(extension.iconPath)
                         Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text(extension.folderName, style = MaterialTheme.typography.titleMedium)
-                            Text("${extension.name} · ${PluginVersions.label(extension.version)} · ${extension.toolCount} MCP tools" + (if (extension.skillCount > 0) " · ${extension.skillCount} skills" else ""), style = MaterialTheme.typography.bodySmall)
-                            extension.source?.let { Text("From ${it.repo}" + (if (it.ref.isNotBlank()) "@${it.ref}" else ""), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        }
-                        if (exporting == extension.id) Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp) }
-                        else IconButton(enabled = exporting == null, onClick = {
-                            scope.launch {
-                                exporting = extension.id; error = null
-                                runCatching {
-                                    val zip = manager.exportZip(extension.id)
-                                    try { saveToDownloads(context, zip, "application/zip") } finally { zip.parentFile?.deleteRecursively() }
-                                }.onFailure { error = "Could not zip ${extension.folderName}: ${it.message}" }
-                                exporting = null
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                extension.folderName,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                "${extension.name} · ${PluginVersions.label(extension.version)} · ${extension.toolCount} tools" + (if (extension.skillCount > 0) " · ${extension.skillCount} skills" else ""),
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            extension.source?.let {
+                                Text(
+                                    "From ${it.repo}" + (if (it.ref.isNotBlank()) "@${it.ref}" else ""),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
-                        }) { Icon(Icons.Outlined.Download, "Download as ZIP") }
-                        IconButton(enabled = !busy, onClick = { removing = extension; deleteData = false }) { Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.error) }
+                        }
                         Switch(checked = extension.isEnabled, enabled = !busy, onCheckedChange = { enabled -> runOperation { manager.setEnabled(extension.id, enabled); null } })
                     }
-                    if (extension.description.isNotBlank()) Text(extension.description, style = MaterialTheme.typography.bodySmall)
+                    if (extension.description.isNotBlank()) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                extension.description,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = if (descExpanded) Int.MAX_VALUE else 2,
+                                overflow = TextOverflow.Ellipsis,
+                                onTextLayout = { res ->
+                                    if (!descExpanded) descOverflows = res.hasVisualOverflow
+                                }
+                            )
+                            if (descExpanded || descOverflows) {
+                                Text(
+                                    if (descExpanded) "Show less" else "Show more",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.clickable { descExpanded = !descExpanded }
+                                )
+                            }
+                        }
+                    }
                     val source = extension.source
                     val repo = source?.let { s -> PluginRepositories.repos.firstOrNull { it.slug.equals(s.repo, ignoreCase = true) && it.ref == s.ref } }
                     val offered = PluginRepositories.updateFor(extension)
                     offered?.let { Text("Update available: ${PluginVersions.label(extension.version)} → ${PluginVersions.label(it.version)}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        if (repo != null && offered != null) TextButton(enabled = !busy, onClick = {
-                            runOperation {
-                                val updated = PluginRepositories.install(repo, offered, extension.folderName, extension.id)
-                                "Updated ${updated.folderName}: ${PluginVersions.label(extension.version)} → ${PluginVersions.label(updated.version)}"
-                            }
-                        }) { Text("Update") }
-                        TextButton(enabled = !busy, onClick = { update = extension; picker.launch(arrayOf("*/*")) }) { Text("Update ZIP") }
-                        TextButton(enabled = !busy && extension.isEnabled, onClick = { runOperation { manager.reload(extension.id); null } }) { Text("Reload") }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (repo != null && offered != null) TextButton(enabled = !busy, onClick = {
+                                runOperation {
+                                    val updated = PluginRepositories.install(repo, offered, extension.folderName, extension.id)
+                                    "Updated ${updated.folderName}: ${PluginVersions.label(extension.version)} → ${PluginVersions.label(updated.version)}"
+                                }
+                            }) { Text("Update") }
+                            TextButton(enabled = !busy, onClick = { update = extension; picker.launch(arrayOf("*/*")) }) { Text("Update ZIP") }
+                            TextButton(enabled = !busy && extension.isEnabled, onClick = { runOperation { manager.reload(extension.id); null } }) { Text("Reload") }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (exporting == extension.id) Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) }
+                            else IconButton(enabled = exporting == null, modifier = Modifier.size(36.dp), onClick = {
+                                scope.launch {
+                                    exporting = extension.id; error = null
+                                    runCatching {
+                                        val zip = manager.exportZip(extension.id)
+                                        try { saveToDownloads(context, zip, "application/zip") } finally { zip.parentFile?.deleteRecursively() }
+                                    }.onFailure { error = "Could not zip ${extension.folderName}: ${it.message}" }
+                                    exporting = null
+                                }
+                            }) { Icon(Icons.Outlined.Download, "Download as ZIP", modifier = Modifier.size(18.dp)) }
+                            IconButton(enabled = !busy, modifier = Modifier.size(36.dp), onClick = { removing = extension; deleteData = false }) { Icon(Icons.Outlined.Delete, "Remove", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp)) }
+                        }
                     }
                 }
             }

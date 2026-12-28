@@ -19,6 +19,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.example.gemini.data.live.DeterministicVoiceCommand
+import com.example.gemini.data.live.VoiceCommandAction
 import com.example.gemini.data.preferences.AuthPreferences
 import exa.language_server_pb.Model
 import exa.remote_agent_proxy_pb.VoiceClientMessage
@@ -138,6 +140,12 @@ object AgyVoiceCall {
     val conversationMoved: SharedFlow<String> = _conversationMoved.asSharedFlow()
 
     private val lineKeys = AtomicLong(0)
+    private val localLineSeq = AtomicLong(0)
+
+    @Volatile private var localTts: android.speech.tts.TextToSpeech? = null
+    @Volatile private var localTtsReady: Boolean = false
+    @Volatile private var lastLocalHandledText: String = ""
+    @Volatile private var lastLocalHandledAtMs: Long = 0L
 
     @Volatile private var session: Session? = null
     private var lastStart: Pair<String, suspend () -> Pair<String, Int>>? = null
@@ -586,8 +594,10 @@ object AgyVoiceCall {
         val event = m.event
         when {
             audio != null -> {
-                s.voiceStarted = true
-                s.player.enqueueVoice24k(audio.toByteArray())
+                if (!s.suppressAgentUntilNextUser) {
+                    s.voiceStarted = true
+                    s.player.enqueueVoice24k(audio.toByteArray())
+                }
             }
             m.clear_audio != null -> {
                 if (_state.value.agentSpeaking) note(s, "The voice stopped: you talked over it")
@@ -598,8 +608,10 @@ object AgyVoiceCall {
                 onUserSpeech(speech)
             }
             transcript != null -> {
-                if (SystemClock.elapsedRealtime() - s.lastAgentChunkAt > 1500) note(s, "The voice answers")
-                onVoiceTranscript(s, transcript)
+                if (!s.suppressAgentUntilNextUser) {
+                    if (SystemClock.elapsedRealtime() - s.lastAgentChunkAt > 1500) note(s, "The voice answers")
+                    onVoiceTranscript(s, transcript)
+                }
             }
             status != null -> onStatus(s, status)
             event != null -> {
@@ -690,6 +702,10 @@ object AgyVoiceCall {
 
     private fun onUserSpeech(us: VoiceServerMessage.UserSpeech) {
         val text = us.text.trim()
+        val s = session
+        if (s != null && !us.interim && text.isNotBlank()) {
+            s.suppressAgentUntilNextUser = false
+        }
         _state.update { st ->
             val idx = if (us.seq > 0) st.lines.indexOfLast { it.role == Role.USER && it.seq == us.seq }
             else st.lines.indexOfLast { it.role == Role.USER && it.interim }
@@ -701,6 +717,123 @@ object AgyVoiceCall {
                 else -> st.lines + Line(lineKeys.incrementAndGet(), Role.USER, us.seq, text, us.interim)
             }
             st.copy(lines = lines.takeLast(80), userSpeaking = us.interim && text.isNotBlank())
+        }
+        if (!us.interim && text.isNotBlank()) {
+            maybeHandleLocalUtterance(text)
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------------ local call command bridge
+    // Calling mode can now run the same local commands/tools as API Live Voice Mode (model/agent switch, new chat + send,
+    // device/app/camera/map/WhatsApp controls) and switch back to Normal Voice Mode.
+
+    internal fun maybeHandleLocalUtterance(text: String) {
+        val s = session ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (text.equals(lastLocalHandledText, ignoreCase = true) && now - lastLocalHandledAtMs < 2500L) return
+        lastLocalHandledText = text
+        lastLocalHandledAtMs = now
+        // Suppress the hub agent's answer immediately so it cannot talk over a locally handled command.
+        s.suppressAgentUntilNextUser = true
+        scope.launch {
+            val action = DeterministicVoiceCommand.classify(text)
+            when (action) {
+                VoiceCommandAction.MUTE_MIC -> {
+                    _state.update { it.copy(muted = true) }
+                    return@launch
+                }
+                VoiceCommandAction.UNMUTE_MIC -> {
+                    _state.update { it.copy(muted = false) }
+                    return@launch
+                }
+                VoiceCommandAction.END_VOICE_SESSION -> {
+                    end()
+                    return@launch
+                }
+                else -> Unit
+            }
+            val res = runCatching {
+                com.example.gemini.data.live.AuraLiveVoiceManager.handleCallingModeUtterance(text, s.app)
+            }.getOrElse { e ->
+                Log.w(TAG, "Local call command bridge failed: ${e.message}")
+                s.suppressAgentUntilNextUser = false
+                return@launch
+            }
+            if (!res.handled) {
+                // General conversation: let the hub agent answer this turn normally.
+                s.suppressAgentUntilNextUser = false
+                return@launch
+            }
+            s.suppressAgentUntilNextUser = true
+            s.player.clear()
+            if (res.switchToNormalVoiceMode) {
+                switchCallToNormalVoiceMode(s)
+                return@launch
+            }
+            if (res.reply.isNotBlank()) {
+                appendLocalAgentLine(res.reply)
+                if (res.speakLocally) speakLocal(res.reply)
+            }
+        }
+    }
+
+    private fun appendLocalAgentLine(text: String) {
+        _state.update { st ->
+            val line = Line(
+                lineKeys.incrementAndGet(),
+                Role.AGENT,
+                localLineSeq.incrementAndGet().toInt(),
+                text,
+                interim = false
+            )
+            st.copy(lines = (st.lines + line).takeLast(80), agentSpeaking = false)
+        }
+    }
+
+    private fun speakLocal(text: String) {
+        val app = session?.app ?: return
+        scope.launch {
+            val tts = withContext(Dispatchers.Main) {
+                localTts ?: runCatching {
+                    android.speech.tts.TextToSpeech(app) { status ->
+                        localTtsReady = status == android.speech.tts.TextToSpeech.SUCCESS
+                    }
+                }.getOrNull()?.also { localTts = it }
+            }
+            var waited = 0
+            while (!localTtsReady && waited < 1800) {
+                delay(60)
+                waited += 60
+            }
+            if (!localTtsReady || localTts == null) return@launch
+            withContext(Dispatchers.Main) {
+                val langTag = AgyVoicePreferences.language.value
+                if (langTag.isNotBlank() && langTag != AgyVoicePreferences.LANGUAGE_AUTO) {
+                    runCatching { tts?.setLanguage(java.util.Locale.forLanguageTag(langTag)) }
+                }
+                runCatching {
+                    localTts?.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, "aura-call-${System.nanoTime()}")
+                }
+            }
+        }
+    }
+
+    private fun switchCallToNormalVoiceMode(s: Session) {
+        val app = s.app
+        note(s, "Switching to Normal Voice Mode")
+        _state.update { it.copy(statusText = "Switching to Normal Voice Mode…") }
+        end()
+        scope.launch {
+            val deadline = SystemClock.elapsedRealtime() + 2400L
+            while (SystemClock.elapsedRealtime() < deadline && (session === s || _state.value.active)) {
+                delay(60)
+            }
+            delay(120)
+            withContext(Dispatchers.Main) {
+                _state.value = State()
+                android.widget.Toast.makeText(app, "Normal voice mode on", android.widget.Toast.LENGTH_SHORT).show()
+                com.example.gemini.data.live.AuraLiveVoiceManager.startSession(app, skipEnrollmentCheck = true)
+            }
         }
     }
 
@@ -804,7 +937,9 @@ object AgyVoiceCall {
             s.framesIn++
             s.lastFrame = "audio"
             s.lastAgentChunkAt = SystemClock.elapsedRealtime()
-            s.player.enqueueVoice24k(bytes.toByteArray())
+            if (!s.suppressAgentUntilNextUser) {
+                s.player.enqueueVoice24k(bytes.toByteArray())
+            }
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {
@@ -852,6 +987,8 @@ object AgyVoiceCall {
                     val delta = obj.optBoolean("delta", false)
                     val isFinal = obj.optBoolean("final", false)
                     if (txt.isEmpty()) return
+                    if (role == Role.AGENT && s.suppressAgentUntilNextUser) return
+                    if (role == Role.USER && isFinal) s.suppressAgentUntilNextUser = false
                     _state.update { cur ->
                         val list = cur.lines.toMutableList()
                         val last = list.lastOrNull()
@@ -861,6 +998,11 @@ object AgyVoiceCall {
                             list.add(Line(lineKeys.incrementAndGet(), role, ++seqCounter, txt, interim = !isFinal))
                         }
                         cur.copy(lines = list.takeLast(60), userSpeaking = role == Role.USER && !isFinal)
+                    }
+                    if (role == Role.USER && isFinal) {
+                        val fullText = _state.value.lines.lastOrNull { it.role == Role.USER }?.text?.trim()
+                            .orEmpty().ifBlank { txt }
+                        AgyVoiceCall.maybeHandleLocalUtterance(fullText)
                     }
                 }
                 "interrupt" -> {
@@ -941,6 +1083,7 @@ object AgyVoiceCall {
         @Volatile var micRunning = false
         @Volatile var closeReason: String? = null
         @Volatile var lastAgentChunkAt = 0L
+        @Volatile var suppressAgentUntilNextUser = false
         // for the failure details (AgyVoiceDiagnostics)
         @Volatile var lastFailure: Throwable? = null
         @Volatile var handshake: String? = null

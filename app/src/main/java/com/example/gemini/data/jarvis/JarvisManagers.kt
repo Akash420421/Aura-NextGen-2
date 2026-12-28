@@ -307,7 +307,7 @@ object JarvisManagers {
             append("<mission_brief manager_id=\"$key\">\n")
             val mi = m.mission
             if (mi.isEmpty) {
-                append("mission: none yet. For any job with more than one step call jarvis_mission_set first (goal, done_when, steps).\n")
+                append("mission: none yet. For any job with more than one step FIRST create a plan/mind-map with jarvis_mission_set (goal, done_when, steps), then execute, verify, and only after verification say \"Kaam ho gaya\".\n")
             } else {
                 append("mission: ${mi.goal}\n")
                 append("status: ${mi.status}")

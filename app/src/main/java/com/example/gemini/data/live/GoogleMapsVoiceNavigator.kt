@@ -1,10 +1,15 @@
 package com.example.gemini.data.live
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.example.gemini.data.jarvis.JarvisPreferences
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -47,7 +52,8 @@ object GoogleMapsVoiceNavigator {
         val steps: List<RouteStep>,
         val distanceText: String,
         val durationText: String,
-        val mapUrl: String
+        val mapUrl: String,
+        val path: List<LatLng> = emptyList()
     ) {
         @Volatile var currentStepIndex: Int = 0
         @Volatile var lastAnnouncedAtMs: Long = 0L
@@ -73,8 +79,8 @@ object GoogleMapsVoiceNavigator {
     }
 
     fun isConfigured(context: Context): Boolean {
-        runCatching { JarvisPreferences.init(context) }
-        return JarvisPreferences.mapsApiKey.value.isNotBlank()
+        // OpenStreetMap (Nominatim + OSRM) fallback works without any API key.
+        return true
     }
 
     private fun apiKey(context: Context): String {
@@ -82,10 +88,11 @@ object GoogleMapsVoiceNavigator {
         return JarvisPreferences.mapsApiKey.value.trim()
     }
 
-    private fun httpGetJson(url: String): JSONObject {
+    private fun httpGetString(url: String): String {
         val request = Request.Builder()
             .url(url)
-            .header("User-Agent", "AuraVoiceMode/1.0")
+            .header("User-Agent", "AuraVoiceMode/1.0 (Android; OpenStreetMap navigation fallback)")
+            .header("Accept", "application/json")
             .get()
             .build()
         client.newCall(request).execute().use { resp ->
@@ -93,27 +100,96 @@ object GoogleMapsVoiceNavigator {
             if (!resp.isSuccessful) {
                 throw IllegalStateException("HTTP ${resp.code}: ${body.take(160)}")
             }
-            return JSONObject(body)
+            return body
         }
     }
+
+    private fun httpGetJson(url: String): JSONObject = JSONObject(httpGetString(url))
 
     private fun formatLatLng(p: LatLng): String =
         String.format(Locale.US, "%.6f,%.6f", p.lat, p.lng)
 
+    @Volatile
+    private var liveLocation: LatLng? = null
+    @Volatile
+    private var liveLocationAtMs: Long = 0L
+    private var locationManagerRef: LocationManager? = null
+    private var locationListenerRef: LocationListener? = null
+
+    /** Starts live GPS/network location updates for turn-by-turn tracking. No-op without location permission. */
     @SuppressLint("MissingPermission")
-    fun currentLocation(context: Context): LatLng? = runCatching {
+    fun startLiveTracking(context: Context) {
+        if (locationListenerRef != null) return
         val app = context.applicationContext
-        val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return null
-        val providers = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-            LocationManager.PASSIVE_PROVIDER
-        )
-        val best = providers.mapNotNull { p ->
-            runCatching { lm.getLastKnownLocation(p) }.getOrNull()
-        }.maxByOrNull { it.time } ?: return null
-        LatLng(best.latitude, best.longitude)
-    }.getOrNull()
+        val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
+        val fine = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(app, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return
+        val providers = mutableListOf<String>()
+        if (fine && runCatching { lm.isProviderEnabled(LocationManager.GPS_PROVIDER) }.getOrDefault(false)) {
+            providers.add(LocationManager.GPS_PROVIDER)
+        }
+        if (coarse && runCatching { lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) }.getOrDefault(false)) {
+            providers.add(LocationManager.NETWORK_PROVIDER)
+        }
+        if (runCatching { lm.isProviderEnabled(LocationManager.PASSIVE_PROVIDER) }.getOrDefault(false)) {
+            providers.add(LocationManager.PASSIVE_PROVIDER)
+        }
+        if (providers.isEmpty()) return
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                liveLocation = LatLng(location.latitude, location.longitude)
+                liveLocationAtMs = if (location.time > 0L) location.time else System.currentTimeMillis()
+            }
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) {}
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+        }
+        try {
+            for (p in providers) {
+                lm.requestLocationUpdates(p, 1500L, 4f, listener, android.os.Looper.getMainLooper())
+            }
+            locationManagerRef = lm
+            locationListenerRef = listener
+            val seed = providers.mapNotNull { p -> runCatching { lm.getLastKnownLocation(p) }.getOrNull() }.maxByOrNull { it.time }
+            if (seed != null) {
+                liveLocation = LatLng(seed.latitude, seed.longitude)
+                liveLocationAtMs = if (seed.time > 0L) seed.time else System.currentTimeMillis()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "startLiveTracking failed: ${t.message}")
+        }
+    }
+
+    fun stopLiveTracking() {
+        val lm = locationManagerRef
+        val listener = locationListenerRef
+        if (lm != null && listener != null) {
+            runCatching { lm.removeUpdates(listener) }
+        }
+        locationManagerRef = null
+        locationListenerRef = null
+    }
+
+    @SuppressLint("MissingPermission")
+    fun currentLocation(context: Context): LatLng? {
+        val live = liveLocation
+        val liveFresh = live != null && (liveLocationAtMs <= 0L || System.currentTimeMillis() - liveLocationAtMs <= 30_000L)
+        if (liveFresh) return live
+        return runCatching {
+            val app = context.applicationContext
+            val lm = app.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return@runCatching live
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            val best = providers.mapNotNull { p ->
+                runCatching { lm.getLastKnownLocation(p) }.getOrNull()
+            }.maxByOrNull { it.time } ?: return@runCatching live
+            LatLng(best.latitude, best.longitude)
+        }.getOrNull()
+    }
 
     private fun stripHtml(raw: String): String {
         if (raw.isBlank()) return ""
@@ -132,13 +208,13 @@ object GoogleMapsVoiceNavigator {
         JSONObject().put(key, "error").put("message", message)
 
     private fun missingKeyMessage(): String =
-        "Google Maps API key is not configured. Ask the user to open Settings → Aura Voice & Speech → Gemini Live API and enter their Google Maps API key (Places + Directions enabled)."
+        "Google Maps API key is not configured, and the OpenStreetMap fallback is currently unavailable. Ask the user to check internet or add a Google Maps API key in Settings → Aura Voice & Speech → Gemini Live API."
 
     fun searchPlaces(context: Context, query: String, limit: Int = 3): JSONObject {
         val cleanQuery = query.trim()
         if (cleanQuery.isBlank()) return errorResult("Search query cannot be empty.")
         val key = apiKey(context)
-        if (key.isBlank()) return errorResult(missingKeyMessage(), "error")
+        if (key.isBlank()) return searchPlacesOsm(context, cleanQuery, limit)
         val origin = currentLocation(context)
         return try {
             val url = buildString {
@@ -155,6 +231,8 @@ object GoogleMapsVoiceNavigator {
             val apiStatus = json.optString("status")
             if (apiStatus != "OK" && apiStatus != "ZERO_RESULTS") {
                 val err = json.optString("error_message").ifBlank { apiStatus }
+                val fallback = searchPlacesOsm(context, cleanQuery, limit)
+                if (fallback.optString("status") == "success") return fallback
                 return errorResult("Google Maps search failed: $err")
             }
             val results = json.optJSONArray("results") ?: JSONArray()
@@ -182,15 +260,19 @@ object GoogleMapsVoiceNavigator {
                     put("place_id", placeId)
                     rating?.let { put("rating", it) }
                     put("map_url", mapsUrl)
+                    put("source", "google")
                 })
             }
             if (places.length() == 0) {
+                val fallback = searchPlacesOsm(context, cleanQuery, limit)
+                if (fallback.optString("status") == "success") return fallback
                 return errorResult("No place found for '$cleanQuery'.")
             }
             val top = places.getJSONObject(0)
             val nearNote = origin?.let { " near ${formatLatLng(it)}" } ?: ""
             JSONObject().apply {
                 put("status", "success")
+                put("source", "google")
                 put("places", places)
                 put("origin", origin?.let { formatLatLng(it) } ?: "")
                 put("map_url", top.optString("map_url"))
@@ -202,13 +284,333 @@ object GoogleMapsVoiceNavigator {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "searchPlaces failed: ${t.message}", t)
+            val fallback = searchPlacesOsm(context, cleanQuery, limit)
+            if (fallback.optString("status") == "success") return fallback
             errorResult("Google Maps search failed: ${t.message ?: "network error"}")
+        }
+    }
+
+    private fun osmAddress(obj: JSONObject): String {
+        val display = obj.optString("display_name").trim()
+        if (display.isNotBlank()) return display
+        val addr = obj.optJSONObject("address")
+        if (addr != null) {
+            val parts = listOf(
+                addr.optString("road"),
+                addr.optString("suburb"),
+                addr.optString("city"),
+                addr.optString("state"),
+                addr.optString("postcode")
+            ).filter { it.isNotBlank() }
+            if (parts.isNotEmpty()) return parts.joinToString(", ")
+        }
+        return obj.optString("name").trim()
+    }
+
+    private fun searchPlacesOsm(context: Context, cleanQuery: String, limit: Int): JSONObject {
+        return try {
+            val url = buildString {
+                append("https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=")
+                append(limit.coerceIn(1, 5))
+                append("&q=")
+                append(Uri.encode(cleanQuery))
+            }
+            val arr = JSONArray(httpGetString(url))
+            val places = JSONArray()
+            val origin = currentLocation(context)
+            for (i in 0 until min(arr.length(), limit)) {
+                val r = arr.optJSONObject(i) ?: continue
+                val lat = r.optString("lat").toDoubleOrNull() ?: continue
+                val lng = r.optString("lon").toDoubleOrNull() ?: continue
+                val display = r.optString("display_name").trim()
+                val name = r.optString("name").trim().ifBlank { display.substringBefore(",").trim() }
+                val address = display.ifBlank { name }
+                val osmType = r.optString("osm_type").trim()
+                val osmId = r.optString("osm_id").trim()
+                val placeId = if (osmId.isNotBlank()) "${osmType.ifBlank { "osm" }}:$osmId" else ""
+                val mapUrl = "https://www.openstreetmap.org/?mlat=$lat&mlon=$lng#map=16/$lat/$lng"
+                places.put(JSONObject().apply {
+                    put("name", name)
+                    put("address", address)
+                    put("lat", lat)
+                    put("lng", lng)
+                    put("place_id", placeId)
+                    put("map_url", mapUrl)
+                    put("source", "osm")
+                })
+            }
+            if (places.length() == 0) {
+                return errorResult("No place found for '$cleanQuery'.")
+            }
+            val top = places.getJSONObject(0)
+            val nearNote = origin?.let { " near ${formatLatLng(it)}" } ?: ""
+            JSONObject().apply {
+                put("status", "success")
+                put("source", "osm")
+                put("places", places)
+                put("origin", origin?.let { formatLatLng(it) } ?: "")
+                put("map_url", top.optString("map_url"))
+                put(
+                    "message",
+                    "Found ${places.length()} result(s) for '$cleanQuery'$nearNote (OpenStreetMap). Top result: ${top.optString("name")} — ${top.optString("address")}"
+                )
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "searchPlacesOsm failed: ${t.message}", t)
+            errorResult("OpenStreetMap search failed: ${t.message ?: "network error"}")
+        }
+    }
+
+    /** Nominatim geocode fallback: returns (lat/lng, display label). */
+    private fun geocodeOsm(query: String): Pair<LatLng, String>? {
+        val clean = query.trim()
+        if (clean.isBlank()) return null
+        return try {
+            val url = buildString {
+                append("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q=")
+                append(Uri.encode(clean))
+            }
+            val arr = JSONArray(httpGetString(url))
+            val first = arr.optJSONObject(0) ?: return null
+            val lat = first.optString("lat").toDoubleOrNull() ?: return null
+            val lng = first.optString("lon").toDoubleOrNull() ?: return null
+            val label = first.optString("display_name").trim().ifBlank { clean }
+            LatLng(lat, lng) to label
+        } catch (t: Throwable) {
+            Log.w(TAG, "geocodeOsm failed for '$clean': ${t.message}")
+            null
+        }
+    }
+
+    private fun formatDistance(meters: Double): String {
+        return if (meters >= 1000.0) {
+            String.format(Locale.US, "%.1f km", meters / 1000.0)
+        } else {
+            "${meters.coerceAtLeast(0.0).toInt()} m"
+        }
+    }
+
+    private fun formatDuration(seconds: Double): String {
+        val totalMin = (seconds / 60.0).coerceAtLeast(0.0).toInt()
+        return if (totalMin >= 60) "${totalMin / 60} h ${totalMin % 60} min" else "$totalMin min"
+    }
+
+    private fun osrmInstruction(step: JSONObject): String {
+        val maneuver = step.optJSONObject("maneuver")
+        val type = maneuver?.optString("type").orEmpty().lowercase(Locale.ROOT)
+        val modifier = maneuver?.optString("modifier").orEmpty().lowercase(Locale.ROOT)
+        val road = step.optString("name").trim().ifBlank { step.optString("ref").trim() }
+        val onRoad = if (road.isNotBlank()) " on $road" else ""
+        val dir = when (modifier) {
+            "left", "slight left", "sharp left" -> "left"
+            "right", "slight right", "sharp right" -> "right"
+            "straight", "uturn" -> modifier
+            else -> ""
+        }
+        return when (type) {
+            "depart" -> if (road.isNotBlank()) "Start$onRoad" else "Start"
+            "arrive" -> "Arrive at destination"
+            "turn", "end of road", "new name", "continue", "merge", "fork", "roundabout", "rotary" -> {
+                when {
+                    type == "roundabout" || type == "rotary" -> "Take the roundabout$onRoad"
+                    type == "fork" && dir.isNotBlank() -> "Keep $dir$onRoad"
+                    dir.isNotBlank() && dir != "straight" -> "Turn $dir$onRoad"
+                    else -> if (road.isNotBlank()) "Continue on $road" else "Continue straight"
+                }
+            }
+            "on ramp", "off ramp" -> "Take the ramp$onRoad"
+            else -> if (road.isNotBlank()) "Continue on $road" else "Continue"
+        }
+    }
+
+    private fun buildDirectionsOsm(
+        context: Context,
+        destination: String,
+        destinationLatLng: LatLng?,
+        originQuery: String,
+        mode: String,
+        label: String
+    ): JSONObject {
+        val originPoint = if (originQuery.isBlank()) currentLocation(context) else null
+        val resolvedOrigin: LatLng = when {
+            originPoint != null -> originPoint
+            originQuery.isNotBlank() -> geocodeOsm(originQuery)?.first
+            else -> null
+        } ?: return errorResult(
+            "Current location unavailable and no origin was given. Enable location or say the starting place."
+        )
+        val resolvedDest: LatLng = when {
+            destinationLatLng != null -> destinationLatLng
+            destination.isNotBlank() -> geocodeOsm(destination)?.first
+            else -> null
+        } ?: return errorResult("Destination '$label' locate nahi ho paaya. Place name clear bolo ya Google Maps API key add karo.")
+        val profile = when (mode) {
+            "walking" -> "foot"
+            "bicycling" -> "bike"
+            else -> "driving"
+        }
+        return try {
+            val coords = String.format(Locale.US, "%.6f,%.6f", resolvedOrigin.lng, resolvedOrigin.lat) + ";" +
+                String.format(Locale.US, "%.6f,%.6f", resolvedDest.lng, resolvedDest.lat)
+            val query = "?overview=full&geometries=geojson&steps=true&alternatives=false"
+            val urls = when (profile) {
+                "foot" -> listOf(
+                    "https://routing.openstreetmap.de/routed-foot/route/v1/foot/$coords$query",
+                    "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                )
+                "bike" -> listOf(
+                    "https://routing.openstreetmap.de/routed-bike/route/v1/bike/$coords$query",
+                    "https://router.project-osrm.org/route/v1/driving/$coords$query"
+                )
+                else -> listOf("https://router.project-osrm.org/route/v1/driving/$coords$query")
+            }
+            var json: JSONObject? = null
+            var lastError: String? = null
+            for (url in urls) {
+                val attempt = runCatching { httpGetJson(url) }.getOrElse { e ->
+                    lastError = e.message ?: "network error"
+                    null
+                } ?: continue
+                if (attempt.optString("code") == "Ok") {
+                    json = attempt
+                    break
+                }
+                lastError = attempt.optString("message").ifBlank { attempt.optString("code") }
+            }
+            val routeJson = json ?: return errorResult("OpenStreetMap directions failed: ${lastError ?: "network error"}")
+            val routes = routeJson.optJSONArray("routes") ?: JSONArray()
+            val route = routes.optJSONObject(0) ?: return errorResult("No route found to '$label' (OpenStreetMap).")
+            val totalMeters = route.optDouble("distance", 0.0)
+            val totalSeconds = route.optDouble("duration", 0.0)
+            val distanceText = formatDistance(totalMeters)
+            val durationText = formatDuration(totalSeconds)
+            val legs = route.optJSONArray("legs") ?: JSONArray()
+            val leg = legs.optJSONObject(0) ?: return errorResult("No route legs found to '$label' (OpenStreetMap).")
+            val stepsJson = leg.optJSONArray("steps") ?: JSONArray()
+            val steps = mutableListOf<RouteStep>()
+            val turnList = JSONArray()
+            var cursor = resolvedOrigin
+            for (i in 0 until stepsJson.length()) {
+                val s = stepsJson.optJSONObject(i) ?: continue
+                val stepDist = s.optDouble("distance", 0.0)
+                val instruction = osrmInstruction(s)
+                val maneuver = s.optJSONObject("maneuver")?.optString("type").orEmpty()
+                val geom = s.optJSONObject("geometry")?.optJSONArray("coordinates")
+                val start: LatLng
+                val end: LatLng
+                if (geom != null && geom.length() > 0) {
+                    val c0 = geom.optJSONArray(0)
+                    val c1 = geom.optJSONArray(geom.length() - 1)
+                    start = if (c0 != null && c0.length() >= 2) LatLng(c0.optDouble(1), c0.optDouble(0)) else cursor
+                    end = if (c1 != null && c1.length() >= 2) LatLng(c1.optDouble(1), c1.optDouble(0)) else cursor
+                } else {
+                    val locArr = s.optJSONObject("maneuver")?.optJSONArray("location")
+                    val p = if (locArr != null && locArr.length() >= 2) LatLng(locArr.optDouble(1), locArr.optDouble(0)) else cursor
+                    start = p
+                    end = p
+                }
+                val distText = formatDistance(stepDist)
+                steps += RouteStep(
+                    instruction = instruction,
+                    distanceText = distText,
+                    maneuver = maneuver,
+                    start = start,
+                    end = end
+                )
+                turnList.put(JSONObject().apply {
+                    put("step", i + 1)
+                    put("instruction", instruction)
+                    put("distance", distText)
+                    if (maneuver.isNotBlank()) put("maneuver", maneuver)
+                })
+                cursor = end
+            }
+            if (steps.isEmpty()) {
+                steps += RouteStep(
+                    instruction = "Continue to ${label.ifBlank { "destination" }}",
+                    distanceText = distanceText,
+                    maneuver = "depart",
+                    start = resolvedOrigin,
+                    end = resolvedDest
+                )
+                turnList.put(JSONObject().apply {
+                    put("step", 1)
+                    put("instruction", steps.first().instruction)
+                    put("distance", distanceText)
+                    put("maneuver", "depart")
+                })
+            }
+            val path = mutableListOf<LatLng>()
+            val routeCoords = route.optJSONObject("geometry")?.optJSONArray("coordinates")
+            if (routeCoords != null) {
+                for (i in 0 until routeCoords.length()) {
+                    val pair = routeCoords.optJSONArray(i) ?: continue
+                    if (pair.length() >= 2) {
+                        path += LatLng(pair.optDouble(1), pair.optDouble(0))
+                    }
+                }
+            }
+            val endLat = destinationLatLng?.lat ?: cursor.lat
+            val endLng = destinationLatLng?.lng ?: cursor.lng
+            val destLabel = if (label.isNotBlank()) label else destination.ifBlank { "destination" }
+            val mapEngine = when (profile) {
+                "foot" -> "foot"
+                "bike" -> "bike"
+                else -> "car"
+            }
+            val mapUrl = buildString {
+                append("https://www.openstreetmap.org/directions?engine=fossgis_osrm_")
+                append(mapEngine)
+                append("&route=")
+                append(String.format(Locale.US, "%.6f,%.6f", resolvedOrigin.lat, resolvedOrigin.lng))
+                append("%3B")
+                append(String.format(Locale.US, "%.6f,%.6f", resolvedDest.lat, resolvedDest.lng))
+            }
+            val active = ActiveRoute(
+                destinationLabel = destLabel,
+                destinationLat = endLat,
+                destinationLng = endLng,
+                mode = mode,
+                steps = steps,
+                distanceText = distanceText,
+                durationText = durationText,
+                mapUrl = mapUrl,
+                path = path
+            )
+            active.lastAnnouncedAtMs = System.currentTimeMillis()
+            activeRoute = active
+            startLiveTracking(context)
+            val first = steps.first()
+            val firstVoice = buildString {
+                append("Pehle ").append(first.distanceText.ifBlank { "thodi door" }).append(": ")
+                append(first.instruction.ifBlank { "seedha chalein" })
+            }
+            JSONObject().apply {
+                put("status", "success")
+                put("source", "osm")
+                put("destination", active.destinationLabel)
+                put("distance", distanceText)
+                put("duration", durationText)
+                put("mode", mode)
+                put("steps", turnList)
+                put("total_steps", steps.size)
+                put("map_url", mapUrl)
+                put("first_instruction", firstVoice)
+                put(
+                    "message",
+                    "Route ready to ${active.destinationLabel} ($distanceText, $durationText) via OpenStreetMap. $firstVoice. Map route opened in Aura's in-app browser."
+                )
+            }
+        } catch (t: Throwable) {
+            Log.e(TAG, "buildDirectionsOsm failed: ${t.message}", t)
+            errorResult("OpenStreetMap directions failed: ${t.message ?: "network error"}")
         }
     }
 
     /**
      * Fetches driving/walking/transit directions and stores the active route for turn-by-turn updates.
-     * If destinationLat/Lng are absent, destination string is passed to Directions API directly.
+     * Uses Google Directions when an API key is configured, and automatically falls back to open-source
+     * OpenStreetMap Nominatim + OSRM routing when the key is missing or Google fails.
      */
     fun buildDirections(
         context: Context,
@@ -220,20 +622,35 @@ object GoogleMapsVoiceNavigator {
         destinationLabel: String = ""
     ): JSONObject {
         val key = apiKey(context)
-        if (key.isBlank()) return errorResult(missingKeyMessage(), "error")
         val mode = when (modeRaw.trim().lowercase(Locale.ROOT)) {
             "walk", "walking", "pedestrian", "paidal" -> "walking"
             "bicycle", "bicycling", "cycle" -> "bicycling"
             "transit", "bus", "train", "metro" -> "transit"
             else -> "driving"
         }
+        val fallbackLabel = destinationLabel.ifBlank {
+            when {
+                destination.isNotBlank() -> destination.trim()
+                destinationLatLng != null -> formatLatLng(destinationLatLng)
+                else -> "destination"
+            }
+        }
+        if (key.isBlank()) {
+            return buildDirectionsOsm(
+                context = context,
+                destination = destination,
+                destinationLatLng = destinationLatLng,
+                originQuery = originQuery,
+                mode = mode,
+                label = fallbackLabel
+            )
+        }
         val originPoint = if (originQuery.isBlank()) currentLocation(context) else null
         val originParam = when {
             originQuery.isNotBlank() -> originQuery.trim()
             originPoint != null -> formatLatLng(originPoint)
             else -> return errorResult(
-                "Current location unavailable and no origin was given. Enable location or say the starting place.",
-                "error"
+                "Current location unavailable and no origin was given. Enable location or say the starting place."
             )
         }
         val destinationParam = when {
@@ -263,12 +680,33 @@ object GoogleMapsVoiceNavigator {
             val apiStatus = json.optString("status")
             if (apiStatus != "OK") {
                 val err = json.optString("error_message").ifBlank { apiStatus }
+                val fallback = buildDirectionsOsm(
+                    context = context,
+                    destination = destination,
+                    destinationLatLng = destinationLatLng,
+                    originQuery = originQuery,
+                    mode = mode,
+                    label = fallbackLabel
+                )
+                if (fallback.optString("status") == "success") return fallback
+                val osmErr = fallback.optString("message").trim()
+                if (osmErr.isNotBlank()) {
+                    return errorResult("$osmErr (Google Directions fallback: $err)")
+                }
                 return errorResult("Directions failed: $err")
             }
             val routes = json.optJSONArray("routes") ?: JSONArray()
-            val route = routes.optJSONObject(0) ?: return errorResult("No route found to '$label'.")
+            val route = routes.optJSONObject(0)
+                ?: return buildDirectionsOsm(
+                    context, destination, destinationLatLng, originQuery, mode, fallbackLabel
+                ).takeIf { it.optString("status") == "success" }
+                    ?: errorResult("No route found to '$label'.")
             val legs = route.optJSONArray("legs") ?: JSONArray()
-            val leg = legs.optJSONObject(0) ?: return errorResult("No route legs found to '$label'.")
+            val leg = legs.optJSONObject(0)
+                ?: return buildDirectionsOsm(
+                    context, destination, destinationLatLng, originQuery, mode, fallbackLabel
+                ).takeIf { it.optString("status") == "success" }
+                    ?: errorResult("No route legs found to '$label'.")
             val distanceText = leg.optJSONObject("distance")?.optString("text").orEmpty()
             val durationText = leg.optJSONObject("duration")?.optString("text").orEmpty()
             val endAddress = leg.optString("end_address").trim()
@@ -299,7 +737,12 @@ object GoogleMapsVoiceNavigator {
                     if (maneuver.isNotBlank()) put("maneuver", maneuver)
                 })
             }
-            if (steps.isEmpty()) return errorResult("Directions returned no usable steps for '$label'.")
+            if (steps.isEmpty()) {
+                return buildDirectionsOsm(
+                    context, destination, destinationLatLng, originQuery, mode, fallbackLabel
+                ).takeIf { it.optString("status") == "success" }
+                    ?: errorResult("Directions returned no usable steps for '$label'.")
+            }
 
             val originEncoded = if (originPoint != null && originQuery.isBlank()) {
                 formatLatLng(originPoint)
@@ -321,6 +764,11 @@ object GoogleMapsVoiceNavigator {
                 append("&travelmode=").append(mode)
                 append("&dir_action=navigate")
             }
+            val path = mutableListOf<LatLng>()
+            val overviewPolyline = route.optJSONObject("overview_polyline")?.optString("points").orEmpty()
+            if (overviewPolyline.isNotBlank()) {
+                runCatching { decodePolyline(overviewPolyline) }.getOrNull()?.let { path.addAll(it) }
+            }
             val lastEnd = steps.last().end
             val active = ActiveRoute(
                 destinationLabel = if (label.isNotBlank()) label else endAddress.ifBlank { "destination" },
@@ -330,10 +778,12 @@ object GoogleMapsVoiceNavigator {
                 steps = steps,
                 distanceText = distanceText,
                 durationText = durationText,
-                mapUrl = mapUrl
+                mapUrl = mapUrl,
+                path = path
             )
             active.lastAnnouncedAtMs = System.currentTimeMillis()
             activeRoute = active
+            startLiveTracking(context)
 
             val first = steps.first()
             val firstVoice = buildString {
@@ -342,6 +792,7 @@ object GoogleMapsVoiceNavigator {
             }
             JSONObject().apply {
                 put("status", "success")
+                put("source", "google")
                 put("destination", active.destinationLabel)
                 put("end_address", endAddress)
                 put("distance", distanceText)
@@ -358,8 +809,51 @@ object GoogleMapsVoiceNavigator {
             }
         } catch (t: Throwable) {
             Log.e(TAG, "buildDirections failed: ${t.message}", t)
+            val fallback = runCatching {
+                buildDirectionsOsm(
+                    context = context,
+                    destination = destination,
+                    destinationLatLng = destinationLatLng,
+                    originQuery = originQuery,
+                    mode = mode,
+                    label = fallbackLabel
+                )
+            }.getOrNull()
+            if (fallback != null && fallback.optString("status") == "success") return fallback
             errorResult("Directions failed: ${t.message ?: "network error"}")
         }
+    }
+
+    private fun decodePolyline(encoded: String): List<LatLng> {
+        val poly = ArrayList<LatLng>()
+        var index = 0
+        var lat = 0
+        var lng = 0
+        while (index < encoded.length) {
+            var b: Int
+            var shift = 0
+            var result = 0
+            do {
+                if (index >= encoded.length) break
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f) shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            val dLat = if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+            lat += dLat
+            shift = 0
+            result = 0
+            do {
+                if (index >= encoded.length) break
+                b = encoded[index++].code - 63
+                result = result or ((b and 0x1f) shl shift)
+                shift += 5
+            } while (b >= 0x20)
+            val dLng = if ((result and 1) != 0) (result shr 1).inv() else (result shr 1)
+            lng += dLng
+            poly.add(LatLng(lat / 1E5, lng / 1E5))
+        }
+        return poly
     }
 
     fun followDestinationPlace(context: Context, placeJson: JSONObject, mode: String = "driving"): JSONObject {
@@ -397,6 +891,7 @@ object GoogleMapsVoiceNavigator {
 
     fun stopNavigation(): JSONObject {
         activeRoute = null
+        stopLiveTracking()
         return JSONObject().put("status", "success").put("message", "Navigation stopped and map route closed from turn-by-turn tracking.")
     }
 
@@ -416,6 +911,7 @@ object GoogleMapsVoiceNavigator {
             val distToDest = haversineMeters(loc, LatLng(destLat, destLng))
             if (distToDest <= 45.0) {
                 activeRoute = null
+                stopLiveTracking()
                 route.lastAnnouncedAtMs = now
                 return NavUpdate(
                     instruction = "Aap apni destination '${route.destinationLabel}' ke paas pahunch gaye hain. Navigation complete.",
@@ -446,6 +942,7 @@ object GoogleMapsVoiceNavigator {
 
         if (idx == route.steps.lastIndex && haversineMeters(loc, step.end) <= 45.0) {
             activeRoute = null
+            stopLiveTracking()
             route.lastAnnouncedAtMs = now
             return NavUpdate(
                 instruction = "Aap apni destination '${route.destinationLabel}' ke paas pahunch gaye hain. Navigation complete.",

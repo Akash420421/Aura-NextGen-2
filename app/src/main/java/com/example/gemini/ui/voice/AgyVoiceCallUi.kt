@@ -325,9 +325,7 @@ private fun CallContent(
                 val side = minOf(maxWidth, maxHeight) * 0.88f
                 VoiceOrb(
                     voice = voice, phase = st.phase, muted = st.muted, agentWorking = agentWorking && st.phase == Phase.LIVE,
-                    modifier = Modifier.size(side).clearAndSetSemantics { }.clickable(
-                        interactionSource = remember { MutableInteractionSource() }, indication = null
-                    ) { if (st.phase == Phase.LIVE) AgyVoiceCall.toggleMute() }
+                    modifier = Modifier.size(side).clearAndSetSemantics { }
                 )
             }
 
@@ -559,9 +557,21 @@ private val AudioOutput.icon: ImageVector
  */
 @Composable
 private fun VoiceOrb(voice: AgyVoice, phase: Phase, muted: Boolean, agentWorking: Boolean, modifier: Modifier = Modifier) {
-    val mic by AgyVoiceCall.micLevel.collectAsState()
-    val out by AgyVoiceCall.voiceLevel.collectAsState()
-    OrbCanvas(voice, phase, if (muted) 0f else mic, out, agentWorking, dimmed = muted || phase == Phase.FAILED, modifier = modifier)
+    val st by AgyVoiceCall.state.collectAsState()
+    val livePhase = when {
+        phase == Phase.CONNECTING || phase == Phase.RECONNECTING || phase == Phase.ENDING ->
+            com.example.gemini.data.live.AuraLiveVoiceManager.Phase.THINKING
+        phase != Phase.LIVE -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE
+        muted -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.MUTED
+        st.agentSpeaking -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.SPEAKING
+        agentWorking -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.WORKING
+        else -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.LISTENING
+    }
+    com.example.gemini.ui.components.AuraOrbView(
+        livePhase = livePhase,
+        modifier = modifier,
+        onOrbTapped = { if (st.phase == Phase.LIVE) AgyVoiceCall.toggleMute() }
+    )
 }
 
 /** The orb itself, driven by a microphone level and a voice level (0..1). */
@@ -1020,7 +1030,7 @@ fun AgyVoiceCallPill(agentWorking: Boolean, modifier: Modifier = Modifier) {
         color = Color.White,
         shadowElevation = 5.dp,
         border = HairlineBorder,
-        modifier = modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)
+        modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
     ) {
         Row(
             Modifier
@@ -1195,9 +1205,7 @@ fun AgyVoiceFloatingPanel(
                 ) {
                     VoiceOrb(
                         voice = voice, phase = st.phase, muted = st.muted, agentWorking = agentWorking && st.phase == Phase.LIVE,
-                        modifier = Modifier.size(minOf(maxWidth, maxHeight) * 0.95f).clearAndSetSemantics { }.clickable(
-                            interactionSource = remember { MutableInteractionSource() }, indication = null
-                        ) { if (st.phase == Phase.LIVE) AgyVoiceCall.toggleMute() }
+                        modifier = Modifier.size(minOf(maxWidth, maxHeight) * 0.95f).clearAndSetSemantics { }
                     )
                 }
                 // ---- failure, or the captions

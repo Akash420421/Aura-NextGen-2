@@ -961,6 +961,10 @@ class VoiceSessionController(
                 is BargeInAction.RejectPendingAndResume -> {
                     VoiceDiagnostics.logBargeIn("rejected", "CLASS_B", action.reason)
                     localVadGate.resetSpeakingCandidate()
+                    bargeInCooldownUntilMs = maxOf(
+                        bargeInCooldownUntilMs,
+                        nowMs + VoiceConfig.BARGE_IN_REJECT_COOLDOWN_MS
+                    )
                     audioPlayer?.restoreFullVolume()
                     streamedFramesDuringAssistantTurn = false
                     val resumeState = if (audioPlayer?.isPlaying() == true) prePendingState else VoiceState.LISTENING

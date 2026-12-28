@@ -22,6 +22,7 @@ import com.example.gemini.data.automation.AndroidAutomation
 import com.example.gemini.data.automation.AppLauncher
 import com.example.gemini.data.automation.AutomationAccessibilityService
 import com.example.gemini.data.automation.BuiltInChromeEngine
+import com.example.gemini.data.automation.CameraController
 import com.example.gemini.data.automation.ContactCaller
 import com.example.gemini.data.automation.PhoneControlManager
 import com.example.gemini.data.automation.WhatsAppAutoReplyManager
@@ -494,7 +495,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 if (ev.body.isNotBlank()) append(": ").append(ev.body.take(700))
                 append('\n')
             }
-            append("Tell the user clearly in 1-2 short natural sentences in their chosen language. For approvals/questions, ask the user before calling jarvis_tool('jarvis_resolve_permission' / 'jarvis_task_answer'). For cut replies, read full details via jarvis_tool('jarvis_read_chat') before claiming complete.")
+            append("Follow the Jarvis manager flow: for multi-step work create a plan/mind-map first with jarvis_tool('jarvis_mission_set'), then execute, then VERIFY (read files/run tests or reviewer). For a task_done event do not trust DONE blindly — verify first. Tell the user clearly in 1-2 short natural sentences in their chosen language; ONLY after verification say clearly 'Kaam ho gaya' with a one-line proof. For approvals/questions, ask the user before calling jarvis_tool('jarvis_resolve_permission' / 'jarvis_task_answer'). For cut replies, read full details via jarvis_tool('jarvis_read_chat') before claiming complete. Never claim completion before verification.")
         }
         if (!recordAnnouncementIfFresh(summary, windowMs = 15_000L)) return
         scope?.launch(Dispatchers.IO) {
@@ -551,7 +552,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private val speakerGate = DefaultSpeakerGate(
         extractor = VoskSpeakerEmbeddingExtractor(),
-        enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value },
+        enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value || OwnerVoiceManager.hasEnrolledProfile() },
         profileLoader = { OwnerVoiceManager.loadCentroidVector() },
         profileSaver = { emb ->
             JarvisPreferences.enrolledVoiceEmbedding.set(
@@ -958,6 +959,498 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     fun isLive(): Boolean = _phase.value != Phase.IDLE
 
     fun isSilentStandby(): Boolean = silentStandbyActive
+
+    // ------------------------------------------------------------------------------------------------
+    // Calling-mode (AgyVoiceCall) local command bridge
+    // Lets calling mode change model/agent, start a chat + send a message, and run local device tools
+    // using the same verified pipelines as API Live Voice Mode.
+    // ------------------------------------------------------------------------------------------------
+
+    data class CallingModeBridgeResult(
+        val handled: Boolean,
+        val switchToNormalVoiceMode: Boolean = false,
+        val reply: String = "",
+        val speakLocally: Boolean = false
+    )
+
+    private data class PendingCallingWhatsApp(
+        val recipient: String,
+        val message: String,
+        val appNumber: Int?,
+        val createdAtMs: Long
+    )
+
+    @Volatile
+    private var pendingCallingWhatsApp: PendingCallingWhatsApp? = null
+
+    fun isCallingModeSwitchToNormalText(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isBlank()) return false
+        if (DeterministicVoiceCommand.classify(clean) == VoiceCommandAction.DISABLE_ADVANCED_MODE) return true
+        val l = clean.lowercase(Locale.ROOT)
+        val mentionsMode = l.contains("voice mode") || l.contains("voice-mode") ||
+            l.contains("normal mode") || l.contains("normal voice") ||
+            l.contains("calling mode") || l.contains("call mode") ||
+            l.contains("voice call") || l.contains("normal wale mode")
+        val switchWord = l.contains("switch") || l.contains("wapas") || l.contains("wapis") ||
+            l.contains("aaja") || l.contains("aa ja") || l.contains("chalu") ||
+            l.contains("start") || l.contains("on karo") || l.contains("band karo") ||
+            l.contains("exit") || l.contains("nikal") || l.contains("badlo") ||
+            l.contains("badal") || l.contains("normal")
+        return mentionsMode && switchWord
+    }
+
+    private fun callingModeAgentAlias(lower: String): String? {
+        val aliases = listOf(
+            "open code", "opencode", "codex", "claude", "antigravity", "agy",
+            "z code", "zcode", "dsh", "direct api", "api key", "api-key", "apikey"
+        )
+        return aliases.firstOrNull { alias ->
+            if (alias.contains(" ")) lower.contains(alias)
+            else Regex("""(?<![a-z0-9])${Regex.escape(alias)}(?![a-z0-9])""").containsMatchIn(lower)
+        }
+    }
+
+    private fun extractCallingNewChatMessage(raw: String): String {
+        val rawLower = raw.lowercase(Locale.ROOT)
+        val markers = listOf(
+            " and send ", " and say ", " and tell ", " and ask ", " and write ",
+            " aur bolo ", " aur bhejo ", " aur bhej do ", " aur bhej ", " aur send ",
+            " aur likho ", " aur poocho ", " aur kehna ", " aur message ",
+            " bolo ", " bhejo ", " bhej do ", " likho ", " send ", " message: ", " message ",
+            " kehna "
+        )
+        var bestIdx = -1
+        var markerLen = 0
+        for (m in markers) {
+            val idx = rawLower.indexOf(m)
+            if (idx >= 0 && (bestIdx == -1 || idx < bestIdx)) {
+                bestIdx = idx
+                markerLen = m.length
+            }
+        }
+        if (bestIdx < 0) return ""
+        return raw.substring(bestIdx + markerLen).trim().trim('"', '\'', ':', '-', ',').trim()
+    }
+
+    private fun extractCallingWhatsApp(raw: String): Pair<String, String>? {
+        val clean = raw.trim()
+        val lower = clean.lowercase(Locale.ROOT)
+        if (!lower.contains("whatsapp") && !lower.contains("wa message")) return null
+        val patterns = listOf(
+            Regex("""(?i)^(?:please\s+)?(?:send|bhej)\s+(?:a\s+)?(?:whatsapp|wa)\s+(?:message\s+)?(?:to\s+)?(.+?)(?:\s+(?:saying|message|that|:|-)\s+(.+))?$"""),
+            Regex("""(?i)^(?:whatsapp|wa)\s+(?:par\s+|pe\s+)?(.+?)\s+(?:ko|par|pe)\s+(.+?)\s+(?:bhejo|bhej\s*do|bhej\s*de|send\s*karo|send\s*kar\s*do|likho)$"""),
+            Regex("""(?i)^(.+?)\s+(?:ko|par|pe)\s+(?:whatsapp|wa)\s+(?:par\s+|pe\s+)?(.+?)\s*(?:bhejo|bhej\s*do|bhej\s*de|send\s*karo|send\s*kar\s*do|likho)?$"""),
+            Regex("""(?i)^(.+?)\s+(?:ko|par|pe)\s+(?:message|msg)\s+(?:bhejo|bhej\s*do|bhej\s*de|send\s*karo|send\s*kar\s*do)\s*(.*)$""")
+        )
+        for (p in patterns) {
+            val m = p.matchEntire(clean) ?: continue
+            val rec = m.groupValues.getOrNull(1).orEmpty().trim().trim('"', '\'', ',')
+            var msg = m.groupValues.getOrNull(2).orEmpty().trim().trim('"', '\'', ':', '-', ',')
+            if (rec.isBlank()) continue
+            if (rec.equals("mujhe", true) || rec.equals("me", true) || rec.equals("mere", true)) continue
+            if (msg.isBlank() && p.pattern.startsWith("^(?i)^(?:please\\s+)?(?:send|bhej)")) continue
+            if (msg.isBlank()) continue
+            return rec to msg
+        }
+        return null
+    }
+
+    private fun callingBridgeResultFromJson(res: JSONObject, fallbackReply: String): CallingModeBridgeResult {
+        val status = res.optString("status").lowercase(Locale.ROOT)
+        val msg = res.optString("message").ifBlank { fallbackReply }
+        val ok = status == "success" || res.optBoolean("sent", false) || res.optBoolean("verified", false)
+        return CallingModeBridgeResult(
+            handled = true,
+            reply = msg.ifBlank { if (ok) "Ho gaya." else "Fail ho gaya." },
+            speakLocally = true
+        )
+    }
+
+    /**
+     * Entry point for AgyVoiceCall (and Codex call) final user utterances.
+     * Returns handled=false when the request is general conversation and should go to the call agent.
+     */
+    suspend fun handleCallingModeUtterance(rawUtterance: String, context: Context): CallingModeBridgeResult {
+        val ctx = appContext ?: context.applicationContext.also { appContext = it }
+        val clean = rawUtterance.trim()
+        if (clean.isBlank()) return CallingModeBridgeResult(false)
+        val normalized = runCatching { HindiAsrNormalizer.normalize(clean) }
+            .getOrDefault(clean)
+            .trim()
+        if (normalized.isBlank()) return CallingModeBridgeResult(false)
+        val lower = normalized.lowercase(Locale.ROOT)
+
+        if (isCallingModeSwitchToNormalText(normalized)) {
+            return CallingModeBridgeResult(
+                handled = true,
+                switchToNormalVoiceMode = true,
+                reply = "Normal voice mode on kar raha hoon.",
+                speakLocally = true
+            )
+        }
+
+        val pend = pendingCallingWhatsApp
+        if (pend != null) {
+            val expired = System.currentTimeMillis() - pend.createdAtMs > 60_000L
+            val isYes = Regex("""\b(haan|han|ha|yes|yeah|yep|confirm|confirmed|pakka|theek hai|thik hai|ok|okay|bhej do|bhej de|send it|send now|kar do)\b""").containsMatchIn(lower)
+            val isNo = Regex("""\b(nahi|nahin|no|nope|cancel|mat bhejo|mat karo|ruko|stop)\b""").containsMatchIn(lower)
+            if (!expired && (isYes || isNo)) {
+                pendingCallingWhatsApp = null
+                if (isNo) {
+                    return CallingModeBridgeResult(
+                        handled = true,
+                        reply = "Theek hai, WhatsApp message cancel kar diya.",
+                        speakLocally = true
+                    )
+                }
+                lastUserUtterance = clean
+                lastUserUtteranceMs = System.currentTimeMillis()
+                actionExecutor.markHighRiskConfirmationFromUtterance(normalized)
+                val args = JSONObject().apply {
+                    put("recipient_name", pend.recipient)
+                    put("message", pend.message)
+                    put("confirmed", true)
+                    pend.appNumber?.let { put("app_number", it) }
+                }
+                val res = executeTool("send_whatsapp_message", args)
+                val status = res.optString("status").lowercase(Locale.ROOT)
+                if (status == "needs_confirmation" || res.optBoolean("requires_confirmation", false)) {
+                    pendingCallingWhatsApp = pend.copy(createdAtMs = System.currentTimeMillis())
+                }
+                return callingBridgeResultFromJson(res, "WhatsApp message bheja.")
+            }
+        }
+
+        lastUserUtterance = clean
+        lastUserUtteranceMs = System.currentTimeMillis()
+        ChatContextBridge.recordVoiceUserTurn(clean)
+
+        val trivial = when (DeterministicVoiceCommand.classify(normalized)) {
+            VoiceCommandAction.MUTE_MIC, VoiceCommandAction.UNMUTE_MIC -> {
+                CallingModeBridgeResult(true, reply = "Mic toggle.", speakLocally = false)
+            }
+            VoiceCommandAction.PAUSE_MEDIA -> runCallingMediaAction("pause")
+            VoiceCommandAction.RESUME_MEDIA -> runCallingMediaAction("play")
+            VoiceCommandAction.NEXT_MEDIA -> runCallingMediaAction("next")
+            VoiceCommandAction.PREVIOUS_MEDIA -> runCallingMediaAction("previous")
+            VoiceCommandAction.STOP_PLAYBACK -> runCallingMediaAction("pause")
+            VoiceCommandAction.END_VOICE_SESSION -> CallingModeBridgeResult(true, reply = "Call end.", speakLocally = false)
+            else -> null
+        }
+        if (trivial != null) return trivial
+
+        // 1) New chat (optionally with agent/provider + first message)
+        val tokens = lower.split(Regex("""[^\p{L}\p{N}]+""")).filter { it.isNotBlank() }
+        val hasNewWord = tokens.any { it in setOf("new", "naya", "nayi", "naye", "fresh", "blank", "empty") }
+        val hasChatWord = tokens.any { it in setOf("chat", "chats", "conversation", "session", "thread", "baat") }
+        if (hasNewWord && hasChatWord) {
+            val alias = callingModeAgentAlias(lower)
+            val agentLabel = alias?.let { ChatContextBridge.parseAgentKind(it) }
+                ?.let { ChatContextBridge.formatAgentLabel(it) }
+                ?: alias
+            val msg = extractCallingNewChatMessage(clean)
+            val startRes = ChatContextBridge.startNewChat(alias)
+            if (startRes.startsWith("Failed", ignoreCase = true) || startRes.startsWith("Could not", ignoreCase = true)) {
+                return CallingModeBridgeResult(handled = true, reply = startRes, speakLocally = true)
+            }
+            if (msg.isNotBlank()) {
+                val sendRes = ChatContextBridge.sendMessageToChat(msg, target = "CURRENT", autoSend = true)
+                val failed = sendRes.startsWith("Error", ignoreCase = true) || sendRes.startsWith("Failed", ignoreCase = true)
+                return CallingModeBridgeResult(
+                    handled = true,
+                    reply = if (failed) sendRes else "Nayi chat${agentLabel?.let { " ($it)" }.orEmpty()} khol ke message bhej diya: $msg",
+                    speakLocally = true
+                )
+            }
+            return CallingModeBridgeResult(
+                handled = true,
+                reply = "Nayi empty chat${agentLabel?.let { " ($it)" }.orEmpty()} khol di hai.",
+                speakLocally = true
+            )
+        }
+
+        // 2) Agent / provider switch
+        val switchVerb = Regex("""\b(change|badlo|badal|switch|set|use|select|chalao|lagao|rakho|lo|karo|kar\s*do|shift|chalo|jao|jaao)\b""").containsMatchIn(lower)
+        val alias = callingModeAgentAlias(lower)
+        val mentionsAgentProvider = lower.contains("agent") || lower.contains("provider") || lower.contains("model tier")
+        val pointedAtAgent = lower.startsWith("switch to ") || lower.startsWith("change to ") ||
+            Regex("""\b(?:pe|par|mein|me)\s+(?:switch|shift|chalo|jao|jaao|badlo|aao|aa\s*jao)\b""").containsMatchIn(lower) ||
+            Regex("""\b(?:use|chalao|lagao|rakho|select)\s+(?:karo|kar\s*do)?\s*$""").containsMatchIn(lower)
+        if (alias != null && switchVerb && (mentionsAgentProvider || pointedAtAgent) && !lower.contains("model") && !lower.contains("whatsapp") && !lower.contains("chat")) {
+            val (ok, reply) = ChatContextBridge.switchAgentByVoice(alias)
+            return CallingModeBridgeResult(handled = true, reply = reply, speakLocally = true)
+        }
+        if (mentionsAgentProvider && switchVerb && alias == null &&
+            (lower.length < 90) && !lower.contains("whatsapp") && !lower.contains("chat")) {
+            val options = ChatContextBridge.listAvailableAgentLabels().joinToString(", ")
+            return CallingModeBridgeResult(
+                handled = true,
+                reply = "Kaunsa agent chahiye? Options: $options. Bolo jaise 'switch to OpenCode'.",
+                speakLocally = true
+            )
+        }
+
+        // 3) Model switch
+        if (lower.contains("model") && !lower.contains("whatsapp") && !lower.contains("chat")) {
+            val modelSwitchVerb = Regex("""\b(change|badlo|badal|switch|set|use|select|chalao|lagao|rakho|lo|karo|kar\s*do|laga\s*do|chun|choose)\b""").containsMatchIn(lower)
+            val listAsk = Regex("""\b(list|kitne|kaun|which|available|options|batao|bata\s*do)\b""").containsMatchIn(lower) &&
+                !Regex("""\b(use|rakho|chalao|set|switch|lagao|select)\b""").containsMatchIn(lower)
+            if (listAsk) {
+                val names = ChatContextBridge.listAvailableModelNames(12)
+                val reply = if (names.isEmpty()) "Model list abhi load nahi hui."
+                else "Available models: ${names.joinToString(", ")}. Bolo jaise 'switch model to ${names.first().split(" ").first()}'."
+                return CallingModeBridgeResult(handled = true, reply = reply, speakLocally = true)
+            }
+            if (modelSwitchVerb) {
+                val drop = setOf(
+                    "please", "zara", "mera", "meri", "model", "models", "ko", "ka", "ki", "ke",
+                    "mein", "me", "par", "pe", "to", "switch", "change", "set", "use", "select",
+                    "karo", "kar", "do", "kardo", "karde", "kar", "de", "badlo", "badal", "chalao",
+                    "lagao", "rakho", "lo", "laga", "chun", "choose", "shift", "karna", "karne",
+                    "hai", "de", "do", "kro", "krdo", "krde", "kar", "dena", "dijiye", "jara"
+                )
+                val candidate = lower
+                    .split(Regex("""[^\p{L}\p{N}._+-]+"""))
+                    .filter { it.isNotBlank() && it !in drop && it.length >= 1 }
+                    .joinToString(" ")
+                if (candidate.isBlank()) {
+                    val names = ChatContextBridge.listAvailableModelNames(8)
+                    val reply = if (names.isEmpty()) "Model ka naam batao."
+                    else "Kaunsa model chahiye? Available: ${names.joinToString(", ")}"
+                    return CallingModeBridgeResult(handled = true, reply = reply, speakLocally = true)
+                }
+                val (ok, reply) = ChatContextBridge.selectModelByVoice(candidate)
+                return CallingModeBridgeResult(handled = true, reply = reply, speakLocally = true)
+            }
+        }
+
+        // 4) Local device / app / camera / map / WhatsApp tools
+        tryCallingModeLocalToolCommand(ctx, clean, normalized, lower)?.let { return it }
+
+        // 5) Fast-path parser (volume, scroll, reels, gallery image sending)
+        try {
+            val parsed = FastPathParser.parse(clean)
+            if (parsed != null) {
+                when (val decision = ConfidenceGate.evaluate(parsed)) {
+                    is ConfidenceGate.Decision.Execute -> {
+                        val turnId = System.currentTimeMillis()
+                        when (val res = commandRouter.route(ctx, decision.intent, turnId = turnId)) {
+                            is ActionResult.Success -> {
+                                ChatContextBridge.recordToolExecution(parsed.action, res.message)
+                                return CallingModeBridgeResult(handled = true, reply = res.message, speakLocally = true)
+                            }
+                            is ActionResult.NeedsPermission -> {
+                                return CallingModeBridgeResult(handled = true, reply = res.message, speakLocally = true)
+                            }
+                            is ActionResult.Failure -> {
+                                return CallingModeBridgeResult(handled = true, reply = "Fail: ${res.reason}", speakLocally = true)
+                            }
+                            is ActionResult.NeedClarification -> {
+                                return CallingModeBridgeResult(handled = true, reply = res.prompt, speakLocally = true)
+                            }
+                        }
+                    }
+                    is ConfidenceGate.Decision.Clarify -> {
+                        return CallingModeBridgeResult(handled = true, reply = decision.question, speakLocally = true)
+                    }
+                    is ConfidenceGate.Decision.Ignore -> Unit
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Calling bridge fast-path failed: ${e.message}")
+        }
+
+        return CallingModeBridgeResult(handled = false)
+    }
+
+    private suspend fun runCallingMediaAction(action: String): CallingModeBridgeResult {
+        val res = executeTool("media_playback_control", JSONObject().put("action", action))
+        return callingBridgeResultFromJson(res, "Media $action kar diya.")
+    }
+
+    private suspend fun tryCallingModeLocalToolCommand(
+        ctx: Context,
+        raw: String,
+        normalized: String,
+        lower: String
+    ): CallingModeBridgeResult? {
+        suspend fun tool(name: String, args: JSONObject, fallback: String): CallingModeBridgeResult {
+            val res = executeTool(name, args)
+            return callingBridgeResultFromJson(res, fallback)
+        }
+
+        // Flashlight / torch
+        if (lower.contains("flashlight") || lower.contains("flash light") ||
+            lower.contains("torch") || lower.contains("batti") || lower.contains("बत्ती")) {
+            val off = Regex("""\b(off|band|bujha|bujhao|close|hatao)\b""").containsMatchIn(lower)
+            val on = Regex("""\b(on|chalu|jalao|jala|start|open)\b""").containsMatchIn(lower)
+            if (off || on || lower.contains("toggle") || lower.trim().endsWith("karo")) {
+                val args = JSONObject().apply {
+                    if (on && !off) put("enabled", true)
+                    else if (off && !on) put("enabled", false)
+                    else put("toggle", true)
+                }
+                return tool("set_flashlight", args, if (off) "Flashlight off." else "Flashlight on.")
+            }
+        }
+
+        // Brightness
+        if (lower.contains("brightness") || lower.contains("chamak") || lower.contains("screen light")) {
+            val args = JSONObject().put("action", "set")
+            val pct = Regex("""(\d{1,3})\s*(?:%|percent|pratishat)?""").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+            when {
+                lower.contains("max") || lower.contains("full") || lower.contains("poori") -> args.put("action", "max")
+                lower.contains("min") || lower.contains("lowest") -> args.put("action", "min")
+                lower.contains("up") || lower.contains("badhao") || lower.contains("tez") -> args.put("action", "increase")
+                lower.contains("down") || lower.contains("kam") || lower.contains("ghatao") -> args.put("action", "decrease")
+                pct != null -> { args.put("action", "set"); args.put("percentage", pct.coerceIn(0, 100)) }
+                else -> return null
+            }
+            return tool("set_brightness", args, "Brightness set.")
+        }
+
+        // Camera: selfie / photo / video recording
+        val selfie = lower.contains("selfie") || lower.contains("front camera") || lower.contains("agla camera")
+        val video = lower.contains("video record") || lower.contains("record video") || lower.contains("video bana") ||
+            lower.contains("video shoot") || lower.contains("recording start") || lower.contains("recording band") ||
+            lower.contains("recording stop") || lower.contains("video lo") || lower.contains("video lena")
+        val photo = lower.contains("photo") || lower.contains("picture") || lower.contains("pic") ||
+            lower.contains("tasveer") || lower.contains("snapshot") || lower.contains("camera se")
+        val cameraVerb = Regex("""\b(lo|lijiye|le|kheecho|kheencho|khich|click|kholo|khol|open|start|band|stop|banao|bana|record|capture|shoot)\b""").containsMatchIn(lower)
+        if ((selfie || video || photo) && (lower.contains("camera") || selfie || video || cameraVerb)) {
+            if (video) {
+                val stopRec = Regex("""\b(stop|band|khatam|finish|end)\b""").containsMatchIn(lower)
+                val action = if (stopRec) "stop_recording" else "record_video"
+                return tool("camera_control", JSONObject().apply {
+                    put("action", action)
+                    put("lens", if (selfie) "front" else "back")
+                }, if (stopRec) "Video recording stop kar diya." else "Video recording start kar di.")
+            }
+            if (photo || selfie) {
+                // If explicitly asked to open camera app without capturing, open camera front/back
+                val openOnly = Regex("""\b(kholo|khol|open)\b""").containsMatchIn(lower) &&
+                    !Regex("""\b(lo|lijiye|le|kheecho|kheencho|click|capture|snapshot|banao|bhejo)\b""").containsMatchIn(lower)
+                return tool("camera_control", JSONObject().apply {
+                    put("action", if (openOnly) "open" else "take_photo")
+                    put("lens", if (selfie) "front" else "back")
+                }, if (openOnly) "Camera khol diya." else "Photo le li.")
+            }
+        }
+        if (lower.contains("camera") &&
+            Regex("""\b(kholo|khol|open)\b""").containsMatchIn(lower) &&
+            !Regex("""\b(lo|lijiye|le|kheecho|kheencho|click|capture|snapshot|banao|bhejo|record|video)\b""").containsMatchIn(lower)
+        ) {
+            return tool("camera_control", JSONObject().apply {
+                put("action", "open")
+                put("lens", if (selfie) "front" else "back")
+            }, "Camera khol diya.")
+        }
+
+        // Maps / navigation
+        val navMatch = Regex("""(?i)^(?:navigate|navigation|directions?|route)\s+(?:to|for)?\s*(.+)$""").matchEntire(normalized)
+            ?: Regex("""(?i)^(.+?)\s+(?:le\s*chalo|le\s*jao|ka\s+rasta|ka\s+raasta|ki\s+direction|ka\s+route|tak\s+le\s+chalo)\b.*$""").matchEntire(normalized)
+            ?: Regex("""(?i)^(.+?)\s+(?:jaana\s+hai|jana\s+hai|chalna\s+hai|travel\s+karna\s+hai)$""").matchEntire(normalized)
+            ?: Regex("""(?i)(?:map\s+me|maps\s+me|map\s+par|maps\s+par)\s+(.+?)\s+(?:dikhao|dikha\s*do|kholo|khol\s*do|search\s*karo|dhundo)\b.*$""").matchEntire(normalized)
+        if (navMatch != null) {
+            val dest = navMatch.groupValues[1].trim().trim('"', '\'', ',', '.')
+            if (dest.isNotBlank() && dest.length < 80) {
+                return tool("google_maps_navigation", JSONObject().apply {
+                    put("action", "navigate")
+                    put("destination", dest)
+                }, "$dest ke liye navigation start.")
+            }
+        }
+        if (lower.contains("nearby") || lower.contains("aas paas") || lower.contains("paas me") ||
+            lower.contains("kareeb") || lower.contains("near me")) {
+            val q = lower.replace(Regex("""\b(nearby|near\s+me|aas\s+paas|paas\s+me|kareeb|find|search|dikhao|dhundo|karo)\b"""), " ")
+                .replace(Regex("""\s+"""), " ").trim()
+            if (q.isNotBlank()) {
+                return tool("google_maps_navigation", JSONObject().apply {
+                    put("action", "search_places")
+                    put("query", q)
+                }, "Places search ho rahe hain.")
+            }
+        }
+
+        // WhatsApp message
+        val wa = extractCallingWhatsApp(raw)
+        if (wa != null) {
+            val (recipient, message) = wa
+            val args = JSONObject().apply {
+                put("recipient_name", recipient)
+                put("message", message)
+            }
+            val res = executeTool("send_whatsapp_message", args)
+            val status = res.optString("status").lowercase(Locale.ROOT)
+            if (status == "needs_confirmation" || res.optBoolean("requires_confirmation", false)) {
+                pendingCallingWhatsApp = PendingCallingWhatsApp(
+                    recipient = recipient,
+                    message = message,
+                    appNumber = null,
+                    createdAtMs = System.currentTimeMillis()
+                )
+                return CallingModeBridgeResult(
+                    handled = true,
+                    reply = "Confirm karo: '$recipient' ko WhatsApp par '$message' bhejna hai? 'Haan' bolo to bhej doon.",
+                    speakLocally = true
+                )
+            }
+            if (status == "success" || res.optBoolean("sent", false)) {
+                pendingCallingWhatsApp = null
+                return CallingModeBridgeResult(handled = true, reply = res.optString("message", "WhatsApp message bhej diya."), speakLocally = true)
+            }
+            return CallingModeBridgeResult(handled = true, reply = res.optString("message", "WhatsApp message nahi ja saka."), speakLocally = true)
+        }
+
+        // Open app (simple "open X" / "X kholo")
+        if (!lower.contains("http") && !lower.contains("www.") && !lower.contains(".com") &&
+            !lower.contains("website") && !lower.contains("browser")) {
+            val openAppMatch = Regex("""(?i)^(?:open|launch|start|kholo|khol\s+do|kholo\s+na)\s+([\p{L}\p{N}][\p{L}\p{N}\s._+-]{1,24}?)(?:\s+(?:app|application))?$""").matchEntire(normalized)
+                ?: Regex("""(?i)^([\p{L}\p{N}][\p{L}\p{N}\s._+-]{1,24}?)\s+(?:app\s+|application\s+)?(?:kholo|khol\s+do|open\s+karo|open\s+kar\s+do|chalu\s+karo)$""").matchEntire(normalized)
+            if (openAppMatch != null) {
+                val appName = openAppMatch.groupValues[1].trim()
+                val blocked = setOf("whatsapp", "camera", "settings", "maps", "chrome", "browser", "youtube")
+                if (appName.isNotBlank() && appName.lowercase(Locale.ROOT) !in blocked) {
+                    return tool("open_app", JSONObject().put("app_name", appName), "$appName khol diya.")
+                }
+            }
+        }
+
+        // Open website / URL / search
+        val urlMatch = Regex("""https?://\S+|\bwww\.\S+|\b[a-z0-9-]+\.(?:com|in|org|net|io|co|ai|dev|app)(?:/\S*)?\b""", RegexOption.IGNORE_CASE).find(raw)
+        if (urlMatch != null && (lower.contains("open") || lower.contains("kholo") || lower.contains("khol"))) {
+            return tool("open_website", JSONObject().put("query", urlMatch.value), "Website khol di.")
+        }
+        val searchMatch = Regex("""(?i)^(?:search|google|dhundo|khojo)\s+(?:for\s+|on\s+google\s+|google\s+me\s+|google\s+par\s+)?(.+)$""").matchEntire(normalized)
+            ?: Regex("""(?i)^(.+?)\s+(?:search\s+karo|search\s+kar\s+do|google\s+karo|google\s+par\s+dhundo|dhundo)$""").matchEntire(normalized)
+        if (searchMatch != null && !lower.contains("whatsapp") && !lower.contains("youtube")) {
+            val q = searchMatch.groupValues[1].trim()
+            if (q.isNotBlank() && q.length < 100) {
+                return tool("search_in_chrome", JSONObject().put("query", q), "Search kar diya.")
+            }
+        }
+        val ytPlay = Regex("""(?i)(?:youtube\s+(?:par|pe|me|mein)\s+)?(.+?)\s+(?:song\s+|video\s+)?(?:play\s+karo|play\s+kar\s+do|chalao|chala\s+do|bajao)$""").matchEntire(normalized)
+        if (ytPlay != null && !lower.contains("whatsapp")) {
+            val q = ytPlay.groupValues[1].trim()
+                .replace(Regex("""(?i)\b(youtube|par|pe|me|mein|please|zara)\b"""), " ").replace(Regex("""\s+"""), " ").trim()
+            if (q.isNotBlank()) {
+                return tool("search_and_play_youtube", JSONObject().put("query", q), "YouTube par $q play kar raha hoon.")
+            }
+        }
+
+        // Call contact
+        val callMatch = Regex("""(?i)^(?:call|phone|dial|call\s+karo|call\s+kar\s+do)\s+(.+?)(?:\s+ko)?$""").matchEntire(normalized)
+            ?: Regex("""(?i)^(.+?)\s+(?:ko\s+)?(?:call\s+karo|call\s+kar\s+do|phone\s+karo|phone\s+kar\s+do|dial\s+karo)$""").matchEntire(normalized)
+        if (callMatch != null && !lower.contains("whatsapp") && !lower.contains("video call")) {
+            val contact = callMatch.groupValues[1].trim()
+            if (contact.isNotBlank()) {
+                return tool("call_contact", JSONObject().put("contact_name", contact), "$contact ko call kar raha hoon.")
+            }
+        }
+
+        return null
+    }
 
     private fun defaultPhaseStatus(phase: Phase): String = when (phase) {
         Phase.IDLE -> "Tap to Start"
@@ -1375,9 +1868,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             currentAssistantTurnBuffer.clear()
         }
         VoskWakeWordEngine.pauseForLiveSession()
-        if (JarvisPreferences.respondOnlyToMyVoice.value && OwnerVoiceManager.hasEnrolledProfile() &&
-            VoskModelManager.speakerModel == null
-        ) {
+        if (OwnerVoiceManager.hasEnrolledProfile() && VoskModelManager.speakerModel == null) {
             VoskModelManager.init(context.applicationContext)
         }
         AuraMemoryV2.init(context)
@@ -1713,15 +2204,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/today-trend answers; `delegate_research_to_chat(query, use_last30days=false)` for deep research or 'chat me search karo' (use_last30days=true ONLY for 30-day queries); `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
-        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`.\n")
-        sb.append("- Phone, WhatsApp & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message`, `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
+        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'open', lens='front'|'back')` for fast selfie/photo/video capture, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. For 'selfie lo'/'photo lo'/'video record karo' call `camera_control` immediately with the right lens; for 'recording band karo' call `camera_control(action='stop_recording')` and report only the verified result.\n")
+        sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & numbers), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
         sb.append("- Voice Call & Smart Advanced Control: Switching to Smart Advanced mode hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' inside the call ends it and automatically resumes Normal Gemini Live. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
-        sb.append("- Google Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. If the tool says the Google Maps API key is missing, tell the user to add it in Settings → Aura Voice & Speech → Gemini Live API. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
-        sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
+        sb.append("- Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). It uses Google Maps when a key is configured and automatically falls back to open-source OpenStreetMap (Nominatim + OSRM) when no key is present, so NEVER tell the user to add an API key just to use maps — call the tool directly. Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
+        sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. Jarvis manager flow for multi-step work: FIRST create a plan/mind-map via `jarvis_tool('jarvis_mission_set', ...)` (goal, done_when, steps), then execute, then verify (files/tests/reviewer), and clearly say \"Kaam ho gaya\" ONLY after verification (never before; if unverified say what is pending). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
         sb.append("- In-Built Browser (Smart Dual-Mode Routing): Tier 1 (Fast Voice API direct): use `open_in_app_browser(url, window_mode)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `close_in_app_browser()` for simple opening, YouTube/music playback, page reading, scrolling, and quick clicks. If the user simply says 'browser open karo' without specifying layout, concisely ask 'Floating small window mein kholun ya fullscreen mein?' before committing (or open directly if they said 'window'/'floating' vs 'fullscreen'). Tier 2 (High-Accuracy Handoff -> 'Browser Control' Chat): for complex/accuracy-critical multi-step workflows (DU SOL/portal logins, math CAPTCHAs, banking forms, course/exam MCQs), call `delegate_browser_task_to_chat(instruction, window_mode='floating')` so the Chat agent executes via DOM refs + verification inside a clean Floating Window while you narrate live progress and CAPTCHA/submit confirmations in Voice. NEVER submit payments, final forms, or uncertain MCQs without explicit user confirmation.\n")
         sb.append("- Screen Share & Live Screen Rule: Every time user speech starts, `[SCREEN_STATE_CONTEXT]` refreshes the latest frame and foreground state. ALWAYS use that latest verified screen for screen questions or UI actions, and NEVER refer to previously closed windows/apps. If user's speech is NOT about the screen, ignore that context note and answer only their question. Never read bracketed context notes, internal tags, or placeholder words out loud in audio.\n")
+        sb.append("- User Addressing & Messaging Honesty: When speaking Hindi/Hinglish to Akash, use respectful neutral/masculine verb forms (e.g. 'aap bilkul sahi keh rahe hain' — NEVER mirror a female assistant voice into 'keh rahi hain'). Claim 'bina WhatsApp khole bhej diya' ONLY when a notification RemoteInput reply actually succeeded; direct phone-link sends open WhatsApp.\n")
         sb.append("- Agent Chat Relay Rule: When relaying agent chat updates, NEVER skip questions, blockers, errors, required choices/confirmations, commands, or next steps; state the exact actionable details clearly.\n")
         sb.append("- Memory & Agent Self-Correction: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`, `get_learned_mistakes(context_filter)`, `record_user_correction(context, mistake, avoid_rule)`, `content_studio_action(action, query_or_url, recipe, language)`.\n\n")
 
@@ -2086,8 +2578,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         lastAnnouncedStatusHash = 0
         proactiveStatusJob = currentScope.launch(Dispatchers.IO) {
             var checks = 0
-            while (isActive && isLive() && !silentStandbyActive && checks < 25) {
-                delay(14_000L)
+            while (isActive && isLive() && !silentStandbyActive && checks < 12) {
+                delay(60_000L)
                 if (!isActive || !isLive() || silentStandbyActive) break
                 checks++
                 val summary = ChatContextBridge.checkActiveTaskStatus().trim()
@@ -2680,7 +3172,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private val FAST_DEVICE_TOOLS = setOf(
         "get_device_status", "get_battery_level", "get_battery_status", "check_battery",
-        "set_volume", "set_brightness", "set_flashlight", "set_alarm",
+        "set_volume", "set_brightness", "set_flashlight", "set_alarm", "camera_control",
         "set_ringer_mode", "read_notifications", "system_action", "set_device_setting",
         "media_playback_control", "close_in_app_browser", "voice_call_control",
         "reply_whatsapp_notification", "configure_whatsapp_auto_reply",
@@ -3103,17 +3595,79 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         name.contains(it, ignoreCase = true)
                     }
                     if (fgPkg.contains("whatsapp") && !explicitAuraChat && name.isNotBlank()) {
-                        val waOpenRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
-                            context = context,
-                            recipientName = name,
-                            message = "",
-                            openOnly = true
-                        )
-                        JSONObject().apply {
-                            put("status", if (waOpenRes.success) "success" else "error")
-                            put("message", waOpenRes.message)
-                            put("verified", waOpenRes.verified ?: waOpenRes.success)
-                            if (waOpenRes.currentStateSummary.isNotBlank()) put("current_state", waOpenRes.currentStateSummary)
+                        when (val directWa = WhatsAppMessenger.openChat(context, name)) {
+                            is WhatsAppMessenger.SendResult.Success -> {
+                                JSONObject().apply {
+                                    put("status", "success")
+                                    put("message", "Opened WhatsApp direct chat for ${directWa.contactName} (${directWa.phoneNumber}).")
+                                    put("verified", true)
+                                    put("method", "direct_link")
+                                }
+                            }
+                            is WhatsAppMessenger.SendResult.MultipleContactsFound -> {
+                                JSONObject().apply {
+                                    put("status", "multiple_contacts")
+                                    put("message", "'${directWa.name}' naam ke ek se zyada contacts mile: ${directWa.matches.take(5).joinToString(", ")}. Exact naam poochho.")
+                                    put("verified", false)
+                                }
+                            }
+                            is WhatsAppMessenger.SendResult.MultipleAppsFound -> {
+                                JSONObject().apply {
+                                    put("status", "multiple_apps")
+                                    put("message", "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2.")
+                                    put("verified", false)
+                                }
+                            }
+                            is WhatsAppMessenger.SendResult.Error -> {
+                                JSONObject().apply {
+                                    put("status", "error")
+                                    put("message", directWa.reason)
+                                    put("verified", false)
+                                }
+                            }
+                            is WhatsAppMessenger.SendResult.ContactNotFound,
+                            is WhatsAppMessenger.SendResult.MissingPermission,
+                            is WhatsAppMessenger.SendResult.RequiresConfirmation -> {
+                                val waOpenRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
+                                    context = context,
+                                    recipientName = name,
+                                    message = "",
+                                    openOnly = true
+                                )
+                                JSONObject().apply {
+                                    put("status", if (waOpenRes.success) "success" else "error")
+                                    put("message", waOpenRes.message)
+                                    put("verified", waOpenRes.verified ?: waOpenRes.success)
+                                    if (waOpenRes.currentStateSummary.isNotBlank()) put("current_state", waOpenRes.currentStateSummary)
+                                }
+                            }
+                        }
+                    } else if (fgPkg.contains("telegram") && !explicitAuraChat && name.isNotBlank()) {
+                        when (val tgRes = com.example.gemini.data.automation.TelegramMessenger.openChat(context, name)) {
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Success -> {
+                                JSONObject().apply {
+                                    put("status", "success")
+                                    put("message", "Opened Telegram direct chat for ${tgRes.contactName} (${tgRes.phoneNumber}).")
+                                    put("verified", true)
+                                    put("method", "direct_link")
+                                }
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MultipleContactsFound -> {
+                                JSONObject().apply {
+                                    put("status", "multiple_contacts")
+                                    put("message", "'${tgRes.name}' naam ke ek se zyada contacts mile: ${tgRes.matches.take(5).joinToString(", ")}. Exact naam poochho.")
+                                    put("verified", false)
+                                }
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Error -> {
+                                JSONObject().put("status", "error").put("message", tgRes.reason).put("verified", false)
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.ContactNotFound,
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MissingPermission -> {
+                                JSONObject().put("status", "not_found")
+                                    .put("message", "Saved number nahi mila '$name' ke liye Aura Contacts mein.")
+                                    .put("verified", false)
+                            }
                         }
                     } else {
                         val stayInVoice = args.optBoolean("stay_in_voice", false)
@@ -4393,17 +4947,29 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("message", if (capRes.success) "Caption box mein draft likh diya (send nahi kiya)." else capRes.message)
                             .put("current_state", capRes.currentStateSummary)
                     } else if (!openOnly && !draftOnly) {
-                        // High-risk confirmation gate: read back recipient + message unless confirmed in speech
+                        // High-risk confirmation gate: read back recipient + message unless confirmed in speech.
+                        // Once the user says haan/yes/bhej do, accept it even if the confirmation utterance itself
+                        // does not repeat the word "WhatsApp", so we never ask permission twice for the same send.
                         val lastSpokenLower = lastUserUtterance.lowercase(Locale.ROOT)
                         val explicitWhatsAppSpeech = WhatsAppCrossAppGuard.hasExplicitWhatsAppIntent(lastUserUtterance)
-                        val userAlreadyConfirmed = (argConfirmed && (
+                        val confirmYesRegex = Regex(
+                            """(?iu)(?:\b(?:haan|han|ha|yes|yeah|yep|yup|confirm|confirmed|pakka|bilkul|sahi\s*hai|theek\s*hai|thik\s*hai|ok|okay|bhej\s*do|bhej\s*de|bhejo|bech\s*do|bech\s*de|send\s*it|send\s*now|go\s*ahead|kar\s*do)\b|हां|हाँ|भेज\s*दो|भेज\s*दे|बेच\s*दो|बेच\s*दे|कन्फर्म|ठीक\s*है|कर\s*दो)"""
+                        )
+                        val confirmNoRegex = Regex(
+                            """(?iu)(?:\b(?:nahi|nahin|no|nope|cancel|mat\s*bhejo|mat\s*bhej|mat\s*karo|ruko|stop)\b|नहीं|मत\s*भेजो|कैंसल|रुको)"""
+                        )
+                        val lastUtteranceIsConsent = confirmYesRegex.containsMatchIn(lastSpokenLower) &&
+                            !confirmNoRegex.containsMatchIn(lastSpokenLower)
+                        val pendingApproved = actionExecutor.isConfirmedForPendingHighRisk("send_whatsapp_message", recipient, message)
+                        // A clear spoken yes on the current turn is enough; don't re-ask even if the model forgot confirmed=true.
+                        val userAlreadyConfirmed = pendingApproved || lastUtteranceIsConsent || (argConfirmed && (
                             explicitWhatsAppSpeech && (
                                 lastSpokenLower.contains("confirm") ||
                                     lastSpokenLower.contains("pakka") ||
                                     lastSpokenLower.contains("haan bhej") ||
                                     lastSpokenLower.contains("send now")
                                 )
-                            )) || actionExecutor.isConfirmedForPendingHighRisk("send_whatsapp_message", recipient, message)
+                            ))
 
                         val execOutcome = actionExecutor.execute(
                             request = ActionExecutionRequest(
@@ -4490,6 +5056,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 }
                             }
                         }
+                        val needsConfirmNow = execOutcome.requiresConfirmation ||
+                            (execOutcome.extraData["status"] as? String) == "pending_confirmation"
                         JSONObject().apply {
                             put(
                                 "status",
@@ -4499,8 +5067,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             )
                             put("sent", execOutcome.success)
                             put("verified", execOutcome.verified)
-                            put("requires_confirmation", execOutcome.requiresConfirmation)
-                            put("message", execOutcome.message)
+                            put("requires_confirmation", needsConfirmNow)
+                            put("do_not_claim_sent", needsConfirmNow || !execOutcome.success)
+                            put(
+                                "message",
+                                if (needsConfirmNow && execOutcome.requiresConfirmation) {
+                                    "NOT SENT YET — ask the user ONCE to confirm: recipient '$recipient', message '$message'. " +
+                                        "NEVER say 'bhej diya' yet. When the user says haan/yes/bhej do, immediately call send_whatsapp_message again with the same " +
+                                        "recipient_name and message and confirmed=true; do NOT ask for confirmation again."
+                                } else execOutcome.message
+                            )
                             (execOutcome.extraData["current_state"] as? String)?.takeIf { it.isNotBlank() }?.let {
                                 put("current_state", it)
                             }
@@ -4508,6 +5084,40 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     } else {
                         val isPronoun = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.isPronounReference(recipient)
                         val activeChatHeader = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
+                        if (!isPronoun && recipient.isNotBlank()) {
+                            when (val directWa = WhatsAppMessenger.openChat(context, recipient, appNumber)) {
+                                is WhatsAppMessenger.SendResult.Success -> {
+                                    return JSONObject().put("status", "success")
+                                        .put("sent", false)
+                                        .put("verified", true)
+                                        .put("method", "direct_link")
+                                        .put("message", "Opened WhatsApp direct chat for ${directWa.contactName} (${directWa.phoneNumber}).")
+                                }
+                                is WhatsAppMessenger.SendResult.MultipleContactsFound -> {
+                                    return JSONObject().put("status", "multiple_contacts")
+                                        .put("sent", false)
+                                        .put("verified", false)
+                                        .put("message", "'${directWa.name}' naam ke ek se zyada contacts mile: ${directWa.matches.take(5).joinToString(", ")}. Exact naam poochho.")
+                                }
+                                is WhatsAppMessenger.SendResult.MultipleAppsFound -> {
+                                    return JSONObject().put("status", "multiple_apps")
+                                        .put("sent", false)
+                                        .put("verified", false)
+                                        .put("message", "Multiple WhatsApp apps found. Please specify WhatsApp 1 or 2.")
+                                }
+                                is WhatsAppMessenger.SendResult.Error -> {
+                                    return JSONObject().put("status", "error")
+                                        .put("sent", false)
+                                        .put("verified", false)
+                                        .put("message", directWa.reason)
+                                }
+                                is WhatsAppMessenger.SendResult.ContactNotFound,
+                                is WhatsAppMessenger.SendResult.MissingPermission,
+                                is WhatsAppMessenger.SendResult.RequiresConfirmation -> {
+                                    // No saved phone number (e.g. a group name): fall through to WhatsApp UI lookup.
+                                }
+                            }
+                        }
                         val uiRes = VisualTaskOrchestrator.getInstance().runWhatsAppInAppSearchAndSend(
                             context = context,
                             recipientName = recipient.ifBlank { activeChatHeader.orEmpty() },
@@ -4521,6 +5131,141 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("verified", uiRes.verified ?: uiRes.success)
                             .put("message", uiRes.message)
                             .put("current_state", uiRes.currentStateSummary)
+                    }
+                }
+
+                "send_telegram_message", "open_telegram_chat" -> {
+                    val recipient = args.optString("recipient_name", "")
+                        .ifBlank { args.optString("contact_name", "") }
+                        .ifBlank { args.optString("phone_number", "") }
+                        .trim()
+                    val message = args.optString("message", "").trim()
+                    val openOnly = args.optBoolean("open_only", false) || message.isBlank() || name == "open_telegram_chat"
+                    val argConfirmed = args.optBoolean("confirmed", false)
+                    sessionController.flushPlaybackForAction("send_telegram_message")
+
+                    if (openOnly) {
+                        when (val tgRes = com.example.gemini.data.automation.TelegramMessenger.openChat(context, recipient)) {
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Success -> {
+                                JSONObject().put("status", "success")
+                                    .put("sent", false)
+                                    .put("verified", true)
+                                    .put("method", "direct_link")
+                                    .put("message", "Opened Telegram direct chat for ${tgRes.contactName} (${tgRes.phoneNumber}).")
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MultipleContactsFound -> {
+                                JSONObject().put("status", "multiple_contacts")
+                                    .put("sent", false)
+                                    .put("verified", false)
+                                    .put("message", "'${tgRes.name}' naam ke ek se zyada contacts mile: ${tgRes.matches.take(5).joinToString(", ")}. Exact naam poochho.")
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MissingPermission,
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.ContactNotFound -> {
+                                JSONObject().put("status", "not_found")
+                                    .put("sent", false)
+                                    .put("verified", false)
+                                    .put("message", "'$recipient' ka phone number Aura Contacts mein saved nahi mila. Number batao ya Contacts mein add karo.")
+                            }
+                            is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Error -> {
+                                JSONObject().put("status", "error")
+                                    .put("sent", false)
+                                    .put("verified", false)
+                                    .put("message", tgRes.reason)
+                            }
+                        }
+                    } else {
+                        val lastSpokenLower = lastUserUtterance.lowercase(Locale.ROOT)
+                        val confirmYesRegex = Regex(
+                            """(?iu)(?:\b(?:haan|han|ha|yes|yeah|yep|yup|confirm|confirmed|pakka|bilkul|sahi\s*hai|theek\s*hai|thik\s*hai|ok|okay|bhej\s*do|bhej\s*de|bhejo|bech\s*do|bech\s*de|send\s*it|send\s*now|go\s*ahead|kar\s*do)\b|हां|हाँ|भेज\s*दो|भेज\s*दे|बेच\s*दो|बेच\s*दे|कन्फर्म|ठीक\s*है|कर\s*दो)"""
+                        )
+                        val confirmNoRegex = Regex(
+                            """(?iu)(?:\b(?:nahi|nahin|no|nope|cancel|mat\s*bhejo|mat\s*bhej|mat\s*karo|ruko|stop)\b|नहीं|मत\s*भेजो|कैंसल|रुको)"""
+                        )
+                        val lastUtteranceIsConsent = confirmYesRegex.containsMatchIn(lastSpokenLower) &&
+                            !confirmNoRegex.containsMatchIn(lastSpokenLower)
+                        val pendingApproved = actionExecutor.isConfirmedForPendingHighRisk("send_telegram_message", recipient, message)
+                        val userAlreadyConfirmed = pendingApproved || lastUtteranceIsConsent ||
+                            (argConfirmed && lastSpokenLower.contains("telegram"))
+
+                        val execOutcome = actionExecutor.execute(
+                            request = ActionExecutionRequest(
+                                actionName = "send_telegram_message",
+                                target = recipient,
+                                confirmedByUser = userAlreadyConfirmed,
+                                riskOverride = ActionRiskLevel.HIGH,
+                                highRiskRecipient = recipient,
+                                highRiskContent = message,
+                                checkUiStability = false
+                            )
+                        ) { _ ->
+                            when (val tgRes = com.example.gemini.data.automation.TelegramMessenger.openChat(context, recipient)) {
+                                is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Success -> {
+                                    delay(900L)
+                                    val service = AutomationAccessibilityService.instance
+                                    if (service == null) {
+                                        ActionStepResult(
+                                            executed = false,
+                                            message = "Telegram direct chat for ${tgRes.contactName} (${tgRes.phoneNumber}) opened, but Accessibility is OFF so message was not auto-sent.",
+                                            extraData = mapOf("status" to "opened_only")
+                                        )
+                                    } else {
+                                        val typeRes = VisualTaskOrchestrator.getInstance().handleType(
+                                            text = message,
+                                            targetInputName = "Message",
+                                            submit = true,
+                                            clearExisting = false
+                                        )
+                                        ActionStepResult(
+                                            executed = typeRes.success,
+                                            message = if (typeRes.success) {
+                                                "Message sent to ${tgRes.contactName} on Telegram."
+                                            } else {
+                                                "Telegram chat opened for ${tgRes.contactName}, but sending failed: ${typeRes.message}"
+                                            },
+                                            skipPostcheckVerification = true,
+                                            alreadyVerifiedByStep = typeRes.verified ?: typeRes.success,
+                                            extraData = mapOf("current_state" to typeRes.currentStateSummary)
+                                        )
+                                    }
+                                }
+                                is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MultipleContactsFound -> {
+                                    ActionStepResult(
+                                        executed = false,
+                                        message = "'${tgRes.name}' naam ke ek se zyada contacts mile: ${tgRes.matches.take(5).joinToString(", ")}. Exact contact name poochho before sending.",
+                                        extraData = mapOf("status" to "multiple_contacts", "requires_confirmation" to true)
+                                    )
+                                }
+                                is com.example.gemini.data.automation.TelegramMessenger.OpenResult.MissingPermission,
+                                is com.example.gemini.data.automation.TelegramMessenger.OpenResult.ContactNotFound -> {
+                                    ActionStepResult(
+                                        executed = false,
+                                        message = "'$recipient' ka phone number Aura Contacts mein saved nahi mila."
+                                    )
+                                }
+                                is com.example.gemini.data.automation.TelegramMessenger.OpenResult.Error -> {
+                                    ActionStepResult(executed = false, message = tgRes.reason)
+                                }
+                            }
+                        }
+                        val needsConfirmNow = execOutcome.requiresConfirmation ||
+                            (execOutcome.extraData["status"] as? String) == "pending_confirmation"
+                        JSONObject().apply {
+                            put(
+                                "status",
+                                execOutcome.extraData["status"] as? String
+                                    ?: if (execOutcome.requiresConfirmation) "needs_confirmation"
+                                    else if (execOutcome.success) "success" else "error"
+                            )
+                            put("sent", execOutcome.success)
+                            put("verified", execOutcome.verified)
+                            put("requires_confirmation", needsConfirmNow)
+                            put(
+                                "message",
+                                if (needsConfirmNow && execOutcome.requiresConfirmation) {
+                                    "Ask the user ONCE to confirm Telegram send: recipient '$recipient', message '$message'. When they say haan/yes/bhej do, call send_telegram_message again with confirmed=true."
+                                } else execOutcome.message
+                            )
+                        }
                     }
                 }
 
@@ -4789,12 +5534,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             val stepResult: JSONObject = when (action) {
                                 "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
                                 "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)
-                                "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot", "google_maps_navigation", "gallery_photos" -> executeTool(action, stepObj)
+                                "read_sms_messages", "read_call_logs", "manage_calendar", "get_device_health", "device_permission_audit", "manage_notifications", "search_device_files", "open_latest_screenshot", "google_maps_navigation", "gallery_photos", "camera_control" -> executeTool(action, stepObj)
                                 "answer_chat_question", "submit_chat_question", "answer_questionnaire" -> executeTool("answer_chat_question", stepObj)
                                 "navigate_app_screen", "open_drawer", "close_drawer", "open_plugins", "open_settings", "open_gallery", "open_customize" -> executeTool(action, stepObj)
                                 "open_chat_by_name", "open_chat" -> executeTool("open_chat_by_name", stepObj)
                                 "open_app" -> executeTool("open_app", stepObj)
                                 "send_whatsapp_message", "send_whatsapp" -> executeTool("send_whatsapp_message", stepObj)
+                                "send_telegram_message", "open_telegram_chat" -> executeTool("send_telegram_message", stepObj)
                                 "send_whatsapp_images" -> executeTool("send_whatsapp_images", stepObj)
                                 "reply_whatsapp_notification", "reply_whatsapp" -> executeTool("reply_whatsapp_notification", stepObj)
                                 "delete_last_whatsapp_message" -> executeTool("delete_last_whatsapp_message", stepObj)
@@ -5299,6 +6045,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         }
                         deviceResultToJson(devRes ?: phoneControl.getBrightnessSummaryDetailed())
                     }
+                }
+
+                "camera_control" -> {
+                    val action = args.optString("action", "take_photo").trim()
+                    val lens = args.optString("lens", "back").ifBlank { "back" }.trim()
+                    CameraController.control(context, action, lens)
                 }
 
                 "set_flashlight" -> {
@@ -6653,11 +7405,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         mapsNavigationJob?.cancel()
         val ctx = appContext ?: return
         val currentScope = scope ?: return
+        runCatching { GoogleMapsVoiceNavigator.startLiveTracking(ctx) }
         mapsNavigationJob = currentScope.launch(Dispatchers.IO) {
             while (isActive && isLive() && !silentStandbyActive) {
                 delay(4_000L)
                 if (!isActive || !isLive() || silentStandbyActive) break
-                if (GoogleMapsVoiceNavigator.activeRoute == null) break
+                if (GoogleMapsVoiceNavigator.activeRoute == null) {
+                    GoogleMapsVoiceNavigator.stopLiveTracking()
+                    break
+                }
                 val appCtx = ctx.applicationContext
                 val update = withContext(Dispatchers.IO) { GoogleMapsVoiceNavigator.checkProgress(appCtx) }
                 if (update != null) {
@@ -6692,6 +7448,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private fun stopMapsNavigationMonitor() {
         mapsNavigationJob?.cancel()
         mapsNavigationJob = null
+        GoogleMapsVoiceNavigator.stopLiveTracking()
     }
 
     private suspend fun ensureBrowserOpen(context: Context) {
@@ -7082,11 +7839,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     .ifBlank { args.optString("number", "") }
                     .ifBlank { args.optString("phone", "") }
                     .trim()
+                val digitsCount = rawNumber.count { it.isDigit() }
                 if (contactName.isBlank() || rawNumber.isBlank()) {
                     JSONObject()
                         .put("status", "error")
                         .put("verified", false)
                         .put("message", "Contact name aur phone_number dono zaroori hain.")
+                } else if (digitsCount < 10) {
+                    JSONObject()
+                        .put("status", "error")
+                        .put("verified", false)
+                        .put("message", "Phone number adhoora hai ($digitsCount digits). Poora 10-digit mobile number confirm karke dobara save karo.")
                 } else {
                     val aliasesList = mutableListOf<String>()
                     args.optJSONArray("aliases")?.let { arr ->
@@ -7102,6 +7865,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     }
                     val isWa = args.optBoolean("whatsapp_enabled", args.optBoolean("is_whatsapp", true))
                     val isPhone = args.optBoolean("direct_call", args.optBoolean("is_phone", true))
+                    val isTg = args.optBoolean("telegram_enabled", args.optBoolean("is_telegram", true))
                     val autoReply = args.optBoolean("auto_reply_enabled", args.optBoolean("auto_reply", false))
                     val saved = com.example.gemini.data.automation.AuraContactsManager.upsertContact(
                         name = contactName,
@@ -7109,7 +7873,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         aliases = aliasesList,
                         isWhatsApp = isWa,
                         isPhone = isPhone,
-                        autoReplyEnabled = autoReply
+                        autoReplyEnabled = autoReply,
+                        isTelegram = isTg
                     )
                     val verifiedInStore = com.example.gemini.data.automation.AuraContactsManager.contacts.value
                         .any { it.id == saved.id && it.number == saved.number }
@@ -7119,10 +7884,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         put("contact_id", saved.id)
                         put("name", saved.name)
                         put("number", saved.number)
+                        put("whatsapp_enabled", saved.isWhatsApp)
+                        put("telegram_enabled", saved.isTelegram)
+                        com.example.gemini.data.automation.AuraContactsManager.buildWhatsAppDirectUrl(saved.number)?.let {
+                            put("whatsapp_direct_link", it)
+                        }
+                        com.example.gemini.data.automation.AuraContactsManager.buildTelegramDirectUrl(saved.number, preferHttps = true)?.let {
+                            put("telegram_direct_link", it)
+                        }
                         put(
                             "message",
                             if (verifiedInStore) {
-                                "Saved '${saved.name}' (${saved.number}) in Aura Contacts & Quick Dial (verified)."
+                                "Saved '${saved.name}' (${saved.number}) in Aura Contacts & Quick Dial for WhatsApp & Telegram (verified)."
                             } else {
                                 "Could not verify saving contact '${saved.name}'."
                             }
@@ -7148,7 +7921,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         put("number", c.number)
                         put("aliases", JSONArray(c.aliases))
                         put("whatsapp_enabled", c.isWhatsApp)
+                        put("telegram_enabled", c.isTelegram)
                         put("direct_call", c.isPhone)
+                        com.example.gemini.data.automation.AuraContactsManager.buildWhatsAppDirectUrl(c.number)?.let {
+                            put("whatsapp_direct_link", it)
+                        }
+                        com.example.gemini.data.automation.AuraContactsManager.buildTelegramDirectUrl(c.number, preferHttps = true)?.let {
+                            put("telegram_direct_link", it)
+                        }
                     })
                 }
                 for (c in systemMatches.take(10)) {

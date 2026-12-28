@@ -28,6 +28,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.gemini.data.automation.AuraContactsManager
+import com.example.gemini.data.automation.TelegramMessenger
+import com.example.gemini.data.automation.WhatsAppMessenger
 import com.example.gemini.theme.AppColors
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -227,25 +229,63 @@ fun ContactsScreen(
                                         color = Color(0xFF71717A)
                                     )
 
-                                    if (contact.aliases.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            contact.aliases.forEach { alias ->
-                                                Surface(
-                                                    shape = RoundedCornerShape(6.dp),
-                                                    color = Color(0xFFF4F4F2)
-                                                ) {
-                                                    Text(
-                                                        text = alias,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = Color(0xFF3A3D42),
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                    )
+                                    Spacer(modifier = Modifier.height(5.dp))
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (contact.isWhatsApp) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFF2F2F0),
+                                                modifier = Modifier.clickable {
+                                                    val res = WhatsAppMessenger.openChat(context, contact.number)
+                                                    if (res is WhatsAppMessenger.SendResult.Error) {
+                                                        Toast.makeText(context, res.reason, Toast.LENGTH_SHORT).show()
+                                                    }
                                                 }
+                                            ) {
+                                                Text(
+                                                    text = "WA",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFF111111),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        if (contact.isTelegram) {
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFF2F2F0),
+                                                modifier = Modifier.clickable {
+                                                    val res = TelegramMessenger.openChat(context, contact.number)
+                                                    if (res is TelegramMessenger.OpenResult.Error) {
+                                                        Toast.makeText(context, res.reason, Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = "TG",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = Color(0xFF111111),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        contact.aliases.forEach { alias ->
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = Color(0xFFF4F4F2)
+                                            ) {
+                                                Text(
+                                                    text = alias,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = Color(0xFF3A3D42),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
                                             }
                                         }
                                     }
@@ -307,12 +347,12 @@ fun ContactsScreen(
         ContactEditDialog(
             initial = editingContact,
             onDismiss = { showAddDialog = false },
-            onSave = { name, number, aliases, isWhatsApp, isPhone, autoReplyEnabled ->
+            onSave = { name, number, aliases, isWhatsApp, isPhone, isTelegram, autoReplyEnabled ->
                 if (editingContact == null) {
-                    AuraContactsManager.addContact(name, number, aliases, isWhatsApp, isPhone, autoReplyEnabled)
+                    AuraContactsManager.addContact(name, number, aliases, isWhatsApp, isPhone, autoReplyEnabled, isTelegram)
                     Toast.makeText(context, "Added $name", Toast.LENGTH_SHORT).show()
                 } else {
-                    AuraContactsManager.updateContact(editingContact!!.id, name, number, aliases, isWhatsApp, isPhone, autoReplyEnabled)
+                    AuraContactsManager.updateContact(editingContact!!.id, name, number, aliases, isWhatsApp, isPhone, autoReplyEnabled, isTelegram)
                     Toast.makeText(context, "Updated $name", Toast.LENGTH_SHORT).show()
                 }
                 showAddDialog = false
@@ -325,13 +365,14 @@ fun ContactsScreen(
 private fun ContactEditDialog(
     initial: AuraContactsManager.ContactItem?,
     onDismiss: () -> Unit,
-    onSave: (name: String, number: String, aliases: List<String>, isWhatsApp: Boolean, isPhone: Boolean, autoReplyEnabled: Boolean) -> Unit
+    onSave: (name: String, number: String, aliases: List<String>, isWhatsApp: Boolean, isPhone: Boolean, isTelegram: Boolean, autoReplyEnabled: Boolean) -> Unit
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
     var number by remember { mutableStateOf(initial?.number ?: "") }
     var aliasesText by remember { mutableStateOf(initial?.aliases?.joinToString(", ") ?: "") }
     var isWhatsApp by remember { mutableStateOf(initial?.isWhatsApp ?: true) }
     var isPhone by remember { mutableStateOf(initial?.isPhone ?: true) }
+    var isTelegram by remember { mutableStateOf(initial?.isTelegram ?: true) }
     var autoReplyEnabled by remember { mutableStateOf(initial?.autoReplyEnabled ?: false) }
 
     DisposableEffect(Unit) {
@@ -428,6 +469,18 @@ private fun ContactEditDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Checkbox(
+                        checked = isTelegram,
+                        onCheckedChange = { isTelegram = it },
+                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                    )
+                    Text("Telegram direct link", fontSize = 13.sp, color = Color(0xFF111111))
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
                         checked = autoReplyEnabled,
                         onCheckedChange = { autoReplyEnabled = it },
                         enabled = isWhatsApp,
@@ -448,7 +501,7 @@ private fun ContactEditDialog(
                         onClick = {
                             if (name.isBlank() || number.isBlank()) return@Button
                             val aliasesList = aliasesText.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                            onSave(name, number, aliasesList, isWhatsApp, isPhone, autoReplyEnabled)
+                            onSave(name, number, aliasesList, isWhatsApp, isPhone, isTelegram, autoReplyEnabled)
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
                         shape = RoundedCornerShape(12.dp),

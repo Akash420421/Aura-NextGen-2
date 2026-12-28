@@ -1463,6 +1463,72 @@ object ChatContextBridge {
         val message: String
     )
 
+    /** Voice/calling-mode: current active model + agent summary. */
+    fun getCurrentModelSummary(): String {
+        val vm = viewModel ?: return "unknown"
+        val models = vm.availableModels.value
+        val currentId = vm.selectedModelId.value
+        val current = models.firstOrNull { it.id == currentId }
+        val agentLabel = vm.currentConversation.value?.agent?.let { formatAgentLabel(it) } ?: "current agent"
+        return "${current?.displayName?.takeIf { it.isNotBlank() } ?: currentId.ifBlank { "default" }} ($agentLabel)"
+    }
+
+    fun listAvailableModelNames(limit: Int = 12): List<String> =
+        viewModel?.availableModels?.value.orEmpty()
+            .map { it.displayName.ifBlank { it.id } }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(limit)
+
+    /** Voice/calling-mode: fuzzy model switch by spoken name (works even while in call mode). */
+    suspend fun selectModelByVoice(query: String): Pair<Boolean, String> = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext (false to "App chat is not connected yet.")
+        val raw = query.trim()
+        if (raw.isBlank()) return@withContext (false to "Model ka naam batao.")
+        val models = vm.availableModels.value
+        if (models.isEmpty()) {
+            return@withContext (false to "Abhi model list load nahi hui. Chat screen kholo aur model list load hone do.")
+        }
+        fun norm(s: String): String = s.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]+"), "")
+        val q = norm(raw)
+        val exact = models.firstOrNull { norm(it.id) == q || norm(it.displayName) == q }
+        val contains = exact ?: models.firstOrNull {
+            val idN = norm(it.id)
+            val dnN = norm(it.displayName)
+            q.isNotBlank() && (idN.contains(q) || dnN.contains(q))
+        }
+        val tokens = raw.lowercase(Locale.ROOT)
+            .split(Regex("[\\s_-]+"))
+            .map { norm(it) }
+            .filter { it.length >= 2 }
+        val tokenMatch = contains ?: models.firstOrNull { m ->
+            val hay = norm(m.id + " " + m.displayName)
+            tokens.isNotEmpty() && tokens.all { hay.contains(it) }
+        }
+        val chosen = tokenMatch ?: return@withContext (
+            false to ("Model '$raw' nahi mila. Available: " + models.take(8).joinToString(", ") { it.displayName.ifBlank { it.id } })
+        )
+        return@withContext try {
+            vm.selectModel(chosen.id)
+            val label = chosen.displayName.ifBlank { chosen.id }
+            true to "Model switch ho gaya: $label"
+        } catch (e: Exception) {
+            false to "Model switch fail: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
+    /** Voice/calling-mode: switch the active agent/provider by spoken name. */
+    suspend fun switchAgentByVoice(rawAgent: String): Pair<Boolean, String> = withContext(Dispatchers.Main) {
+        val vm = viewModel ?: return@withContext (false to "App chat is not connected yet.")
+        val agent = parseAgentKind(rawAgent) ?: return@withContext (false to "Agent '$rawAgent' samajh nahi aaya. Options: Antigravity, OpenCode, Codex, Claude, ZCode, DSH, API Key.")
+        return@withContext try {
+            vm.switchAgentPreference(agent)
+            true to "Agent switch ho gaya: ${formatAgentLabel(agent)}"
+        } catch (e: Exception) {
+            false to "Agent switch fail: ${e.message ?: e.javaClass.simpleName}"
+        }
+    }
+
     fun parseAgentKind(raw: String?): com.example.gemini.domain.model.AgentKind? {
         val clean = raw?.trim()?.lowercase(Locale.ROOT)?.replace(Regex("[\\s_-]+"), "") ?: return null
         if (clean.isBlank()) return null

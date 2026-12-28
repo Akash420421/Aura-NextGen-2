@@ -25,6 +25,7 @@ object AuraContactsManager {
         val aliases: List<String> = emptyList(),
         val isWhatsApp: Boolean = true,
         val isPhone: Boolean = true,
+        val isTelegram: Boolean = true,
         val autoReplyEnabled: Boolean = false
     )
 
@@ -62,6 +63,7 @@ object AuraContactsManager {
                         aliases = aliases,
                         isWhatsApp = obj.optBoolean("isWhatsApp", true),
                         isPhone = obj.optBoolean("isPhone", true),
+                        isTelegram = obj.optBoolean("isTelegram", true),
                         autoReplyEnabled = obj.optBoolean("autoReplyEnabled", false)
                     )
                 )
@@ -82,6 +84,7 @@ object AuraContactsManager {
                     put("number", item.number)
                     put("isWhatsApp", item.isWhatsApp)
                     put("isPhone", item.isPhone)
+                    put("isTelegram", item.isTelegram)
                     put("autoReplyEnabled", item.autoReplyEnabled)
                     val aliasesArr = JSONArray()
                     item.aliases.forEach { aliasesArr.put(it) }
@@ -101,7 +104,8 @@ object AuraContactsManager {
         aliases: List<String>,
         isWhatsApp: Boolean = true,
         isPhone: Boolean = true,
-        autoReplyEnabled: Boolean = false
+        autoReplyEnabled: Boolean = false,
+        isTelegram: Boolean = true
     ) {
         val newItem = ContactItem(
             name = name.trim(),
@@ -109,6 +113,7 @@ object AuraContactsManager {
             aliases = aliases.map { it.trim() }.filter { it.isNotEmpty() },
             isWhatsApp = isWhatsApp,
             isPhone = isPhone,
+            isTelegram = isTelegram,
             autoReplyEnabled = autoReplyEnabled
         )
         _contacts.value = _contacts.value + newItem
@@ -122,7 +127,8 @@ object AuraContactsManager {
         aliases: List<String>,
         isWhatsApp: Boolean,
         isPhone: Boolean,
-        autoReplyEnabled: Boolean = false
+        autoReplyEnabled: Boolean = false,
+        isTelegram: Boolean = true
     ) {
         _contacts.value = _contacts.value.map {
             if (it.id == id) {
@@ -132,6 +138,7 @@ object AuraContactsManager {
                     aliases = aliases.map { a -> a.trim() }.filter { a -> a.isNotEmpty() },
                     isWhatsApp = isWhatsApp,
                     isPhone = isPhone,
+                    isTelegram = isTelegram,
                     autoReplyEnabled = autoReplyEnabled
                 )
             } else it
@@ -150,7 +157,8 @@ object AuraContactsManager {
         aliases: List<String> = emptyList(),
         isWhatsApp: Boolean = true,
         isPhone: Boolean = true,
-        autoReplyEnabled: Boolean = false
+        autoReplyEnabled: Boolean = false,
+        isTelegram: Boolean = true
     ): ContactItem {
         val cleanName = name.trim()
         val cleanNum = number.trim()
@@ -173,7 +181,8 @@ object AuraContactsManager {
                 aliases = mergedAliases,
                 isWhatsApp = isWhatsApp,
                 isPhone = isPhone,
-                autoReplyEnabled = autoReplyEnabled
+                autoReplyEnabled = autoReplyEnabled,
+                isTelegram = isTelegram
             )
             _contacts.value.first { it.id == existing.id }
         } else {
@@ -183,12 +192,50 @@ object AuraContactsManager {
                 aliases = aliases.map { it.trim() }.filter { it.isNotEmpty() },
                 isWhatsApp = isWhatsApp,
                 isPhone = isPhone,
+                isTelegram = isTelegram,
                 autoReplyEnabled = autoReplyEnabled
             )
             _contacts.value = _contacts.value + newItem
             saveContacts()
             newItem
         }
+    }
+
+    /**
+     * Normalizes a saved or spoken phone number into E.164 digits without '+'.
+     * Defaults bare 10-digit Indian numbers (and 11-digit 0-prefixed numbers) to country code 91.
+     */
+    fun normalizePhoneDigitsForDeepLink(rawNumber: String): String {
+        val digits = rawNumber.filter { it.isDigit() }
+        if (digits.length < 7) return ""
+        return when {
+            digits.length == 10 -> "91$digits"
+            digits.startsWith("0") && digits.length == 11 -> "91${digits.substring(1)}"
+            else -> digits
+        }
+    }
+
+    /**
+     * Direct WhatsApp chat deep link (`https://wa.me/<digits>` with optional prefilled text).
+     */
+    fun buildWhatsAppDirectUrl(rawNumber: String, encodedMessage: String = ""): String? {
+        val digits = normalizePhoneDigitsForDeepLink(rawNumber)
+        if (digits.isEmpty()) return null
+        return if (encodedMessage.isNotBlank()) {
+            "https://wa.me/$digits?text=$encodedMessage"
+        } else {
+            "https://wa.me/$digits"
+        }
+    }
+
+    /**
+     * Direct Telegram chat deep link by phone number.
+     * Uses `tg://resolve?phone=<digits>` (in-app) or `https://t.me/+<digits>` (universal HTTPS).
+     */
+    fun buildTelegramDirectUrl(rawNumber: String, preferHttps: Boolean = false): String? {
+        val digits = normalizePhoneDigitsForDeepLink(rawNumber)
+        if (digits.isEmpty()) return null
+        return if (preferHttps) "https://t.me/+$digits" else "tg://resolve?phone=$digits"
     }
 
     fun searchContacts(query: String? = null): List<ContactItem> {
@@ -204,15 +251,41 @@ object AuraContactsManager {
     }
 
     /**
-     * Resolves matching contact from custom contacts by name or alias.
+     * Resolves matching contact from custom contacts by exact name, exact alias,
+     * phone digits, or safe partial/word-boundary match (so short aliases like
+     * "you" never falsely match "youtube").
      */
     fun findCustomMatch(query: String): ContactItem? {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return null
-        return _contacts.value.firstOrNull { item ->
-            item.name.lowercase() == q ||
-                item.name.lowercase().contains(q) ||
-                item.aliases.any { it.lowercase() == q || q.contains(it.lowercase()) }
+        val list = _contacts.value
+        list.firstOrNull { it.name.trim().lowercase() == q }?.let { return it }
+        list.firstOrNull { item ->
+            item.aliases.any { it.trim().lowercase() == q }
+        }?.let { return it }
+
+        val qDigits = q.filter { it.isDigit() }
+        if (qDigits.length >= 7 && q.all { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' }) {
+            val normTail = if (qDigits.length > 10) qDigits.takeLast(10) else qDigits
+            list.firstOrNull { item ->
+                val itemDigits = item.number.filter { it.isDigit() }
+                itemDigits.isNotEmpty() && itemDigits.endsWith(normTail)
+            }?.let { return it }
+        }
+
+        if (q.length >= 2) {
+            list.firstOrNull { item ->
+                val nameLower = item.name.trim().lowercase()
+                nameLower.startsWith(q) || nameLower.contains(q)
+            }?.let { return it }
+        }
+
+        val queryWords = q.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }.toSet()
+        return list.firstOrNull { item ->
+            item.aliases.any { rawAlias ->
+                val alias = rawAlias.trim().lowercase()
+                alias.length >= 3 && (alias in queryWords || q == alias)
+            }
         }
     }
 

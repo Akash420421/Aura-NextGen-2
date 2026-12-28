@@ -190,7 +190,13 @@ object AppNavigationRouter {
             return NavTarget.Settings("JARVIS_WA_AUTO_REPLY", "WhatsApp Auto-Reply")
         }
         if (normalized.contains("quick dial") ||
-            (normalized.contains("contact") && (normalized.contains("open") || normalized.contains("setting") || normalized.contains("kholo")))
+            normalized == "contacts" ||
+            normalized == "contact" ||
+            normalized == "saved contacts" ||
+            normalized == "aura contacts" ||
+            normalized == "voice contacts" ||
+            normalized.contains("saved contact") ||
+            (normalized.contains("contact") && (normalized.contains("open") || normalized.contains("setting") || normalized.contains("kholo") || normalized.contains("dikhao") || normalized.contains("list")))
         ) {
             return NavTarget.Settings("JARVIS_CONTACTS", "Contacts & Quick Dial")
         }

@@ -2526,7 +2526,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         delay(650) // Allow WhatsApp activity transition to settle
         var sent = false
         while (System.currentTimeMillis() - start < timeoutMs) {
-            val root = getActiveRootNode()
+            val root = getActiveRootNode(forceRefresh = true)
             val pkg = root?.packageName?.toString()?.lowercase(Locale.ROOT) ?: ""
             if (root != null && pkg.contains("whatsapp")) {
                 val sendNode = findVerifiedWhatsAppSendButton(root)
@@ -2582,10 +2582,12 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         // STRICT ANTI-MIC CHECK: Never click if it is a voice note / mic button!
         val isMic = desc.contains("voice") || desc.contains("mic") || desc.contains("record") ||
-                desc.contains("audio") || viewId.contains("voice_note")
+                desc.contains("audio") || viewId.contains("voice_note") || viewId.contains("mic")
         if (isMic) return null
 
-        val isSend = desc == "send" || desc == "send message" || text == "send" || viewId.endsWith(":id/send")
+        val isSend = desc == "send" || desc == "send message" || desc.startsWith("send ") ||
+            text == "send" || viewId.endsWith(":id/send") || viewId.contains("send_btn") ||
+            viewId.contains("send_button")
         if (isSend) return node
 
         for (i in 0 until node.childCount) {

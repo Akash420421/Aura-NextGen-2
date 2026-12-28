@@ -41,6 +41,11 @@ object AgentHabitAndMistakeStore {
     private val _rules = MutableStateFlow<List<LearnedMistakeRule>>(emptyList())
     val rules: StateFlow<List<LearnedMistakeRule>> = _rules.asStateFlow()
 
+    private const val OLD_WHATSAPP_SEARCH_RULE =
+        "Search exact sender/group name in WhatsApp Search, tap first verified matching row, and verify toolbar header matches sender before typing."
+    private const val NEW_WHATSAPP_DIRECT_RULE =
+        "First open saved contact chat directly using phone-number deep link (https://wa.me/<digits> / api.whatsapp.com/send?phone=<digits>); only use WhatsApp Search as fallback when no saved number exists, and verify toolbar header matches sender before typing."
+
     @Synchronized
     fun init(context: Context) {
         if (sp != null) return
@@ -48,7 +53,20 @@ object AgentHabitAndMistakeStore {
         sp = prefs
         val raw = prefs.getString(KEY_RULES_JSON, null)
         if (!raw.isNullOrBlank()) {
-            _rules.value = deserialize(raw)
+            val loaded = deserialize(raw)
+            var migrated = false
+            val fixed = loaded.map { rule ->
+                if (rule.contextKey == "whatsapp" &&
+                    rule.avoidRule.trim().equals(OLD_WHATSAPP_SEARCH_RULE, ignoreCase = true)
+                ) {
+                    migrated = true
+                    rule.copy(avoidRule = NEW_WHATSAPP_DIRECT_RULE)
+                } else {
+                    rule
+                }
+            }
+            _rules.value = fixed
+            if (migrated) persist(fixed)
         }
     }
 
@@ -161,7 +179,7 @@ object AgentHabitAndMistakeStore {
                 recordMistake(
                     context = "whatsapp",
                     mistakePattern = "Opened or targeted wrong WhatsApp contact/chat",
-                    avoidRule = "Search exact sender/group name in WhatsApp Search, tap first verified matching row, and verify toolbar header matches sender before typing.",
+                    avoidRule = NEW_WHATSAPP_DIRECT_RULE,
                     source = "user_correction"
                 )
             }

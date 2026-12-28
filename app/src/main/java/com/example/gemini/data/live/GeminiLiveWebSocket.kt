@@ -497,7 +497,7 @@ class GeminiLiveWebSocket(
             // 0f-3. open_chat_by_name
             put(JSONObject().apply {
                 put("name", "open_chat_by_name")
-                put("description", "Finds and opens ANY specific chat, pinned chat, archived chat, old project chat, or conversation inside Aura using exact title, project, time hint ('10 minute pehle', 'kal'), topic hint ('video banane'), or generated-image hint ('cat ki image'). Opens the chat screen visually while keeping Voice Mode running.")
+                put("description", "Finds and opens an INTERNAL Aura AI chat, pinned chat, archived chat, old project chat, or conversation inside Aura using exact title, project, time hint ('10 minute pehle', 'kal'), topic hint ('video banane'), or generated-image hint ('cat ki image'). NEVER use this for WhatsApp/Telegram/phone contacts (use send_whatsapp_message(open_only=true) or send_telegram_message(open_only=true) for those). Opens the Aura chat screen visually while keeping Voice Mode running.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
@@ -741,13 +741,13 @@ class GeminiLiveWebSocket(
             // 7. send_whatsapp_message
             put(JSONObject().apply {
                 put("name", "send_whatsapp_message")
-                put("description", "Opens or replies in a WhatsApp chat and sends a message. When a WhatsApp chat is ALREADY open and user says 'isko bhej do' / 'yahan bhej do', pass recipient_name='isko' (or the visible chat name) so it stays in that chat instead of backing out. Set open_only=true (or omit message) ONLY to open a WhatsApp chat like 'Inhouse wala chat kholiyo' without switching back to Aura.")
+                put("description", "Opens or replies in a WhatsApp chat and sends a message. For ANY saved contact or phone number, automatically opens the direct phone-number chat link (wa.me / api.whatsapp.com/send?phone=...) WITHOUT using WhatsApp Search — only falls back to Search for group names with no phone number. When a WhatsApp chat is ALREADY open and user says 'isko bhej do' / 'yahan bhej do', pass recipient_name='isko' (or the visible chat name) so it stays in that chat instead of backing out. Set open_only=true (or omit message) ONLY to open a WhatsApp chat without switching back to Aura.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("recipient_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Name of the contact/chat as spoken by the user (e.g. \"Verma Enterprises\", \"Rahul\", or \"isko\" for currently open chat).")
+                            put("description", "Name of the contact/chat as spoken by the user (e.g. \"Verma Enterprises\", \"Rahul\", \"+919876543210\", or \"isko\" for currently open chat).")
                         })
                         put("message", JSONObject().apply {
                             put("type", "STRING")
@@ -764,6 +764,34 @@ class GeminiLiveWebSocket(
                         put("confirmed", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "True if user confirmed sending.")
+                        })
+                    })
+                    put("required", JSONArray().apply { put("recipient_name") })
+                })
+            })
+
+            // 7a. send_telegram_message (direct tg://resolve?phone=... / https://t.me/+... deep link)
+            put(JSONObject().apply {
+                put("name", "send_telegram_message")
+                put("description", "Opens a direct Telegram chat using the saved contact's or spoken phone number (tg://resolve?phone=<digits> / https://t.me/+<digits>), and optionally types/sends a message after confirmation. Set open_only=true (or omit message) to just open the Telegram chat directly.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("recipient_name", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Saved contact name, nickname, or phone number (e.g. \"Abhishek\", \"Papa\", \"+919876543210\").")
+                        })
+                        put("message", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional text message to send (omit or empty if open_only=true).")
+                        })
+                        put("open_only", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Set true to open the Telegram chat directly without sending a message.")
+                        })
+                        put("confirmed", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "True if user confirmed sending the message.")
                         })
                     })
                     put("required", JSONArray().apply { put("recipient_name") })
@@ -868,6 +896,10 @@ class GeminiLiveWebSocket(
                         put("direct_call", JSONObject().apply {
                             put("type", "BOOLEAN")
                             put("description", "Enable direct voice call for this contact (default true).")
+                        })
+                        put("telegram_enabled", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "Enable Telegram direct phone-link chat (tg://resolve / t.me/+) for this contact (default true).")
                         })
                         put("auto_reply_enabled", JSONObject().apply {
                             put("type", "BOOLEAN")
@@ -1058,6 +1090,30 @@ class GeminiLiveWebSocket(
                         })
                     })
                     put("required", JSONArray().put("query"))
+                })
+            })
+
+            // 12b. camera_control (fast direct photo/selfie & video recording)
+            put(JSONObject().apply {
+                put("name", "camera_control")
+                put("description", "Fast direct camera control using Camera2/MediaRecorder (no manual shutter needed). For 'selfie lo', 'photo lo', 'photo kheencho' use action='take_photo' with lens='front'/'back'; for 'video record karo' use action='record_video'; for 'recording band karo' use action='stop_recording'. action='open' only opens the camera app. Reports verified saved path/result.")
+                put("parameters", JSONObject().apply {
+                    put("type", "OBJECT")
+                    put("properties", JSONObject().apply {
+                        put("action", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply {
+                                put("take_photo"); put("record_video"); put("stop_recording"); put("open")
+                            })
+                            put("description", "take_photo = capture photo/selfie now; record_video = start recording; stop_recording = stop and save; open = open camera app.")
+                        })
+                        put("lens", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply { put("front"); put("back") })
+                            put("description", "front for selfie, back for regular photo/video (default back).")
+                        })
+                    })
+                    put("required", JSONArray().put("action"))
                 })
             })
 
@@ -2444,7 +2500,7 @@ class GeminiLiveWebSocket(
             // 43i-2. google_maps_navigation (Google Maps REST: places search, routes, turn-by-turn)
             put(JSONObject().apply {
                 put("name", "google_maps_navigation")
-                put("description", "Google Maps voice navigation inside Aura's in-app browser. Use for any location/route/directions request (e.g. 'petrol pump kahan hai', 'nearby ATM', 'X tak route batao', 'navigate to ...'). Actions: 'search_places' (find nearby places and show them in in-app Maps), 'navigate' (build driving/walking/transit route, open map UI, start turn-by-turn voice updates), 'next_step'/'status' (current instruction), 'reroute' (recalculate from current location), 'stop' (cancel navigation). Requires Google Maps API key configured in Settings -> Aura Voice & Speech -> Gemini Live API; if missing, instruct user to add it there.")
+                put("description", "Maps voice navigation inside Aura's in-app browser. Uses Google Maps when an API key is configured, otherwise automatically uses open-source OpenStreetMap (Nominatim search + OSRM routing) with no key required. Use for any location/route/directions request (e.g. 'petrol pump kahan hai', 'nearby ATM', 'X tak route batao', 'navigate to ...'). Actions: 'search_places' (find nearby places and show them in-app), 'navigate' (build driving/walking/transit route, open map UI, start turn-by-turn voice updates), 'next_step'/'status' (current instruction), 'reroute' (recalculate from current location), 'stop' (cancel navigation).")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {

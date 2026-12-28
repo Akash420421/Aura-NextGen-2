@@ -55,7 +55,7 @@ class AudioPlayer(
 
     private fun initAudioTrack() {
         val minBufferSize = AudioTrack.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG, AUDIO_FORMAT)
-        val bufferSize = maxOf(minBufferSize * 4, if (SAMPLE_RATE >= 48_000) 48000 else 24000)
+        val bufferSize = maxOf(minBufferSize * 6, if (SAMPLE_RATE >= 48_000) 72000 else 36000)
 
         // USAGE_MEDIA maps to STREAM_MUSIC so playback coexists smoothly with external apps like Reels.
         val attributes = AudioAttributes.Builder()

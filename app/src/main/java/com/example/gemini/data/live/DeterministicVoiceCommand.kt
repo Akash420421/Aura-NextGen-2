@@ -312,6 +312,11 @@ object DeterministicVoiceCommand {
         "jab tak aura na bolun"
     )
 
+    // Multi-sentence silent standby ("Chup ho ja ... jab main tera naam lunga jabhi boliyo")
+    private val MULTI_SENTENCE_SILENT_STANDBY_REGEX = Regex(
+        """(?iu)(?:(?:chup(?:\s+ho\s+ja(?:o)?|\s+rah(?:o)?)?|shant\s+ho\s+ja(?:o)?|mat\s+bolo|bolna\s+mat).{0,60}(?:naam|jab\s+tak|boliyo|bolna\s+mat)|jab\s+tak.{0,45}(?:naam|aura|main).{0,35}(?:na\s+lu|nahi\s+lu|lunga|lungi|bolu|bolun|jabhi\s+boliyo|tab\s+tak\s+chup|mat\s+bol))"""
+    )
+
     private val EXACT_PAUSE_MEDIA = setOf(
         "pause",
         "pause music",
@@ -459,8 +464,11 @@ object DeterministicVoiceCommand {
 
         if (normalized.isBlank()) return null
         // Explicit silent-standby phrases legitimately contain "mat"/"na"/"nahi" ("mat bolo",
-        // "jab tak tera naam nahi lun"), so check them before the generic negation guard.
+        // "jab tak tera naam nahi lun", multi-sentence "chup ho ja ... jab main tera naam lunga jabhi boliyo").
         if (normalized in SILENT_STANDBY_WITH_NEGATION) return VoiceCommandAction.STOP_PLAYBACK
+        if (MULTI_SENTENCE_SILENT_STANDBY_REGEX.containsMatchIn(normalized)) {
+            return VoiceCommandAction.STOP_PLAYBACK
+        }
         if (NEGATION_WORDS.containsMatchIn(normalized)) return null
 
         // Deterministic media transport commands must be matched BEFORE the generic

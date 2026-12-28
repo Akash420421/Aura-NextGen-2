@@ -19,8 +19,8 @@ data class SpeakerDecision(
 
 /**
  * Pluggable speaker verification gate ("Respond only to my voice").
- * Defaults to pass-through unless enabled AND enrolled; short segments (< 400ms) safely
- * fall back to VAD + proximity RMS so quick commands never falsely lock out.
+ * Defaults to pass-through unless enabled; once active/enrolled it fails closed:
+ * short, quiet, unextractable or mismatched voices are denied instead of falling back to proximity.
  */
 interface SpeakerGate {
     val isEnabled: Boolean
@@ -224,18 +224,10 @@ class DefaultSpeakerGate(
         val durationMs = ((pcm16kSegment.size / 2) * 1000L) / VoiceConfig.MIC_SAMPLE_RATE
         val strict = strictModeProvider()
         val decision: SpeakerDecision = run {
-            // Very brief segments fall back only when strict mode is off; strict mode denies short segments
+            // Owner voice gate is active and enrolled: very brief audio can never be verified by voice-match,
+            // so never let proximity alone approve a possible non-owner voice (especially barge-in/short commands).
             if (durationMs < minSegMs) {
-                if (strict) {
-                    return@run SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
-                }
-                val requiredMargin = if (softSpeechBoostProvider()) 5.0f else VoiceConfig.SPEAKER_PROXIMITY_MARGIN_DB
-                val proximityOk = rmsDb >= noiseFloorDb + requiredMargin
-                return@run SpeakerDecision(
-                    allowed = proximityOk,
-                    similarity = null,
-                    reason = if (proximityOk) "short_segment_proximity_pass" else "short_segment_too_quiet"
-                )
+                return@run SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
             }
 
             // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes
@@ -247,22 +239,17 @@ class DefaultSpeakerGate(
 
             val probe = extractor.extractEmbedding(pcm16kSegment)
             if (probe == null) {
-                return@run SpeakerDecision(
-                    allowed = !strict,
-                    similarity = null,
-                    reason = if (strict) "embedding_unavailable_deny" else "embedding_unavailable_fallback"
-                )
+                // Fail closed: an active owner gate must never pass an unverifiable voice as the owner.
+                return@run SpeakerDecision(allowed = false, similarity = null, reason = "embedding_unavailable_deny")
             }
 
             if (extractor.usesCosineDistanceThreshold) {
                 val matchedSamples = samples.filter { it.size == probe.size }
                 val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
                 if (matchedSamples.isEmpty() && matchedCentroid == null) {
-                    return@run SpeakerDecision(
-                        allowed = !strict,
-                        similarity = null,
-                        reason = if (strict) "dim_mismatch_deny_needs_reenroll" else "embedding_dim_mismatch_fallback"
-                    )
+                    // Stored enrollment vectors don't match this extractor dimension: re-enrollment is required,
+                    // but never silently allow an unverified voice.
+                    return@run SpeakerDecision(allowed = false, similarity = null, reason = "dim_mismatch_deny_needs_reenroll")
                 }
                 val result = OwnerVoiceManager.verifySpeakerVector(
                     probeVector = probe,

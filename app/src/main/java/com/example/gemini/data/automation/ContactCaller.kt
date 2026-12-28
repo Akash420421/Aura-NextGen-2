@@ -33,12 +33,13 @@ object ContactCaller {
     private fun cleanQueryString(raw: String): String {
         var q = raw.trim().lowercase(Locale.ROOT)
         val prefixes = listOf(
-            "message ", "send message to ", "send whatsapp to ", "whatsapp ", "open contact ", "open ",
+            "message ", "send message to ", "send whatsapp to ", "send telegram to ",
+            "whatsapp ", "telegram ", "open contact ", "open ",
             "call ", "phone ", "dial ", "contact ", "to ", "my ", "please ", "karo ", "lagao ", "bhejo "
         )
         val suffixes = listOf(
-            " ko message bhejo", " ko whatsapp karo", " ko call karo", " ko call lagao", " ko phone karo",
-            " ko message karo", " ko message", " ko whatsapp", " ko call", " ko phone", " ke paas",
+            " ko message bhejo", " ko whatsapp karo", " ko telegram karo", " ko call karo", " ko call lagao", " ko phone karo",
+            " ko message karo", " ko message", " ko whatsapp", " ko telegram", " ko call", " ko phone", " ke paas",
             " ko", " ji", " bhai", " bhaiya", " sir", " beta", " madam", " didi", " uncle", " aunty"
         )
         var changed = true

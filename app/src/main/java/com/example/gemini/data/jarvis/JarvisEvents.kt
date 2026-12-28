@@ -151,7 +151,8 @@ object JarvisEvents {
         append("Each <event> is separate: read every <task_reply> as that sub-agent's own report.\n")
         if (voice) append("- Tell the user with ONE jarvis_speak covering all events together (one or two short spoken sentences), not one call per event.\n")
         else append("- Write the user a short update in this chat (a line per event, plain and concrete).\n")
-        if ("task_done" in kinds) append("- Done: check the result against the task goal and the mission. Do not trust \"done\" blindly: verify what matters (read the files, run the tests, or send a reviewer team). Good → mark the mission step done (jarvis_mission_update) and delegate the next step. Not good enough → jarvis_task_reply with precise feedback.\n")
+        if ("task_done" in kinds) append("- Done: check the result against the task goal and the mission. Do not trust \"done\" blindly: verify what matters (read the files, run the tests, or send a reviewer team). " +
+            "Good → mark the mission step done (jarvis_mission_update), delegate the next step if any, and once the whole job is verified say clearly \"Kaam ho gaya\" (in the user's language) with a one-line proof. Not good enough → jarvis_task_reply with precise feedback; do not say \"Kaam ho gaya\" yet.\n")
         if (events.any { it.kind == "task_done" && it.replyChars > it.body.length }) append("- A <task_reply cut=…> is only the END of a long reply (usually its conclusion), which is often enough. " +
             "When the missing part matters (you hand the work on to another team, you check its details, or the user asks what it said), first read the whole reply: " +
             "jarvis_read_chat(id=<task_id>, role=\"assistant\", limit=1, max_chars=30000). Never pass a cut report on as if it were complete.\n")

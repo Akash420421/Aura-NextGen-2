@@ -63,6 +63,9 @@ object VoiceConfig {
     // After an interrupt, ignore further barge-in evaluation briefly so the same noise burst
     // or echo cannot re-trigger a second cut-off.
     const val BARGE_IN_COOLDOWN_MS = 700L
+    // After a rejected pending barge-in (e.g. loudspeaker echo), cool down briefly so
+    // playback does not rapidly flicker ducked -> rejected -> ducked.
+    const val BARGE_IN_REJECT_COOLDOWN_MS = 350L
     // While Aura's own audio is playing on loudspeaker (no headset), raise barge-in bar to
     // reject speaker echo / nearby TV bleed reliably.
     const val ASSISTANT_ECHO_GUARD_PROB_BONUS = 0.12f
@@ -152,7 +155,7 @@ object VoiceConfig {
     const val ACTION_POSTCHECK_POLL_INTERVAL_MS = 120L
     const val ACTION_MAX_RETRIES = 2
     const val ACTION_MAX_VISIBLE_NODES = 300
-    const val ACTION_CONFIRMATION_TIMEOUT_MS = 25_000L
+    const val ACTION_CONFIRMATION_TIMEOUT_MS = 120_000L
 
     // --- State Machine Watchdog Timeouts (Fallback safely to LISTENING) ---
     const val STATE_TIMEOUT_USER_SPEAKING_MS = 25_000L

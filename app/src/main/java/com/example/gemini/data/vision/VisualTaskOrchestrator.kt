@@ -2627,6 +2627,28 @@ class VisualTaskOrchestrator(
             }
             waitForAppInForeground(cleanExplicitPkg ?: "whatsapp", timeoutMs = 4500L)
             delay(400L)
+            // Slow phones can take a moment to bring WhatsApp to foreground; retry once with the resolved package.
+            if (!service.foregroundPackage.orEmpty().lowercase(Locale.ROOT).contains("whatsapp")) {
+                val retryPkg = cleanExplicitPkg ?: "com.whatsapp"
+                runCatching {
+                    val retryIntent = context.packageManager.getLaunchIntentForPackage(retryPkg)?.apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    }
+                    if (retryIntent != null) {
+                        com.example.gemini.data.automation.ActivityLauncherHelper.startActivitySafely(context, retryIntent)
+                    }
+                }
+                waitForAppInForeground(cleanExplicitPkg ?: "whatsapp", timeoutMs = 3000L)
+                delay(450L)
+            }
+        }
+        if (!service.foregroundPackage.orEmpty().lowercase(Locale.ROOT).contains("whatsapp")) {
+            return@withContext TaskActionResult(
+                success = false,
+                message = "WhatsApp screen foreground mein nahi aa rahi (current app: ${service.foregroundPackage ?: "unknown"}).",
+                currentStateSummary = captureCurrentStateSummary(service),
+                verified = false
+            )
         }
 
         val cleanRecipient = recipientName
@@ -2757,13 +2779,33 @@ class VisualTaskOrchestrator(
                             it.viewId.contains("search_bar", ignoreCase = true) ||
                                 it.viewId.contains("search", ignoreCase = true) ||
                                 it.primaryLabel.contains("ask meta ai or search", ignoreCase = true) ||
-                                it.contentDescription.equals("Search", ignoreCase = true) ||
+                                it.contentDescription.contains("search", ignoreCase = true) ||
                                 it.primaryLabel.equals("Search", ignoreCase = true)
                         }
                         if (searchBtn != null) {
                             service.performClickAtRect(searchBtn.bounds)
-                            for (poll in 0 until 8) {
-                                delay(160L)
+                            for (poll in 0 until 14) {
+                                delay(180L)
+                                elemsNow = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+                                if (hasEditableSearchBar(elemsNow)) break
+                            }
+                        }
+                    }
+
+                    // One more attempt: if search icon wasn't found by view id, try the top search bar row directly.
+                    if (!hasEditableSearchBar(elemsNow)) {
+                        val dmSearch = realDisplayMetrics(service)
+                        val topBar = elemsNow.filter { el ->
+                            el.bounds.top in 60..(dmSearch.heightPixels / 5) &&
+                                el.bounds.width() > dmSearch.widthPixels / 4 &&
+                                !el.isEditable &&
+                                (el.primaryLabel.lowercase(Locale.ROOT).contains("search") ||
+                                    el.contentDescription.lowercase(Locale.ROOT).contains("search"))
+                        }.minByOrNull { it.bounds.top }
+                        if (topBar != null) {
+                            service.performClickAtRect(topBar.bounds)
+                            for (poll in 0 until 12) {
+                                delay(180L)
                                 elemsNow = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
                                 if (hasEditableSearchBar(elemsNow)) break
                             }
@@ -2814,8 +2856,8 @@ class VisualTaskOrchestrator(
                     val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
                     var candidateRow: UiElementInfo? = null
                     var nonAvatarCandidates: List<UiElementInfo> = emptyList()
-                    for (resultPoll in 0 until 4) {
-                        delay(if (resultPoll == 0) 650L else 300L)
+                    for (resultPoll in 0 until 9) {
+                        delay(if (resultPoll == 0) 600L else 320L)
                         rootNow = service.getActiveRootNode(forceRefresh = true)
                         elemsNow = if (rootNow != null) groundingEngine.scanScreen(rootNow) else emptyList()
 
@@ -2871,24 +2913,40 @@ class VisualTaskOrchestrator(
                         .coerceAtLeast(screenW * 0.30f)
                         .coerceAtMost(screenW * 0.85f)
                     val tapY = candidateRow.bounds.exactCenterY()
-                    service.clickAt(tapX, tapY, 80L)
-                    delay(450L)
-
-                    val postTapElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
-                    val composerVisible = postTapElems.any { el ->
+                    fun chatComposerVisible(els: List<UiElementInfo>): Boolean = els.any { el ->
                         val v = el.viewId.lowercase(Locale.ROOT)
                         val l = el.primaryLabel.lowercase(Locale.ROOT)
                         v.contains("entry") || v.contains("composer") || (el.isEditable && l.contains("message"))
+                    }
+                    service.clickAt(tapX, tapY, 80L)
+                    var postTapElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+                    var composerVisible = chatComposerVisible(postTapElems)
+                    if (!composerVisible) {
+                        // Wait for the chat activity animation on slow devices before deciding the tap failed.
+                        for (waitPoll in 0 until 8) {
+                            delay(220L)
+                            postTapElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+                            if (chatComposerVisible(postTapElems)) {
+                                composerVisible = true
+                                break
+                            }
+                        }
                     }
                     if (!composerVisible) {
                         Log.w(TAG, "WhatsApp chat composer not visible after row tap; pressing BACK and retrying right-center tap once...")
                         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
                         delay(350L)
                         service.clickAt((screenW * 0.60f), tapY, 80L)
-                        delay(500L)
-                    } else {
-                        delay(350L)
+                        for (waitPoll in 0 until 8) {
+                            delay(240L)
+                            postTapElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+                            if (chatComposerVisible(postTapElems)) {
+                                composerVisible = true
+                                break
+                            }
+                        }
                     }
+                    delay(if (composerVisible) 350L else 250L)
                 }
             }
         }
@@ -2930,27 +2988,57 @@ class VisualTaskOrchestrator(
         // Step 5 (Dual Verification): verify composer cleared OR message bubble actually rendered in chat!
         if (!sentVerified && msgTypeRes.success) {
             delay(350L)
-            val afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
-            val composerAfter = afterElems.firstOrNull { el ->
-                val v = el.viewId.lowercase(Locale.ROOT)
-                (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
-                    (v.contains("entry") || v.contains("composer"))
-            }
-            val stillInsideComposer = composerAfter != null &&
-                snippetLower.isNotBlank() &&
-                composerAfter.text.lowercase(Locale.ROOT).contains(snippetLower)
-            if (stillInsideComposer) {
-                // Retry tapping visible Send button once if text is in composer but wasn't submitted yet
-                val sendBtn = afterElems.firstOrNull { el ->
-                    el.viewId.contains("send", ignoreCase = true) ||
-                        el.contentDescription.equals("Send", ignoreCase = true)
+            var afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
+            for (sendRetry in 0 until 3) {
+                if (sentVerified) break
+                if (afterElems.isEmpty()) {
+                    delay(300L)
+                    afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
                 }
+                val composerAfter = afterElems.firstOrNull { el ->
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    (el.isEditable || el.className.contains("EditText", ignoreCase = true)) &&
+                        (v.contains("entry") || v.contains("composer"))
+                }
+                val stillInsideComposer = composerAfter != null &&
+                    snippetLower.isNotBlank() &&
+                    composerAfter.text.lowercase(Locale.ROOT).contains(snippetLower)
+                // Retry tapping visible Send button if text is in composer but wasn't submitted yet.
+                // Prefer verified accessibility node, then a strict bottom-right non-mic clickable fallback.
+                val sendBtn = afterElems.firstOrNull { el ->
+                    val v = el.viewId.lowercase(Locale.ROOT)
+                    val d = el.contentDescription.lowercase(Locale.ROOT)
+                    !d.contains("voice") && !d.contains("mic") && !d.contains("record") && !d.contains("attach") &&
+                        (v.endsWith(":id/send") || v.contains("send_btn") || v.contains("send_button") ||
+                            d == "send" || d == "send message")
+                } ?: if (stillInsideComposer) {
+                    val dmSend = realDisplayMetrics(service)
+                    afterElems.filter { el ->
+                        val v = el.viewId.lowercase(Locale.ROOT)
+                        val d = el.contentDescription.lowercase(Locale.ROOT)
+                        !el.isEditable &&
+                            !d.contains("voice") && !d.contains("mic") && !d.contains("record") &&
+                            !d.contains("attach") && !d.contains("camera") && !d.contains("emoji") &&
+                            !v.contains("voice_note") && !v.contains("mic") && !v.contains("attach") &&
+                            el.bounds.exactCenterX() > dmSend.widthPixels * 0.72f &&
+                            el.bounds.exactCenterY() > dmSend.heightPixels * 0.55f &&
+                            el.bounds.exactCenterY() < dmSend.heightPixels * 0.96f &&
+                            el.bounds.width() < dmSend.widthPixels * 0.35f &&
+                            el.bounds.height() < dmSend.heightPixels * 0.18f
+                    }.maxByOrNull { it.bounds.right }
+                } else null
                 if (sendBtn != null) {
                     service.performClickAtRect(sendBtn.bounds)
-                    delay(450L)
+                    delay(500L)
+                } else if (stillInsideComposer) {
+                    service.awaitWhatsAppAutoSend(timeoutMs = 1200L)
+                }
+                sentVerified = verifyTextInTree(service, snippetLower) || service.awaitWhatsAppAutoSend(timeoutMs = 1200L)
+                if (!sentVerified) {
+                    delay(250L)
+                    afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))
                 }
             }
-            sentVerified = verifyTextInTree(service, snippetLower) || service.awaitWhatsAppAutoSend(timeoutMs = 1500L)
         }
         val finalLabel = openedHeader ?: effectiveTarget
         if (!sentVerified) {

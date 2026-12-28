@@ -34,8 +34,10 @@ object JarvisMcp {
         "has the full guide and tool list; jarvis_help repeats it. Call these tools directly by name (no searching, no config reading). " +
         "In the voice chat everything the user should hear goes through jarvis_speak; in a Jarvis text chat you write normal replies. " +
         "Big jobs go to jarvis_task_start (its own watched chat, optionally a team); pass your manager_id. Never wait or poll for tasks: " +
-        "end your turn, the app reports back with a <jarvis_events> message. Keep multi-step work in jarvis_mission_set / jarvis_mission_update. " +
-        "App help: jarvis_app_guide, jarvis_get_config, jarvis_open_settings. Ask before deleting anything."
+        "end your turn, the app reports back with a <jarvis_events> message. For multi-step work FIRST create a plan/mind-map with " +
+        "jarvis_mission_set (goal, done_when, steps) and keep it current; execute, then VERIFY the result, and say clearly " +
+        "\"Kaam ho gaya\" only after verification (never before). App help: jarvis_app_guide, jarvis_get_config, " +
+        "jarvis_open_settings. Ask before deleting anything."
 
     private const val POLL_STOP = "Stop polling. The task is still working, and checking again will not make it faster. END YOUR TURN now " +
         "(start any other independent task first): the app sends you a <jarvis_events> message the moment it finishes, fails or needs you."
@@ -132,8 +134,10 @@ object JarvisMcp {
         // ---- tasks (Jarvis as a manager)
         put(tool("jarvis_task_start",
             "Start a big, independent job as a TASK in its own new chat that the phone watches for you (a build, a refactor, a bug fix, a long " +
-                "investigation), optionally done by one of your teams. Start all independent tasks in the same turn. Never wait for it: the app " +
-                "sends you a <jarvis_events> message when it finishes, fails, gets stuck, needs an approval or asks something. Do quick things " +
+                "investigation), optionally done by one of your teams. Before starting a multi-step job, create a plan/mind-map with " +
+                "jarvis_mission_set (goal, done_when, steps); put the verification steps in the task goal. Start all independent tasks in the " +
+                "same turn. Never wait for it: the app sends you a <jarvis_events> message when it finishes, fails, gets stuck, needs an " +
+                "approval or asks something. After it finishes, verify the result before saying \"Kaam ho gaya\". Do quick things " +
                 "yourself instead. Returns the task id.",
             listOf("goal"),
             "goal" to prop("string", "Full instructions for the task's agent: what to do, where, constraints, how to verify and what to report back"),
@@ -163,8 +167,9 @@ object JarvisMcp {
         put(tool("jarvis_task_close", "Stop watching a task and remove it from the list (the chat itself stays).", listOf("id"), taskId))
         // ---- missions and teams (the manager's memory, repeated to it with every message)
         put(tool("jarvis_mission_set",
-            "Start (or replace) your mission for a job with several steps: the goal, how you know it is done, and the steps. The app keeps it and " +
-                "repeats it to you in every message, so you never lose track, and shows it to the user.",
+            "Create the plan / mind-map FIRST for any job with several steps: the goal, how you know it is done, and the steps (branches). " +
+                "The app keeps it and repeats it to you in every message, so you never lose track, and shows it to the user. Flow: " +
+                "plan/mind-map → execute → verify; say \"Kaam ho gaya\" only after verification.",
             listOf("goal"),
             "goal" to prop("string", "What the whole job must achieve"),
             "done_when" to prop("string", "Concrete criteria for done (e.g. \"the build passes, all tests green, the feature works on the login screen\")"),
@@ -885,6 +890,7 @@ object JarvisMcp {
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
         append("You are a sub-agent of Jarvis, the lead agent of the Aura AI app, which delegated this task to you. Work on it on your own until it is ")
         append("completely done: do not stop halfway to ask for confirmation, and ask a question only when you are truly blocked (it reaches Jarvis). ")
+        append("First make a short plan (what you will change and how you will verify it), then do the work. ")
         append("Verify your work (build, tests, or running it) where that makes sense. Finish with a short report: what you did, the files you changed, ")
         append("how you verified it, and anything left open, risky or needing a decision. ")
         append("The jarvis_mcp tools (jarvis_*) belong to Jarvis, not to you: do not call them.")

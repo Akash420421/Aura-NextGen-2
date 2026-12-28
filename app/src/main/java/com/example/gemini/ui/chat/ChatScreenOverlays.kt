@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Cancel
 import androidx.compose.material.icons.outlined.AccessibilityNew
 import androidx.compose.material.icons.outlined.BatterySaver
 import androidx.compose.material.icons.outlined.CalendarToday
+import androidx.compose.material.icons.outlined.CameraAlt
 import androidx.compose.material.icons.outlined.Contacts
 import androidx.compose.material.icons.outlined.DoNotDisturbOn
 import androidx.compose.material.icons.outlined.History
@@ -1849,6 +1850,7 @@ private fun AuraPermissionGateDialog(
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.OVERLAY -> Icons.Outlined.Layers
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.BATTERY_OPTIMIZATION -> Icons.Outlined.BatterySaver
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.RECORD_AUDIO -> Icons.Outlined.Mic
+        com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.CAMERA -> Icons.Outlined.CameraAlt
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_CONTACTS -> Icons.Outlined.Contacts
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.CALL_PHONE,
         com.example.gemini.data.permissions.AuraPermissionGate.PermissionType.READ_CALL_LOG -> Icons.Outlined.Phone

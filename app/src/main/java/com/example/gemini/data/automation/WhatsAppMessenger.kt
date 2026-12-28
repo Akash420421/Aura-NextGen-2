@@ -31,55 +31,143 @@ object WhatsAppMessenger {
         data class Error(val reason: String) : CallResult()
     }
 
-    fun sendMessage(
-        context: Context,
-        recipientName: String,
-        message: String,
-        appNumber: Int? = null,
-        confirmed: Boolean = true
-    ): SendResult {
-        if (!ContactCaller.hasContactsPermission(context)) return SendResult.MissingPermission
+    private sealed class DirectTarget {
+        data class Ready(val contactName: String, val phoneDigits: String) : DirectTarget()
+        data class Error(val result: SendResult) : DirectTarget()
+    }
 
-        val matches = ContactCaller.findMatches(context, recipientName)
+    private fun isRawPhoneInput(raw: String): Boolean {
+        val trimmed = raw.trim()
+        val digits = trimmed.filter { it.isDigit() }
+        return digits.length >= 7 && trimmed.all { it.isDigit() || it == '+' || it == ' ' || it == '-' || it == '(' || it == ')' }
+    }
+
+    private fun resolveTarget(context: Context, recipientName: String): DirectTarget {
+        val trimmed = recipientName.trim()
+        if (trimmed.isEmpty()) {
+            return DirectTarget.Error(SendResult.ContactNotFound(recipientName))
+        }
+
+        // Raw phone number: open directly via deep link with zero contacts permission needed.
+        if (isRawPhoneInput(trimmed)) {
+            val digits = AuraContactsManager.normalizePhoneDigitsForDeepLink(trimmed)
+            if (digits.isEmpty()) {
+                return DirectTarget.Error(SendResult.Error("No valid phone number digits for $trimmed."))
+            }
+            return DirectTarget.Ready(trimmed, digits)
+        }
+
+        // Check AuraContactsManager FIRST (via ContactCaller.findMatches) even when READ_CONTACTS is NOT granted!
+        val matches = ContactCaller.findMatches(context, trimmed)
         if (matches.isEmpty()) {
-            return SendResult.ContactNotFound(recipientName)
+            return if (!ContactCaller.hasContactsPermission(context)) {
+                DirectTarget.Error(SendResult.MissingPermission)
+            } else {
+                DirectTarget.Error(SendResult.ContactNotFound(trimmed))
+            }
         }
         if (matches.size > 1) {
-            val exactMatch = matches.firstOrNull { it.name.equals(recipientName.trim(), ignoreCase = true) }
+            val exactMatch = matches.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
             if (exactMatch == null) {
-                return SendResult.MultipleContactsFound(recipientName, matches.map { "${it.name} (${it.number})" })
+                return DirectTarget.Error(SendResult.MultipleContactsFound(trimmed, matches.map { "${it.name} (${it.number})" }))
             }
         }
 
-        val targetContact = matches.first()
-        val rawNumber = targetContact.number.filter { it.isDigit() || it == '+' }
-        var phoneDigits = rawNumber.filter { it.isDigit() }
-
-        if (phoneDigits.isEmpty()) {
-            return SendResult.Error("No valid phone number digits for ${targetContact.name}.")
+        val targetContact = matches.firstOrNull { it.name.equals(trimmed, ignoreCase = true) } ?: matches.first()
+        val savedCustom = AuraContactsManager.findCustomMatch(targetContact.name)
+        if (savedCustom != null && !savedCustom.isWhatsApp) {
+            return DirectTarget.Error(SendResult.Error("WhatsApp is disabled for ${savedCustom.name} in Aura Contacts."))
         }
+        val phoneDigits = AuraContactsManager.normalizePhoneDigitsForDeepLink(targetContact.number)
+        if (phoneDigits.isEmpty()) {
+            return DirectTarget.Error(SendResult.Error("No valid phone number digits for ${targetContact.name}."))
+        }
+        return DirectTarget.Ready(targetContact.name, phoneDigits)
+    }
 
-        if (phoneDigits.length == 10) {
-            phoneDigits = "91$phoneDigits"
-        } else if (phoneDigits.startsWith("0") && phoneDigits.length == 11) {
-            phoneDigits = "91" + phoneDigits.substring(1)
+    private fun launchDirectChatIntent(
+        context: Context,
+        phoneDigits: String,
+        encodedMessage: String,
+        chosenPackage: String,
+        isClone: Boolean
+    ): Boolean {
+        val candidateUrls = if (encodedMessage.isNotBlank()) {
+            listOf(
+                "https://api.whatsapp.com/send?phone=$phoneDigits&text=$encodedMessage",
+                "https://wa.me/$phoneDigits?text=$encodedMessage",
+                "whatsapp://send?phone=$phoneDigits&text=$encodedMessage"
+            )
+        } else {
+            listOf(
+                "https://api.whatsapp.com/send?phone=$phoneDigits",
+                "https://wa.me/$phoneDigits",
+                "whatsapp://send?phone=$phoneDigits"
+            )
+        }
+        fun applyCloneExtras(intent: Intent) {
+            if (isClone) {
+                intent.putExtra("multi_user_id", 999)
+                intent.putExtra("userId", 999)
+                intent.putExtra("clone_id", 1)
+                intent.putExtra("vivo_clone_id", 1)
+                intent.putExtra("is_clone_app", true)
+                intent.putExtra("is_clone", true)
+                intent.putExtra("clone_app", true)
+            }
+        }
+        for (url in candidateUrls) {
+            val ok = try {
+                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    setPackage(chosenPackage)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                    applyCloneExtras(this)
+                }
+                ActivityLauncherHelper.startActivitySafely(context, intent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (ok) return true
+        }
+        // Final unscoped deep-link fallback (lets Android hand off to installed WhatsApp variant)
+        for (url in listOf(
+            if (encodedMessage.isNotBlank()) "whatsapp://send?phone=$phoneDigits&text=$encodedMessage" else "whatsapp://send?phone=$phoneDigits",
+            if (encodedMessage.isNotBlank()) "https://wa.me/$phoneDigits?text=$encodedMessage" else "https://wa.me/$phoneDigits"
+        )) {
+            val ok = try {
+                val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
+                ActivityLauncherHelper.startActivitySafely(context, fallbackIntent)
+                true
+            } catch (_: Exception) {
+                false
+            }
+            if (ok) return true
+        }
+        return false
+    }
+
+    /**
+     * Opens a direct 1:1 WhatsApp chat using the contact's phone-number deep link
+     * (`api.whatsapp.com/send?phone=...` / `wa.me/<digits>` / `whatsapp://send?phone=...`)
+     * without touching WhatsApp Search or sending any message.
+     */
+    fun openChat(
+        context: Context,
+        recipientName: String,
+        appNumber: Int? = null
+    ): SendResult {
+        val target = when (val resolved = resolveTarget(context, recipientName)) {
+            is DirectTarget.Error -> return resolved.result
+            is DirectTarget.Ready -> resolved
         }
 
         val appMatches = AppLauncher.findMatchingApps(context, "WhatsApp")
         val isDual = appMatches.size >= 2 || (appMatches.isNotEmpty() && AppLauncher.isDualAppEnabled(context, appMatches[0].packageName))
-
         if (isDual && appNumber == null && appMatches.size >= 2) {
-            return SendResult.MultipleAppsFound(targetContact.name, appMatches.size)
-        }
-
-        if (!confirmed) {
-            return SendResult.RequiresConfirmation(targetContact.name, phoneDigits, message)
-        }
-
-        val encodedMessage = Uri.encode(message)
-        val deepLinkUrl = "https://api.whatsapp.com/send?phone=$phoneDigits&text=$encodedMessage"
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUrl)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            return SendResult.MultipleAppsFound(target.contactName, appMatches.size)
         }
 
         val targetIndex = (appNumber ?: 1) - 1
@@ -88,36 +176,57 @@ object WhatsAppMessenger {
         } else {
             appMatches.firstOrNull()
         }
-
         val chosenPackage = targetApp?.packageName ?: if (appNumber == 2) "com.whatsapp.w4b" else "com.whatsapp"
-        intent.setPackage(chosenPackage)
+        val isClone = (appNumber ?: 1) == 2 || (targetApp != null && targetApp.isDualOrWorkProfile)
 
-        if ((appNumber ?: 1) == 2 || (targetApp != null && targetApp.isDualOrWorkProfile)) {
-            intent.putExtra("multi_user_id", 999)
-            intent.putExtra("userId", 999)
-            intent.putExtra("clone_id", 1)
-            intent.putExtra("vivo_clone_id", 1)
-            intent.putExtra("is_clone_app", true)
-            intent.putExtra("is_clone", true)
-            intent.putExtra("clone_app", true)
+        return if (launchDirectChatIntent(context, target.phoneDigits, "", chosenPackage, isClone)) {
+            val targetAppName = targetApp?.label ?: if (chosenPackage.contains("w4b")) "WhatsApp Business" else "WhatsApp"
+            SendResult.Success(target.contactName, target.phoneDigits, targetAppName)
+        } else {
+            SendResult.Error("Could not launch WhatsApp. Is WhatsApp installed on your device?")
+        }
+    }
+
+    fun sendMessage(
+        context: Context,
+        recipientName: String,
+        message: String,
+        appNumber: Int? = null,
+        confirmed: Boolean = true
+    ): SendResult {
+        val target = when (val resolved = resolveTarget(context, recipientName)) {
+            is DirectTarget.Error -> return resolved.result
+            is DirectTarget.Ready -> resolved
         }
 
-        return try {
-            ActivityLauncherHelper.startActivitySafely(context, intent)
+        val appMatches = AppLauncher.findMatchingApps(context, "WhatsApp")
+        val isDual = appMatches.size >= 2 || (appMatches.isNotEmpty() && AppLauncher.isDualAppEnabled(context, appMatches[0].packageName))
+
+        if (isDual && appNumber == null && appMatches.size >= 2) {
+            return SendResult.MultipleAppsFound(target.contactName, appMatches.size)
+        }
+
+        if (!confirmed) {
+            return SendResult.RequiresConfirmation(target.contactName, target.phoneDigits, message)
+        }
+
+        val encodedMessage = Uri.encode(message)
+        val targetIndex = (appNumber ?: 1) - 1
+        val targetApp = if (appMatches.isNotEmpty() && targetIndex in appMatches.indices) {
+            appMatches[targetIndex]
+        } else {
+            appMatches.firstOrNull()
+        }
+
+        val chosenPackage = targetApp?.packageName ?: if (appNumber == 2) "com.whatsapp.w4b" else "com.whatsapp"
+        val isClone = (appNumber ?: 1) == 2 || (targetApp != null && targetApp.isDualOrWorkProfile)
+
+        return if (launchDirectChatIntent(context, target.phoneDigits, encodedMessage, chosenPackage, isClone)) {
             AutomationAccessibilityService.instance?.scheduleWhatsAppAutoSend()
             val targetAppName = targetApp?.label ?: if (chosenPackage.contains("w4b")) "WhatsApp Business" else "WhatsApp"
-            SendResult.Success(targetContact.name, phoneDigits, targetAppName)
-        } catch (e: Exception) {
-            try {
-                val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUrl)).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-                }
-                ActivityLauncherHelper.startActivitySafely(context, fallbackIntent)
-                AutomationAccessibilityService.instance?.scheduleWhatsAppAutoSend()
-                SendResult.Success(targetContact.name, phoneDigits, "WhatsApp")
-            } catch (e2: Exception) {
-                SendResult.Error("Could not launch WhatsApp. Is WhatsApp installed on your device?")
-            }
+            SendResult.Success(target.contactName, target.phoneDigits, targetAppName)
+        } else {
+            SendResult.Error("Could not launch WhatsApp. Is WhatsApp installed on your device?")
         }
     }
 
@@ -128,43 +237,27 @@ object WhatsAppMessenger {
         appNumber: Int? = null,
         confirmed: Boolean = true
     ): CallResult {
-        if (!ContactCaller.hasContactsPermission(context)) return CallResult.MissingPermission
-
-        val matches = ContactCaller.findMatches(context, recipientName)
-        if (matches.isEmpty()) {
-            return CallResult.ContactNotFound(recipientName)
-        }
-        if (matches.size > 1) {
-            val exactMatch = matches.firstOrNull { it.name.equals(recipientName.trim(), ignoreCase = true) }
-            if (exactMatch == null) {
-                return CallResult.MultipleContactsFound(recipientName, matches.map { "${it.name} (${it.number})" })
+        val target = when (val resolved = resolveTarget(context, recipientName)) {
+            is DirectTarget.Error -> return when (val err = resolved.result) {
+                is SendResult.ContactNotFound -> CallResult.ContactNotFound(err.name)
+                is SendResult.MultipleContactsFound -> CallResult.MultipleContactsFound(err.name, err.matches)
+                SendResult.MissingPermission -> CallResult.MissingPermission
+                is SendResult.Error -> CallResult.Error(err.reason)
+                else -> CallResult.Error("Could not resolve contact.")
             }
-        }
-
-        val targetContact = matches.first()
-        val rawNumber = targetContact.number.filter { it.isDigit() || it == '+' }
-        var phoneDigits = rawNumber.filter { it.isDigit() }
-
-        if (phoneDigits.isEmpty()) {
-            return CallResult.Error("No valid phone number digits for ${targetContact.name}.")
-        }
-
-        if (phoneDigits.length == 10) {
-            phoneDigits = "91$phoneDigits"
-        } else if (phoneDigits.startsWith("0") && phoneDigits.length == 11) {
-            phoneDigits = "91" + phoneDigits.substring(1)
+            is DirectTarget.Ready -> resolved
         }
 
         val appMatches = AppLauncher.findMatchingApps(context, "WhatsApp")
         val isDual = appMatches.size >= 2 || (appMatches.isNotEmpty() && AppLauncher.isDualAppEnabled(context, appMatches[0].packageName))
 
         if (isDual && appNumber == null && appMatches.size >= 2) {
-            return CallResult.MultipleAppsFound(targetContact.name, appMatches.size)
+            return CallResult.MultipleAppsFound(target.contactName, appMatches.size)
         }
 
         val normalizedType = if (callType.lowercase().contains("video")) "video" else "voice"
         if (!confirmed) {
-            return CallResult.RequiresConfirmation(targetContact.name, normalizedType)
+            return CallResult.RequiresConfirmation(target.contactName, normalizedType)
         }
 
         val targetIndex = (appNumber ?: 1) - 1
@@ -183,7 +276,7 @@ object WhatsAppMessenger {
             "vnd.android.cursor.item/vnd.com.whatsapp.voip.call"
         }
 
-        val dataId = findWhatsAppContactDataId(context, phoneDigits, mimeType)
+        val dataId = findWhatsAppContactDataId(context, target.phoneDigits, mimeType)
         if (dataId != null) {
             val directIntent = Intent(Intent.ACTION_VIEW).apply {
                 setDataAndType(Uri.parse("content://com.android.contacts/data/$dataId"), mimeType)
@@ -192,22 +285,15 @@ object WhatsAppMessenger {
             }
             try {
                 ActivityLauncherHelper.startActivitySafely(context, directIntent)
-                return CallResult.Success(targetContact.name, normalizedType, targetAppName)
+                return CallResult.Success(target.contactName, normalizedType, targetAppName)
             } catch (_: Exception) {}
         }
 
-        val deepLinkUrl = "https://api.whatsapp.com/send?phone=$phoneDigits"
-        val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLinkUrl)).apply {
-            setPackage(chosenPackage)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
-
-        return try {
-            ActivityLauncherHelper.startActivitySafely(context, fallbackIntent)
+        return if (launchDirectChatIntent(context, target.phoneDigits, "", chosenPackage, (appNumber ?: 1) == 2 || (targetApp != null && targetApp.isDualOrWorkProfile))) {
             AutomationAccessibilityService.instance?.scheduleWhatsAppCallAutoTap(normalizedType)
-            CallResult.Success(targetContact.name, normalizedType, targetAppName)
-        } catch (e: Exception) {
-            CallResult.Error("Could not connect WhatsApp $normalizedType call to ${targetContact.name}.")
+            CallResult.Success(target.contactName, normalizedType, targetAppName)
+        } else {
+            CallResult.Error("Could not connect WhatsApp $normalizedType call to ${target.contactName}.")
         }
     }
 

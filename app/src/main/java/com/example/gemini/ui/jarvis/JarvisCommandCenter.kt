@@ -628,24 +628,30 @@ fun JarvisEventCard(raw: String, onOpenChat: (String) -> Unit) {
                 if (events.size == 1) "Team update" else "${events.size} team updates",
                 fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Cyan, modifier = Modifier.weight(1f)
             )
-            if (hasDetails) Text(if (open) "Hide reports" else "Show reports", fontSize = 11.sp, color = onSurface.copy(alpha = 0.5f))
+            if (hasDetails) Text(if (open) "Hide" else "Details", fontSize = 11.sp, color = onSurface.copy(alpha = 0.55f))
         }
         events.forEach { e ->
             val c = eventColor(e.kind)
-            Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.Top) {
-                Box(Modifier.padding(top = 5.dp).size(8.dp).clip(CircleShape).background(c))
+            val cleanText = remember(e.text) {
+                e.text
+                    .replace(Regex("(?is)</?\\s*background[\\s_-]*result[^>]*>"), "")
+                    .trim()
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Top) {
+                Box(Modifier.padding(top = 5.dp).size(7.dp).clip(CircleShape).background(c))
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
                     Text(
                         e.title.ifBlank { "Mission" } + listOfNotNull(e.team.takeIf { it.isNotBlank() }, e.agent.takeIf { it.isNotBlank() }?.let { agentLabel(it) })
                             .joinToString(" · ").let { if (it.isBlank()) "" else "  ·  $it" },
-                        fontSize = 12.5.sp, fontWeight = FontWeight.Medium, color = onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
+                        fontSize = 12.sp, fontWeight = FontWeight.Medium, color = onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                     Text(eventWord(e.kind), fontSize = 11.sp, color = c)
-                    if (open && e.text.isNotBlank()) {
+                    if (open && cleanText.isNotBlank()) {
                         SelectionContainer {
                             Text(
-                                e.text.take(4000), fontSize = 12.sp, lineHeight = 17.sp, color = onSurface.copy(alpha = 0.78f),
+                                cleanText.take(1800), fontSize = 12.sp, lineHeight = 17.sp, color = onSurface.copy(alpha = 0.78f),
+                                maxLines = 18, overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.padding(top = 4.dp).widthIn(max = 640.dp)
                             )
                         }

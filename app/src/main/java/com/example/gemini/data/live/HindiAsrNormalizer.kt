@@ -340,9 +340,17 @@ object HindiAsrNormalizer {
         val allowArabic = langLower.startsWith("ar") || langLower.startsWith("ur")
         val hasExpectedLatinOrDev = LATIN_OR_DEVANAGARI_REGEX.containsMatchIn(trimmed)
 
+        if (!allowCyrillic && CYRILLIC_REGEX.findAll(trimmed).sumOf { it.value.length } >= 2) return true
+        if (!allowCjk && CJK_KANA_HANGUL_REGEX.findAll(trimmed).sumOf { it.value.length } >= 2) return true
+        if (!allowArabic && ARABIC_REGEX.findAll(trimmed).sumOf { it.value.length } >= 2) return true
         if (!allowCyrillic && CYRILLIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
         if (!allowCjk && CJK_KANA_HANGUL_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
         if (!allowArabic && ARABIC_REGEX.containsMatchIn(trimmed) && !hasExpectedLatinOrDev) return true
+
+        // Reject recurring Hindi/auto ASR garbage hallucinations ("Kardashian", "verde", "poja poja")
+        if (!allowSpanishOrPortuguese && alphaOnly in setOf("verde", "poja", "poja poja", "kardashian")) {
+            return true
+        }
 
         // Fallback script check for unrecognized non-Latin/non-Devanagari short tokens
         if (!allowOtherEuropean && !allowCyrillic && !allowCjk && !allowArabic && !hasExpectedLatinOrDev) {

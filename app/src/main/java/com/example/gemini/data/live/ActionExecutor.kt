@@ -56,7 +56,7 @@ class ActionExecutor(
         val actionName: String,
         val recipient: String,
         val content: String,
-        val createdAtMs: Long,
+        var createdAtMs: Long,
         var approved: Boolean = false
     )
 
@@ -83,6 +83,9 @@ class ActionExecutor(
             VoiceDiagnostics.logActionEvent("declined", pending.actionName, "user_declined")
         } else if (CONFIRM_YES_REGEX.containsMatchIn(clean)) {
             pending.approved = true
+            // Refresh the timestamp from the actual consent so a slow assistant turn can never
+            // re-ask permission after the user already said yes.
+            pending.createdAtMs = clockMs()
             VoiceDiagnostics.logActionEvent(
                 "confirmed",
                 pending.actionName,
@@ -315,7 +318,7 @@ class ActionExecutor(
 
     companion object {
         private val CONFIRM_YES_REGEX = Regex(
-            """(?iu)(?:\b(?:haan|han|ha|yes|yeah|yep|yup|full\s*confirm|confirm|confirmed|accept|accepted|approve|approved|approval|bilkul|sahi\s*hai|bhej\s*do|bhej\s*de|bhejo|kar\s*do|kar\s*de|karo|theek\s*hai|thik\s*hai|ok|okay|go\s*ahead|send\s*it|delete\s*it)\b|हां|हाँ|भेज\s*दो|भेज\s*दे|कन्फर्म|कंफर्म|स्वीकार|अप्रूव|ठीक\s*है|कर\s*दो|बिल्कुल)"""
+            """(?iu)(?:\b(?:haan|han|ha|yes|yeah|yep|yup|full\s*confirm|confirm|confirmed|accept|accepted|approve|approved|approval|bilkul|sahi\s*hai|bhej\s*do|bhej\s*de|bhejo|bech\s*do|bech\s*de|kar\s*do|kar\s*de|karo|theek\s*hai|thik\s*hai|ok|okay|go\s*ahead|send\s*it|delete\s*it)\b|हां|हाँ|भेज\s*दो|भेज\s*दे|बेच\s*दो|बेच\s*दे|कन्फर्म|कंफर्म|स्वीकार|अप्रूव|ठीक\s*है|कर\s*दो|बिल्कुल)"""
         )
         private val CONFIRM_NO_REGEX = Regex(
             """(?iu)(?:\b(?:nahi|nahin|no|nope|don't|dont|do\s*not|mat\s*bhejo|mat\s*bhej|mat\s*karo|mat\s*kar|cancel|reject|decline|ruko|stop)\b|नहीं|मत\s*भेजो|मत\s*करो|कैंसल|रद्द|रुको)"""

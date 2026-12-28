@@ -45,6 +45,7 @@ object AuraPermissionGate {
         OVERLAY,
         BATTERY_OPTIMIZATION,
         RECORD_AUDIO(isRuntimePermission = true, manifestPermission = Manifest.permission.RECORD_AUDIO),
+        CAMERA(isRuntimePermission = true, manifestPermission = Manifest.permission.CAMERA),
         READ_CONTACTS(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_CONTACTS),
         CALL_PHONE(isRuntimePermission = true, manifestPermission = Manifest.permission.CALL_PHONE),
         READ_SMS(isRuntimePermission = true, manifestPermission = Manifest.permission.READ_SMS),
@@ -228,7 +229,7 @@ object AuraPermissionGate {
                 else runCatching { Settings.canDrawOverlays(app) }.getOrDefault(false)
             }
             PermissionType.BATTERY_OPTIMIZATION -> isBatteryOptimizationIgnored(app)
-            PermissionType.RECORD_AUDIO, PermissionType.READ_CONTACTS, PermissionType.CALL_PHONE,
+            PermissionType.RECORD_AUDIO, PermissionType.CAMERA, PermissionType.READ_CONTACTS, PermissionType.CALL_PHONE,
             PermissionType.READ_SMS, PermissionType.READ_CALL_LOG, PermissionType.READ_CALENDAR -> {
                 val perm = type.manifestPermission ?: return true
                 ContextCompat.checkSelfPermission(app, perm) == PackageManager.PERMISSION_GRANTED
