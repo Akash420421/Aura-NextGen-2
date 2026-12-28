@@ -43,10 +43,10 @@ class AgentKindSwitcherTest {
             enabled = enabled
         )
         assertEquals(
-            listOf(AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.DSH, AgentKind.ZCODE, AgentKind.API_KEY),
+            listOf(AgentKind.AGY, AgentKind.CODEX, AgentKind.OPENCODE, AgentKind.DSH, AgentKind.API_KEY),
             options
         )
-        assertTrue(options.all { it != AgentKind.CLAUDE })
+        assertTrue(options.all { it != AgentKind.CLAUDE && it != AgentKind.ZCODE })
     }
 
     @Test
@@ -56,6 +56,6 @@ class AgentKindSwitcherTest {
             showLegacy = false,
             enabled = emptySet()
         )
-        assertEquals(6, options.size)
+        assertEquals(5, options.size)
     }
 }
