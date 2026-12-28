@@ -94,8 +94,7 @@ enum class OpenCodeSettingsPage(val title: String, val subtitle: String) {
     DEFAULTS("Permissions", "What Aura Free asks before acting, and the agent of new chats"),
     PROVIDERS("Providers & Free Models", "Manage Aura Free Zen and OpenRouter keys"),
     MCP("MCP servers", "Tools Aura Free can call: presets and your own servers"),
-    SKILLS("Skills", "Add skills from GitHub, update or remove them"),
-    RESET("Reset Limit", "Fresh local identity for a fresh free quota; old ones kept")
+    SKILLS("Skills", "Add skills from GitHub, update or remove them")
 }
 
 /** Settings → OpenCode: one row per page, each with its current state. */
@@ -126,9 +125,7 @@ fun OpenCodeSettingsGroup(backend: OpenCodeChatBackend, cardBg: Color, onOpen: (
                         if (state == OpenCodeState.READY) status?.version ?: state.label else state.label,
                         if (state == OpenCodeState.READY) OpenCodeAccent else MaterialTheme.colorScheme.error),
                     row(OpenCodeSettingsPage.PROVIDERS, com.example.gemini.ui.icons.AuraIcons.Cloud,
-                        (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) "Free models" else null),
-                    row(OpenCodeSettingsPage.RESET, com.example.gemini.ui.icons.AuraIcons.Refresh,
-                        if (status?.identity?.let { it != "default" } == true) "Fresh identity" else null)
+                        (connected.size + (endpoints ?: 0)).takeIf { it > 0 }?.let { "$it connected" } ?: if (models.isNotEmpty()) "Free models" else null)
                 )
             ),
             com.example.gemini.ui.settings.SettingsCategoryGroup(
@@ -157,15 +154,6 @@ fun OpenCodeSettingsScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             com.example.gemini.ui.settings.AgentSkillsPanel(com.example.gemini.domain.model.AgentKind.OPENCODE, OpenCodeAccent)
-        }
-        return
-    }
-    if (page == OpenCodeSettingsPage.RESET) {
-        Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            ResetLimitSection(backend)
         }
         return
     }
@@ -297,9 +285,6 @@ fun OpenCodeSettingsScreen(
             }
         }
 
-        // ---- Reset Limit (fresh local identity, old identities kept in history)
-        if (page == OpenCodeSettingsPage.SERVER) ResetLimitSection(backend)
-
         // ---- defaults
         if (page == OpenCodeSettingsPage.DEFAULTS) {
         SectionTitle("Approvals")
@@ -351,147 +336,4 @@ private fun SectionTitle(text: String) {
         text.uppercase(), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp,
         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(start = 4.dp, top = 4.dp)
     )
-}
-
-/**
- * Reset Limit: Aura Free's free quota follows the local identity (its data folder), not the account. Reset creates a
- * fresh identity folder and restarts Aura Free on it; every old identity stays on disk and can be switched back to.
- */
-@Composable
-private fun ResetLimitSection(backend: OpenCodeChatBackend) {
-    val scope = rememberCoroutineScope()
-    var identities by remember { mutableStateOf<List<OpenCodeIdentity>>(emptyList()) }
-    var current by remember { mutableStateOf("default") }
-    var loading by remember { mutableStateOf(false) }
-    var busy by remember { mutableStateOf<String?>(null) } // "reset" or the id being switched
-    var confirmReset by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-
-    suspend fun reload() {
-        loading = true
-        backend.client.identities()
-            .onSuccess { current = it.current; identities = it.identities; error = null }
-            .onFailure { error = it.message }
-        loading = false
-    }
-    LaunchedEffect(Unit) { reload() }
-
-    ClaudeCard {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Limit reset", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                Text(
-                    "Aura Free's free limit follows this app's local identity, not the account. Reset makes a fresh identity folder and restarts Aura Free on it; the old one is kept.",
-                    fontSize = 11.5.sp, lineHeight = 15.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                )
-            }
-            if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = OpenCodeAccent)
-            else IconButton(onClick = { scope.launch { reload() } }) { Icon(Icons.Outlined.Refresh, "Refresh identities") }
-        }
-        Spacer(Modifier.height(8.dp))
-        Text("Current identity", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-        Text(
-            current, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace, color = OpenCodeAccent,
-            maxLines = 1, overflow = TextOverflow.Ellipsis
-        )
-        Spacer(Modifier.height(10.dp))
-        Button(
-            onClick = { confirmReset = true },
-            enabled = busy == null,
-            shape = RoundedCornerShape(12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = OpenCodeAccent, contentColor = Color.White)
-        ) {
-            if (busy == "reset") CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
-            else Icon(Icons.Outlined.Add, null, Modifier.size(16.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(if (busy == "reset") "Resetting…" else "Reset Limit")
-        }
-        Text(
-            "Creates a new identity, keeps the old one and restarts Aura Free. You may need to sign in again in Providers for the new identity.",
-            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f), modifier = Modifier.padding(top = 4.dp)
-        )
-        error?.let { Text(it, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp)) }
-
-        if (identities.isNotEmpty()) {
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            Text("Identities", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
-            Text("Switch back any time — nothing is deleted.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
-            identities.forEach { identity ->
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            if (identity.id == "default") "default · original" else identity.id,
-                            fontSize = 12.sp, fontFamily = FontFamily.Monospace,
-                            color = if (identity.id == current) OpenCodeAccent else MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            identity.created + if (identity.label.isNotBlank() && identity.label != identity.id) " · ${identity.label}" else "",
-                            fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                        )
-                    }
-                    if (identity.id == current) {
-                        Text("Current", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = OpenCodeAccent)
-                    } else if (busy == identity.id) {
-                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = OpenCodeAccent)
-                    } else {
-                        TextButton(enabled = busy == null, onClick = {
-                            busy = identity.id
-                            scope.launch {
-                                backend.client.switchIdentity(identity.id)
-                                    .onSuccess { msg ->
-                                        toast(msg, ok = true)
-                                        backend.refreshStatus()
-                                        backend.refreshModels()
-                                        reload()
-                                    }
-                                    .onFailure { e -> error = e.message; reload() }
-                                busy = null
-                            }
-                        }) { Text("Switch back", fontSize = 11.5.sp) }
-                    }
-                }
-            }
-        }
-    }
-
-    if (confirmReset) {
-        AlertDialog(
-            onDismissRequest = { if (busy == null) confirmReset = false },
-            title = { Text("Reset Limit?", fontWeight = FontWeight.Bold) },
-            text = {
-                Text(
-                    "A new local identity will be created and Aura Free will restart on it. Running replies stop. " +
-                        "Your current identity stays in the list, so you can switch back. " +
-                        "Sign in again under Providers if Aura Free asks for it."
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = busy == null,
-                    onClick = {
-                        confirmReset = false
-                        busy = "reset"
-                        scope.launch {
-                            backend.client.resetLimit()
-                                .onSuccess { r ->
-                                    toast(r.message ?: "Limit reset - new identity: ${r.identity}", ok = true)
-                                    current = r.identity ?: current
-                                    backend.refreshStatus()
-                                    backend.refreshModels()
-                                }
-                                .onFailure { e ->
-                                    toast(e.message ?: "Limit reset failed", ok = false)
-                                    error = e.message
-                                    backend.refreshStatus()
-                                }
-                            reload()
-                            busy = null
-                        }
-                    }
-                ) { Text("Reset Limit", color = OpenCodeAccent, fontWeight = FontWeight.SemiBold) }
-            },
-            dismissButton = { TextButton(enabled = busy == null, onClick = { confirmReset = false }) { Text("Cancel") } }
-        )
-    }
 }

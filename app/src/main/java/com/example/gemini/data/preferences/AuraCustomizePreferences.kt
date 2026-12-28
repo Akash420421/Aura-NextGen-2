@@ -221,9 +221,15 @@ object AuraCustomizePreferences {
         getPrefs(context).edit().putString("key_email", email).apply()
     }
 
-    // Pinned Conversations
+    // Pinned Conversations — synced with PinnedChats as a single source of truth so pins never diverge or vanish.
     fun getPinnedConversationIds(context: Context): Set<String> {
-        return getPrefs(context).getStringSet("key_pinned_conv_ids", emptySet()) ?: emptySet()
+        PinnedChats.init(context)
+        val legacy = getPrefs(context).getStringSet("key_pinned_conv_ids", emptySet()).orEmpty().toSet()
+        val unified = PinnedChats.ids.value + legacy
+        if (legacy.isNotEmpty() && legacy != PinnedChats.ids.value) {
+            legacy.forEach { PinnedChats.setPinned(it, true) }
+        }
+        return unified
     }
 
     fun togglePinConversation(context: Context, conversationId: String): Boolean {
@@ -235,7 +241,9 @@ object AuraCustomizePreferences {
             current.add(conversationId)
             true
         }
-        getPrefs(context).edit().putStringSet("key_pinned_conv_ids", current).apply()
+        PinnedChats.init(context)
+        PinnedChats.setPinned(conversationId, isNowPinned)
+        getPrefs(context).edit().putStringSet("key_pinned_conv_ids", current).commit()
         return isNowPinned
     }
 }

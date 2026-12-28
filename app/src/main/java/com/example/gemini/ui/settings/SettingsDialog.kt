@@ -456,15 +456,14 @@ fun SettingsDialog(
                 codex != null && com.example.gemini.domain.model.AgentKind.CODEX in enabledAgents
             SettingsSection.DSH, SettingsSection.DSH_PAGE ->
                 dsh != null && com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
-            SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE ->
-                zcode != null && com.example.gemini.domain.model.AgentKind.ZCODE in enabledAgents
+            SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> false
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
             SettingsSection.AGY_ACCOUNTS, SettingsSection.AGY_PROVIDER, SettingsSection.AGY_CLOUD,
-            SettingsSection.AGY_VOICE,
-            SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS, SettingsSection.COMMANDS ->
+            SettingsSection.MCP, SettingsSection.SKILLS_PLUGINS ->
                 com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
+            SettingsSection.AGY_VOICE, SettingsSection.COMMANDS -> false
             SettingsSection.DEVELOPER, SettingsSection.DIAGNOSTICS, SettingsSection.DEV_LOGS, SettingsSection.DEV_RUNTIME -> developerOn
             SettingsSection.STEM_RENDERING, SettingsSection.BACKUPS,
             SettingsSection.TEAMS, SettingsSection.HOME_SCREEN, SettingsSection.JARVIS_WAKE -> false
@@ -1426,15 +1425,6 @@ private fun rememberAgentConfigRows(
             value = dshState?.label,
             valueColor = if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
         ) else null,
-        if (zcode != null && zcodeOn) com.example.gemini.ui.agents.AgentConfigRow(
-            agent = com.example.gemini.domain.model.AgentKind.ZCODE,
-            section = SettingsSection.ZCODE,
-            title = SettingsSection.ZCODE.title,
-            icon = AuraIcons.Bolt,
-            tint = AuraIcons.Ink,
-            value = zcodeState?.label,
-            valueColor = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.READY) QuotaGreen else c.warning
-        ) else null,
         if (claude != null && claudeOn) com.example.gemini.ui.agents.AgentConfigRow(
             agent = com.example.gemini.domain.model.AgentKind.CLAUDE,
             section = SettingsSection.CLAUDE,
@@ -1498,9 +1488,43 @@ private fun AntigravitySettingsMenu(
             .fillMaxSize()
             .bouncyVerticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(18.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
+        // Monochrome Expert header card (logo + signed-in email + plan/status)
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            shadowElevation = 2.dp,
+            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                com.example.gemini.ui.agents.AgentMark(
+                    agent = com.example.gemini.domain.model.AgentKind.AGY,
+                    size = 44.dp
+                )
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Expert",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF1A1C1F)
+                    )
+                    Text(
+                        text = accountLabel + (cli?.version?.takeIf { it.isNotBlank() }?.let { " · v$it" } ?: ""),
+                        fontSize = 12.sp,
+                        color = if (agyAuth.isLoggedIn) Color(0xFF5F6368) else c.warning,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
             Text(
                 text = "Account",
@@ -1512,9 +1536,9 @@ private fun AntigravitySettingsMenu(
             SettingsRowGroup(
                 cardBg = Color.White,
                 items = listOf(
-                    SettingsRowItem(AuraIcons.Refresh, AuraIcons.Ink, "Updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
-                    SettingsRowItem(AuraIcons.User, AuraIcons.Ink, "Your Account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
-                    SettingsRowItem(AuraIcons.Teams, AuraIcons.Ink, "Saved Accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
+                    SettingsRowItem(AuraIcons.Refresh, AuraIcons.Ink, "CLI & updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
+                    SettingsRowItem(AuraIcons.User, AuraIcons.Ink, "Google account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
+                    SettingsRowItem(AuraIcons.Teams, AuraIcons.Ink, "Saved accounts") { onNavigate(SettingsSection.AGY_ACCOUNTS) },
                     SettingsRowItem(AuraIcons.Key, AuraIcons.Ink, "Custom Provider", if (customProviderOn) "On" else "Off", if (customProviderOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_PROVIDER) }
                 )
             )
@@ -1530,9 +1554,7 @@ private fun AntigravitySettingsMenu(
             SettingsRowGroup(
                 cardBg = Color.White,
                 items = listOf(
-                    SettingsRowItem(AuraIcons.Cloud, AuraIcons.Ink, "Cloud Agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
-                    SettingsRowItem(AuraIcons.AuraVoice, AuraIcons.Ink, SettingsSection.AGY_VOICE.title) { onNavigate(SettingsSection.AGY_VOICE) },
-                    SettingsRowItem(AuraIcons.ShieldLock, AuraIcons.Ink, SettingsSection.COMMANDS.title, policyValue, policyColor) { onNavigate(SettingsSection.COMMANDS) },
+                    SettingsRowItem(AuraIcons.Cloud, AuraIcons.Ink, "Cloud agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
                     SettingsRowItem(AuraIcons.Tune, AuraIcons.Ink, SettingsSection.SKILLS_PLUGINS.title,
                         "${allSkills.size} skills · ${installedPlugins.size} plugins") { onNavigate(SettingsSection.SKILLS_PLUGINS) },
                     SettingsRowItem(AuraIcons.Connectors, AuraIcons.Ink, SettingsSection.MCP.title, mcpValue, mcpColor) { onNavigate(SettingsSection.MCP) }
@@ -8624,6 +8646,82 @@ private fun AboutSubScreen(
                         textAlign = TextAlign.Center
                     )
                 }
+            }
+
+            // 1.5 Check for Updates Card
+            var checkingUpdate by remember { mutableStateOf(false) }
+            var updateStatusMsg by remember { mutableStateOf<String?>(null) }
+            var foundUpdateInfo by remember { mutableStateOf<com.example.gemini.data.updater.AppUpdateInfo?>(null) }
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = cardBg),
+                border = cardBorder
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "App Updates",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = updateStatusMsg ?: "Current version: v${BuildConfig.VERSION_NAME}",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Button(
+                        enabled = !checkingUpdate,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF111111),
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        onClick = {
+                            checkingUpdate = true
+                            updateStatusMsg = "Checking GitHub releases…"
+                            coroutineScope.launch {
+                                val mgr = com.example.gemini.data.updater.AppUpdateManager(context)
+                                mgr.checkForUpdates(forceCheck = true)
+                                    .onSuccess { info ->
+                                        if (info != null) {
+                                            updateStatusMsg = "Update available: v${info.versionName}"
+                                            foundUpdateInfo = info
+                                        } else {
+                                            updateStatusMsg = "You're on the latest version (v${BuildConfig.VERSION_NAME})"
+                                        }
+                                    }
+                                    .onFailure { e ->
+                                        updateStatusMsg = "Check failed: ${e.message ?: "network error"}"
+                                    }
+                                checkingUpdate = false
+                            }
+                        }
+                    ) {
+                        if (checkingUpdate) {
+                            CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Checking", fontSize = 12.5.sp)
+                        } else {
+                            Text("Check for Updates", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+            foundUpdateInfo?.let { info ->
+                AppUpdateDialog(
+                    updateInfo = info,
+                    onDismiss = { foundUpdateInfo = null }
+                )
             }
 
             // 2. Build & Package Information

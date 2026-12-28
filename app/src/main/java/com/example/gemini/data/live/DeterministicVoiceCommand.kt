@@ -437,6 +437,9 @@ object DeterministicVoiceCommand {
         "music change karo",
         "change song",
         "change gaana",
+        "gaana change kar do",
+        "gaana change kar de",
+        "song change kar de",
         "dusra gaana",
         "doosra gaana",
         "dusra gana",
@@ -521,11 +524,11 @@ object DeterministicVoiceCommand {
     }
 
     private val WAKE_PHRASE_REGEX = Regex(
-        """\b(?:hello|hey|hi|ok|okay|suno)\s+(?:aura|aurora|ora|jarvis)\b|\b(?:^|\s)(?:aura|jarvis)(?:$|\s|[,.!?])""",
+        """(?iu)^\s*(?:(?:hello|hey|hi|ok|okay|suno|sun)\s+)?(?:aura|aurora|ora|jarvis)(?:[\s,.!?]+(?:suno|sun|help|wake\s*up|listen|bolo|batao|bhai|please|yaar))?\s*[,.!?]*$|^\s*(?:hello|hey|hi|ok|okay|suno|sun)\s+(?:aura|aurora|ora|jarvis)\b""",
         RegexOption.IGNORE_CASE
     )
 
-    /** True when the utterance contains the wake phrase ("hello aura" / "Aura" / "hey jarvis"). */
+    /** True ONLY when the user explicitly addresses Aura/Jarvis (never casual mentions inside another sentence). */
     fun isWakePhrase(rawUtterance: String): Boolean {
         if (rawUtterance.isBlank()) return false
         val normalized = HindiAsrNormalizer.normalize(mapDevanagariControlPhrases(rawUtterance.trim()))

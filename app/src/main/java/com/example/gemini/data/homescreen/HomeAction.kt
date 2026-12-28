@@ -55,7 +55,7 @@ enum class HomeAction(
 
     /** Shown for these enabled agents (the agent-specific new chats only while their agent is on). */
     fun availableFor(enabled: Collection<AgentKind>): Boolean =
-        this != VOICE_CALL && (agent == null || agent in enabled)
+        this != VOICE_CALL && this != NEW_ZCODE && (agent == null || agent in enabled)
 
     companion object {
         fun byId(id: String): HomeAction? = entries.firstOrNull { it.id == id }

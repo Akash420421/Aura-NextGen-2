@@ -247,9 +247,9 @@ fun AgentSelector(
     allowEmpty: Boolean = false
 ) {
     val options = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION + LEGACY_AGENT_OPTIONS
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + LEGACY_AGENT_OPTIONS
     } else {
-        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION + ZCODE_AGENT_OPTION
+        VISIBLE_AGENT_OPTIONS + DSH_AGENT_OPTION
     }
     val cardShape = RoundedCornerShape(20.dp)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -779,7 +779,7 @@ private fun PickAgentsContinueButton(
     }
 }
 
-/** Settings → Agents: clean redesigned screen with "Pick your agents", "Add agent" dropdown, and "Your Agent Settings". */
+/** Settings → Agents: clean Manage agents row + direct enabled agents list with monochrome icons. */
 @Composable
 fun AgentsSettingsPage(
     enabled: Set<AgentKind>,
@@ -796,152 +796,225 @@ fun AgentsSettingsPage(
     LaunchedEffect(context) {
         com.example.gemini.data.agent.AgentSystemPrompts.init(context)
     }
-    val baselineForDiff = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) enabled else (enabled - AgentKind.CLAUDE)
+    val baselineForDiff = if (PickAgentsSpec.SHOW_LEGACY_AGENTS) {
+        enabled - AgentKind.ZCODE
+    } else {
+        enabled - AgentKind.CLAUDE - AgentKind.ZCODE
+    }
     var selected by remember(enabled) { mutableStateOf(baselineForDiff) }
-    var dropdownOpen by remember { mutableStateOf(true) }
+    var showManageAgents by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
-    val cardColor = com.example.gemini.theme.AppColors.card
-    val cardBorder = BorderStroke(0.9.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
     val hasChanges = selected != baselineForDiff && selected.isNotEmpty()
-    val selectedSummary = remember(selected) {
+    val selectedSummary = remember(baselineForDiff) {
         val names = listOf(
             AgentKind.AGY to "Expert",
             AgentKind.CODEX to "Intelligent",
             AgentKind.OPENCODE to "Aura Free",
             AgentKind.API_KEY to "API key",
             AgentKind.DSH to "API IDE",
-            AgentKind.ZCODE to "Open Aura IDE",
             AgentKind.CLAUDE to "Legacy"
-        ).filter { it.first in selected }.map { it.second }
-        if (names.isEmpty()) "None selected" else names.joinToString(", ")
+        ).filter { it.first in baselineForDiff }.map { it.second }
+        if (names.isEmpty()) "None selected" else "${names.size} active · ${names.joinToString(", ")}"
     }
+    val visibleStatuses = remember(agentStatuses) { agentStatuses.filter { it.agent != AgentKind.ZCODE } }
 
-    Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
-        Text(
-            "Pick your agents",
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
-            modifier = Modifier.padding(start = 8.dp)
-        )
-        Spacer(Modifier.height(10.dp))
-
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            tonalElevation = 0.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { dropdownOpen = !dropdownOpen }
-                    .padding(horizontal = 16.dp, vertical = 15.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        "Add agent",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Normal,
-                        color = Color(0xFF3A3D42)
-                    )
-                    Spacer(Modifier.height(2.dp))
-                    Text(
-                        selectedSummary,
-                        fontSize = 12.sp,
-                        color = Color(0xFF8A8E96),
-                        maxLines = 1
-                    )
+    if (showManageAgents) {
+        androidx.activity.compose.BackHandler { showManageAgents = false }
+        Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                Surface(
+                    onClick = { showManageAgents = false },
+                    shape = CircleShape,
+                    color = Color.White,
+                    border = BorderStroke(0.6.dp, Color(0x16000000)),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(AuraIcons.ArrowBack, contentDescription = "Back", tint = AuraIcons.Ink, modifier = Modifier.size(20.dp))
+                    }
                 }
-                Icon(
-                    imageVector = if (dropdownOpen) AuraIcons.ChevronUp else AuraIcons.ChevronDown,
-                    contentDescription = if (dropdownOpen) "Collapse" else "Expand",
-                    tint = AuraIcons.Muted,
-                    modifier = Modifier.size(20.dp)
-                )
+                Spacer(Modifier.width(12.dp))
+                Text("Manage agents", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F))
+            }
+            AgentSelector(selected, { selected = it })
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "Agents you turn off do not run at all: the local server starts without them and their settings and chats are hidden (chats stay on disk).",
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                color = Color(0xFF70757E),
+                modifier = Modifier.padding(horizontal = 6.dp)
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = { confirm = true },
+                enabled = hasChanges && !isApplying && selected.isNotEmpty(),
+                shape = RoundedCornerShape(14.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = Color(0xFF111111),
+                    contentColor = Color.White
+                ),
+                contentPadding = PaddingValues(vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                if (isApplying) {
+                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    Spacer(Modifier.width(10.dp))
+                    Text("Restarting…")
+                } else {
+                    Text(if (hasChanges) "Apply and restart app" else "No changes", fontWeight = FontWeight.SemiBold)
+                }
             }
         }
+    } else {
+        Column(modifier.fillMaxSize().bouncyVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Surface(
+                onClick = { showManageAgents = true },
+                shape = RoundedCornerShape(20.dp),
+                color = Color.White,
+                shadowElevation = 2.5.dp,
+                tonalElevation = 0.dp,
+                border = BorderStroke(0.6.dp, Color(0x12000000)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(AuraIcons.Tune, contentDescription = null, tint = AuraIcons.Ink, modifier = Modifier.size(21.dp))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Manage agents", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF1A1C1F))
+                        Spacer(Modifier.height(2.dp))
+                        Text(selectedSummary, fontSize = 12.sp, color = Color(0xFF7D828A), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(AuraIcons.ChevronRight, contentDescription = null, tint = AuraIcons.Muted, modifier = Modifier.size(20.dp))
+                }
+            }
 
-        AnimatedVisibility(
-            visible = dropdownOpen,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
-        ) {
-            Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                AgentSelector(selected, { selected = it })
-                if (hasChanges || isApplying) {
-                    Button(
-                        onClick = { confirm = true },
-                        enabled = !isApplying && selected.isNotEmpty(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF111111),
-                            contentColor = Color.White
-                        ),
-                        contentPadding = PaddingValues(vertical = 13.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        if (isApplying) {
-                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
-                            Spacer(Modifier.width(10.dp))
-                            Text("Restarting…")
-                        } else {
-                            Text("Save & restart app", fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "Your agents",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF1A1C1F),
+                modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
+            )
+            if (visibleStatuses.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.5.dp,
+                    tonalElevation = 0.dp,
+                    border = BorderStroke(0.6.dp, Color(0x12000000)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        visibleStatuses.forEachIndexed { idx, row ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigate(row.section) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                AgentMark(row.agent, size = 30.dp)
+                                Spacer(Modifier.width(14.dp))
+                                Text(
+                                    row.title,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFF1F2328),
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                row.value?.takeIf { it.isNotBlank() }?.let { v ->
+                                    Text(
+                                        v,
+                                        fontSize = 12.sp,
+                                        color = row.valueColor ?: Color(0xFF7D828A),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(end = 6.dp)
+                                    )
+                                }
+                                Icon(AuraIcons.ChevronRight, contentDescription = null, tint = AuraIcons.Muted, modifier = Modifier.size(19.dp))
+                            }
+                            if (idx < visibleStatuses.lastIndex) {
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = Color(0x10000000),
+                                    modifier = Modifier.padding(start = 60.dp, end = 16.dp)
+                                )
+                            }
                         }
                     }
                 }
+            } else {
+                Surface(
+                    onClick = { onNavigate(SettingsSection.ANTIGRAVITY) },
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.5.dp,
+                    border = BorderStroke(0.6.dp, Color(0x12000000)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 15.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AgentMark(AgentKind.AGY, size = 30.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Text("Expert", fontSize = 15.sp, fontWeight = FontWeight.Medium, color = Color(0xFF1F2328), modifier = Modifier.weight(1f))
+                        Icon(AuraIcons.ChevronRight, contentDescription = null, tint = AuraIcons.Muted, modifier = Modifier.size(19.dp))
+                    }
+                }
             }
-        }
 
-        Spacer(Modifier.height(22.dp))
-        Text(
-            "Configure agents",
-            fontSize = 13.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
-            modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
-        )
-        Surface(
-            onClick = {
-                if (agentStatuses.isNotEmpty()) onOpenAgentSettings()
-                else onNavigate(SettingsSection.ANTIGRAVITY)
-            },
-            shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            tonalElevation = 0.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = AuraIcons.Settings,
-                    contentDescription = null,
-                    tint = AuraIcons.Ink,
-                    modifier = Modifier.size(22.dp)
-                )
-                Spacer(Modifier.width(16.dp))
+            if (onOpenGlobalContext != null || onOpenAgentMemory != null) {
+                Spacer(Modifier.height(20.dp))
                 Text(
-                    "Your Agent Settings",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Normal,
-                    color = Color(0xFF3A3D42),
-                    modifier = Modifier.weight(1f)
+                    "Shared settings",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF1A1C1F),
+                    modifier = Modifier.padding(start = 8.dp, bottom = 8.dp)
                 )
-                Icon(
-                    imageVector = AuraIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = AuraIcons.Muted,
-                    modifier = Modifier.size(20.dp)
-                )
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    shadowElevation = 2.5.dp,
+                    tonalElevation = 0.dp,
+                    border = BorderStroke(0.6.dp, Color(0x12000000)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.fillMaxWidth()) {
+                        if (onOpenGlobalContext != null) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onOpenGlobalContext() }.padding(horizontal = 16.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(AuraIcons.Globe, contentDescription = null, tint = AuraIcons.Ink, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(14.dp))
+                                Text("Global context", fontSize = 14.5.sp, color = Color(0xFF1F2328), modifier = Modifier.weight(1f))
+                                Icon(AuraIcons.ChevronRight, contentDescription = null, tint = AuraIcons.Muted, modifier = Modifier.size(19.dp))
+                            }
+                            if (onOpenAgentMemory != null) {
+                                HorizontalDivider(thickness = 0.6.dp, color = Color(0x10000000), modifier = Modifier.padding(start = 50.dp, end = 16.dp))
+                            }
+                        }
+                        if (onOpenAgentMemory != null) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onOpenAgentMemory() }.padding(horizontal = 16.dp, vertical = 15.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Outlined.Psychology, contentDescription = null, tint = AuraIcons.Ink, modifier = Modifier.size(20.dp))
+                                Spacer(Modifier.width(14.dp))
+                                Text("Agent memory & history", fontSize = 14.5.sp, color = Color(0xFF1F2328), modifier = Modifier.weight(1f))
+                                Icon(AuraIcons.ChevronRight, contentDescription = null, tint = AuraIcons.Muted, modifier = Modifier.size(19.dp))
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1006,7 +1079,7 @@ fun AgentSystemPromptEditorCard() {
             ) {
                 val supportedAgents = remember {
                     AgentKind.entries.filter {
-                        it != AgentKind.API_KEY && (PickAgentsSpec.SHOW_LEGACY_AGENTS || it != AgentKind.CLAUDE)
+                        it != AgentKind.API_KEY && it != AgentKind.ZCODE && (PickAgentsSpec.SHOW_LEGACY_AGENTS || it != AgentKind.CLAUDE)
                     }
                 }
                 supportedAgents.forEach { kind ->

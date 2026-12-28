@@ -2207,9 +2207,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'open', lens='front'|'back')` for fast selfie/photo/video capture, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. For 'selfie lo'/'photo lo'/'video record karo' call `camera_control` immediately with the right lens; for 'recording band karo' call `camera_control(action='stop_recording')` and report only the verified result.\n")
-        sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & numbers), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
+        sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & numbers), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — IMPORTANT: When a song/video is ALREADY playing inside Aura's in-built browser, NEVER open the physical YouTube app on the phone! Keep ALL playback controls (pause, resume, next/change, 10s rewind/forward, Hindi/English/trending/Instagram-type song search) strictly inside the in-built browser. While media is playing, treat 'pause'/'pos'/'post kar do' (without Instagram/WhatsApp/Facebook/story/reel mentioned) as PAUSE media, NEVER ask where to post/share it! FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
         sb.append("- Voice Call & Smart Advanced Control: Switching to Smart Advanced mode hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' inside the call ends it and automatically resumes Normal Gemini Live. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
-        sb.append("- Maps Navigation & Gallery: Use `google_maps_navigation(action='search_places'|'navigate'|'next_step'|'status'|'reroute'|'stop', query, destination, place_index, mode)` for any location/route request ('petrol pump kahan hai', 'nearby ATM', 'X tak route batao / le chalo'). It uses Google Maps when a key is configured and automatically falls back to open-source OpenStreetMap (Nominatim + OSRM) when no key is present, so NEVER tell the user to add an API key just to use maps — call the tool directly. Search results and the live route open inside Aura's in-app browser; read the shortest turn-by-turn instruction clearly. Turn progress/reroute updates arrive automatically while navigation is active — speak each update immediately. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
+        sb.append("- Google Maps (Real App + In-Built Browser) & Gallery: Use `google_maps_navigation(action, target='app'|'browser', query, destination, origin, waypoints, layer, mode, start_now)` for ALL map/place/route/navigation commands. Default to the REAL phone Google Maps app (`target='app'`, or `'browser'` if the user asks for in-built browser / browser me kholo). Do NOT use or mention OpenStreetMap/local maps. Supports `open_app`, `open_browser`, `search_places`, `navigate`/`directions` (with mode=driving/two_wheeler/walking/bicycling/transit and waypoints), `start_navigation`, `add_stop`, `map_layer` (traffic/satellite/terrain/transit/default), `recenter`, `mute_voice`/`unmute_voice`, `status`/`read_eta`/`next_step` (reads live ETA and next turn from Maps app screen), and `stop`. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
         sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. Jarvis manager flow for multi-step work: FIRST create a plan/mind-map via `jarvis_tool('jarvis_mission_set', ...)` (goal, done_when, steps), then execute, then verify (files/tests/reviewer), and clearly say \"Kaam ho gaya\" ONLY after verification (never before; if unverified say what is pending). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
@@ -2765,8 +2765,25 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             Log.i(TAG, "Skipping user transcript actions: SpeakerGate rejected segment.")
             return
         }
-        // Instant voice stop & silent-standby hook (must silence audio immediately without waiting for turn end)
+        // Disambiguate ASR "post"/"pos" -> PAUSE when media is actively playing and no social app is named
         val lower = normalized.lowercase(Locale.ROOT)
+        val hasSocialTarget = lower.contains("instagram") || lower.contains("insta") ||
+            lower.contains("whatsapp") || lower.contains("facebook") || lower.contains("reel") ||
+            lower.contains("story") || lower.contains("status") || lower.contains("twitter") ||
+            lower.contains("youtube pe upload") || lower.contains("share")
+        val looksLikeMisheardPause = !hasSocialTarget &&
+            Regex("""(?iu)\b(?:gaana|gana|song|music|video|audio)?\s*(?:post|pos|poz|paus)\s*(?:kar|karo|kar\s*do|kar\s*de|karde)?\b""").containsMatchIn(lower) &&
+            (lower.contains("gaana") || lower.contains("gana") || lower.contains("song") ||
+                lower.contains("music") || lower.contains("video") || lower.trim() in setOf("post", "pos", "poz", "paus", "post kar", "post karo", "post kar do", "post kar de", "pos kar", "pos karo"))
+        if (looksLikeMisheardPause &&
+            (ChatContextBridge.isInBuiltBrowserActive() ||
+                com.example.gemini.data.media.YouTubeMediaSessionManager.state.value.isPlaying ||
+                (appContext?.let { YouTubeController.isExternalMusicActive(it) } == true))
+        ) {
+            launchDeterministicMediaAction(VoiceCommandAction.PAUSE_MEDIA, normalized)
+            return
+        }
+        // Instant voice stop & silent-standby hook (must silence audio immediately without waiting for turn end)
         val wantsImmediateStandby = DeterministicVoiceCommand.classify(normalized) == VoiceCommandAction.STOP_PLAYBACK ||
             lower.contains("chup reh") || lower.contains("chup rahiyo") || lower.contains("chup ho ja") ||
             lower.contains("tujhse nahi bol") || lower.contains("tujhe nahi kaha") || lower.contains("abhi mat bol")
@@ -4814,7 +4831,21 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         sessionController.flushPlaybackForAction("youtube_play")
                         delay(80L)
                         val wasExternalMusicActiveBefore = YouTubeController.isExternalMusicActive(context)
-                        val playResult = YouTubeController.searchAndPlay(context, query)
+                        val wantsPhysicalYouTubeApp = lastUserUtterance.lowercase(Locale.ROOT).let {
+                            it.contains("youtube app") || it.contains("app me") || it.contains("app mein") || it.contains("external app")
+                        }
+                        val hasInBuiltYouTubeTab = BrowserSessionManager.instance.tabs.any {
+                            it.url.contains("youtube.com", ignoreCase = true) || it.url.contains("youtu.be", ignoreCase = true)
+                        }
+                        val keepInBuilt = !wantsPhysicalYouTubeApp &&
+                            (ChatContextBridge.isInBuiltBrowserActive() || hasInBuiltYouTubeTab ||
+                                query.contains("browser", ignoreCase = true) || query.contains("in-built", ignoreCase = true))
+                        val routedQuery = if (keepInBuilt && !query.contains("browser", ignoreCase = true)) {
+                            "$query in-built browser"
+                        } else {
+                            query
+                        }
+                        val playResult = YouTubeController.searchAndPlay(context, routedQuery)
                         val preferInBuiltBrowser = playResult.message.orEmpty().contains("In-Built Browser", ignoreCase = true)
                         var verified = playResult.playbackVerified
                         if (playResult.success && !verified) {
@@ -6967,124 +6998,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "google_maps_navigation" -> {
-                    val action = args.optString("action", "navigate").trim().lowercase(Locale.ROOT)
-                    when (action) {
-                        "search_places", "search", "find", "nearby" -> {
-                            val q = args.optString("query", "").ifBlank { args.optString("destination", "") }.trim()
-                            val res = withContext(Dispatchers.IO) {
-                                GoogleMapsVoiceNavigator.searchPlaces(
-                                    context = context.applicationContext,
-                                    query = q,
-                                    limit = args.optInt("limit", 3).coerceIn(1, 5)
-                                )
-                            }
-                            if (res.optString("status") == "success") {
-                                val opened = openMapUrlInApp(context, res.optString("map_url"))
-                                res.put("map_opened", opened)
-                            }
-                            res
-                        }
-                        "navigate", "directions", "route", "go" -> {
-                            val dest = args.optString("destination", "").ifBlank { args.optString("query", "") }.trim()
-                            if (dest.isBlank() && !args.has("lat") && !args.has("lng") && args.optString("destination_place_id", "").isBlank()) {
-                                JSONObject().put("status", "error").put("message", "Destination is required for navigation.")
-                            } else {
-                                val modeRaw = args.optString("mode", "driving").ifBlank { "driving" }
-                                val placeIdx = args.optInt("place_index", 0).coerceAtLeast(0)
-                                val hasLatLng = args.has("lat") && args.has("lng")
-                                val placeId = args.optString("destination_place_id", "").trim()
-                                val res = withContext(Dispatchers.IO) {
-                                    when {
-                                        hasLatLng -> GoogleMapsVoiceNavigator.buildDirections(
-                                            context = context.applicationContext,
-                                            destination = dest,
-                                            destinationLatLng = GoogleMapsVoiceNavigator.LatLng(
-                                                args.optDouble("lat"),
-                                                args.optDouble("lng")
-                                            ),
-                                            originQuery = args.optString("origin", "").trim(),
-                                            modeRaw = modeRaw,
-                                            destinationLabel = dest
-                                        )
-                                        placeId.isNotBlank() -> GoogleMapsVoiceNavigator.buildDirections(
-                                            context = context.applicationContext,
-                                            destination = dest,
-                                            destinationPlaceId = placeId,
-                                            originQuery = args.optString("origin", "").trim(),
-                                            modeRaw = modeRaw,
-                                            destinationLabel = dest
-                                        )
-                                        else -> {
-                                            val search = GoogleMapsVoiceNavigator.searchPlaces(
-                                                context = context.applicationContext,
-                                                query = dest,
-                                                limit = (placeIdx + 1).coerceAtMost(5)
-                                            )
-                                            val places = search.optJSONArray("places")
-                                            if (search.optString("status") == "success" && places != null && places.length() > 0) {
-                                                val chosen = places.optJSONObject(placeIdx.coerceAtMost(places.length() - 1))
-                                                    ?: places.optJSONObject(0)
-                                                if (chosen != null) {
-                                                    GoogleMapsVoiceNavigator.followDestinationPlace(
-                                                        context = context.applicationContext,
-                                                        placeJson = chosen,
-                                                        mode = modeRaw
-                                                    )
-                                                } else {
-                                                    GoogleMapsVoiceNavigator.buildDirections(
-                                                        context = context.applicationContext,
-                                                        destination = dest,
-                                                        originQuery = args.optString("origin", "").trim(),
-                                                        modeRaw = modeRaw
-                                                    )
-                                                }
-                                            } else {
-                                                GoogleMapsVoiceNavigator.buildDirections(
-                                                    context = context.applicationContext,
-                                                    destination = dest,
-                                                    originQuery = args.optString("origin", "").trim(),
-                                                    modeRaw = modeRaw
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                                if (res.optString("status") == "success") {
-                                    val opened = openMapUrlInApp(context, res.optString("map_url"))
-                                    res.put("map_opened", opened)
-                                    startMapsNavigationMonitor()
-                                }
-                                res
-                            }
-                        }
-                        "next_step", "next", "where" -> {
-                            GoogleMapsVoiceNavigator.nextInstructionJson()
-                                ?: JSONObject().put("status", "error").put("message", "No active navigation right now.")
-                        }
-                        "status" -> {
-                            GoogleMapsVoiceNavigator.nextInstructionJson()?.put("status", "success")
-                                ?: JSONObject().put("status", "success").put("message", "No active navigation right now.")
-                        }
-                        "reroute", "recalculate" -> {
-                            val res = withContext(Dispatchers.IO) {
-                                GoogleMapsVoiceNavigator.reroute(context.applicationContext)
-                            }
-                            if (res != null) {
-                                val opened = openMapUrlInApp(context, res.optString("map_url"))
-                                res.put("map_opened", opened)
-                                startMapsNavigationMonitor()
-                                res
-                            } else {
-                                JSONObject().put("status", "error").put("message", "No active navigation route to recalculate.")
-                            }
-                        }
-                        "stop", "cancel", "end" -> {
-                            stopMapsNavigationMonitor()
-                            withContext(Dispatchers.IO) { GoogleMapsVoiceNavigator.stopNavigation() }
-                        }
-                        else -> JSONObject().put("status", "error")
-                            .put("message", "Unknown maps action '$action'. Use search_places, navigate, next_step, status, reroute, or stop.")
-                    }
+                    executeGoogleMapsRealControl(context, args)
                 }
 
                 "trigger_send" -> {
@@ -7397,6 +7311,212 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 else -> null
+        }
+    }
+
+    private suspend fun executeGoogleMapsRealControl(context: Context, args: JSONObject): JSONObject {
+        val mapsPkg = "com.google.android.apps.maps"
+        val action = args.optString("action", "navigate").trim().lowercase(Locale.ROOT)
+        val rawTarget = args.optString("target", "").trim().lowercase(Locale.ROOT)
+        val mapsInstalled = runCatching {
+            context.packageManager.getLaunchIntentForPackage(mapsPkg) != null
+        }.getOrDefault(false)
+        val utteranceLower = lastUserUtterance.lowercase(Locale.ROOT)
+        val preferBrowser = rawTarget == "browser" || rawTarget == "inbuilt" || rawTarget == "in-built" ||
+            action == "open_browser" ||
+            (!rawTarget.startsWith("app") && (utteranceLower.contains("browser me") || utteranceLower.contains("in-built") || utteranceLower.contains("inbuilt"))) ||
+            !mapsInstalled
+        fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+        fun mapsModePair(raw: String): Pair<String, String> = when (raw.trim().lowercase(Locale.ROOT)) {
+            "walk", "walking", "paidal" -> "w" to "walking"
+            "bike", "two_wheeler", "scooter", "motorcycle" -> "l" to "driving"
+            "cycle", "bicycle", "bicycling" -> "b" to "bicycling"
+            "transit", "metro", "bus", "train" -> "r" to "transit"
+            else -> "d" to "driving"
+        }
+        fun launchMapsAppUri(uriStr: String): Boolean = runCatching {
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uriStr)).apply {
+                setPackage(mapsPkg)
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        suspend fun clickMapsText(labels: List<String>, timeoutMs: Long = 3000L): String? {
+            val deadline = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < deadline) {
+                val svc = AutomationAccessibilityService.instance
+                if (svc != null && svc.foregroundPackage == mapsPkg) {
+                    val nodes = svc.getUiSnapshot()
+                    for (lbl in labels) {
+                        val hit = nodes.firstOrNull { n ->
+                            n.text.equals(lbl, true) || n.contentDescription.equals(lbl, true) ||
+                                n.text.contains(lbl, true) || n.contentDescription.contains(lbl, true)
+                        }
+                        if (hit != null && svc.clickAt(hit.centerX, hit.centerY)) {
+                            return hit.text.ifBlank { hit.contentDescription }.ifBlank { lbl }
+                        }
+                    }
+                }
+                delay(350L)
+            }
+            return null
+        }
+
+        return when (action) {
+            "open_app" -> {
+                if (!mapsInstalled) {
+                    val ok = openMapUrlInApp(context, "https://www.google.com/maps")
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("target", "browser")
+                        .put("message", if (ok) "Google Maps app installed nahi hai, isliye in-built browser me Google Maps khol diya." else "Google Maps open nahi ho paya.")
+                } else {
+                    val intent = context.packageManager.getLaunchIntentForPackage(mapsPkg)?.apply {
+                        addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                    }
+                    val ok = intent != null && runCatching { context.startActivity(intent); true }.getOrDefault(false)
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("target", "app")
+                        .put("message", if (ok) "Google Maps app khol diya." else "Google Maps app open nahi ho paya.")
+                }
+            }
+            "open_browser" -> {
+                val q = args.optString("query", "").ifBlank { args.optString("destination", "") }.trim()
+                val url = if (q.isNotBlank()) "https://www.google.com/maps/search/?api=1&query=${enc(q)}" else "https://www.google.com/maps"
+                val ok = openMapUrlInApp(context, url)
+                JSONObject().put("status", if (ok) "success" else "error")
+                    .put("target", "browser")
+                    .put("url", url)
+                    .put("message", if (ok) "In-built browser me Google Maps khol diya." else "In-built browser me Google Maps open nahi ho paya.")
+            }
+            "search_places", "search", "find", "nearby" -> {
+                val q = args.optString("query", "").ifBlank { args.optString("destination", "") }.trim()
+                if (q.isBlank()) return JSONObject().put("status", "error").put("message", "Search query is required.")
+                val webUrl = "https://www.google.com/maps/search/?api=1&query=${enc(q)}"
+                if (preferBrowser) {
+                    val ok = openMapUrlInApp(context, webUrl)
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("target", "browser")
+                        .put("url", webUrl)
+                        .put("message", if (ok) "In-built browser me Google Maps par '$q' search kar diya." else "Google Maps search open nahi hua.")
+                } else {
+                    val ok = launchMapsAppUri("geo:0,0?q=${enc(q)}") || openMapUrlInApp(context, webUrl)
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("target", if (mapsInstalled) "app" else "browser")
+                        .put("message", if (ok) "Google Maps me '$q' search kar diya." else "Google Maps search fail hua.")
+                }
+            }
+            "navigate", "directions", "route", "go" -> {
+                val dest = args.optString("destination", "").ifBlank { args.optString("query", "") }.trim()
+                if (dest.isBlank()) return JSONObject().put("status", "error").put("message", "Destination is required for navigation.")
+                val origin = args.optString("origin", "").trim()
+                val waypoints = args.optString("waypoints", "").trim()
+                val (appMode, webMode) = mapsModePair(args.optString("mode", "driving"))
+                val startNow = args.optBoolean("start_now", true)
+                val webUrl = buildString {
+                    append("https://www.google.com/maps/dir/?api=1&destination=").append(enc(dest))
+                    if (origin.isNotBlank()) append("&origin=").append(enc(origin))
+                    if (waypoints.isNotBlank()) append("&waypoints=").append(enc(waypoints))
+                    append("&travelmode=").append(webMode)
+                }
+                if (preferBrowser) {
+                    val ok = openMapUrlInApp(context, webUrl)
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("target", "browser")
+                        .put("url", webUrl)
+                        .put("message", if (ok) "In-built browser me Google Maps par '$dest' ka route khol diya ($webMode)." else "Route open nahi hua.")
+                } else {
+                    val launched = if (startNow && origin.isBlank() && waypoints.isBlank()) {
+                        launchMapsAppUri("google.navigation:q=${enc(dest)}&mode=$appMode")
+                    } else {
+                        launchMapsAppUri(webUrl)
+                    }
+                    if (!launched) {
+                        val bOk = openMapUrlInApp(context, webUrl)
+                        return JSONObject().put("status", if (bOk) "success" else "error")
+                            .put("target", "browser")
+                            .put("url", webUrl)
+                            .put("message", if (bOk) "Google Maps app open nahi hua, in-built browser me route khol diya." else "Route open nahi hua.")
+                    }
+                    var tappedStart: String? = null
+                    if (startNow && (origin.isNotBlank() || waypoints.isNotBlank())) {
+                        delay(1200L)
+                        tappedStart = clickMapsText(listOf("Start", "शुरू करें"), 3500L)
+                    }
+                    JSONObject().put("status", "success")
+                        .put("target", "app")
+                        .put("started", tappedStart != null || (startNow && origin.isBlank() && waypoints.isBlank()))
+                        .put("message", "Google Maps app me '$dest' ka $webMode navigation start kar diya" + (if (waypoints.isNotBlank()) " (stop: $waypoints)" else "") + ".")
+                }
+            }
+            "start_navigation" -> {
+                val hit = clickMapsText(listOf("Start", "शुरू करें"), 3500L)
+                JSONObject().put("status", if (hit != null) "success" else "error")
+                    .put("message", if (hit != null) "Google Maps navigation start kar diya ('$hit')." else "Google Maps screen par Start button nahi mila. Pehle route khol lo.")
+            }
+            "add_stop" -> {
+                val stop = args.optString("query", "").ifBlank { args.optString("destination", "") }.trim()
+                if (stop.isBlank()) return JSONObject().put("status", "error").put("message", "Stop name required.")
+                val hit = clickMapsText(listOf("Add stop", "स्टॉप जोड़ें", "Search along route", "Search"), 2500L)
+                if (hit != null) {
+                    delay(400L)
+                    AutomationAccessibilityService.instance?.typeText(stop, submit = true)
+                    JSONObject().put("status", "success").put("message", "Google Maps me stop '$stop' search/add kar diya.")
+                } else {
+                    val ok = launchMapsAppUri("geo:0,0?q=${enc(stop)}")
+                    JSONObject().put("status", if (ok) "success" else "error")
+                        .put("message", if (ok) "Maps me '$stop' search khol diya." else "Add stop option abhi screen par nahi mila.")
+                }
+            }
+            "map_layer" -> {
+                val layer = args.optString("layer", "traffic").trim().lowercase(Locale.ROOT)
+                val mappedLayer = when {
+                    layer.contains("sat") -> "satellite"
+                    layer.contains("terr") -> "terrain"
+                    layer.contains("trans") -> "transit"
+                    layer.contains("def") || layer.contains("norm") -> "none"
+                    else -> "traffic"
+                }
+                val url = "https://www.google.com/maps/@?api=1&map_action=map" + if (mappedLayer != "none") "&layer=$mappedLayer" else ""
+                val ok = if (preferBrowser) openMapUrlInApp(context, url) else (launchMapsAppUri(url) || openMapUrlInApp(context, url))
+                JSONObject().put("status", if (ok) "success" else "error")
+                    .put("layer", mappedLayer)
+                    .put("message", if (ok) "Google Maps par '$mappedLayer' layer khol diya." else "Layer change nahi ho paya.")
+            }
+            "recenter" -> {
+                val hit = clickMapsText(listOf("Re-center", "Recenter", "My location", "मेरा स्थान", "Your location"), 2500L)
+                JSONObject().put("status", if (hit != null) "success" else "error")
+                    .put("message", if (hit != null) "Google Maps ko current location par re-center kar diya." else "Re-center button abhi screen par nahi mila.")
+            }
+            "mute_voice", "unmute_voice" -> {
+                val labels = if (action == "mute_voice") listOf("Mute", "Sound on", "अवाज़ बंद") else listOf("Unmute", "Muted", "Alerts only", "अवाज़ चालू")
+                val hit = clickMapsText(labels, 2500L)
+                JSONObject().put("status", if (hit != null) "success" else "error")
+                    .put("message", if (hit != null) "Google Maps voice guidance toggle kar diya ('$hit')." else "Maps voice guidance button screen par nahi mila.")
+            }
+            "next_step", "status", "read_eta" -> {
+                val svc = AutomationAccessibilityService.instance
+                if (svc != null && svc.foregroundPackage == mapsPkg) {
+                    val lines = svc.getUiSnapshot()
+                        .map { it.text.ifBlank { it.contentDescription }.trim() }
+                        .filter { it.length in 2..90 }
+                        .distinct()
+                        .take(12)
+                    JSONObject().put("status", "success")
+                        .put("screen_text", lines.joinToString(" | "))
+                        .put("message", if (lines.isNotEmpty()) "Maps screen se live info: ${lines.take(5).joinToString(" · ")}" else "Maps screen par ETA/step text nahi mila.")
+                } else {
+                    JSONObject().put("status", "error").put("message", "Abhi Google Maps app screen par open nahi hai.")
+                }
+            }
+            "stop", "cancel", "end" -> {
+                stopMapsNavigationMonitor()
+                val hit = clickMapsText(listOf("Exit", "Close navigation", "बंद करें", "बाहर निकलें"), 2500L)
+                JSONObject().put("status", if (hit != null) "success" else "error")
+                    .put("message", if (hit != null) "Google Maps navigation band kar diya." else "Navigation exit button screen par nahi mila — Google Maps khula hone par bolo.")
+            }
+            else -> JSONObject().put("status", "error")
+                .put("message", "Unknown maps action '$action'. Use open_app, open_browser, search_places, navigate, start_navigation, add_stop, map_layer, recenter, mute_voice, unmute_voice, read_eta, or stop.")
         }
     }
 

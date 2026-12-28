@@ -981,56 +981,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                 }
             }
             JarvisSettingsPage.TASKS -> {
-                JCard(cardBg, cardBorder, "") {
-                    JHint("Say “build the release and tell me when it's done”: Aura starts a task in its own chat and watches it. You can ask how it is going, " +
-                        "redirect it (“also run the tests”), stop it, or answer its questions by voice.")
-                    val routing by P.eventRouting.state.collectAsState()
-                    Text("When a task finishes, fails or gets stuck", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("model" to "Aura decides", "speak" to "Just tell me"), routing) { P.eventRouting.set(it) }
-                    JHint(if (routing == "model") "Aura reads the result, tells you the gist and follows up (asks you, passes answers on). Uses a model turn per event."
-                    else "Aura just announces it (“Release build is done”), without a model turn.")
-                    val taskAppr by P.taskApprovals.state.collectAsState()
-                    Text("Approvals inside tasks", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("policy" to "Use my approval rules", "jarvis" to "Aura decides"), taskAppr) { P.taskApprovals.set(it) }
-                    JHint(if (taskAppr == "jarvis") "Aura approves what clearly serves the task's goal and asks you about anything risky or unclear (needs “Aura decides” above)."
-                    else "Approvals follow “Approvals by voice” below: approved automatically or read out to you.")
-                    val stall by P.stallMinutes.state.collectAsState()
-                    Text("Report a task with no progress after", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("0" to "Never", "5" to "5 min", "10" to "10 min", "20" to "20 min", "45" to "45 min"), stall.toString()) { P.stallMinutes.set(it.toInt()) }
-                    val done by P.announceDone.state.collectAsState()
-                    JSwitch("Say when any other chat finishes", "“<chat title> is done. Please check it.” for other background chats.", done) { P.announceDone.set(it) }
-                    if (done) {
-                        val off by P.announceOffscreenOnly.state.collectAsState()
-                        JSwitch("Not for the chat I'm looking at", null, off) { P.announceOffscreenOnly.set(it) }
-                    }
-                    val sum by P.announceSummary.state.collectAsState()
-                    JSwitch("Also read the start of the reply", "For announcements without a model turn.", sum) { P.announceSummary.set(it) }
-                    val low by P.announceUsageLow.state.collectAsState()
-                    JSwitch("Warn when the 5-hour usage is almost gone", "Once per window, at about 15% left (Claude Code).", low) { P.announceUsageLow.set(it) }
-                }
-                JCard(cardBg, cardBorder, "Command center") {
-                    JHint("Create a background task to work asynchronously on big jobs: Aura tracks progress, teams, and results cleanly.")
-                    val speakDefault by P.managerSpeakDefault.state.collectAsState()
-                    JSwitch("Read replies out loud in voice chats", "Default voice readout setting for new sessions.", speakDefault) {
-                        P.managerSpeakDefault.set(it)
-                    }
-                    val guard by P.waitGuard.state.collectAsState()
-                    Text("When Aura sleeps or polls while waiting for its tasks", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("interrupt" to "Stop it, hand it the news", "remind" to "Only remind it", "off" to "Leave it"), guard) { P.waitGuard.set(it) }
-                    JHint(when (guard) {
-                        "interrupt" -> "A turn that waits (sleep, wait loops, wake-up timers) is stopped once news is waiting, or after 12 seconds while its tasks run; the news goes in at once."
-                        "remind" -> "The next message tells it not to wait; the news still waits until its turn ends."
-                        else -> "No guard: news waits until Aura ends its turn by itself."
-                    })
-                    val batch by P.eventBatchMs.state.collectAsState()
-                    Text("Collect news before sending it", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("0" to "At once", "2000" to "2 s", "5000" to "5 s", "15000" to "15 s"), batch.toString()) { P.eventBatchMs.set(it.toInt()) }
-                    JHint("Whatever comes in meanwhile, and everything that finished while Aura was busy, goes to it together in one message.")
-                    val nudges by P.autopilotMaxNudges.state.collectAsState()
-                    Text("Autopilot gives up after", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                    JChips(listOf("2" to "2 nudges", "4" to "4 nudges", "8" to "8 nudges", "15" to "15 nudges"), nudges.toString()) { P.autopilotMaxNudges.set(it.toInt()) }
-                    JHint("With autopilot on, Aura continues automatically when a mission is unfinished and nothing runs. Nudges without progress pause it.")
-                }
+                AuraManagerTasksCleanPanel(cardBg = cardBg, cardBorder = cardBorder)
             }
             JarvisSettingsPage.APPROVALS -> {
                 JCard(cardBg, cardBorder, "") {
@@ -1965,5 +1916,257 @@ private fun JStep(title: String, subtitle: String, done: Boolean, button: String
         Spacer(Modifier.width(8.dp))
         if (done && button == "Allow") Text("✓", color = Color(0xFF22C55E), fontSize = 18.sp)
         else OutlinedButton(onClick = onClick) { Text(button, fontSize = 12.sp) }
+    }
+}
+
+private data class SavedManagerTask(
+    val id: String,
+    val title: String,
+    val agentName: String,
+    val prompt: String,
+    val scheduleText: String
+)
+
+private object AuraManagerTaskStore {
+    private const val PREF = "aura_manager_tasks_v1"
+    private const val KEY = "items"
+
+    fun load(context: android.content.Context): List<SavedManagerTask> {
+        val raw = context.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE).getString(KEY, "[]").orEmpty()
+        return runCatching {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                SavedManagerTask(
+                    id = o.optString("id"),
+                    title = o.optString("title"),
+                    agentName = o.optString("agentName"),
+                    prompt = o.optString("prompt"),
+                    scheduleText = o.optString("scheduleText")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun save(context: android.content.Context, list: List<SavedManagerTask>) {
+        val arr = org.json.JSONArray()
+        list.forEach { t ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("id", t.id)
+                    .put("title", t.title)
+                    .put("agentName", t.agentName)
+                    .put("prompt", t.prompt)
+                    .put("scheduleText", t.scheduleText)
+            )
+        }
+        context.getSharedPreferences(PREF, android.content.Context.MODE_PRIVATE).edit().putString(KEY, arr.toString()).apply()
+    }
+}
+
+@Composable
+private fun AuraManagerTasksCleanPanel(cardBg: Color, cardBorder: BorderStroke) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val availableAgents = remember {
+        com.example.gemini.domain.model.AgentKind.entries.filter {
+            !it.isLegacy && it != com.example.gemini.domain.model.AgentKind.ZCODE
+        }
+    }
+    var tasks by remember { mutableStateOf(AuraManagerTaskStore.load(context)) }
+    var selectedAgent by remember { mutableStateOf<com.example.gemini.domain.model.AgentKind?>(null) }
+    var showAgentPicker by remember { mutableStateOf(false) }
+    var editingTaskId by remember { mutableStateOf<String?>(null) }
+    var promptDraft by remember { mutableStateOf("") }
+    var scheduleDraft by remember { mutableStateOf("") }
+
+    fun persist(next: List<SavedManagerTask>) {
+        tasks = next
+        AuraManagerTaskStore.save(context, next)
+    }
+
+    JCard(cardBg, cardBorder, "") {
+        Text(
+            "Pick your agent for task",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(6.dp))
+        Surface(
+            onClick = { showAgentPicker = true },
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                selectedAgent?.let {
+                    com.example.gemini.ui.agents.AgentMark(it, size = 26.dp)
+                }
+                Text(
+                    text = selectedAgent?.label() ?: "Select an agent…",
+                    fontSize = 14.sp,
+                    fontWeight = if (selectedAgent != null) FontWeight.Medium else FontWeight.Normal,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                Icon(
+                    imageVector = Icons.Outlined.KeyboardArrowDown,
+                    contentDescription = "Pick agent",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (selectedAgent != null) {
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = promptDraft,
+                onValueChange = { promptDraft = it },
+                placeholder = { Text("Describe your task and schedule time", fontSize = 13.sp) },
+                minLines = 3,
+                maxLines = 6,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = scheduleDraft,
+                onValueChange = { scheduleDraft = it },
+                placeholder = { Text("Schedule time (e.g. Daily 9:00 AM)", fontSize = 13.sp) },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        selectedAgent = null
+                        editingTaskId = null
+                        promptDraft = ""
+                        scheduleDraft = ""
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text("Cancel") }
+                Button(
+                    enabled = promptDraft.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
+                    onClick = {
+                        val ag = selectedAgent ?: return@Button
+                        val cleanPrompt = promptDraft.trim()
+                        val title = cleanPrompt.lineSequence().first().take(42).ifBlank { "Scheduled task" }
+                        val item = SavedManagerTask(
+                            id = editingTaskId ?: java.util.UUID.randomUUID().toString(),
+                            title = title,
+                            agentName = ag.name,
+                            prompt = cleanPrompt,
+                            scheduleText = scheduleDraft.trim().ifBlank { "Manual / On demand" }
+                        )
+                        val next = if (editingTaskId != null) {
+                            tasks.map { if (it.id == editingTaskId) item else it }
+                        } else {
+                            listOf(item) + tasks
+                        }
+                        persist(next)
+                        selectedAgent = null
+                        editingTaskId = null
+                        promptDraft = ""
+                        scheduleDraft = ""
+                    },
+                    modifier = Modifier.weight(1f)
+                ) { Text(if (editingTaskId != null) "Update Task" else "Save Task") }
+            }
+        }
+    }
+
+    JCard(cardBg, cardBorder, "Active Tasks") {
+        if (tasks.isEmpty()) {
+            JHint("No active scheduled tasks yet. Pick an agent above to create one.")
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                tasks.forEach { task ->
+                    val agent = com.example.gemini.domain.model.AgentKind.entries.firstOrNull { it.name == task.agentName }
+                        ?: com.example.gemini.domain.model.AgentKind.AGY
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            com.example.gemini.ui.agents.AgentMark(agent, size = 30.dp)
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(task.title, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    "${agent.label()} · ${task.scheduleText}",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    selectedAgent = agent
+                                    editingTaskId = task.id
+                                    promptDraft = task.prompt
+                                    scheduleDraft = if (task.scheduleText == "Manual / On demand") "" else task.scheduleText
+                                },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.Edit, contentDescription = "Edit task", modifier = Modifier.size(18.dp))
+                            }
+                            IconButton(
+                                onClick = { persist(tasks.filterNot { it.id == task.id }) },
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Icon(Icons.Outlined.Delete, contentDescription = "Delete task", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAgentPicker) {
+        AlertDialog(
+            onDismissRequest = { showAgentPicker = false },
+            title = { Text("Pick an agent", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    availableAgents.forEach { ag ->
+                        Surface(
+                            onClick = {
+                                selectedAgent = ag
+                                showAgentPicker = false
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                com.example.gemini.ui.agents.AgentMark(ag, size = 28.dp)
+                                Text(ag.label(), fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showAgentPicker = false }) { Text("Cancel") } }
+        )
     }
 }

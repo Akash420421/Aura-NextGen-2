@@ -154,6 +154,7 @@ class ChatScreenOverlayState(
     var showCustomizeScreen by showCustomizeScreenState
     var showImagesGalleryScreen by showImagesGalleryScreenState
     var showAbilityScreen by showAbilityScreenState
+    var returnToAbility by mutableStateOf(false)
     var userSentMessageTrigger by userSentMessageTriggerState
 
     var showSettingsDialog by mutableStateOf(false)
@@ -748,6 +749,10 @@ private fun SettingsDialogOverlay(
             agyAuth = agyAuthInfo,
             onDismiss = {
                 overlay.showSettingsDialog = false
+                if (overlay.returnToAbility) {
+                    overlay.returnToAbility = false
+                    overlay.showAbilityScreen = true
+                }
                 overlay.claudeSettingsPage = null
                 overlay.requestedSettingsSection = null
                 overlay.openOpenCodeSettings = false
@@ -1772,6 +1777,7 @@ private fun BoxScope.FloatingOverlaysAndScreens(
             mcpServers = mcpServers,
             onBack = { overlay.showAbilityScreen = false },
             onOpenMcpSettings = { agent ->
+                overlay.returnToAbility = true
                 overlay.showAbilityScreen = false
                 when (agent) {
                     com.example.gemini.domain.model.AgentKind.CLAUDE -> {
@@ -1800,6 +1806,7 @@ private fun BoxScope.FloatingOverlaysAndScreens(
                 }
             },
             onOpenSkillsSettings = { agent ->
+                overlay.returnToAbility = true
                 overlay.showAbilityScreen = false
                 when (agent) {
                     com.example.gemini.domain.model.AgentKind.CLAUDE -> {
@@ -1828,6 +1835,7 @@ private fun BoxScope.FloatingOverlaysAndScreens(
                 }
             },
             onOpenConnectorsSettings = {
+                overlay.returnToAbility = true
                 overlay.showAbilityScreen = false
                 overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.CONNECTORS
                 overlay.showSettingsDialog = true

@@ -30,6 +30,7 @@ import coil.compose.SubcomposeAsyncImage
 import coil.decode.SvgDecoder
 import coil.request.ImageRequest
 import com.example.gemini.data.agent.AgentSystemPrompts
+import com.example.gemini.data.agent.agy.AgyCloud
 import com.example.gemini.domain.model.AgentKind
 import com.example.gemini.domain.model.McpServerState
 import com.example.gemini.theme.AppColors
@@ -38,6 +39,7 @@ import com.example.gemini.ui.components.AppToastHelper
 import com.example.gemini.ui.components.ChatToastType
 import com.example.gemini.ui.components.accent
 import com.example.gemini.ui.components.label
+import kotlinx.coroutines.launch
 
 private data class ConnectorEntry(
     val id: String,
@@ -95,6 +97,52 @@ fun AbilityScreen(
     var draftPrompt by remember(selectedAgent, currentPrompt) { mutableStateOf(currentPrompt) }
     val isDirty = draftPrompt.trim() != currentPrompt.trim()
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+
+    // Real Antigravity Cloud Connectors (AgyCloud.plugins()) — live OAuth status, icons & connect/disconnect
+    var cloudPlugins by remember { mutableStateOf<List<AgyCloud.CloudPlugin>>(emptyList()) }
+    var cloudError by remember { mutableStateOf<String?>(null) }
+    var cloudLoading by remember { mutableStateOf(false) }
+    var cloudReload by remember { mutableIntStateOf(0) }
+    var connectingInBrowser by remember { mutableStateOf(false) }
+    var showAllConnectors by remember { mutableStateOf(false) }
+    var disconnectingPlugin by remember { mutableStateOf<AgyCloud.CloudPlugin?>(null) }
+
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, connectingInBrowser) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME && connectingInBrowser) {
+                connectingInBrowser = false
+                cloudReload++
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(cloudReload) {
+        cloudLoading = true
+        AgyCloud.plugins()
+            .onSuccess { cloudPlugins = it; cloudError = null }
+            .onFailure { cloudError = it.message }
+        cloudLoading = false
+    }
+
+    fun startCloudConnect(pluginId: String, name: String) {
+        scope.launch {
+            AgyCloud.connectUrl(pluginId)
+                .onSuccess { url ->
+                    runCatching { uriHandler.openUri(url) }
+                        .onSuccess {
+                            connectingInBrowser = true
+                            AppToastHelper.showToast("Opening $name sign-in in browser…", ChatToastType.INFO)
+                        }
+                        .onFailure { AppToastHelper.showToast("Could not open browser for $name", ChatToastType.ERROR) }
+                }
+                .onFailure { AppToastHelper.showToast("Connect failed: ${it.message ?: "unknown"}", ChatToastType.ERROR) }
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -189,9 +237,22 @@ fun AbilityScreen(
                 }
             }
 
-            // 1. Connectors (real icons, single clean card)
+            // 1. Connectors (real Antigravity OAuth connectors with live status, real icons & Connect/Disconnect)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SectionLabel("Connectors", textSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    SectionLabel("Connectors", textSecondary)
+                    if (cloudLoading) {
+                        CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.8.dp, color = textSecondary)
+                    } else {
+                        IconButton(onClick = { cloudReload++ }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh connectors", tint = textSecondary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
                 Surface(
                     shape = RoundedCornerShape(18.dp),
                     color = cardBg,
@@ -201,16 +262,33 @@ fun AbilityScreen(
                 ) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         KNOWN_CONNECTORS.forEachIndexed { idx, item ->
-                            val isConnected = mcpServers.any { srv ->
-                                srv.isEnabled && (
-                                    srv.name.contains(item.id, ignoreCase = true) ||
-                                        srv.name.contains(item.name, ignoreCase = true)
-                                    )
+                            val cloudMatch = cloudPlugins.firstOrNull { p ->
+                                p.id.equals(item.id, true) ||
+                                    p.name.contains(item.id, ignoreCase = true) ||
+                                    p.name.contains(item.name, ignoreCase = true)
+                            }
+                            val mcpConnected = (item.id == "browser" || item.id == "android") && mcpServers.any { srv ->
+                                srv.isEnabled && (srv.name.contains(item.id, ignoreCase = true) || srv.name.contains(item.name, ignoreCase = true))
+                            }
+                            val isConnected = cloudMatch?.connected == true || mcpConnected
+                            val isExpired = cloudMatch?.expired == true
+                            val statusText = when {
+                                cloudMatch?.connected == true -> "Connected" + (cloudMatch.account.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+                                isExpired -> "Expired — tap to reconnect"
+                                mcpConnected -> "Active"
+                                cloudMatch != null -> "Not connected"
+                                else -> item.subtitle
                             }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable(onClick = onOpenConnectorsSettings)
+                                    .clickable {
+                                        when {
+                                            cloudMatch?.connected == true -> disconnectingPlugin = cloudMatch
+                                            cloudMatch != null -> startCloudConnect(cloudMatch.id, cloudMatch.name)
+                                            else -> onOpenConnectorsSettings()
+                                        }
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -221,9 +299,10 @@ fun AbilityScreen(
                                         .background(item.accent.copy(alpha = 0.10f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val iconReq = remember(item.iconUrl) {
+                                    val resolvedIconUrl = cloudMatch?.logoUrl?.takeIf { it.startsWith("http") } ?: item.iconUrl
+                                    val iconReq = remember(resolvedIconUrl) {
                                         ImageRequest.Builder(context)
-                                            .data(item.iconUrl)
+                                            .data(resolvedIconUrl)
                                             .decoderFactory(SvgDecoder.Factory())
                                             .crossfade(true)
                                             .build()
@@ -233,20 +312,10 @@ fun AbilityScreen(
                                         contentDescription = item.name,
                                         modifier = Modifier.size(20.dp),
                                         loading = {
-                                            Icon(
-                                                imageVector = item.fallbackIcon,
-                                                contentDescription = null,
-                                                tint = item.accent,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(item.fallbackIcon, contentDescription = null, tint = item.accent, modifier = Modifier.size(18.dp))
                                         },
                                         error = {
-                                            Icon(
-                                                imageVector = item.fallbackIcon,
-                                                contentDescription = null,
-                                                tint = item.accent,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                            Icon(item.fallbackIcon, contentDescription = null, tint = item.accent, modifier = Modifier.size(18.dp))
                                         }
                                     )
                                 }
@@ -260,20 +329,33 @@ fun AbilityScreen(
                                         maxLines = 1
                                     )
                                     Text(
-                                        text = item.subtitle,
+                                        text = statusText,
                                         fontSize = 11.5.sp,
-                                        color = textSecondary,
+                                        color = when {
+                                            isConnected -> AppColors.success
+                                            isExpired -> AppColors.warning
+                                            else -> textSecondary
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isConnected) AppColors.success else textSecondary.copy(alpha = 0.35f))
-                                )
+                                if (cloudMatch != null && !cloudMatch.connected) {
+                                    Text(
+                                        text = if (isExpired) "Reconnect" else "Connect",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isConnected) AppColors.success else textSecondary.copy(alpha = 0.30f))
+                                    )
+                                }
                             }
                             if (idx < KNOWN_CONNECTORS.lastIndex) {
                                 HorizontalDivider(
@@ -283,9 +365,21 @@ fun AbilityScreen(
                                 )
                             }
                         }
+                        if (!cloudError.isNullOrBlank() && cloudPlugins.isEmpty()) {
+                            HorizontalDivider(thickness = 0.6.dp, color = dividerColor)
+                            Text(
+                                text = "Cloud connectors offline — sign in to Expert to sync live status.",
+                                fontSize = 11.5.sp,
+                                color = textSecondary,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
                         HorizontalDivider(thickness = 0.6.dp, color = dividerColor)
                         Surface(
-                            onClick = onOpenConnectorsSettings,
+                            onClick = {
+                                if (cloudPlugins.isNotEmpty()) showAllConnectors = true
+                                else onOpenConnectorsSettings()
+                            },
                             color = Color.Transparent,
                             modifier = Modifier.fillMaxWidth()
                         ) {
@@ -294,16 +388,16 @@ fun AbilityScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Manage Connectors",
+                                    text = if (cloudPlugins.isNotEmpty()) "More Connectors (${cloudPlugins.size})" else "Manage Connectors",
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = selectedAgent.accent(),
+                                    color = textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                                     contentDescription = null,
-                                    tint = selectedAgent.accent(),
+                                    tint = textSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -550,6 +644,118 @@ fun AbilityScreen(
 
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    if (showAllConnectors) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showAllConnectors = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = cardBg,
+                modifier = Modifier.fillMaxWidth(0.94f).fillMaxHeight(0.84f)
+            ) {
+                Column(Modifier.fillMaxSize().padding(16.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            "All Connectors (${cloudPlugins.size})",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = textPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = { cloudReload++ }) {
+                            Icon(Icons.Outlined.Refresh, contentDescription = "Refresh", tint = textPrimary)
+                        }
+                        IconButton(onClick = { showAllConnectors = false }) {
+                            Icon(Icons.Outlined.Close, contentDescription = "Close", tint = textPrimary)
+                        }
+                    }
+                    HorizontalDivider(color = dividerColor, modifier = Modifier.padding(vertical = 8.dp))
+                    Column(
+                        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        cloudPlugins.forEach { p ->
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isDark) Color(0xFF26262C) else Color(0xFFF6F7F9),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).background(cardBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (p.logoUrl.startsWith("http")) {
+                                            SubcomposeAsyncImage(
+                                                model = ImageRequest.Builder(context).data(p.logoUrl).decoderFactory(SvgDecoder.Factory()).crossfade(true).build(),
+                                                contentDescription = p.name,
+                                                modifier = Modifier.size(20.dp),
+                                                error = { Icon(Icons.Outlined.Extension, null, tint = textSecondary, modifier = Modifier.size(18.dp)) }
+                                            )
+                                        } else {
+                                            Icon(Icons.Outlined.Extension, null, tint = textSecondary, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Column(Modifier.weight(1f)) {
+                                        Text(p.name, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(
+                                            when {
+                                                p.connected -> "Connected" + (p.account.takeIf { it.isNotBlank() }?.let { " · $it" } ?: "")
+                                                p.expired -> "Expired"
+                                                else -> "Not connected"
+                                            },
+                                            fontSize = 11.5.sp,
+                                            color = if (p.connected) AppColors.success else if (p.expired) AppColors.warning else textSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (p.connected) {
+                                        TextButton(onClick = { disconnectingPlugin = p }) {
+                                            Text("Disconnect", color = MaterialTheme.colorScheme.error, fontSize = 12.sp)
+                                        }
+                                    } else {
+                                        OutlinedButton(
+                                            onClick = { startCloudConnect(p.id, p.name) },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                        ) {
+                                            Text(if (p.expired) "Reconnect" else "Connect", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    disconnectingPlugin?.let { p ->
+        AlertDialog(
+            onDismissRequest = { disconnectingPlugin = null },
+            title = { Text("Disconnect ${p.name}?") },
+            text = { Text("Expert cloud agents can no longer use ${p.name} until you connect it again.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        AgyCloud.disconnectPlugin(p)
+                            .onSuccess { AppToastHelper.showToast("Disconnected ${p.name}", ChatToastType.SUCCESS) }
+                            .onFailure { AppToastHelper.showToast("Disconnect failed: ${it.message}", ChatToastType.ERROR) }
+                        disconnectingPlugin = null
+                        cloudReload++
+                    }
+                }) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { disconnectingPlugin = null }) { Text("Cancel") } }
+        )
     }
 }
 

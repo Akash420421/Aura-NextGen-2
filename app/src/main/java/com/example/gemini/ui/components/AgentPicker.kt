@@ -17,6 +17,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,7 +79,8 @@ fun AgentPicker(
     agents: Collection<AgentKind> = AgentKind.entries,
     statusColors: Map<AgentKind, Color> = emptyMap()
 ) {
-    if (agents.size < 2) return
+    val visibleAgents = remember(agents) { agents.filter { it != AgentKind.ZCODE } }
+    if (visibleAgents.size < 2) return
     val shape = RoundedCornerShape(20.dp)
     Row(
         modifier = modifier
@@ -89,7 +91,7 @@ fun AgentPicker(
         horizontalArrangement = Arrangement.spacedBy(3.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        AgentKind.entries.filter { it in agents }.forEach { agent ->
+        AgentKind.entries.filter { it in visibleAgents }.forEach { agent ->
             val isSelected = agent == selected
             val accent = agent.accent()
             Row(

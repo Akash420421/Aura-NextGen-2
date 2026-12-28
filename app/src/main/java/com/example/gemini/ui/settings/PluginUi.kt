@@ -74,6 +74,7 @@ fun VersionChange(installed: String, incoming: String, incomingLabel: String = "
 const val PLUGIN_REPOSITORY_GUIDE = "plugin-repository.md"
 
 fun readBundledGuide(context: Context): String = context.assets.open("extension-docs/$PLUGIN_REPOSITORY_GUIDE").bufferedReader().use { it.readText() }
+    .replace("AntiGem", "Aura")
 
 /** The whole plugin SDK (all bundled docs and examples) as a ZIP, for building plugins on a PC; start with pc-development.md. */
 fun bundledSdkZip(context: Context): ByteArray {
@@ -87,7 +88,7 @@ fun bundledSdkZip(context: Context): ByteArray {
                 zip.closeEntry()
             } else children.sorted().forEach { add("$asset/$it", "$entry/$it") }
         }
-        add("extension-docs", "antigem-plugin-sdk")
+        add("extension-docs", "aura-plugin-sdk")
     }
     return out.toByteArray()
 }

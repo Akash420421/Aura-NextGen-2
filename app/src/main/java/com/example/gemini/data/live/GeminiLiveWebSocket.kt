@@ -2497,36 +2497,48 @@ class GeminiLiveWebSocket(
                 })
             })
 
-            // 43i-2. google_maps_navigation (Google Maps REST: places search, routes, turn-by-turn)
+            // 43i-2. google_maps_navigation (real Google Maps app + in-built browser dual control)
             put(JSONObject().apply {
                 put("name", "google_maps_navigation")
-                put("description", "Maps voice navigation inside Aura's in-app browser. Uses Google Maps when an API key is configured, otherwise automatically uses open-source OpenStreetMap (Nominatim search + OSRM routing) with no key required. Use for any location/route/directions request (e.g. 'petrol pump kahan hai', 'nearby ATM', 'X tak route batao', 'navigate to ...'). Actions: 'search_places' (find nearby places and show them in-app), 'navigate' (build driving/walking/transit route, open map UI, start turn-by-turn voice updates), 'next_step'/'status' (current instruction), 'reroute' (recalculate from current location), 'stop' (cancel navigation).")
+                put("description", "Controls REAL Google Maps in BOTH the phone's Google Maps app ('target=app', default when installed) AND Aura's in-built browser ('target=browser' when user says browser/in-built or Maps app is missing). Never mention local/OSM maps. Supports: 'open_app', 'open_browser', 'search_places' (find places/nearby), 'navigate'/'directions' (driving/walking/bicycling/transit/two_wheeler + optional waypoints/origin + auto Start), 'start_navigation' (tap Start in Maps app), 'add_stop' (add stop/waypoint), 'map_layer' (traffic/satellite/terrain/transit/default), 'recenter', 'mute_voice'/'unmute_voice', 'status'/'next_step'/'read_eta' (read live ETA/next turn from Maps screen), and 'stop' (exit navigation).")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("action", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "One of: 'search_places', 'navigate', 'next_step', 'status', 'reroute', 'stop'.")
+                            put("description", "One of: 'open_app', 'open_browser', 'search_places', 'navigate', 'directions', 'start_navigation', 'add_stop', 'map_layer', 'recenter', 'mute_voice', 'unmute_voice', 'next_step', 'status', 'read_eta', 'stop'.")
+                        })
+                        put("target", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "'app' (real Google Maps app, default when installed) or 'browser' (Google Maps inside Aura's in-built browser).")
                         })
                         put("query", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Place/category search text (e.g. 'petrol pump', 'ATM', 'Dominos').")
+                            put("description", "Place/category search text or stop name (e.g. 'petrol pump', 'ATM', 'Dominos').")
                         })
                         put("destination", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Destination place name/address for navigate.")
+                            put("description", "Destination place name or address for navigate/directions.")
                         })
                         put("origin", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Optional starting place; defaults to current GPS/network location.")
+                            put("description", "Optional starting place; defaults to current GPS location.")
                         })
-                        put("place_index", JSONObject().apply {
-                            put("type", "INTEGER")
-                            put("description", "Which search result (0-based) to navigate to; default 0 (top result).")
+                        put("waypoints", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional intermediate stop(s), pipe-separated (e.g. 'HP Petrol Pump|Cafe').")
+                        })
+                        put("layer", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Map layer for map_layer: 'traffic', 'satellite', 'terrain', 'transit', or 'default'.")
                         })
                         put("mode", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Travel mode: 'driving' (default), 'walking', 'bicycling', or 'transit'.")
+                            put("description", "Travel mode: 'driving' (default), 'two_wheeler', 'walking', 'bicycling', or 'transit'.")
+                        })
+                        put("start_now", JSONObject().apply {
+                            put("type", "BOOLEAN")
+                            put("description", "For app navigate: true (default) launches turn-by-turn navigation directly; false shows route preview.")
                         })
                     })
                 })

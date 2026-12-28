@@ -403,23 +403,23 @@ fun AgentStatusDot(colors: List<Color>, modifier: Modifier = Modifier, size: Dp 
     }
 }
 
-/** Round agent mark (tinted with the agent's color) with an optional status badge. */
+/** Round monochrome agent mark (black/white silhouette) with an optional status badge. */
 @Composable
 fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp, statusColor: Color? = null) {
-    val accent = agent.accent()
+    val ink = MaterialTheme.colorScheme.onSurface
     Box(modifier.size(size)) {
         Box(
-            Modifier.size(size).clip(CircleShape).background(accent.copy(alpha = 0.15f)),
+            Modifier.size(size).clip(CircleShape).background(ink.copy(alpha = 0.08f)),
             contentAlignment = Alignment.Center
         ) {
             when (agent) {
-                AgentKind.AGY -> Icon(painterResource(R.drawable.ic_agent_expert), null, tint = accent, modifier = Modifier.size(size * 0.62f))
-                AgentKind.CLAUDE -> Icon(painterResource(R.drawable.ic_brand_claude), null, tint = accent, modifier = Modifier.size(size * 0.56f))
-                AgentKind.OPENCODE -> Icon(painterResource(R.drawable.ic_brand_opencode), null, tint = accent, modifier = Modifier.size(size * 0.56f))
-                AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_agent_intelligent), null, tint = accent, modifier = Modifier.size(size * 0.62f))
-                AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = accent, modifier = Modifier.size(size * 0.56f))
-                AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = accent, modifier = Modifier.size(size * 0.52f))
-                AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = accent, modifier = Modifier.size(size * 0.52f))
+                AgentKind.AGY -> Icon(painterResource(R.drawable.ic_agent_expert), null, tint = ink, modifier = Modifier.size(size * 0.62f))
+                AgentKind.CLAUDE -> Icon(painterResource(R.drawable.ic_brand_claude), null, tint = ink, modifier = Modifier.size(size * 0.56f))
+                AgentKind.OPENCODE -> Icon(painterResource(R.drawable.ic_brand_opencode), null, tint = ink, modifier = Modifier.size(size * 0.56f))
+                AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_agent_intelligent), null, tint = ink, modifier = Modifier.size(size * 0.62f))
+                AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = ink, modifier = Modifier.size(size * 0.56f))
+                AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = ink, modifier = Modifier.size(size * 0.52f))
+                AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = ink, modifier = Modifier.size(size * 0.52f))
             }
         }
         if (statusColor != null) {

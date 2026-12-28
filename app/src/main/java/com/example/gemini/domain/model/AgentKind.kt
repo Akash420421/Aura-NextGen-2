@@ -11,11 +11,11 @@ enum class AgentKind(
     OPENCODE("Aura Free Models", "Free cloud & everyday coding"),
     CODEX("Intelligent", "Precision logic & verification"),
     DSH("API IDE", "Add your API key and start your IDE"),
-    ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
+    ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE", isLegacy = true),
     API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys");
 
     companion object {
-        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, ZCODE, API_KEY)
+        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, API_KEY)
 
         /** Parses a persisted agent name, returning null for blank or removed agent names. */
         fun fromStoredName(raw: String?): AgentKind? {

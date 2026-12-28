@@ -10,6 +10,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -162,13 +163,12 @@ fun SkillsAndPluginsSubScreen(
                     onClick = { selectedTab = 0 },
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Psychology, contentDescription = null, modifier = Modifier.size(14.dp))
                             Text(
-                                "Skills (${skills.size})",
-                                fontSize = 12.sp,
+                                "Skills",
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (selectedTab == 0) FontWeight.SemiBold else FontWeight.Normal
                             )
                         }
@@ -179,13 +179,12 @@ fun SkillsAndPluginsSubScreen(
                     onClick = { selectedTab = 1 },
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Extension, contentDescription = null, modifier = Modifier.size(14.dp))
                             Text(
-                                "Plugins (${installedPlugins.size})",
-                                fontSize = 12.sp,
+                                "Plugins",
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (selectedTab == 1) FontWeight.SemiBold else FontWeight.Normal
                             )
                         }
@@ -197,10 +196,10 @@ fun SkillsAndPluginsSubScreen(
                     modifier = Modifier.searchableSetting(SettingsSection.SKILLS_PLUGINS, "Store", keywords = "google official plugins catalog marketplace"),
                     text = {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Storefront, contentDescription = null, modifier = Modifier.size(14.dp))
                             Text(
                                 "Store",
-                                fontSize = 12.sp,
+                                fontSize = 12.5.sp,
                                 maxLines = 1,
                                 softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
@@ -435,144 +434,84 @@ private fun SkillItemCard(
     busy: Boolean = false,
     onToggle: ((Boolean) -> Unit)? = null
 ) {
-    val categoryColor = when (skill.discoveryCategory) {
-        "DISCOVERY_CATEGORY_BUILTIN" -> ClaudeTerracotta
-        "DISCOVERY_CATEGORY_INSTALLED" -> GeminiBlue
-        "DISCOVERY_CATEGORY_WORKSPACE" -> QuotaGreen
-        else -> com.example.gemini.theme.AppColors.accentAlt
-    }
-
-    val categoryBadgeText = when (skill.discoveryCategory) {
-        "DISCOVERY_CATEGORY_BUILTIN" -> "Built-in"
-        "DISCOVERY_CATEGORY_INSTALLED" -> "Installed Plugin"
-        "DISCOVERY_CATEGORY_WORKSPACE" -> "Workspace"
-        else -> "Global"
-    }
-
+    val isActive = enabled != false
     Card(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
         shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            if (!skill.logo.isNullOrBlank()) {
+                AsyncImage(
+                    model = skill.logo,
+                    contentDescription = null,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    if (!skill.logo.isNullOrBlank()) {
-                        AsyncImage(
-                            model = skill.logo,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-
-                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "/${skill.name}",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            if (!skill.displayName.isNullOrBlank() && skill.displayName != skill.name) {
-                                Text(
-                                    text = "(${skill.displayName})",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                        if (!skill.pluginName.isNullOrBlank()) {
-                            Text(
-                                text = "from ${skill.pluginName}",
-                                fontSize = 11.sp,
-                                color = GeminiBlue,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = categoryColor.copy(alpha = 0.12f),
-                    border = BorderStroke(1.dp, categoryColor.copy(alpha = 0.3f))
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Text(
-                        text = categoryBadgeText,
-                        fontSize = 10.sp,
+                        text = skill.name.removePrefix("/"),
+                        fontSize = 14.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = categoryColor,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
+                    if (isActive) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(com.example.gemini.theme.AppColors.success)
+                        )
+                    }
                 }
-                if (onToggle != null && enabled != null) {
-                    Spacer(Modifier.width(6.dp))
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp).semantics { contentDescription = "Working…" }, strokeWidth = 2.dp, color = AgyAccent)
-                    else Switch(
-                        checked = enabled, onCheckedChange = onToggle, colors = SwitchDefaults.colors(checkedTrackColor = AgyAccent),
-                        modifier = Modifier.semantics { contentDescription = "/${skill.name}" }
-                    )
-                }
-            }
-
-            if (enabled == false) Text(
-                "Off: kept aside, Expert doesn't load it",
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-            )
-
-            Text(
-                text = skill.description.ifBlank { "Agent capability instructions and workflows" },
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
                 Text(
-                    text = skill.path.ifBlank { skill.discoveredIn },
-                    fontSize = 10.5.sp,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
+                    text = if (enabled == false) "Disabled — Expert doesn't load this skill"
+                        else skill.description.ifBlank { "Agent skill" },
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
-                if (enabled != false) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("View SKILL.md", fontSize = 11.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
-                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                }
+            }
+            if (onToggle != null && enabled != null) {
+                if (busy) CircularProgressIndicator(
+                    Modifier.size(18.dp).semantics { contentDescription = "Working…" },
+                    strokeWidth = 2.dp,
+                    color = AgyAccent
+                )
+                else Switch(
+                    checked = enabled,
+                    onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(checkedTrackColor = AgyAccent),
+                    modifier = Modifier.semantics { contentDescription = "/${skill.name}" }
+                )
+            } else {
+                Icon(
+                    Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -1061,6 +1000,25 @@ fun SkillDetailMarkdownDialog(
     skill: SkillDefinitionDto,
     onDismiss: () -> Unit
 ) {
+    var loadedContent by remember(skill.path, skill.content) { mutableStateOf(skill.content) }
+    var loadingContent by remember(skill.path, skill.content) { mutableStateOf(skill.content.isBlank() && skill.path.isNotBlank()) }
+    LaunchedEffect(skill.path, skill.content) {
+        if (skill.content.isBlank() && skill.path.isNotBlank()) {
+            loadingContent = true
+            val text = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val f = java.io.File(skill.path)
+                    when {
+                        f.isFile -> f.readText()
+                        f.isDirectory && java.io.File(f, "SKILL.md").isFile -> java.io.File(f, "SKILL.md").readText()
+                        else -> ""
+                    }
+                }.getOrDefault("")
+            }
+            loadedContent = text
+            loadingContent = false
+        }
+    }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -1078,37 +1036,33 @@ fun SkillDetailMarkdownDialog(
                     .fillMaxSize()
                     .padding(18.dp)
             ) {
-                // Header
+                // Header (clean single-line title + optional subtitle below — no overlap)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                text = "/${skill.name}",
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (!skill.displayName.isNullOrBlank()) {
-                                Text(
-                                    text = "• ${skill.displayName}",
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                                )
-                            }
-                        }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
-                            text = skill.path.ifBlank { skill.discoveredIn },
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                            maxLines = 1,
+                            text = skill.name.removePrefix("/"),
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
+                        if (!skill.displayName.isNullOrBlank() && !skill.displayName.equals(skill.name, ignoreCase = true)) {
+                            Text(
+                                text = skill.displayName,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
@@ -1123,17 +1077,27 @@ fun SkillDetailMarkdownDialog(
                         .weight(1f)
                         .fillMaxWidth()
                 ) {
-                    if (skill.content.isNotBlank()) {
-                        Column(
+                    when {
+                        loadingContent -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                        }
+                        loadedContent.isNotBlank() -> Column(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
                         ) {
-                            MarkdownContent(content = skill.content)
+                            MarkdownContent(content = loadedContent)
                         }
-                    } else {
-                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("No markdown content found in SKILL.md", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
+                        skill.description.isNotBlank() -> Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(skill.description, fontSize = 13.5.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface)
+                        }
+                        else -> Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No markdown content available for this skill.", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f))
                         }
                     }
                 }

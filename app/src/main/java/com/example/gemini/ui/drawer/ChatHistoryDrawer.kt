@@ -248,10 +248,16 @@ fun ChatHistoryDrawer(
 
     var pinnedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var activeTabFilter by remember { mutableStateOf(if (showArchived) DrawerTabFilter.ARCHIVE else DrawerTabFilter.ALL) }
+    val unifiedPinnedIds by com.example.gemini.data.preferences.PinnedChats.ids.collectAsState()
 
     LaunchedEffect(Unit) {
         pinnedIds = kotlinx.coroutines.withContext(Dispatchers.IO) {
             com.example.gemini.data.preferences.AuraCustomizePreferences.getPinnedConversationIds(context)
+        }
+    }
+    LaunchedEffect(unifiedPinnedIds) {
+        if (unifiedPinnedIds.isNotEmpty() || pinnedIds.isEmpty()) {
+            pinnedIds = unifiedPinnedIds
         }
     }
 
