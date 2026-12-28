@@ -153,6 +153,18 @@ object DeterministicVoiceCommand {
         "chup ho jao",
         "chup rah",
         "chup raho",
+        "chup reh",
+        "chup rahiyo",
+        "ab chup ho ja",
+        "ab chup reh",
+        "abhi mat bol",
+        "abhi mat bolo",
+        "bol mat",
+        "sun mat",
+        "tujhse nahi bol raha",
+        "main tujhse nahi bol raha",
+        "tujhe nahi kaha",
+        "maine tujhe nahi kaha",
         "shant ho ja",
         "shant ho jao",
         "be quiet",
@@ -309,12 +321,20 @@ object DeterministicVoiceCommand {
         "jab tak main na bolu",
         "jab tak main na bolun",
         "jab tak aura na bolu",
-        "jab tak aura na bolun"
+        "jab tak aura na bolun",
+        "tujhse nahi bol raha",
+        "main tujhse nahi bol raha",
+        "tujhe nahi kaha",
+        "maine tujhe nahi kaha",
+        "abhi mat bol",
+        "abhi mat bolo",
+        "bol mat"
     )
 
-    // Multi-sentence silent standby ("Chup ho ja ... jab main tera naam lunga jabhi boliyo")
+    // Multi-sentence silent standby ("Chup ho ja ... jab main tera naam lunga jabhi boliyo",
+    // "main tujhse nahi bol raha ... chup rahiyo")
     private val MULTI_SENTENCE_SILENT_STANDBY_REGEX = Regex(
-        """(?iu)(?:(?:chup(?:\s+ho\s+ja(?:o)?|\s+rah(?:o)?)?|shant\s+ho\s+ja(?:o)?|mat\s+bolo|bolna\s+mat).{0,60}(?:naam|jab\s+tak|boliyo|bolna\s+mat)|jab\s+tak.{0,45}(?:naam|aura|main).{0,35}(?:na\s+lu|nahi\s+lu|lunga|lungi|bolu|bolun|jabhi\s+boliyo|tab\s+tak\s+chup|mat\s+bol))"""
+        """(?iu)(?:(?:chup(?:\s+ho\s+ja(?:o)?|\s+rah(?:o|iyo)?|\s+reh)?|shant\s+ho\s+ja(?:o)?|mat\s+bol(?:o)?|bolna\s+mat).{0,65}(?:naam|jab\s+tak|boliyo|bolna\s+mat|mat\s+bol)|jab\s+tak.{0,45}(?:naam|aura|main).{0,35}(?:na\s+lu|nahi\s+lu|lunga|lungi|bolu|bolun|jabhi\s+boliyo|tab\s+tak\s+chup|mat\s+bol)|(?:tujhse|tujhe)\s+nahi\s+(?:bol\s+rah|kaha|keh\s+rah))"""
     )
 
     private val EXACT_PAUSE_MEDIA = setOf(

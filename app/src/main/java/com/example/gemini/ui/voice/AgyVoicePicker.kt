@@ -122,20 +122,22 @@ private fun PickerContent(
 
     val deep by animateColorAsState(rgbColor(current.deep), tween(450), label = "deep")
 
+    val ink = Color(0xFF111111)
+    val mutedInk = Color(0xFF71717A)
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(deep, Color(0xFF07080C), Color(0xFF07080C))))
+        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA), Color(0xFFF4F4F2))))
     ) {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = Color.White.copy(alpha = 0.8f)) }
+                IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close", tint = ink) }
             }
             Text(
-                "Choose a voice", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold,
+                "Choose a voice", color = ink, fontSize = 24.sp, fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().semantics { heading() }
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                subtitle, color = Color.White.copy(alpha = 0.6f), fontSize = 13.5.sp, textAlign = TextAlign.Center,
+                subtitle, color = mutedInk, fontSize = 13.5.sp, textAlign = TextAlign.Center,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp)
             )
 
@@ -148,7 +150,11 @@ private fun PickerContent(
                     val v = voices[page]
                     val offset = abs((pager.currentPage - page) + pager.currentPageOffsetFraction).coerceIn(0f, 1f)
                     val speaking = playing == v.name
-                    val level = if (speaking) 0.22f + 0.38f * abs(sin(time * 7.3f)) * (0.55f + 0.45f * abs(sin(time * 2.1f + page))) else 0f
+                    val orbPhase = if (speaking) {
+                        com.example.gemini.data.live.AuraLiveVoiceManager.Phase.SPEAKING
+                    } else {
+                        com.example.gemini.data.live.AuraLiveVoiceManager.Phase.LISTENING
+                    }
                     Column(
                         Modifier.fillMaxSize().graphicsLayer {
                             val s = lerp(1f, 0.78f, offset)
@@ -160,24 +166,25 @@ private fun PickerContent(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
                     ) {
-                        OrbCanvas(
-                            voice = v, phase = AgyVoiceCall.Phase.LIVE, micLevel = 0f, voiceLevel = level,
-                            modifier = Modifier.size(280.dp)
+                        com.example.gemini.ui.components.AuraOrbView(
+                            livePhase = orbPhase,
+                            modifier = Modifier.size(230.dp)
                         )
-                        Text(v.name, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(8.dp))
+                        Text(v.name, color = ink, fontSize = 30.sp, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
-                        Text(v.tone, color = Color.White.copy(alpha = 0.65f), fontSize = 15.sp)
+                        Text(v.tone, color = mutedInk, fontSize = 14.5.sp)
                         Spacer(Modifier.height(16.dp))
                         Surface(
                             onClick = { AgyVoicePreview.play(context, v.name) },
                             shape = RoundedCornerShape(50),
-                            color = Color.White.copy(alpha = 0.10f)
+                            color = Color(0xFFF2F2F0)
                         ) {
                             Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                if (loading == v.name) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = Color.White)
-                                else Icon(Icons.Rounded.Replay, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                if (loading == v.name) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = ink)
+                                else Icon(Icons.Rounded.Replay, null, tint = ink, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (speaking) "Playing…" else "Play again", color = Color.White, fontSize = 13.sp)
+                                Text(if (speaking) "Playing…" else "Play again", color = ink, fontSize = 13.sp)
                             }
                         }
                     }
@@ -187,21 +194,21 @@ private fun PickerContent(
                     IconButton(
                         onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } },
                         enabled = pager.currentPage > 0
-                    ) { Icon(Icons.Rounded.ChevronLeft, "Previous voice", tint = Color.White.copy(alpha = if (pager.currentPage > 0) 0.7f else 0.2f)) }
+                    ) { Icon(Icons.Rounded.ChevronLeft, "Previous voice", tint = ink.copy(alpha = if (pager.currentPage > 0) 0.75f else 0.2f)) }
                     IconButton(
                         onClick = { scope.launch { pager.animateScrollToPage((pager.currentPage + 1).coerceAtMost(voices.lastIndex)) } },
                         enabled = pager.currentPage < voices.lastIndex
-                    ) { Icon(Icons.Rounded.ChevronRight, "Next voice", tint = Color.White.copy(alpha = if (pager.currentPage < voices.lastIndex) 0.7f else 0.2f)) }
+                    ) { Icon(Icons.Rounded.ChevronRight, "Next voice", tint = ink.copy(alpha = if (pager.currentPage < voices.lastIndex) 0.75f else 0.2f)) }
                 }
             }
 
             // page dots
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                voices.forEachIndexed { i, v ->
+                voices.forEachIndexed { i, _ ->
                     val on = i == pager.currentPage
                     Box(
                         Modifier.padding(horizontal = 3.dp).size(if (on) 9.dp else 6.dp).clip(CircleShape)
-                            .background(if (on) rgbColor(v.core) else Color.White.copy(alpha = 0.25f))
+                            .background(if (on) ink else ink.copy(alpha = 0.2f))
                     )
                 }
             }
@@ -212,11 +219,11 @@ private fun PickerContent(
                     onChoose(current.name)
                 },
                 shape = RoundedCornerShape(50),
-                color = Color.White,
+                color = ink,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 28.dp).height(52.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
-                    Text(actionLabel(current.name), color = Color(0xFF07080C), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Text(actionLabel(current.name), color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
             Spacer(Modifier.height(10.dp))

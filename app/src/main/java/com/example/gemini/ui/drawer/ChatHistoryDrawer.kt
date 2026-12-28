@@ -28,6 +28,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -59,6 +60,7 @@ import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Public
 import androidx.compose.material.icons.outlined.PhotoLibrary
 import androidx.compose.material.icons.outlined.Schedule
@@ -1219,11 +1221,30 @@ fun ChatHistoryDrawer(
                             overscrollEffect = chatListBounce.overscrollEffect
                         ) {
                             if (!groupByWorkspace) {
-                                items(
+                                val hasAnyPinnedInList = activeTabFilter != DrawerTabFilter.PIN &&
+                                    visibleTree.any { it.depth == 0 && pinnedIds.contains(it.conv.id) }
+                                val firstUnpinnedTopIdx = if (hasAnyPinnedInList) {
+                                    visibleTree.indexOfFirst { it.depth == 0 && !pinnedIds.contains(it.conv.id) }
+                                } else -1
+                                val lastPinnedIndex = if (hasAnyPinnedInList && firstUnpinnedTopIdx > 0) {
+                                    firstUnpinnedTopIdx - 1
+                                } else -1
+                                if (hasAnyPinnedInList) {
+                                    item(key = "hdr_pinned_section", contentType = "group_header") {
+                                        Text(
+                                            text = "Pinned",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                itemsIndexed(
                                     items = visibleTree,
-                                    key = { it.conv.id },
-                                    contentType = { "chat_row" }
-                                ) { item ->
+                                    key = { _, it -> it.conv.id },
+                                    contentType = { _, _ -> "chat_row" }
+                                ) { idx, item ->
                                     val conv = item.conv
                                     val isSelected = conv.id == currentConversationId
                                     val activeInst = activeInstances.find { it.conversationId == conv.id }
@@ -1275,6 +1296,12 @@ fun ChatHistoryDrawer(
                                             instanceToTerminate = inst to title
                                         }
                                     )
+                                    if (lastPinnedIndex >= 0 && idx == lastPinnedIndex && idx < visibleTree.lastIndex) {
+                                        HorizontalDivider(
+                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             } else {
                                 grouped.forEach { (groupName, chats) ->
@@ -2078,15 +2105,6 @@ private fun ChatHistoryItemRow(
                     modifier = Modifier.fillMaxWidth().height(21.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isPinned) {
-                        Icon(
-                            imageVector = SleekPinIcon,
-                            contentDescription = "Pinned",
-                            tint = textPrimary.copy(alpha = 0.75f),
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                    }
                     if (statusDotColor != null) {
                         Box(
                             modifier = Modifier
@@ -2124,7 +2142,6 @@ private fun ChatHistoryItemRow(
                 }
                 if (isActivelyRunning || isScheduledOrBackground || relTime.isNotBlank() || isSelected) {
                     Row(
-                        modifier = if (isPinned) Modifier.padding(start = 20.dp) else Modifier,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -2176,7 +2193,11 @@ private fun ChatHistoryItemRow(
                                 text = "sub-agent",
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.8f),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
                                 maxLines = 1
                             )
                         }
@@ -2314,7 +2335,7 @@ private fun ChatHistoryItemRow(
                 },
                 onClick = {
                     menuExpanded = false
-                    com.example.gemini.ui.components.AppToastHelper.showToast("Preparing .antigem share...", com.example.gemini.ui.components.ChatToastType.INFO)
+                    com.example.gemini.ui.components.AppToastHelper.showToast("Preparing chat share...", com.example.gemini.ui.components.ChatToastType.INFO)
                     scope.launch(Dispatchers.IO) {
                         ConversationShareHelper.shareConversation(
                             context = context,
@@ -2326,11 +2347,36 @@ private fun ChatHistoryItemRow(
                     }
                 }
             )
+            DropdownMenuItem(
+                text = { Text("Export to .md", fontSize = 13.5.sp, color = textPrimary) },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Description,
+                        contentDescription = null,
+                        tint = AuraIcons.Ink,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = {
+                    menuExpanded = false
+                    scope.launch(Dispatchers.IO) {
+                        ConversationExportHelper.exportConversation(
+                            context = context,
+                            conversationId = conv.id,
+                            title = conv.title,
+                            format = ConversationExportHelper.ExportFormat.MARKDOWN,
+                            activeMessages = if (isAgentConv) claudeActions?.loadMessages?.invoke(conv.id) else null,
+                            snackbarHostState = snackbarHostState
+                        )
+                    }
+                }
+            )
             HorizontalDivider(
                 color = menuDiv,
                 modifier = Modifier.padding(vertical = 4.dp)
             )
-            com.example.gemini.ui.teams.TeamChatMenuItems(conv = conv, onClose = { menuExpanded = false })
+            // TeamChatMenuItems intentionally hidden from chat long-press menu;
+            // teams remain accessible in Settings and via '@' handoff.
             if (claudeActions != null) {
                 DropdownMenuItem(
                     text = { Text(if (conv.archived) "Unarchive" else "Archive", fontSize = 13.5.sp, color = textPrimary) },

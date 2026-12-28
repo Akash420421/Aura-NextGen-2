@@ -208,7 +208,7 @@ object GoogleMapsVoiceNavigator {
         JSONObject().put(key, "error").put("message", message)
 
     private fun missingKeyMessage(): String =
-        "Google Maps API key is not configured, and the OpenStreetMap fallback is currently unavailable. Ask the user to check internet or add a Google Maps API key in Settings → Aura Voice & Speech → Gemini Live API."
+        "Open-source OpenStreetMap navigation (no API key needed) is temporarily unavailable. Check your internet connection or Location permission and try again."
 
     fun searchPlaces(context: Context, query: String, limit: Int = 3): JSONObject {
         val cleanQuery = query.trim()
@@ -443,7 +443,7 @@ object GoogleMapsVoiceNavigator {
             destinationLatLng != null -> destinationLatLng
             destination.isNotBlank() -> geocodeOsm(destination)?.first
             else -> null
-        } ?: return errorResult("Destination '$label' locate nahi ho paaya. Place name clear bolo ya Google Maps API key add karo.")
+        } ?: return errorResult("Destination '$label' OpenStreetMap par locate nahi ho paaya. Jagah ka poora naam (jaise city/sector) bolo ya internet check karo — API key ki zaroorat nahi hai.")
         val profile = when (mode) {
             "walking" -> "foot"
             "bicycling" -> "bike"

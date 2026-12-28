@@ -613,22 +613,22 @@ fun JarvisEventCard(raw: String, onOpenChat: (String) -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Cyan.copy(alpha = 0.05f))
-            .border(1.dp, Cyan.copy(alpha = 0.2f), RoundedCornerShape(14.dp))
+            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(onSurface.copy(alpha = 0.04f))
+            .border(0.75.dp, onSurface.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
             .clickable(enabled = hasDetails) { open = !open }
-            .padding(horizontal = 12.dp, vertical = 9.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .animateContentSize()
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            JarvisBotIcon(18.dp, Cyan)
+            JarvisBotIcon(15.dp, onSurface.copy(alpha = 0.72f))
             Spacer(Modifier.width(7.dp))
             Text(
-                if (events.size == 1) "Team update" else "${events.size} team updates",
-                fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Cyan, modifier = Modifier.weight(1f)
+                if (events.size == 1) "Update" else "${events.size} updates",
+                fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = onSurface.copy(alpha = 0.8f), modifier = Modifier.weight(1f)
             )
-            if (hasDetails) Text(if (open) "Hide" else "Details", fontSize = 11.sp, color = onSurface.copy(alpha = 0.55f))
+            if (hasDetails) Text(if (open) "Hide" else "Details", fontSize = 11.sp, color = onSurface.copy(alpha = 0.5f))
         }
         events.forEach { e ->
             val c = eventColor(e.kind)

@@ -2680,9 +2680,8 @@ fun ChatScreen(
                                         agents = enabledAgents,
                                         statusColors = agentEntries.associate { it.agent to it.color }
                                     )
-                                    if (!isInFloatingWindow) {
-                                        com.example.gemini.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(bottom = 12.dp))
-                                    }
+                                    // TeamMemberPickerRow hidden on chat load/empty screen per user preference;
+                                    // team handoff stays available via '@' mention and Settings -> Teams.
                                 }
 
                                 if (!isNetworkConnected) {
@@ -3788,7 +3787,8 @@ fun ChatScreen(
                     )
                 }
                 if (!isInFloatingWindow && !auraHomeVoice) {
-                    com.example.gemini.ui.teams.TeamMemberStrip(vm = viewModel, chatId = currentConv?.id)
+                    // TeamMemberStrip hidden on opened chat screen per user preference;
+                    // team handoff stays available via '@' mention and Settings -> Teams.
                     com.example.gemini.ui.teams.TeamChatMenuDialogs(viewModel)
                 }
 
@@ -3812,10 +3812,12 @@ fun ChatScreen(
                 }
 
 
-                // a minimized Antigravity voice call
-                com.example.gemini.ui.voice.AgyVoiceCallPill(
-                    agentWorking = isActivelyRunning && currentConv?.id == voiceCall.conversationId
-                )
+                // a minimized Antigravity voice call (hidden on Home Voice tab so Start and Call bar never double up)
+                if (!auraHomeVoice) {
+                    com.example.gemini.ui.voice.AgyVoiceCallPill(
+                        agentWorking = isActivelyRunning && currentConv?.id == voiceCall.conversationId
+                    )
+                }
 
                 val chatInputBarComposable = @Composable {
                     if (isReadOnlyChat) {

@@ -1170,14 +1170,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             )
         }
 
-        // 2) Agent / provider switch
-        val switchVerb = Regex("""\b(change|badlo|badal|switch|set|use|select|chalao|lagao|rakho|lo|karo|kar\s*do|shift|chalo|jao|jaao)\b""").containsMatchIn(lower)
+        // 2) Agent / provider switch (instant local execution without slow LLM roundtrip)
+        val switchVerb = Regex("""\b(change|badlo|badal|switch|set|use|select|chalao|chala|lagao|laga|rakho|lo|karo|kar\s*do|shift|chalo|jao|jaao|aao|aa\s*jao)\b""").containsMatchIn(lower)
         val alias = callingModeAgentAlias(lower)
         val mentionsAgentProvider = lower.contains("agent") || lower.contains("provider") || lower.contains("model tier")
         val pointedAtAgent = lower.startsWith("switch to ") || lower.startsWith("change to ") ||
             Regex("""\b(?:pe|par|mein|me)\s+(?:switch|shift|chalo|jao|jaao|badlo|aao|aa\s*jao)\b""").containsMatchIn(lower) ||
-            Regex("""\b(?:use|chalao|lagao|rakho|select)\s+(?:karo|kar\s*do)?\s*$""").containsMatchIn(lower)
-        if (alias != null && switchVerb && (mentionsAgentProvider || pointedAtAgent) && !lower.contains("model") && !lower.contains("whatsapp") && !lower.contains("chat")) {
+            Regex("""\b(?:use|chalao|chala|lagao|laga|rakho|select)\s*(?:karo|kar\s*do|de|do)?\s*$""").containsMatchIn(lower)
+        if (alias != null && switchVerb && (mentionsAgentProvider || pointedAtAgent) && !lower.contains("model") && !lower.contains("whatsapp")) {
             val (ok, reply) = ChatContextBridge.switchAgentByVoice(alias)
             return CallingModeBridgeResult(handled = true, reply = reply, speakLocally = true)
         }
@@ -2763,8 +2763,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             Log.i(TAG, "Skipping user transcript actions: SpeakerGate rejected segment.")
             return
         }
-        // Instant voice stop hook for continuous auto-scroll (#17) & autonomous task loop
+        // Instant voice stop & silent-standby hook (must silence audio immediately without waiting for turn end)
         val lower = normalized.lowercase(Locale.ROOT)
+        val wantsImmediateStandby = DeterministicVoiceCommand.classify(normalized) == VoiceCommandAction.STOP_PLAYBACK ||
+            lower.contains("chup reh") || lower.contains("chup rahiyo") || lower.contains("chup ho ja") ||
+            lower.contains("tujhse nahi bol") || lower.contains("tujhe nahi kaha") || lower.contains("abhi mat bol")
+        if (wantsImmediateStandby && !lower.contains("scroll stop mat")) {
+            actionExecutor.requestCancel("user_voice_stop")
+            com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("user_voice_stop")
+            if (svc != null && svc.isContinuousScrolling) {
+                svc.stopContinuousScroll("user_voice_stop")
+            }
+            enterSilentStandby("immediate_user_shush")
+            return
+        }
         if (lower.contains("ruko") || lower.contains("stop") || lower.contains("bas karo") ||
             lower.contains("rok do") || lower.contains("roko") || lower.contains("band karo") ||
             lower.contains("cancel")

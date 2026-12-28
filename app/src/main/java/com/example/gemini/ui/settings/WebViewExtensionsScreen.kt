@@ -126,8 +126,13 @@ fun WebViewExtensionsScreen(onChanged: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis
                             )
                             extension.source?.let {
+                                val displayRepo = it.repo
+                                    .replace(Regex("(?i)santoshkurmi/antigem_plugins"), "Aura Plugins")
+                                    .replace(Regex("(?i)antigem/antigem_plugins"), "Aura Plugins")
+                                    .replace(Regex("(?i)dipeshkrydv/antigem_plugins"), "Aura Plugins")
+                                    .replace(Regex("(?i)antigem[_-]?"), "aura-")
                                 Text(
-                                    "From ${it.repo}" + (if (it.ref.isNotBlank()) "@${it.ref}" else ""),
+                                    "From $displayRepo" + (if (it.ref.isNotBlank()) "@${it.ref}" else ""),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,

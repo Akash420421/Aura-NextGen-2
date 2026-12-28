@@ -9,4 +9,4 @@
     android:canPerformGestures="true"
     android:canTakeScreenshot="true"
     android:settingsActivity="com.example.gemini.MainActivity"
-    android:notificationTimeout="100" />
+    android:notificationTimeout="150" />

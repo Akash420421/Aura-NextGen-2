@@ -326,7 +326,18 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
         handleServiceDisconnected("onUnbind", clearInstance = false)
-        return super.onUnbind(intent)
+        // Return true so Android calls onRebind() cleanly instead of permanently detaching.
+        return true
+    }
+
+    override fun onRebind(intent: android.content.Intent?) {
+        super.onRebind(intent)
+        deathHandled = false
+        unbindGraceRunnable?.let { mainHandler.removeCallbacks(it) }
+        unbindGraceRunnable = null
+        instance = this
+        cancelWatchdogNotification(this)
+        Log.i(TAG, "AutomationAccessibilityService rebound cleanly.")
     }
 
     /**

@@ -98,6 +98,14 @@ class DirectMessagingLinksTest {
             VoiceCommandAction.STOP_PLAYBACK,
             DeterministicVoiceCommand.classify("Chup ho ja abhi jab main tera naam lunga jabhi boliyo")
         )
+        assertEquals(
+            VoiceCommandAction.STOP_PLAYBACK,
+            DeterministicVoiceCommand.classify("main tujhse nahi bol raha chup rahiyo")
+        )
+        assertEquals(
+            VoiceCommandAction.STOP_PLAYBACK,
+            DeterministicVoiceCommand.classify("chup reh")
+        )
         val nav = AppNavigationRouter.resolve("Contacts")
         assertTrue(nav is AppNavigationRouter.NavTarget.Settings)
         assertEquals("JARVIS_CONTACTS", (nav as AppNavigationRouter.NavTarget.Settings).sectionName)

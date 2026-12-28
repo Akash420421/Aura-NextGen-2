@@ -886,6 +886,30 @@ object JarvisMcp {
 
     private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
+    /** True for short greetings or conversational pings that must NOT receive the heavy sub-agent repo-scan brief. */
+    private fun isSimpleGreetingOrPing(text: String): Boolean {
+        val clean = text.trim().lowercase()
+            .replace(Regex("[^\\p{L}\\p{N}\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (clean.isEmpty()) return true
+        val words = clean.split(" ").filter { it.isNotEmpty() }
+        if (words.size > 4) return false
+        val taskKeywords = setOf(
+            "fix", "build", "create", "edit", "update", "analyze", "analyse", "scan", "check",
+            "search", "find", "debug", "test", "run", "git", "push", "commit", "file", "code",
+            "repo", "project", "app", "apk", "ui", "bug", "error", "install", "open", "review",
+            "refactor", "write", "read", "delete", "make", "website", "script", "plan"
+        )
+        if (words.any { it in taskKeywords }) return false
+        val greetings = setOf(
+            "hi", "hii", "hiii", "hello", "hey", "yo", "namaste", "test", "testing", "ping",
+            "ok", "okay", "haan", "han", "kya haal", "kaise ho", "kaisa hai", "good morning",
+            "good afternoon", "good evening", "good night", "thanks", "thank you"
+        )
+        return clean in greetings || words.first() in setOf("hi", "hii", "hello", "hey", "namaste", "yo")
+    }
+
     /** Hidden in front of every task's goal: how a sub-agent of Jarvis works and reports, and its team's role. */
     private fun subAgentBrief(team: JarvisManagers.Team?): String = buildString {
         append("You are a sub-agent of Jarvis, the lead agent of the Aura AI app, which delegated this task to you. Work on it on your own until it is ")
@@ -916,9 +940,11 @@ object JarvisMcp {
         val modelArg = args.optString("model").trim().ifBlank { if (team != null && team.agent == agent) team.model else "" }
         val model = modelArg.takeIf { it.isNotEmpty() }?.let { findModel(it, modelsFor(agent))?.id ?: return error("No ${agent.name.lowercase()} model matches \"$it\".") }
         val effort = effortArg(args, agent, model).getOrElse { return error(it.message ?: "Bad effort.") }
+        val useSubAgentBrief = !isSimpleGreetingOrPing(goal)
         val t = JarvisTasks.start(
             agent, goal, args.optString("title").ifBlank { null }, model, project?.path,
-            owner = caller, team = team?.name.orEmpty(), brief = subAgentBrief(team),
+            owner = caller, team = team?.name.orEmpty(),
+            brief = if (useSubAgentBrief) subAgentBrief(team) else "",
             effort = effort
         )
         // work started: the autopilot's patience starts over
@@ -1361,7 +1387,7 @@ object JarvisMcp {
     private suspend fun newChat(args: JSONObject, caller: String): JSONObject {
         val agent = agentArg(args.optString("agent"))
         val message = args.optString("message").trim()
-        if (message.isNotEmpty()) {
+        if (message.isNotEmpty() && !isSimpleGreetingOrPing(message)) {
             return taskStart(JSONObject(args.toString()).put("goal", message).put("agent", agent.name.lowercase()), caller)
         }
         val projectArg = args.optString("project").trim()
@@ -1379,6 +1405,12 @@ object JarvisMcp {
                 AgentKind.ZCODE -> vm.zcodeBackend.selectThoughtLevel(effort)
                 else -> {}
             }
+        }
+        if (message.isNotEmpty()) {
+            // Simple greeting/ping: send directly as a normal chat message (never as a full sub-agent repo scan).
+            vm.sendMessage(message)
+            vm.requestViewMode("CHAT")
+            return text("Sent simple message '$message' directly to a new ${agent.name.lowercase()} chat (no sub-agent task brief).")
         }
         vm.requestViewMode("CHAT")
         return text("Started an empty ${agent.name.lowercase()} chat on screen.")

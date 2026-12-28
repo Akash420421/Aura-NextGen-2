@@ -163,7 +163,7 @@ class BrowserExtensionManager private constructor() {
         val left = runCatching {
             File("/sdcard/antiGem/extensions").listFiles().orEmpty().any { it.isDirectory && File(it, "manifest.json").isFile }
         }.getOrDefault(false)
-        if (left) com.example.gemini.ui.components.AppToastHelper.showToast("Plugins in /sdcard/antiGem/extensions no longer load there; install them again.",
+        if (left) com.example.gemini.ui.components.AppToastHelper.showToast("Plugins in legacy extensions folder no longer load there; install them again.",
             com.example.gemini.ui.components.ChatToastType.INFO)
         prefs.edit().putBoolean("sdcard_plugins_noted", true).apply()
     }

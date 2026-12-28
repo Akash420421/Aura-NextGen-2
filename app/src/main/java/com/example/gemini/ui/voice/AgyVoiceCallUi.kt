@@ -262,27 +262,6 @@ private fun CallContent(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Text(
-                        if (isCodex) "Codex voice"
-                        else "${voice.name}${(if (st.language != AgyVoicePreferences.LANGUAGE_AUTO) " · ${AgyVoicePreferences.languageLabel(st.language)}" else "")}",
-                        color = MutedInk,
-                        fontSize = 12.sp,
-                        maxLines = 1
-                    )
-                }
-                if (clock != null) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = SoftSurface,
-                        border = HairlineBorder,
-                        modifier = Modifier.padding(end = 6.dp)
-                    ) {
-                        Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                            LiveDot(Ink)
-                            Spacer(Modifier.width(6.dp))
-                            Text(clock, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
                 }
                 Surface(
                     onClick = { show(CallPanel.LOG) },
@@ -837,53 +816,22 @@ private fun VoicePanel(callVoice: String, callLanguage: String, inCall: Boolean,
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Voice", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, modifier = Modifier.weight(1f).semantics { heading() })
-                Text(
-                    "Browse voices", color = MutedInk, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button, onClick = onBrowse).padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-            Text(
-                if (inCall) "Tap to preview, then apply to switch." else "Tap to preview a voice.",
-                color = MutedInk, fontSize = 12.sp
-            )
-            Spacer(Modifier.height(10.dp))
-            AgyVoicePreferences.voices.chunked(3).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    row.forEach { v ->
-                        val on = v.name == marked
-                        val inUse = v.name == callVoice
-                        Surface(
-                            onClick = {
-                                marked = v.name
-                                com.example.gemini.data.voice.AgyVoicePreview.play(context, v.name)
-                            },
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (on) Ink else SoftSurface,
-                            border = BorderStroke(0.6.dp, if (on) Ink else Color(0x12000000)),
-                            modifier = Modifier.weight(1f).semantics { selected = on; role = Role.RadioButton }
-                        ) {
-                            Column(Modifier.padding(10.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (on) Color.White else Ink))
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(v.name, color = if (on) Color.White else Ink, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, modifier = Modifier.weight(1f))
-                                    when {
-                                        sampleLoading == v.name || samplePlaying == v.name ->
-                                            Icon(Icons.Rounded.VolumeUp, "Playing", tint = if (on) Color.White else Ink, modifier = Modifier.size(14.dp))
-                                        inUse -> Icon(Icons.Rounded.Check, null, tint = if (on) Color.White else Ink, modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                                Text(
-                                    if (inUse) "Active" else v.tone,
-                                    color = if (on) Color.White.copy(alpha = 0.75f) else MutedInk, fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
-                    }
+                Surface(
+                    onClick = onBrowse,
+                    shape = RoundedCornerShape(50),
+                    color = SoftSurface,
+                    border = HairlineBorder
+                ) {
+                    Text(
+                        "Browse more voices",
+                        color = Ink,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
                 }
-                Spacer(Modifier.height(8.dp))
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(14.dp))
             Text("Language", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
             Spacer(Modifier.height(8.dp))
             val languageTags = remember { listOf(AgyVoicePreferences.LANGUAGE_AUTO) + AgyVoicePreferences.languages.map { it.first } }
@@ -1099,12 +1047,22 @@ fun AgyVoiceFloatingCircle(
             }),
             contentAlignment = Alignment.Center
         ) {
+            val floatingLivePhase = when {
+                st.phase == Phase.CONNECTING || st.phase == Phase.RECONNECTING || st.phase == Phase.ENDING ->
+                    com.example.gemini.data.live.AuraLiveVoiceManager.Phase.THINKING
+                st.phase != Phase.LIVE -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.IDLE
+                st.muted -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.MUTED
+                st.agentSpeaking -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.SPEAKING
+                else -> com.example.gemini.data.live.AuraLiveVoiceManager.Phase.LISTENING
+            }
             Box(
-                Modifier.size(48.dp).graphicsLayer { scaleX = pulse; scaleY = pulse }.clip(CircleShape)
-                    .background(Ink),
+                Modifier.size(54.dp).graphicsLayer { scaleX = pulse; scaleY = pulse },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Rounded.Mic, null, tint = Color.White, modifier = Modifier.size(22.dp))
+                com.example.gemini.ui.components.AuraOrbView(
+                    livePhase = floatingLivePhase,
+                    modifier = Modifier.size(54.dp).clearAndSetSemantics { }
+                )
             }
             when {
                 st.phase == Phase.FAILED -> Box(
@@ -1176,16 +1134,6 @@ fun AgyVoiceFloatingPanel(
                             st.title.ifBlank { "Aura Call" }, color = Ink, fontSize = 15.sp,
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
-                        Text("Aura voice · ${voice.name}", color = MutedInk, fontSize = 11.5.sp, maxLines = 1)
-                    }
-                    if (clock != null) {
-                        Surface(shape = RoundedCornerShape(50), color = SoftSurface) {
-                            Row(Modifier.padding(horizontal = 9.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                LiveDot(Ink)
-                                Spacer(Modifier.width(6.dp))
-                                Text(clock, color = Ink, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                            }
-                        }
                     }
                     IconButton(onClick = onHide) {
                         Icon(Icons.Rounded.VisibilityOff, "Hide for this call", tint = MutedInk, modifier = Modifier.size(20.dp))
