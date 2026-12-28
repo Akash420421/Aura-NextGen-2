@@ -85,6 +85,7 @@ jobs:
             --tests "com.example.gemini.data.voice.JiwaHinglishFastPathTest" \
             --tests "com.example.gemini.data.agent.agy.ChatClassificationAndAgyFixesTest" \
             --tests "com.example.gemini.data.live.VoiceModePart7ParityTest" \
+            --tests "com.example.gemini.data.automation.DirectMessagingLinksTest" \
             --tests "com.example.gemini.data.agent.opencode.OpenCodeFixesTest" \
             --tests "com.example.gemini.ui.browser.BrowserP0AndFeaturesTest" \
             --tests "com.example.gemini.data.agent.zcode.ZcodeProtocolAndTranscriptTest" \

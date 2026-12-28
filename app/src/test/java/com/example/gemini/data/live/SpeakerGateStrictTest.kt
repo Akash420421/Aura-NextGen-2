@@ -87,7 +87,7 @@ class SpeakerGateStrictTest {
         assertFalse(notEnrolledDecision.allowed)
         assertEquals("not_enrolled_deny", notEnrolledDecision.reason)
 
-        // Strict OFF -> legacy fallback allowed=true
+        // Strict OFF -> active enrolled owner gate still fails closed on unverifiable voice
         val nonStrictGate = DefaultSpeakerGate(
             extractor = nullExtractor,
             enabledProvider = { true },
@@ -96,8 +96,8 @@ class SpeakerGateStrictTest {
             strictModeProvider = { false }
         )
         val nonStrictDecision = nonStrictGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
-        assertTrue(nonStrictDecision.allowed)
-        assertEquals("embedding_unavailable_fallback", nonStrictDecision.reason)
+        assertFalse(nonStrictDecision.allowed)
+        assertEquals("embedding_unavailable_deny", nonStrictDecision.reason)
     }
 
     @Test
