@@ -87,7 +87,7 @@ class SpeakerGateStrictTest {
         assertFalse(notEnrolledDecision.allowed)
         assertEquals("not_enrolled_deny", notEnrolledDecision.reason)
 
-        // Strict OFF -> active enrolled owner gate still fails closed on unverifiable voice
+        // Strict OFF -> fallback allows speech when embedding is unavailable (prevents Hindi/short-word lockouts)
         val nonStrictGate = DefaultSpeakerGate(
             extractor = nullExtractor,
             enabledProvider = { true },
@@ -96,8 +96,8 @@ class SpeakerGateStrictTest {
             strictModeProvider = { false }
         )
         val nonStrictDecision = nonStrictGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
-        assertFalse(nonStrictDecision.allowed)
-        assertEquals("embedding_unavailable_deny", nonStrictDecision.reason)
+        assertTrue(nonStrictDecision.allowed)
+        assertEquals("embedding_unavailable_fallback", nonStrictDecision.reason)
 
         // Manual-mode verify stage must wait until >= OWNER_EARLY_VERIFY_MS (320ms) so valid owner
         // speech is never prematurely discarded as short_segment_deny.

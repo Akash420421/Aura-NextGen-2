@@ -239,17 +239,22 @@ class DefaultSpeakerGate(
 
             val probe = extractor.extractEmbedding(pcm16kSegment)
             if (probe == null) {
-                // Fail closed: an active owner gate must never pass an unverifiable voice as the owner.
-                return@run SpeakerDecision(allowed = false, similarity = null, reason = "embedding_unavailable_deny")
+                return@run SpeakerDecision(
+                    allowed = !strict,
+                    similarity = null,
+                    reason = if (strict) "embedding_unavailable_deny" else "embedding_unavailable_fallback"
+                )
             }
 
             if (extractor.usesCosineDistanceThreshold) {
                 val matchedSamples = samples.filter { it.size == probe.size }
                 val matchedCentroid = enrolled?.takeIf { it.size == probe.size }
                 if (matchedSamples.isEmpty() && matchedCentroid == null) {
-                    // Stored enrollment vectors don't match this extractor dimension: re-enrollment is required,
-                    // but never silently allow an unverified voice.
-                    return@run SpeakerDecision(allowed = false, similarity = null, reason = "dim_mismatch_deny_needs_reenroll")
+                    return@run SpeakerDecision(
+                        allowed = !strict,
+                        similarity = null,
+                        reason = if (strict) "dim_mismatch_deny_needs_reenroll" else "embedding_dim_mismatch_fallback"
+                    )
                 }
                 val result = OwnerVoiceManager.verifySpeakerVector(
                     probeVector = probe,

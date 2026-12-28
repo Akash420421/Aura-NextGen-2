@@ -552,7 +552,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     private val speakerGate = DefaultSpeakerGate(
         extractor = VoskSpeakerEmbeddingExtractor(),
-        enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value || OwnerVoiceManager.hasEnrolledProfile() },
+        enabledProvider = { JarvisPreferences.respondOnlyToMyVoice.value },
         profileLoader = { OwnerVoiceManager.loadCentroidVector() },
         profileSaver = { emb ->
             JarvisPreferences.enrolledVoiceEmbedding.set(
@@ -1868,7 +1868,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             currentAssistantTurnBuffer.clear()
         }
         VoskWakeWordEngine.pauseForLiveSession()
-        if (OwnerVoiceManager.hasEnrolledProfile() && VoskModelManager.speakerModel == null) {
+        if (JarvisPreferences.respondOnlyToMyVoice.value && OwnerVoiceManager.hasEnrolledProfile() &&
+            VoskModelManager.speakerModel == null
+        ) {
             VoskModelManager.init(context.applicationContext)
         }
         AuraMemoryV2.init(context)
