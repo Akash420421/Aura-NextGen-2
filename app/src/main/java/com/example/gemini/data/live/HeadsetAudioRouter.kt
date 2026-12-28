@@ -84,7 +84,8 @@ internal class AssistantAudioFocusPolicy(
 class HeadsetAudioRouter(
     private val context: Context,
     private val onAudioFocusChange: ((AudioFocusState) -> Unit)? = null,
-    private val onRouteChanged: ((AudioRouteInfo) -> Unit)? = null
+    private val onRouteChanged: ((AudioRouteInfo) -> Unit)? = null,
+    private val onPhoneCallStateChanged: ((inPhoneCall: Boolean) -> Unit)? = null
 ) {
 
     enum class AudioFocusState {
@@ -160,6 +161,14 @@ class HeadsetAudioRouter(
     private var preferredInputDevice: AudioDeviceInfo? = null
     @Volatile
     private var lastCommunicationDeviceId: Int = -1
+    @Volatile
+    private var lastInPhoneCall: Boolean = false
+    private var modeChangedListener: Any? = null
+
+    private fun isRealPhoneCallActive(): Boolean {
+        val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+        return mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE
+    }
 
     /** Actual routable output selected for assistant playback (BT earbuds > wired/USB > speaker). */
     fun getPreferredOutputDevice(): AudioDeviceInfo? = preferredOutputDevice
@@ -242,6 +251,24 @@ class HeadsetAudioRouter(
                 }
                 context.registerReceiver(headsetReceiver, filter)
                 audioManager.registerAudioDeviceCallback(audioDeviceCallback, null)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val listener = AudioManager.OnModeChangedListener { mode ->
+                        val inCall = mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_RINGTONE
+                        if (inCall != lastInPhoneCall) {
+                            lastInPhoneCall = inCall
+                            VoiceDiagnostics.logVoice('I', "phone_call_mode changed mode=$mode inCall=$inCall")
+                            onPhoneCallStateChanged?.invoke(inCall)
+                        }
+                    }
+                    modeChangedListener = listener
+                    runCatching {
+                        audioManager.addOnModeChangedListener(context.mainExecutor, listener)
+                    }.onFailure { Log.w(TAG, "addOnModeChangedListener failed: ${it.message}") }
+                }
+                lastInPhoneCall = isRealPhoneCallActive()
+                if (lastInPhoneCall) {
+                    onPhoneCallStateChanged?.invoke(true)
+                }
                 isRegistered = true
             }
 
@@ -426,29 +453,23 @@ class HeadsetAudioRouter(
             preferredInputDevice = bestInput
 
             cachedIsHeadsetConnected = headsetConnected
+            if (isRealPhoneCallActive()) {
+                if (!lastInPhoneCall) {
+                    lastInPhoneCall = true
+                    onPhoneCallStateChanged?.invoke(true)
+                }
+                return
+            } else if (lastInPhoneCall) {
+                lastInPhoneCall = false
+                onPhoneCallStateChanged?.invoke(false)
+            }
             if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
                 audioManager.mode = AudioManager.MODE_NORMAL
             }
 
-            // Prefer the actual communication device (BT SCO/BLE earbuds or wired headset) on S+.
-            // Best-effort only; AudioRecord/AudioTrack also receive explicit setPreferredDevice().
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching {
-                    val commDevice = if (headsetConnected) bestOutput else null
-                    if (commDevice != null) {
-                        if (lastCommunicationDeviceId != commDevice.id) {
-                            if (audioManager.setCommunicationDevice(commDevice)) {
-                                lastCommunicationDeviceId = commDevice.id
-                                VoiceDiagnostics.logVoice('I', "comm_device_set type=${commDevice.type} name=${commDevice.productName}")
-                            }
-                        }
-                    } else if (lastCommunicationDeviceId != -1) {
-                        audioManager.clearCommunicationDevice()
-                        lastCommunicationDeviceId = -1
-                        VoiceDiagnostics.logVoice('I', "comm_device_cleared")
-                    }
-                }.onFailure { Log.w(TAG, "setCommunicationDevice failed: ${it.message}") }
-            }
+            // Never call setCommunicationDevice() in non-call media/assistant mode: passing A2DP (type 8)
+            // fails on Android S+ and activates VoIP/call routing that can conflict with Accessibility.
+            // AudioRecord/AudioTrack already receive explicit setPreferredDevice(bestInput / bestOutput).
 
             val newInfo = when {
                 hasBtHeadset -> AudioRouteInfo(AudioRouteType.BLUETOOTH, true, btName.ifBlank { "Bluetooth" })
@@ -477,9 +498,15 @@ class HeadsetAudioRouter(
             if (isRegistered) {
                 try { context.unregisterReceiver(headsetReceiver) } catch (_: Exception) {}
                 try { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) {}
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    (modeChangedListener as? AudioManager.OnModeChangedListener)?.let { listener ->
+                        runCatching { audioManager.removeOnModeChangedListener(listener) }
+                    }
+                    modeChangedListener = null
+                }
                 isRegistered = false
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastCommunicationDeviceId != -1) {
                 try { audioManager.clearCommunicationDevice() } catch (_: Exception) {}
             }
             preferredOutputDevice = null

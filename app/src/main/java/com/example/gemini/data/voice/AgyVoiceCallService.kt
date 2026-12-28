@@ -113,11 +113,11 @@ class AgyVoiceCallService : Service() {
         }
         val b = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_aura_notification)
-            .setContentTitle(st.title.ifBlank { "Aura AI" } + " · voice call")
+            .setContentTitle(st.title.ifBlank { "Aura AI" } + " · voice assistant")
             .setContentText(text)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setContentIntent(open)
         if (st.connectedAt > 0) {
             b.setUsesChronometer(true)

@@ -1013,7 +1013,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sessionController.flushPlaybackForAction("silent_standby_$reason")
         sessionController.setSilentStandby(true)
         webSocket?.sendExactDirectiveUpdate(
-            "[SILENT_STANDBY_ON] User asked Aura to stop/be quiet. Do not speak, do not call tools, and ignore all room/TV/background speech until [SILENT_STANDBY_END] arrives.",
+            "[STANDBY_PAUSE_MODE] User asked Aura to pause and wait quietly. Do not respond, do not call tools, and ignore background speech until [STANDBY_RESUME_MODE] arrives.",
             turnComplete = false
         )
         synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
@@ -1035,7 +1035,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sessionController.setSilentStandby(false)
         setPhase(Phase.LISTENING, "Listening...")
         webSocket?.sendExactDirectiveUpdate(
-            "[SILENT_STANDBY_END] Wake/unmute phrase detected ($reason). Resume normal listening and respond to the user now.",
+            "[STANDBY_RESUME_MODE] Wake/unmute phrase detected ($reason). Resume normal listening and respond to the user now.",
             turnComplete = false
         )
     }
@@ -1055,7 +1055,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             sessionController.setSilentStandby(false)
             if (wasSilent) {
                 webSocket?.sendExactDirectiveUpdate(
-                    "[SILENT_STANDBY_END] User muted the microphone. Remain silent until unmuted.",
+                    "[STANDBY_RESUME_MODE] User muted the microphone. Wait quietly until unmuted.",
                     turnComplete = false
                 )
             }
@@ -1233,35 +1233,33 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
     }
 
+    @Volatile
+    private var lastA11yDropNotifiedAtMs: Long = 0L
+
     fun onAccessibilityServiceDropped(context: Context, reason: String = "disconnected") {
         val app = context.applicationContext
         appContext = app
         if (!isLive() && !keepSessionAliveByUser) return
-        Log.w(TAG, "[A11yDrop] ts=${System.currentTimeMillis()} reason=$reason voiceActive=true -> stopping Voice Mode")
-        stopSession(preservePendingAccessibility = true)
-        pendingStartAfterAccessibility = true
-        _statusText.value = "Accessibility disconnected — Fix & Resume"
-        com.example.gemini.data.permissions.AuraPermissionGate.setAccessibilityNotGrantedHandler { ctx ->
-            onAccessibilityGateNotGranted(ctx)
-        }
-        com.example.gemini.data.permissions.AuraPermissionGate.requestAccessibility(
-            context = app,
-            actionDescription = "resuming Voice Mode",
-            titleOverride = "Accessibility Disconnected",
-            messageOverride = "Aura AI Automation stopped ($reason). Tap Fix & Resume to turn it back ON — Voice Mode will auto-resume when connected.",
-            allowLabelOverride = "Fix & Resume"
-        ) {
-            if (pendingStartAfterAccessibility) {
-                pendingStartAfterAccessibility = false
-                startSession(app, skipEnrollmentCheck = true)
-            }
-        }
+        val now = System.currentTimeMillis()
+        if (now - lastA11yDropNotifiedAtMs < 30_000L) return
+        lastA11yDropNotifiedAtMs = now
+        Log.w(TAG, "[A11yDrop] ts=$now reason=$reason -> keeping Voice Mode alive and notifying user")
+        // Do NOT stop Voice Mode (e.g. when payment/UPI apps temporarily disable Accessibility).
+        // Inform the user via Toast + spoken message so conversation continues uninterrupted.
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             Toast.makeText(
                 app,
-                "Accessibility turned off — Voice Mode stopped. Tap Fix & Resume.",
+                "Accessibility band ho gayi ($reason). Voice Mode chalu hai — screen control abhi kaam nahi karega.",
                 Toast.LENGTH_LONG
             ).show()
+        }
+        if (isLive() && !silentStandbyActive) {
+            scope?.launch(Dispatchers.IO) {
+                announceSerialized(
+                    "[SYSTEM_NOTICE] Android Accessibility service just turned off (often happens when opening a payment/banking app). Keep Voice Mode active and tell the user in ONE short Hinglish sentence: Accessibility band ho gayi hai, Voice Mode chalu rahega lekin screen click/control abhi kaam nahi karega — zaroorat ho to Settings se wapas on kar sakte ho.",
+                    turnComplete = true
+                )
+            }
         }
     }
 
@@ -1530,8 +1528,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             },
             onFocusPausedChanged = { paused ->
                 isPausedByFocusLoss = paused
-                if (_phase.value == Phase.IDLE_READY) {
-                    _statusText.value = if (paused) "Mic paused (resuming...)" else "Speak to ask"
+                if (paused) {
+                    setPhase(Phase.IDLE_READY, "Paused — phone call active")
+                } else if (_phase.value == Phase.IDLE_READY || _phase.value == Phase.LISTENING) {
+                    setPhase(Phase.LISTENING, "Listening...")
+                }
+            },
+            onPhoneCallEnded = {
+                if (keepSessionAliveByUser && !suspendedForSmartCall) {
+                    webSocket?.ensureConnectedIfNeeded(scope)
                 }
             }
         )
@@ -1645,10 +1650,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private fun buildReconnectContextSummary(): String? {
         if (!silentStandbyActive && lastCommittedTurnCount <= 0 && lastUserUtterance.isBlank()) return null
         return buildString {
-            append("[SILENT_RECONNECT_CONTEXT] WebSocket reconnected cleanly. ")
+            append("[SESSION_RECONNECTED] Connection restored cleanly. ")
             append("Current local time: ").append(formatLocalDateTime()).append(". ")
             if (silentStandbyActive) {
-                append("[SILENT_STANDBY_ON] Silent standby is still active after reconnect: do NOT speak, do NOT call tools, ignore room/TV speech until [SILENT_STANDBY_END] arrives. ")
+                append("[STANDBY_PAUSE_MODE] Standby pause is still active: do not respond, do not call tools, and wait until [STANDBY_RESUME_MODE] arrives. ")
             }
             if (lastUserUtterance.isNotBlank()) {
                 append("Last user request: \"").append(lastUserUtterance.take(220)).append("\". ")
@@ -1657,7 +1662,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             if (recentChat.isNotBlank()) {
                 append(recentChat.take(700)).append(' ')
             }
-            append("RULE: Retain conversation context seamlessly, do NOT speak now and do NOT greet the user again.")
+            append("RULE: Retain conversation context quietly without greeting again or speaking this note aloud.")
         }
     }
 
@@ -1716,7 +1721,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
         sb.append("- Phone Action Batch (Jiwa discipline): for predictable phone steps prefer `phone_action(steps[1..8], approved=false)` — one call, ordered steps (tap/type/scroll/swipe/open_app/press_key/wait/inspect/search_and_play), each step declares `effect` (none|pay|delete|send|move|run|agree). Call it immediately without narration, then wait for its result + fresh screen before the next batch. Non-none effects are blocked: ask the user in one short sentence first, and only re-call with approved=true after a clear spoken yes. Never repeat an identical batch Gemini reports as skipped/stopped. Use `execute_app_workflow(...)` for long flows needing retries/healing.\n")
         sb.append("- In-Built Browser (Smart Dual-Mode Routing): Tier 1 (Fast Voice API direct): use `open_in_app_browser(url, window_mode)`, `browser_read_page`, `browser_find`, `browser_click`, `browser_type`, `browser_scroll`, `browser_navigate`, `browser_tabs`, `browser_media_control`, `browser_eval_js`, `close_in_app_browser()` for simple opening, YouTube/music playback, page reading, scrolling, and quick clicks. If the user simply says 'browser open karo' without specifying layout, concisely ask 'Floating small window mein kholun ya fullscreen mein?' before committing (or open directly if they said 'window'/'floating' vs 'fullscreen'). Tier 2 (High-Accuracy Handoff -> 'Browser Control' Chat): for complex/accuracy-critical multi-step workflows (DU SOL/portal logins, math CAPTCHAs, banking forms, course/exam MCQs), call `delegate_browser_task_to_chat(instruction, window_mode='floating')` so the Chat agent executes via DOM refs + verification inside a clean Floating Window while you narrate live progress and CAPTCHA/submit confirmations in Voice. NEVER submit payments, final forms, or uncertain MCQs without explicit user confirmation.\n")
-        sb.append("- Screen Share & Live Screen Rule: Every time user speech starts, `[SILENT LIVE SCREEN CHECK @ SPEECH START]` refreshes the latest frame and foreground state. ALWAYS use that latest verified screen for screen questions or UI actions, and NEVER refer to previously closed windows/apps. If user's speech is NOT about the screen, ignore the silent screen check completely and answer only their question.\n")
+        sb.append("- Screen Share & Live Screen Rule: Every time user speech starts, `[SCREEN_STATE_CONTEXT]` refreshes the latest frame and foreground state. ALWAYS use that latest verified screen for screen questions or UI actions, and NEVER refer to previously closed windows/apps. If user's speech is NOT about the screen, ignore that context note and answer only their question. Never read bracketed context notes, internal tags, or placeholder words out loud in audio.\n")
         sb.append("- Agent Chat Relay Rule: When relaying agent chat updates, NEVER skip questions, blockers, errors, required choices/confirmations, commands, or next steps; state the exact actionable details clearly.\n")
         sb.append("- Memory & Agent Self-Correction: `save_memory(fact, category, topic_key)`, `recall_memory(query)`, `list_memories()`, `forget_memory(query)`, `get_learned_mistakes(context_filter)`, `record_user_correction(context, mistake, avoid_rule)`, `content_studio_action(action, query_or_url, recipe, language)`.\n\n")
 
@@ -2063,7 +2068,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 else -> "Aura AI chat/voice screen active (external app / browser closed)"
             }
             webSocket?.sendExactDirectiveUpdate(
-                "[SILENT LIVE SCREEN CHECK @ SPEECH START] foreground=${fgPkg.ifBlank { "aura" }} inBuiltBrowser=$inBuiltOpen screen=${summary.take(320)}. RULE: Use ONLY this latest verified state if user refers to what is on screen right now; NEVER mention older closed apps/screens. If user is NOT talking about screen content, ignore this check silently and do NOT mention what is on screen.",
+                "[SCREEN_STATE_CONTEXT] foreground=${fgPkg.ifBlank { "aura" }} inBuiltBrowser=$inBuiltOpen screen=${summary.take(320)}. Use ONLY this latest verified state if the user asks about the screen; otherwise ignore it and never read this note aloud.",
                 turnComplete = false
             )
         }
@@ -2148,7 +2153,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
                     // Remember reconnect wording before SocketConnecting's notifyUi runs.
                     if (_phase.value != Phase.MUTED) {
-                        val msg = if (status.contains("COOLDOWN")) status else "Reconnecting..."
+                        val msg = if (status.contains("COOLDOWN")) status else "Reconnecting…"
                         currentBaseStatus = msg
                         setPhase(Phase.CONNECTING, msg)
                     }
@@ -2173,7 +2178,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
             }
             else -> {
-                if (keepSessionAliveByUser && _phase.value != Phase.MUTED) {
+                if (status.startsWith("RECONNECTING")) {
+                    if (keepSessionAliveByUser) {
+                        sessionController.dispatch(VoiceSessionController.VoiceEvent.SocketConnecting)
+                        if (_phase.value != Phase.MUTED) {
+                            val msg = status.replace("...", "…").replace("RECONNECTING", "Reconnecting")
+                            currentBaseStatus = msg
+                            setPhase(Phase.CONNECTING, msg)
+                        }
+                    }
+                } else if (keepSessionAliveByUser && _phase.value != Phase.MUTED) {
                     setPhase(Phase.CONNECTING, status)
                 } else {
                     _statusText.value = status

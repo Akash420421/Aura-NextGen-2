@@ -288,6 +288,9 @@ class OwnerVoiceAndFilterTest {
         )
         assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("<!-- SILENT -->"))
         assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("<no speech>{pause}"))
+        assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("silent"))
+        assertTrue(com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk("silent, no text"))
+        assertEquals("", com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript("No text"))
 
         // Foreign hallucinations (German/Vietnamese/Portuguese/Spanish) rejected, Hinglish Reel fix applied, valid short speech kept
         assertTrue(HindiAsrNormalizer.isNoiseOrForeignHallucination("Hallo."))

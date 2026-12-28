@@ -76,6 +76,7 @@ class GeminiLiveWebSocket(
     @Volatile private var consecutiveReconnects: Int = 0
     private val hasCompletedInitialSetup = AtomicBoolean(false)
     @Volatile private var pendingVoiceSwitchDirective: String? = null
+    private val cachedToolDeclarationsJson: String by lazy { buildToolDeclarations().toString() }
     private val sendLock = Any()
     var promptProvider: (() -> String)? = null
     var reconnectContextProvider: (() -> String?)? = null
@@ -130,12 +131,16 @@ class GeminiLiveWebSocket(
     }
 
     fun ensureConnectedIfNeeded(scope: CoroutineScope?) {
-        if (isManuallyStopped.get() || isConnected.get()) return
+        if (isManuallyStopped.get() || isConnected.get() || isConnectingSocket.get()) return
         if (scope != null) coroutineScope = scope
+        // Do not wipe exponential backoff when repeated pre-setup reconnects are already failing.
+        if (reconnectJob?.isActive == true && consecutiveReconnects >= 2) return
         reconnectJob?.cancel()
         reconnectJob = null
-        consecutiveReconnects = 0
-        Log.i(TAG, "WebSocket disconnected while session active; reconnecting immediately...")
+        if (hasCompletedInitialSetup.get() && consecutiveReconnects < 2) {
+            consecutiveReconnects = 0
+        }
+        Log.i(TAG, "WebSocket disconnected while session active; reconnecting (attempt=${consecutiveReconnects + 1})...")
         initiateConnection()
     }
 
@@ -162,9 +167,10 @@ class GeminiLiveWebSocket(
             webSocket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
-                    Log.d(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup (voice=$voiceName)...")
+                    Log.i(TAG, "WebSocket connected to Gemini Live. Sending BidiSetup (voice=$voiceName, tier=$setupCompatTier)...")
                     isConnectingSocket.set(false)
-                    consecutiveReconnects = 0
+                    // Keep consecutiveReconnects until setupComplete arrives; resetting here caused an
+                    // infinite ~3.5s reconnect storm whenever the server closed right after BidiSetup.
                     reconnectJob?.cancel()
                     reconnectJob = null
                     isConnected.set(true)
@@ -193,7 +199,8 @@ class GeminiLiveWebSocket(
 
                 override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                     if (this@GeminiLiveWebSocket.webSocket !== webSocket) return
-                    Log.d(TAG, "WebSocket closed: $code / $reason")
+                    Log.w(TAG, "WebSocket closed: code=$code reason=$reason tier=$setupCompatTier attempt=${consecutiveReconnects + 1}")
+                    VoiceDiagnostics.logVoice('W', "ws_closed code=$code reason=${reason.take(120)} tier=$setupCompatTier")
                     isConnectingSocket.set(false)
                     isConnected.set(false)
                     isSetupComplete.set(false)
@@ -239,13 +246,13 @@ class GeminiLiveWebSocket(
                         }
                         if (!isManuallyStopped.get()) {
                             Log.w(TAG, "Gemini setup 1008 ($reason); retrying connection...")
-                            listener.onConnectionStateChanged("RECONNECTING...")
+                            listener.onConnectionStateChanged(reconnectStatusLabel(code))
                             scheduleReconnect()
                         } else {
                             listener.onConnectionStateChanged("OFFLINE")
                         }
                     } else if (!isManuallyStopped.get()) {
-                        listener.onConnectionStateChanged("RECONNECTING...")
+                        listener.onConnectionStateChanged(reconnectStatusLabel(code))
                         scheduleReconnect()
                     } else {
                         listener.onConnectionStateChanged("OFFLINE")
@@ -379,7 +386,7 @@ class GeminiLiveWebSocket(
                     })
                 }
                 put("tools", JSONArray().put(JSONObject().apply {
-                    put("functionDeclarations", buildToolDeclarations())
+                    put("functionDeclarations", JSONArray(cachedToolDeclarationsJson))
                 }))
             })
         }
@@ -3268,18 +3275,28 @@ class GeminiLiveWebSocket(
         }
     }
 
+    private fun reconnectStatusLabel(closeCode: Int): String {
+        val nextAttempt = consecutiveReconnects + 1
+        return if (nextAttempt >= 2 && closeCode != 0 && closeCode != 1000) {
+            "RECONNECTING ($closeCode #$nextAttempt)..."
+        } else {
+            "RECONNECTING..."
+        }
+    }
+
     private fun scheduleReconnect() {
         reconnectJob?.cancel()
         if (isManuallyStopped.get()) return
         val attempt = consecutiveReconnects
         consecutiveReconnects = attempt + 1
-        // Exponential backoff capped at 15s with small jitter; never permanently drops an active/muted voice session.
-        val baseBackoffMs = minOf(15_000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceIn(0, 4)))
-        val backoffMs = baseBackoffMs + kotlin.random.Random.nextLong(0L, 250L)
+        // Exponential backoff capped at 30s with small jitter so repeated pre-setup closes never hammer Gemini.
+        val baseBackoffMs = minOf(30_000L, VoiceConfig.SESSION_RECONNECT_BASE_DELAY_MS * (1L shl attempt.coerceIn(0, 5)))
+        val backoffMs = baseBackoffMs + kotlin.random.Random.nextLong(0L, 400L)
+        Log.w(TAG, "Scheduling WebSocket reconnect attempt=${attempt + 1} in ${backoffMs}ms (tier=$setupCompatTier)")
         reconnectJob = coroutineScope?.launch(Dispatchers.IO) {
             delay(backoffMs)
             if (!isManuallyStopped.get()) {
-                Log.d(TAG, "Attempting auto-reconnect (attempt=${attempt + 1}, backoff=${backoffMs}ms)...")
+                Log.i(TAG, "Attempting auto-reconnect (attempt=${attempt + 1}, backoff=${backoffMs}ms)...")
                 initiateConnection()
             }
         }

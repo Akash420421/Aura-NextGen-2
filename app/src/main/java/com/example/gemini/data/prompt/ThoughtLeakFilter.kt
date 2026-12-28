@@ -23,8 +23,11 @@ object ThoughtLeakFilter {
         RegexOption.IGNORE_CASE
     )
     private val BRACE_CONTROL_TAG_REGEX = Regex(
-        """\{\s*(?:pause|silence|silent|wait|break|breath|sigh|cough|no[\s_-]*speech)[^}]{0,32}\}""",
+        """\{\s*(?:pause|silence|silent|wait|break|breath|sigh|cough|no[\s_-]*speech|no[\s_-]*text)[^}]{0,32}\}""",
         RegexOption.IGNORE_CASE
+    )
+    private val BARE_SILENCE_LEAK_REGEX = Regex(
+        """(?i)^[\s.,!?;:\-*`()\[\]{}<>"']*(?:silent|silence|no\s+text|no\s+speech|blank\s+audio|no\s+audio|empty\s+response|nothing\s+to\s+say)(?:[\s.,!?;:/\-]*(?:silent|silence|no\s+text|no\s+speech|blank\s+audio|no\s+audio))*[\s.,!?;:\-*`()\[\]{}<>"']*$"""
     )
 
     private val META_SENTENCE_REGEXES = listOf(
@@ -41,6 +44,7 @@ object ThoughtLeakFilter {
         val trimmed = chunk.trim()
         if (trimmed.isBlank()) return false
         if (BOLD_THINKING_HEADER_REGEX.matches(trimmed)) return true
+        if (BARE_SILENCE_LEAK_REGEX.matches(trimmed)) return true
         return sanitizeVoiceTranscript(trimmed).isBlank()
     }
 
@@ -67,9 +71,10 @@ object ThoughtLeakFilter {
         }
 
         text = INLINE_META_LEAK_REGEX.replace(text, " ")
-        return text
+        val cleaned = text
             .replace(Regex("""[ \t]{2,}"""), " ")
             .replace(Regex("""\n{3,}"""), "\n\n")
             .trim()
+        return if (BARE_SILENCE_LEAK_REGEX.matches(cleaned)) "" else cleaned
     }
 }

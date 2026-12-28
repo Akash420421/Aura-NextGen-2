@@ -60,7 +60,8 @@ data class VoiceUiCallbacks(
     val onMicPermissionOrHardwareError: (String) -> Unit,
     val isKeyboardVisible: () -> Boolean = { false },
     val onOwnerVoiceRejected: (String) -> Unit = {},
-    val onFocusPausedChanged: (Boolean) -> Unit = {}
+    val onFocusPausedChanged: (Boolean) -> Unit = {},
+    val onPhoneCallEnded: () -> Unit = {}
 )
 
 /**
@@ -127,6 +128,8 @@ class VoiceSessionController(
         data class StateTimeout(val expectedState: VoiceState, val generation: Long) : VoiceEvent()
         /** Screen off / lock / unlock: re-assert call audio focus and the speaker route. */
         data class ReassertAudio(val reason: String) : VoiceEvent()
+        /** Real cellular/SIM phone call started or ended: pause mic/playback cleanly and auto-resume. */
+        data class PhoneCallStateChanged(val inPhoneCall: Boolean) : VoiceEvent()
     }
 
     private val _state = MutableStateFlow(VoiceState.IDLE)
@@ -165,6 +168,8 @@ class VoiceSessionController(
     private var mutedByUser: Boolean = false
     private var silentStandby: Boolean = false
     private var pausedByFocusLoss: Boolean = false
+    private var pausedByPhoneCall: Boolean = false
+    private var phoneCallResumeJob: Job? = null
     private var isActionRunning: Boolean = false
     private var speakerPreStreamState: SpeakerPreStreamState = SpeakerPreStreamState.IDLE
     private var pendingSpeakerPreRoll: List<ByteArray> = emptyList()
@@ -304,6 +309,9 @@ class VoiceSessionController(
         mutedByUser = false
         silentStandby = false
         pausedByFocusLoss = false
+        pausedByPhoneCall = false
+        phoneCallResumeJob?.cancel()
+        phoneCallResumeJob = null
         speakerTurnRejected = false
         resetSpeakerPreStream()
         this.transport = transport
@@ -418,6 +426,7 @@ class VoiceSessionController(
                     handleReassertAudio(event.reason)
                 }
             }
+            is VoiceEvent.PhoneCallStateChanged -> handlePhoneCallStateChanged(event.inPhoneCall)
         }
     }
 
@@ -429,6 +438,9 @@ class VoiceSessionController(
         mutedByUser = false
         silentStandby = false
         pausedByFocusLoss = false
+        pausedByPhoneCall = false
+        phoneCallResumeJob?.cancel()
+        phoneCallResumeJob = null
         isActionRunning = false
         _isMuted.value = false
         _aecUnavailableBanner.value = false
@@ -459,7 +471,8 @@ class VoiceSessionController(
         headsetRouter = HeadsetAudioRouter(
             context = event.context,
             onAudioFocusChange = { focus -> dispatch(VoiceEvent.AudioFocusChanged(focus)) },
-            onRouteChanged = { info -> dispatch(VoiceEvent.AudioRouteChanged(info)) }
+            onRouteChanged = { info -> dispatch(VoiceEvent.AudioRouteChanged(info)) },
+            onPhoneCallStateChanged = { inCall -> dispatch(VoiceEvent.PhoneCallStateChanged(inCall)) }
         ).apply { start() }
 
         audioPlayer = AudioPlayer(
@@ -498,6 +511,9 @@ class VoiceSessionController(
         mutedByUser = false
         silentStandby = false
         pausedByFocusLoss = false
+        pausedByPhoneCall = false
+        phoneCallResumeJob?.cancel()
+        phoneCallResumeJob = null
         _isMuted.value = false
         _aecUnavailableBanner.value = false
         watchdogJob?.cancel()
@@ -611,6 +627,12 @@ class VoiceSessionController(
         isConnecting = false
         localVadGate.reset()
         acousticFilter.reset()
+        if (pausedByPhoneCall) {
+            // Keep socket ready quietly while a real phone call owns the microphone.
+            uiCallbacks?.onFocusPausedChanged(true)
+            notifyUi()
+            return
+        }
         applyPreferredAudioDevices()
         val started = actorScope?.let {
             val rec = audioRecorder ?: return@let false
@@ -635,6 +657,7 @@ class VoiceSessionController(
 
     private fun handleReassertAudio(reason: String) {
         if (!sessionActive) return
+        if (pausedByPhoneCall) return
         headsetRouter?.reassert(reason, forceFocus = false)
         applyPreferredAudioDevices()
         if (!mutedByUser) {
@@ -645,6 +668,57 @@ class VoiceSessionController(
         }
         audioRecorder?.setMuted(mutedByUser)
         notifyUi()
+    }
+
+    private fun handlePhoneCallStateChanged(inPhoneCall: Boolean) {
+        if (!sessionActive) return
+        if (inPhoneCall) {
+            if (pausedByPhoneCall) return
+            phoneCallResumeJob?.cancel()
+            phoneCallResumeJob = null
+            pausedByPhoneCall = true
+            pausedByFocusLoss = true
+            VoiceDiagnostics.logVoice('I', "phone_call_active -> pausing Voice Mode mic/playback cleanly")
+            if (currentState == VoiceState.USER_SPEAKING) {
+                localVadGate.forceCloseOpenTurn()
+                transport?.sendActivityEnd()
+            }
+            audioPlayer?.flush()
+            headsetRouter?.endAssistantPlayback()
+            audioRecorder?.stop()
+            bargeInPolicy.reset()
+            localVadGate.reset()
+            resetSpeakerPreStream()
+            uiCallbacks?.onAmplitudeChanged(0f)
+            uiCallbacks?.onFocusPausedChanged(true)
+            transitionTo(VoiceState.LISTENING, "paused_for_phone_call")
+        } else {
+            if (!pausedByPhoneCall) return
+            phoneCallResumeJob?.cancel()
+            phoneCallResumeJob = actorScope?.launch {
+                // Let Telecom finish releasing the mic/audio route before re-opening capture.
+                delay(550L)
+                if (!sessionActive || !pausedByPhoneCall) return@launch
+                pausedByPhoneCall = false
+                pausedByFocusLoss = false
+                VoiceDiagnostics.logVoice('I', "phone_call_ended -> resuming Voice Mode cleanly")
+                headsetRouter?.reassert("phone_call_ended", forceFocus = false)
+                applyPreferredAudioDevices()
+                if (!mutedByUser && !silentStandby) {
+                    val ok = audioRecorder?.ensureCapturing(this) == true || audioRecorder?.start(this) == true
+                    if (!ok) {
+                        VoiceDiagnostics.logVoice('W', "AudioRecorder restart failed after phone call")
+                    }
+                    audioRecorder?.setMuted(mutedByUser)
+                }
+                uiCallbacks?.onFocusPausedChanged(false)
+                uiCallbacks?.onPhoneCallEnded()
+                localVadGate.reset()
+                resetSpeakerPreStream()
+                transitionTo(VoiceState.LISTENING, "resumed_after_phone_call")
+                scheduleNotificationPump()
+            }
+        }
     }
 
     private fun handleSocketDisconnected(isFatal: Boolean) {
@@ -767,10 +841,12 @@ class VoiceSessionController(
                 }
             }
             HeadsetAudioRouter.AudioFocusState.GAINED -> {
-                pausedByFocusLoss = false
-                uiCallbacks?.onFocusPausedChanged(false)
-                audioPlayer?.restoreFullVolume()
-                scheduleNotificationPump()
+                if (!pausedByPhoneCall) {
+                    pausedByFocusLoss = false
+                    uiCallbacks?.onFocusPausedChanged(false)
+                    audioPlayer?.restoreFullVolume()
+                    scheduleNotificationPump()
+                }
             }
         }
     }

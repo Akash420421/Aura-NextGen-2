@@ -996,10 +996,28 @@ object AgyVoiceCall {
         private fun micLoop() {
             val minBuf = AudioRecord.getMinBufferSize(MIC_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val rec = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT, max(minBuf, MIC_CHUNK_SAMPLES * 2 * 4)
+                // Prefer VOICE_RECOGNITION so Android doesn't treat the assistant like an active VoIP call;
+                // fall back to VOICE_COMMUNICATION / MIC if the device refuses it.
+                val candidates = intArrayOf(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    MediaRecorder.AudioSource.MIC
                 )
+                var chosen: AudioRecord? = null
+                for (src in candidates) {
+                    val attempt = runCatching {
+                        AudioRecord(
+                            src, MIC_RATE, AudioFormat.CHANNEL_IN_MONO,
+                            AudioFormat.ENCODING_PCM_16BIT, max(minBuf, MIC_CHUNK_SAMPLES * 2 * 4)
+                        )
+                    }.getOrNull()
+                    if (attempt != null && attempt.state == AudioRecord.STATE_INITIALIZED) {
+                        chosen = attempt
+                        break
+                    }
+                    runCatching { attempt?.release() }
+                }
+                chosen ?: throw IllegalStateException("AudioRecord init failed on all sources")
             } catch (e: Exception) {
                 lastFailure = e
                 fail(this, "The microphone is not available: ${e.message}", Problem.MIC)
@@ -1099,7 +1117,7 @@ object AgyVoiceCall {
                 AudioTrack.Builder()
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -1246,13 +1264,16 @@ object AgyVoiceCall {
             started = true
             runCatching {
                 previousMode = am.mode
-                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                // Never put Android into MODE_IN_COMMUNICATION (triggers VoIP call state & Accessibility conflicts).
+                if (am.mode == AudioManager.MODE_IN_COMMUNICATION) {
+                    am.mode = AudioManager.MODE_NORMAL
+                }
             }
             if (Build.VERSION.SDK_INT >= 26) runCatching {
-                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
                     .setAudioAttributes(
                         AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build()
                     )
@@ -1270,6 +1291,8 @@ object AgyVoiceCall {
                 }
             }
             runCatching {
+                // Skip forced SCO/communication routing when a real phone call is active.
+                if (am.mode == AudioManager.MODE_IN_CALL || am.mode == AudioManager.MODE_RINGTONE) return@runCatching
                 val hasHeadset = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
                     .any { it.type != AudioDeviceInfo.TYPE_BLUETOOTH_A2DP && it.isHeadset }
                 val preferSpeaker = AgyVoicePreferences.speaker.value && !hasHeadset
@@ -1277,7 +1300,6 @@ object AgyVoiceCall {
                     val devices = am.availableCommunicationDevices
                     val headset = devices.firstOrNull { it.isHeadset }
                     if (headset != null && am.setCommunicationDevice(headset)) return@runCatching
-                    if (headset != null) Log.w(TAG, "Android rejected the initial ${headset.output} call route")
                     val fallback = if (headset == null && preferSpeaker) AudioOutput.SPEAKER else AudioOutput.EARPIECE
                     devices.firstOrNull { it.output == fallback }?.let { am.setCommunicationDevice(it) }
                 } else {
