@@ -109,7 +109,8 @@ data class CliAgentStatus(
     val error: String = "",
     val logs: List<String> = emptyList(),
     val uptime_seconds: Long = 0,
-    val pending_requests: Int = 0
+    val pending_requests: Int = 0,
+    val mcp_count: Int = 0
 )
 
 @Serializable
@@ -168,6 +169,7 @@ private data class SessionNewEnvelope(
 @Serializable
 private data class SessionReadEnvelope(
     val success: Boolean = false,
+    val running: Boolean = false,
     val session: CliAgentSession? = null,
     val messages: List<CliAgentMessage> = emptyList(),
     val error: String? = null
@@ -198,7 +200,7 @@ sealed class CliAgentSocketEvent {
 }
 
 /**
- * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `qwen`, `kilo`).
+ * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `kilo`).
  */
 class CliAgentClient(
     val agentId: String,
@@ -343,10 +345,15 @@ class CliAgentClient(
         return env.session
     }
 
-    suspend fun readSession(sessionId: String): List<CliAgentMessage> {
+    suspend fun readSession(sessionId: String): List<CliAgentMessage> =
+        readSessionState(sessionId).first
+
+    suspend fun readSessionState(sessionId: String): Pair<List<CliAgentMessage>, Boolean> {
         val (code, text) = postJson("/session/read", buildJsonObject { put("session_id", sessionId) }, timeoutSec = 30)
         checkHttp(code, text)
-        return CliAgentJson.decodeFromString(SessionReadEnvelope.serializer(), text).messages
+        val env = CliAgentJson.decodeFromString(SessionReadEnvelope.serializer(), text)
+        val isRunning = env.running || env.session?.running == true || env.messages.any { it.streaming }
+        return env.messages to isRunning
     }
 
     suspend fun sendPrompt(
@@ -433,7 +440,6 @@ class CliAgentClient(
     companion object {
         fun bridgeIdOf(kind: AgentKind): String = when (kind) {
             AgentKind.FREEBUFF -> "freebuff"
-            AgentKind.QWEN -> "qwen"
             AgentKind.KILO -> "kilo"
             else -> kind.name.lowercase()
         }

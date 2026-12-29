@@ -62,7 +62,7 @@ data class CliAgentPendingRequest(
 )
 
 /**
- * Shared [AgentChatBackend] for Freebuff, Qwen Code, and Kilo.
+ * Shared [AgentChatBackend] for Freebuff and Kilo.
  */
 class CliAgentChatBackend(
     private val application: Application,
@@ -170,6 +170,29 @@ class CliAgentChatBackend(
     override fun onAppForegrounded() {
         if (!started) return
         refreshStatus(showProgress = false)
+        if (wsJob?.isActive != true) {
+            startSocketLoop()
+        }
+        val sid = store.currentConversation.value?.id?.takeIf { !it.startsWith(draftPrefix) }
+        if (sid != null) {
+            resyncOpenSession(sid)
+        }
+    }
+
+    private fun resyncOpenSession(sid: String) {
+        if (sid.startsWith(draftPrefix)) return
+        backendScope.launch(Dispatchers.IO) {
+            val (raw, running) = runCatching { client.readSessionState(sid) }.getOrNull() ?: return@launch
+            if (store.currentConversation.value?.id != sid) return@launch
+            val loaded = mapMessages(sid, raw)
+            if (loaded.isEmpty()) return@launch
+            synchronized(liveMessages) {
+                liveMessages.clear()
+                liveMessages.addAll(loaded)
+                _messages.value = liveMessages.toList()
+            }
+            _isStreaming.value = running
+        }
     }
 
     fun refreshStatus(showProgress: Boolean = false) {
@@ -395,6 +418,10 @@ class CliAgentChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        val currentId = store.currentConversation.value?.id
+        if (id == currentId && _isStreaming.value && !id.startsWith(draftPrefix)) {
+            return
+        }
         val existing = _conversations.value.find { it.id == id }
         val conv = existing ?: Conversation(
             id = id,
@@ -435,37 +462,41 @@ class CliAgentChatBackend(
     suspend fun loadMessages(conversationId: String): List<ChatMessage> {
         if (conversationId.startsWith(draftPrefix)) return emptyList()
         return withContext(Dispatchers.IO) {
-            runCatching { client.readSession(conversationId) }.getOrDefault(emptyList()).map { m ->
-                ChatMessage(
-                    id = m.id.ifBlank { UUID.randomUUID().toString() },
-                    conversationId = conversationId,
-                    role = if (m.role == "user") MessageRole.USER else MessageRole.ASSISTANT,
-                    content = buildString {
-                        append(m.content)
-                        if (m.error.isNotBlank()) {
-                            if (isNotEmpty()) append("\n\n")
-                            append("Error: ").append(m.error)
-                        }
-                    },
-                    thoughtText = m.thought.ifBlank { null },
-                    toolCalls = m.tools.mapIndexed { idx, t ->
-                        ToolCall(
-                            id = t.id.ifBlank { "tool_$idx" },
-                            name = t.title.ifBlank { t.name },
-                            toolType = mapToolType(t.kind.ifBlank { t.name }),
-                            command = t.title.ifBlank { t.name },
-                            status = t.status,
-                            output = t.output,
-                            stepIndex = idx
-                        )
-                    },
-                    isStreaming = m.streaming,
-                    createdAt = m.created_at.takeIf { it > 0 } ?: System.currentTimeMillis(),
-                    modelId = m.model_id.ifBlank { _selectedModelId.value }
-                )
-            }
+            val raw = runCatching { client.readSession(conversationId) }.getOrDefault(emptyList())
+            mapMessages(conversationId, raw)
         }
     }
+
+    private fun mapMessages(conversationId: String, raw: List<CliAgentMessage>): List<ChatMessage> =
+        raw.map { m ->
+            ChatMessage(
+                id = m.id.ifBlank { UUID.randomUUID().toString() },
+                conversationId = conversationId,
+                role = if (m.role == "user") MessageRole.USER else MessageRole.ASSISTANT,
+                content = buildString {
+                    append(m.content)
+                    if (m.error.isNotBlank()) {
+                        if (isNotEmpty()) append("\n\n")
+                        append("Error: ").append(m.error)
+                    }
+                },
+                thoughtText = m.thought.ifBlank { null },
+                toolCalls = m.tools.mapIndexed { idx, t ->
+                    ToolCall(
+                        id = t.id.ifBlank { "tool_$idx" },
+                        name = t.title.ifBlank { t.name },
+                        toolType = mapToolType(t.kind.ifBlank { t.name }),
+                        command = t.title.ifBlank { t.name },
+                        status = t.status,
+                        output = t.output,
+                        stepIndex = idx
+                    )
+                },
+                isStreaming = m.streaming,
+                createdAt = m.created_at.takeIf { it > 0 } ?: System.currentTimeMillis(),
+                modelId = m.model_id.ifBlank { _selectedModelId.value }
+            )
+        }
 
     override fun sendMessage(content: String) {
         val trimmed = content.trim()
@@ -496,6 +527,16 @@ class CliAgentChatBackend(
             modelId = _selectedModelId.value
         )
         synchronized(liveMessages) {
+            // Close any prior streaming assistant bubble so rapid re-sends never show two spinners.
+            for (i in liveMessages.indices) {
+                val prev = liveMessages[i]
+                if (prev.role == MessageRole.ASSISTANT && prev.isStreaming) {
+                    val settledTools = prev.toolCalls.map {
+                        if (it.status == "RUNNING") it.copy(status = "FAILED") else it
+                    }
+                    liveMessages[i] = prev.copy(isStreaming = false, toolCalls = settledTools)
+                }
+            }
             liveMessages.add(uMsg)
             liveMessages.add(aMsg)
             _messages.value = liveMessages.toList()
@@ -515,17 +556,25 @@ class CliAgentChatBackend(
                         title = trimmed.take(48),
                         updatedAt = now
                     )
-                    store.currentConversation.value = newConv
                     _conversations.value = listOf(newConv) + _conversations.value.filterNot { it.id == sid }
-                    synchronized(liveMessages) {
-                        for (i in liveMessages.indices) {
-                            liveMessages[i] = liveMessages[i].copy(conversationId = sid)
+                    val stillOnDraft = store.currentConversation.value?.id == cur.id
+                    if (stillOnDraft) {
+                        synchronized(liveMessages) {
+                            for (i in liveMessages.indices) {
+                                if (liveMessages[i].conversationId == cur.id) {
+                                    liveMessages[i] = liveMessages[i].copy(conversationId = sid)
+                                }
+                            }
+                            _messages.value = liveMessages.toList()
                         }
-                        _messages.value = liveMessages.toList()
+                        withContext(Dispatchers.Main.immediate) {
+                            if (store.currentConversation.value?.id == cur.id) {
+                                store.currentConversation.value = newConv
+                            }
+                        }
                     }
                 }
                 client.sendPrompt(sid, wireText, ws, _selectedModelId.value, _selectedModeId.value)
-                refreshStatus(showProgress = false)
             } catch (e: Throwable) {
                 Log.e(TAG, "${client.agentId} sendMessage failed: ${e.message}", e)
                 _conversationError.value = e.message ?: "Failed sending message to $displayName"
@@ -666,6 +715,10 @@ class CliAgentChatBackend(
         val type = frame.str("type")
         if (type == "bridge_state") {
             frame.o("state")?.long("next_seq")?.let { if (lastSeq < 0) lastSeq = it - 1L }
+            val sid = store.currentConversation.value?.id?.takeIf { !it.startsWith(draftPrefix) }
+            if (sid != null && _isStreaming.value) {
+                resyncOpenSession(sid)
+            }
             return
         }
         if (type != "bridge_line") return
@@ -741,6 +794,12 @@ class CliAgentChatBackend(
                         _messages.value = liveMessages.toList()
                     }
                 }
+                "text.replace" -> {
+                    val txt = payload.str("text").orEmpty()
+                    val idx = ensureAssistant()
+                    liveMessages[idx] = liveMessages[idx].copy(content = txt)
+                    _messages.value = liveMessages.toList()
+                }
                 "thought.delta" -> {
                     val delta = payload.str("delta").orEmpty()
                     if (delta.isNotEmpty()) {
@@ -749,6 +808,12 @@ class CliAgentChatBackend(
                         liveMessages[idx] = liveMessages[idx].copy(thoughtText = curThought)
                         _messages.value = liveMessages.toList()
                     }
+                }
+                "thought.replace" -> {
+                    val txt = payload.str("text").orEmpty()
+                    val idx = ensureAssistant()
+                    liveMessages[idx] = liveMessages[idx].copy(thoughtText = txt.ifBlank { null })
+                    _messages.value = liveMessages.toList()
                 }
                 "tool.update" -> {
                     val callId = payload.str("toolCallId").orEmpty()
@@ -778,9 +843,24 @@ class CliAgentChatBackend(
                     val idx = liveMessages.indexOfLast { it.role == MessageRole.ASSISTANT }
                     if (idx >= 0) {
                         val resp = payload.str("response").orEmpty()
+                        val thought = payload.str("thought").orEmpty()
+                        val resultType = payload.str("resultType").orEmpty()
+                        val errText = payload.str("error").orEmpty()
+                        val finalToolStatus = if (resultType == "cancelled") "FAILED" else "SUCCESS"
                         val cur = liveMessages[idx]
+                        val nextContent = when {
+                            resp.isNotBlank() -> resp
+                            cur.content.isNotBlank() -> cur.content
+                            errText.isNotBlank() -> "Error: $errText"
+                            else -> cur.content
+                        }
+                        val nextTools = cur.toolCalls.map {
+                            if (it.status == "RUNNING") it.copy(status = finalToolStatus) else it
+                        }
                         liveMessages[idx] = cur.copy(
-                            content = if (cur.content.isBlank() && resp.isNotBlank()) resp else cur.content,
+                            content = nextContent,
+                            thoughtText = if (thought.isNotBlank()) thought else cur.thoughtText,
+                            toolCalls = nextTools,
                             isStreaming = false
                         )
                         _messages.value = liveMessages.toList()

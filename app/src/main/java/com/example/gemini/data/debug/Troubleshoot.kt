@@ -278,7 +278,6 @@ object Troubleshoot {
         AgentKind.DSH -> "Open Aura IDE"
         AgentKind.ZCODE -> "ZCode"
         AgentKind.FREEBUFF -> "Freebuff"
-        AgentKind.QWEN -> "Qwen Code"
         AgentKind.KILO -> "Kilo"
         AgentKind.API_KEY -> "API key"
     }
@@ -743,7 +742,6 @@ object Troubleshoot {
             AgentKind.DSH to "/api/dsh/status",
             AgentKind.ZCODE to "/api/zcode/status",
             AgentKind.FREEBUFF to "/api/freebuff/status",
-            AgentKind.QWEN to "/api/qwen/status",
             AgentKind.KILO to "/api/kilo/status"
         )
         kinds.filter { it.first in f.agentsOn }.map { (kind, path) ->
@@ -790,7 +788,7 @@ object Troubleshoot {
                 AgentKind.CODEX -> Kind.CODEX
                 AgentKind.DSH -> Kind.DSH
                 AgentKind.ZCODE -> Kind.AGY
-                AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> Kind.AGY
+                AgentKind.FREEBUFF, AgentKind.KILO -> Kind.AGY
                 AgentKind.API_KEY -> Kind.AGY
             }
             Section(

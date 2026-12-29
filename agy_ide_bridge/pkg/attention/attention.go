@@ -29,7 +29,6 @@ const (
 	DSH      = "dsh"
 	ZCode    = "zcode"
 	Freebuff = "freebuff"
-	Qwen     = "qwen"
 	Kilo     = "kilo"
 )
 

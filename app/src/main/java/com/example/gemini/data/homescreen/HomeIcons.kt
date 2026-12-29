@@ -31,7 +31,6 @@ object HomeIcons {
         AgentKind.DSH -> 0xFF4D6BFE.toInt()
         AgentKind.ZCODE -> 0xFF0891B2.toInt()
         AgentKind.FREEBUFF -> 0xFF16A34A.toInt()
-        AgentKind.QWEN -> 0xFF6366F1.toInt()
         AgentKind.KILO -> 0xFFF59E0B.toInt()
     }
 
@@ -44,7 +43,6 @@ object HomeIcons {
         AgentKind.DSH -> "Open Aura IDE"
         AgentKind.ZCODE -> "ZCode"
         AgentKind.FREEBUFF -> "Freebuff"
-        AgentKind.QWEN -> "Qwen Code"
         AgentKind.KILO -> "Kilo"
     }
 

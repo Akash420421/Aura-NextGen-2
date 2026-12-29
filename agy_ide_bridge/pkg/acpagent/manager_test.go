@@ -14,11 +14,12 @@ func TestStatusAndAuthEndpoints(t *testing.T) {
 	t.Setenv("PATH", "")
 	t.Setenv("PREFIX", "")
 	home := t.TempDir()
-	// Qwen signed out by default
-	qm := NewManager(QwenSpec(), home, home, "/nonexistent/qwen")
-	req := httptest.NewRequest(http.MethodGet, "/api/qwen/status", nil)
+
+	// Kilo status reports provider_presets as JSON array (not null) and mcp_count=0 when empty.
+	km := NewManager(KiloSpec(), home, home, "/nonexistent/kilo")
+	req := httptest.NewRequest(http.MethodGet, "/api/kilo/status", nil)
 	rec := httptest.NewRecorder()
-	qm.ServeHTTP(rec, req)
+	km.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d", rec.Code)
 	}
@@ -32,18 +33,57 @@ func TestStatusAndAuthEndpoints(t *testing.T) {
 	if _, ok := st["provider_presets"].([]interface{}); !ok {
 		t.Fatalf("expected provider_presets JSON array (not null), got %T (%v)", st["provider_presets"], st["provider_presets"])
 	}
+	if st["mcp_count"] != float64(0) {
+		t.Fatalf("expected mcp_count=0, got %v", st["mcp_count"])
+	}
 
-	// Qwen OAuth creds detected
-	qdir := filepath.Join(home, ".qwen")
-	_ = os.MkdirAll(qdir, 0700)
-	_ = os.WriteFile(filepath.Join(qdir, "oauth_creds.json"), []byte(`{"access_token":"tok123"}`), 0600)
-	auth := qm.authStatus()
-	if !auth.SignedIn {
-		t.Fatalf("expected qwen signed in with oauth_creds.json")
+	// Local Aura MCP sync skips external/non-loopback servers & writes Freebuff strict schema (no serverUrl).
+	mcpHome := t.TempDir()
+	_ = os.MkdirAll(filepath.Join(mcpHome, ".gemini", "config"), 0700)
+	_ = os.WriteFile(filepath.Join(mcpHome, ".gemini", "config", "mcp_config.json"), []byte(`{
+		"mcpServers": {
+			"local_tools": {"serverUrl": "http://127.0.0.1:8769/mcp", "headers": {"X-Device-Id": "dev1", "X-Empty": ""}},
+			"cloud_ext": {"serverUrl": "https://example.com/mcp", "headers": {"Authorization": ""}},
+			"localhost_ext": {"url": "http://localhost:8869/mcp?extension=demo"}
+		}
+	}`), 0600)
+	srvs := LoadLocalAuraMCPServers(mcpHome)
+	if len(srvs) != 2 || srvs[0].Name != "local_tools" || srvs[1].Name != "localhost_ext" {
+		t.Fatalf("unexpected local MCP servers: %+v", srvs)
+	}
+	if _, hasEmpty := srvs[0].Headers["X-Empty"]; hasEmpty {
+		t.Fatalf("expected blank header to be stripped: %+v", srvs[0].Headers)
+	}
+	acpSrvs := ToACPMCPServers(srvs)
+	if len(acpSrvs) != 2 || acpSrvs[0]["type"] != "http" || acpSrvs[0]["name"] != "local_tools" {
+		t.Fatalf("unexpected ACP MCP entries: %+v", acpSrvs)
+	}
+	count, err := SyncFreebuffMCPConfig(mcpHome)
+	if err != nil || count != 2 {
+		t.Fatalf("SyncFreebuffMCPConfig failed: count=%d err=%v", count, err)
+	}
+	fbRaw, err := os.ReadFile(filepath.Join(mcpHome, ".agents", "mcp.json"))
+	if err != nil {
+		t.Fatalf("read ~/.agents/mcp.json: %v", err)
+	}
+	if strings.Contains(string(fbRaw), "serverUrl") {
+		t.Fatalf("Freebuff mcp.json must not contain serverUrl: %s", string(fbRaw))
+	}
+	var fbCfg struct {
+		MCPServers map[string]map[string]interface{} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(fbRaw, &fbCfg); err != nil {
+		t.Fatalf("invalid Freebuff mcp.json: %v", err)
+	}
+	for name, entry := range fbCfg.MCPServers {
+		for k := range entry {
+			if k != "type" && k != "url" && k != "headers" {
+				t.Fatalf("unexpected key %q in Freebuff MCP entry %s: %+v", k, name, entry)
+			}
+		}
 	}
 
 	// Kilo provider config save & check
-	km := NewManager(KiloSpec(), home, home, "/nonexistent/kilo")
 	kbody := `{"provider":"openrouter","model":"qwen/qwen3-coder:free","api_key":"sk-kilo-test"}`
 	kreq := httptest.NewRequest(http.MethodPost, "/api/kilo/auth/login", strings.NewReader(kbody))
 	krec := httptest.NewRecorder()

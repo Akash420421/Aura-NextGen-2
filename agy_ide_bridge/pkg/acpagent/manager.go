@@ -1,4 +1,4 @@
-// Package acpagent hosts stdio ACP v1 coding agents (Qwen Code, Kilo)
+// Package acpagent hosts stdio ACP v1 coding agents (Kilo)
 // behind one normalized REST + WebSocket contract at /api/<agent>/.
 //
 // Endpoints:
@@ -274,6 +274,7 @@ type Manager struct {
 	attnBuf     map[string]string
 	loadedSess  map[string]bool
 	sessionCanc map[string]context.CancelFunc
+	turnDone    map[string]chan struct{}
 	aliasSess   map[string]string // real ACP sessionId -> stored Aura sessionId (after recovery)
 
 	authMu    sync.Mutex
@@ -314,6 +315,7 @@ func NewManager(spec Spec, homeDir, workspaceDir, binPath string) *Manager {
 		attnBuf:      map[string]string{},
 		loadedSess:   map[string]bool{},
 		sessionCanc:  map[string]context.CancelFunc{},
+		turnDone:     map[string]chan struct{}{},
 		aliasSess:    map[string]string{},
 	}
 }
@@ -616,7 +618,7 @@ func (m *Manager) Ensure(ctx context.Context) (*acp.Client, error) {
 
 func (m *Manager) handleStderr(gen int64, line string) {
 	m.logf("[stderr] %s", line)
-	// Capture any device-login URL emitted on stderr (e.g., Qwen OAuth or Kilo device login).
+	// Capture any device-login URL emitted on stderr (e.g., Kilo device login).
 	if u := extractAuthURL(line); u != "" {
 		m.setLoginURL(u, extractUserCode(line))
 	}
@@ -1325,10 +1327,18 @@ func (m *Manager) createSession(ctx context.Context, workspaceDir, modelID, mode
 	}
 	ws := m.effectiveWorkspace(workspaceDir)
 	_ = os.MkdirAll(ws, 0755)
+	mcpServers := ToACPMCPServers(LoadLocalAuraMCPServers(m.HomeDir))
 	raw, err := c.Call(ctx, "session/new", map[string]interface{}{
 		"cwd":        ws,
-		"mcpServers": []acp.MCPServer{},
+		"mcpServers": mcpServers,
 	})
+	if err != nil && len(mcpServers) > 0 && strings.Contains(strings.ToLower(err.Error()), "mcp") {
+		m.logf("session/new rejected mcpServers (%v); retrying without MCP servers", err)
+		raw, err = c.Call(ctx, "session/new", map[string]interface{}{
+			"cwd":        ws,
+			"mcpServers": []acp.MCPServer{},
+		})
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1600,6 +1610,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"allow_anonymous":  m.Spec.AllowAnonymous,
 		"provider_presets": presets,
 		"login_hint":       m.Spec.LoginHint,
+		"mcp_count":        len(LoadLocalAuraMCPServers(m.HomeDir)),
 		"models":           m.availableModels(),
 		"modes":            m.availableModes(),
 		"model":            m.currentModel(),
@@ -1819,11 +1830,34 @@ func (m *Manager) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.evMu.Lock()
-	_, running := m.activeTurn[body.SessionID]
+	active := m.activeTurn[body.SessionID]
+	running := active != nil
+	var liveCopy *StoredMessage
+	if active != nil && active.assistant != nil {
+		cp := *active.assistant
+		if len(active.assistant.Tools) > 0 {
+			cp.Tools = append([]StoredTool(nil), active.assistant.Tools...)
+		}
+		liveCopy = &cp
+	}
 	m.evMu.Unlock()
 	sf.Session.Running = running
+	if liveCopy != nil {
+		found := false
+		for i := range sf.Messages {
+			if sf.Messages[i].ID == liveCopy.ID {
+				sf.Messages[i] = *liveCopy
+				found = true
+				break
+			}
+		}
+		if !found {
+			sf.Messages = append(sf.Messages, *liveCopy)
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":  true,
+		"running":  running,
 		"session":  sf.Session,
 		"messages": sf.Messages,
 	})
@@ -1870,6 +1904,30 @@ func (m *Manager) handleSessionPrompt(w http.ResponseWriter, r *http.Request) {
 			Messages: []StoredMessage{},
 		}
 	}
+	// Cancel any in-flight turn on this session and wait briefly so it finishes saving before Turn N+1 starts.
+	m.evMu.Lock()
+	prevCancel := m.sessionCanc[sid]
+	prevDone := m.turnDone[sid]
+	m.evMu.Unlock()
+	if prevCancel != nil {
+		prevCancel()
+		m.mu.Lock()
+		mc := m.client
+		m.mu.Unlock()
+		if mc != nil && mc.Running() {
+			_ = mc.Cancel(sid)
+		}
+		if prevDone != nil {
+			select {
+			case <-prevDone:
+			case <-time.After(4 * time.Second):
+			}
+		}
+		if reloaded, rerr := m.loadSessionFile(sid); rerr == nil {
+			sf = reloaded
+		}
+	}
+
 	now := time.Now().UnixMilli()
 	if len(sf.Messages) == 0 || strings.HasPrefix(sf.Session.Title, "New ") {
 		sf.Session.Title = trimTitle(text)
@@ -1898,11 +1956,10 @@ func (m *Manager) handleSessionPrompt(w http.ResponseWriter, r *http.Request) {
 	m.saveSessionFile(sf)
 
 	turnCtx, turnCancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
 	m.evMu.Lock()
-	if prev := m.sessionCanc[sid]; prev != nil {
-		prev()
-	}
 	m.sessionCanc[sid] = turnCancel
+	m.turnDone[sid] = doneCh
 	m.activeTurn[sid] = &activeTurnState{turnID: turnID, assistant: asstMsg, startedAt: now}
 	delete(m.attnBuf, sid)
 	m.emitSessionEventLocked(sid, turnID, "turn.started", now, map[string]interface{}{
@@ -1913,7 +1970,7 @@ func (m *Manager) handleSessionPrompt(w http.ResponseWriter, r *http.Request) {
 	attention.Default().TurnStarted(m.Spec.AttentionAgent, sid)
 
 	// Run prompt asynchronously so HTTP returns promptly while updates stream over /ws.
-	go m.runPromptTurn(turnCtx, sid, turnID, text, sf, asstMsg, body.WorkspaceDir, body.ModelID, body.ModeID)
+	go m.runPromptTurn(turnCtx, doneCh, sid, turnID, text, sf, asstMsg, body.WorkspaceDir, body.ModelID, body.ModeID)
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"success":    true,
@@ -1924,41 +1981,85 @@ func (m *Manager) handleSessionPrompt(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manager) runPromptTurn(
 	ctx context.Context,
+	doneCh chan struct{},
 	sid, turnID, text string,
 	sf *sessionFile,
 	asstMsg *StoredMessage,
 	wsOverride, modelOverride, modeOverride string,
 ) {
+	defer close(doneCh)
 	finish := func(status, errText string) {
 		endTs := time.Now().UnixMilli()
+		finalToolStatus := "SUCCESS"
+		if status == "failed" || status == "cancelled" {
+			finalToolStatus = "FAILED"
+		}
+		if status == "cancelled" && strings.TrimSpace(asstMsg.Content) == "" && errText == "" {
+			errText = "Interrupted by newer message"
+		}
 		m.evMu.Lock()
+		isCurrentTurn := false
 		if cur := m.activeTurn[sid]; cur != nil && cur.turnID == turnID {
+			isCurrentTurn = true
 			delete(m.activeTurn, sid)
 		}
-		if cur := m.sessionCanc[sid]; cur != nil {
+		if isCurrentTurn {
 			delete(m.sessionCanc, sid)
+		}
+		if m.turnDone[sid] == doneCh {
+			delete(m.turnDone, sid)
 		}
 		asstMsg.Streaming = false
 		if errText != "" {
 			asstMsg.Error = errText
 		}
+		// Sweep any tools still marked RUNNING so UI cards never spin forever.
+		for i := range asstMsg.Tools {
+			if asstMsg.Tools[i].Status == "RUNNING" {
+				asstMsg.Tools[i].Status = finalToolStatus
+				m.emitSessionEventLocked(sid, turnID, "tool.update", endTs, map[string]interface{}{
+					"toolCallId": asstMsg.Tools[i].ID,
+					"title":      asstMsg.Tools[i].Title,
+					"kind":       asstMsg.Tools[i].Kind,
+					"status":     finalToolStatus,
+					"output":     asstMsg.Tools[i].Output,
+				})
+			}
+		}
 		finalTxt := strings.TrimSpace(asstMsg.Content)
-		if finalTxt == "" {
+		if finalTxt == "" && isCurrentTurn {
 			finalTxt = strings.TrimSpace(m.attnBuf[sid])
 		}
-		delete(m.attnBuf, sid)
+		if isCurrentTurn {
+			delete(m.attnBuf, sid)
+		}
 		evType := "turn.completed"
-		payload := map[string]interface{}{"resultType": status, "response": asstMsg.Content}
+		payload := map[string]interface{}{
+			"resultType": status,
+			"response":   asstMsg.Content,
+			"thought":    asstMsg.Thought,
+		}
 		if status == "failed" {
 			evType = "turn.failed"
 			payload = map[string]interface{}{"error": errText}
+		} else if status == "cancelled" && errText != "" {
+			payload["error"] = errText
 		}
 		m.emitSessionEventLocked(sid, turnID, evType, endTs, payload)
+		savedCopy := *asstMsg
+		if len(asstMsg.Tools) > 0 {
+			savedCopy.Tools = append([]StoredTool(nil), asstMsg.Tools...)
+		}
 		m.evMu.Unlock()
 
-		sf.Session.UpdatedAt = endTs
-		sf.Messages = append(sf.Messages, *asstMsg)
-		m.saveSessionFile(sf)
+		// Reload latest session file so a late-finishing cancelled turn never overwrites a newer user message.
+		target := sf
+		if reloaded, rerr := m.loadSessionFile(sid); rerr == nil {
+			target = reloaded
+		}
+		target.Session.UpdatedAt = endTs
+		target.Messages = append(target.Messages, savedCopy)
+		m.saveSessionFile(target)
 
 		attnState := attention.Done
 		if status == "cancelled" {
@@ -2010,10 +2111,20 @@ func (m *Manager) runPromptTurn(
 		m.evMu.Lock()
 		delete(m.loadedSess, sid)
 		m.evMu.Unlock()
-		if raw, nerr := c.Call(promptCtx, "session/new", map[string]interface{}{
-			"cwd":        m.effectiveWorkspace(firstNonEmpty(wsOverride, sf.Session.WorkspaceDir)),
-			"mcpServers": []acp.MCPServer{},
-		}); nerr == nil {
+		ws := m.effectiveWorkspace(firstNonEmpty(wsOverride, sf.Session.WorkspaceDir))
+		mcpServers := ToACPMCPServers(LoadLocalAuraMCPServers(m.HomeDir))
+		raw, nerr := c.Call(promptCtx, "session/new", map[string]interface{}{
+			"cwd":        ws,
+			"mcpServers": mcpServers,
+		})
+		if nerr != nil && len(mcpServers) > 0 && strings.Contains(strings.ToLower(nerr.Error()), "mcp") {
+			m.logf("session/new recovery rejected mcpServers (%v); retrying without MCP servers", nerr)
+			raw, nerr = c.Call(promptCtx, "session/new", map[string]interface{}{
+				"cwd":        ws,
+				"mcpServers": []acp.MCPServer{},
+			})
+		}
+		if nerr == nil {
 			var nr struct {
 				SessionID string `json:"sessionId"`
 			}
@@ -2087,6 +2198,7 @@ func (m *Manager) handleSessionDelete(w http.ResponseWriter, r *http.Request) {
 		delete(m.sessionCanc, body.SessionID)
 	}
 	delete(m.activeTurn, body.SessionID)
+	delete(m.turnDone, body.SessionID)
 	delete(m.loadedSess, body.SessionID)
 	m.evMu.Unlock()
 	m.storeMu.Lock()

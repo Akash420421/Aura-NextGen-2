@@ -112,7 +112,6 @@ object AgentSkillsClient {
         AgentKind.ZCODE -> "zcode"
         AgentKind.API_KEY -> "api_key"
         AgentKind.FREEBUFF -> "freebuff"
-        AgentKind.QWEN -> "qwen"
         AgentKind.KILO -> "kilo"
     }
 

@@ -2,7 +2,7 @@
 // reads its structured transcript files (~/.config/manicode/projects/<cwd-basename>/chats/<id>/).
 //
 // It exposes the exact same normalized REST + WebSocket contract as pkg/acpagent
-// at /api/freebuff/ so one Kotlin client/backend drives Freebuff, Qwen, and Kilo.
+// at /api/freebuff/ so one Kotlin client/backend drives Freebuff and Kilo.
 package freebuff
 
 import (
@@ -101,6 +101,7 @@ func (s *subscriber) writeLoop() {
 
 type freebuffChatBlock struct {
 	Type       string          `json:"type"`
+	TextType   string          `json:"textType"`
 	Content    string          `json:"content"`
 	ToolCallID string          `json:"toolCallId"`
 	ToolName   string          `json:"toolName"`
@@ -478,6 +479,8 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 	}
 	// Ensure Freebuff's terminal command broker resolves our wrapper script instead of ld-linux-aarch64.so.1.
 	m.ensureBrokerPatch()
+	// Sync Aura's local HTTP MCP servers into ~/.agents/mcp.json (Freebuff strict schema) before launch.
+	_, _ = acpagent.SyncFreebuffMCPConfig(m.HomeDir)
 
 	_ = os.MkdirAll(ws, 0755)
 	args := []string{"--cwd", ws}
@@ -652,35 +655,25 @@ func toStoredMessages(msgs []freebuffChatMsg, modelID string) []acpagent.StoredM
 		if msg.Variant == "user" {
 			role = "user"
 		}
-		var sb strings.Builder
+		content, thought := extractMsgParts(msg)
 		var tools []acpagent.StoredTool
-		if msg.Content != "" {
-			sb.WriteString(msg.Content)
-		}
 		for bi, blk := range msg.Blocks {
-			switch blk.Type {
-			case "text":
-				if blk.Content != "" && blk.Content != msg.Content {
-					if sb.Len() > 0 {
-						sb.WriteString("\n\n")
-					}
-					sb.WriteString(blk.Content)
-				}
-			case "tool":
-				callID := blk.ToolCallID
-				if callID == "" {
-					callID = fmt.Sprintf("fb_tool_%d_%d", i, bi)
-				}
-				title, kind, status := describeFreebuffTool(blk, msg.IsComplete)
-				tools = append(tools, acpagent.StoredTool{
-					ID:     callID,
-					Name:   blk.ToolName,
-					Title:  title,
-					Kind:   kind,
-					Status: status,
-					Output: truncateToolOutput(blk.Output),
-				})
+			if blk.Type != "tool" {
+				continue
 			}
+			callID := blk.ToolCallID
+			if callID == "" {
+				callID = fmt.Sprintf("fb_tool_%d_%d", i, bi)
+			}
+			title, kind, status := describeFreebuffTool(blk, msg.IsComplete)
+			tools = append(tools, acpagent.StoredTool{
+				ID:     callID,
+				Name:   blk.ToolName,
+				Title:  title,
+				Kind:   kind,
+				Status: status,
+				Output: truncateToolOutput(blk.Output),
+			})
 		}
 		id := msg.ID
 		if id == "" {
@@ -689,7 +682,8 @@ func toStoredMessages(msgs []freebuffChatMsg, modelID string) []acpagent.StoredM
 		out = append(out, acpagent.StoredMessage{
 			ID:        id,
 			Role:      role,
-			Content:   sb.String(),
+			Content:   content,
+			Thought:   thought,
 			Tools:     tools,
 			ModelID:   modelID,
 			CreatedAt: baseTs + int64(i)*1000,
@@ -994,18 +988,22 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			SessionID string `json:"session_id"`
 		}
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body)
+		m.evMu.Lock()
+		_, isRunning := m.activeTurns[body.SessionID]
+		m.evMu.Unlock()
 		cdir := m.findChatDir(body.SessionID)
 		if cdir == "" {
-			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "messages": []interface{}{}})
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "running": isRunning, "messages": []interface{}{}})
 			return
 		}
 		rawMsgs, err := readChatMessages(cdir)
 		if err != nil {
-			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "messages": []interface{}{}})
+			writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "running": isRunning, "messages": []interface{}{}})
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"success":  true,
+			"running":  isRunning,
 			"messages": toStoredMessages(rawMsgs, m.curModel),
 		})
 	case path == "/session/prompt" && r.Method == http.MethodPost:
@@ -1087,6 +1085,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	m.mu.Unlock()
 	resp["running"] = running
+	resp["mcp_count"] = len(acpagent.LoadLocalAuraMCPServers(m.HomeDir))
 	writeJSON(w, http.StatusOK, resp)
 }
 
@@ -1210,12 +1209,35 @@ func (m *Manager) handlePrompt(w http.ResponseWriter, r *http.Request) {
 }
 
 func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
-	finish := func(status, finalTxt, errText string) {
+	type emittedTool struct {
+		status string
+		title  string
+		kind   string
+		out    string
+	}
+	emittedTools := map[string]emittedTool{}
+	finish := func(status, finalTxt, finalThought, errText string) {
 		endTs := time.Now().UnixMilli()
 		m.evMu.Lock()
 		delete(m.activeTurns, sid)
+		// Close any tools still marked RUNNING so cards never stay stuck spinning.
+		finalToolStatus := "SUCCESS"
+		if status == "failed" || status == "cancelled" {
+			finalToolStatus = "FAILED"
+		}
+		for callID, et := range emittedTools {
+			if et.status == "RUNNING" {
+				m.emitSessionEventLocked(sid, turnID, "tool.update", endTs, map[string]interface{}{
+					"toolCallId": callID,
+					"title":      et.title,
+					"kind":       et.kind,
+					"status":     finalToolStatus,
+					"output":     et.out,
+				})
+			}
+		}
 		evType := "turn.completed"
-		payload := map[string]interface{}{"resultType": status, "response": finalTxt}
+		payload := map[string]interface{}{"resultType": status, "response": finalTxt, "thought": finalThought}
 		if status == "failed" {
 			evType = "turn.failed"
 			payload = map[string]interface{}{"error": errText}
@@ -1249,7 +1271,7 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 
 	p, err := m.ensurePTY(ws, continueID)
 	if err != nil {
-		finish("failed", "", err.Error())
+		finish("failed", "", "", err.Error())
 		return
 	}
 	// Wait for the Freebuff TUI input prompt to become ready (up to 8s) so early keystrokes aren't dropped.
@@ -1258,15 +1280,15 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 		select {
 		case <-time.After(450 * time.Millisecond):
 		case <-ctx.Done():
-			finish("cancelled", "", "")
+			finish("cancelled", "", "", "")
 			return
 		}
 	case <-time.After(8 * time.Second):
 	case <-p.done:
-		finish("failed", "", "Freebuff exited before becoming ready.")
+		finish("failed", "", "", "Freebuff exited before becoming ready.")
 		return
 	case <-ctx.Done():
-		finish("cancelled", "", "")
+		finish("cancelled", "", "", "")
 		return
 	}
 
@@ -1294,13 +1316,34 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 	}
 	p.writeMu.Unlock()
 	if werr != nil {
-		finish("failed", "", "PTY write failed: "+werr.Error())
+		finish("failed", "", "", "PTY write failed: "+werr.Error())
 		return
 	}
 
-	// Poll chat-messages.json for streaming deltas, live tool blocks & completion.
-	lastEmitted := ""
-	emittedTools := map[string]string{}
+	// Poll chat-messages.json for streaming deltas/replacements, live tool blocks, reasoning & completion.
+	lastText := ""
+	lastThought := ""
+	emitText := func(txt, thought string) {
+		nowTs := time.Now().UnixMilli()
+		m.evMu.Lock()
+		if thought != lastThought {
+			if strings.HasPrefix(thought, lastThought) {
+				m.emitSessionEventLocked(sid, turnID, "thought.delta", nowTs, map[string]interface{}{"delta": thought[len(lastThought):]})
+			} else {
+				m.emitSessionEventLocked(sid, turnID, "thought.replace", nowTs, map[string]interface{}{"text": thought})
+			}
+			lastThought = thought
+		}
+		if txt != lastText {
+			if strings.HasPrefix(txt, lastText) {
+				m.emitSessionEventLocked(sid, turnID, "text.delta", nowTs, map[string]interface{}{"delta": txt[len(lastText):]})
+			} else {
+				m.emitSessionEventLocked(sid, turnID, "text.replace", nowTs, map[string]interface{}{"text": txt})
+			}
+			lastText = txt
+		}
+		m.evMu.Unlock()
+	}
 	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	timeout := time.NewTimer(6 * time.Minute)
@@ -1309,28 +1352,24 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 	for {
 		select {
 		case <-ctx.Done():
-			finish("cancelled", lastEmitted, "")
+			finish("cancelled", lastText, lastThought, "")
 			return
 		case <-p.done:
 			if chatDir != "" {
 				if msgs, err := readChatMessages(chatDir); err == nil && len(msgs) > baselineCount {
 					last := msgs[len(msgs)-1]
 					if last.Variant == "ai" && last.IsComplete {
-						txt := extractMsgText(last)
-						if len(txt) > len(lastEmitted) {
-							m.evMu.Lock()
-							m.emitSessionEventLocked(sid, turnID, "text.delta", time.Now().UnixMilli(), map[string]interface{}{"delta": txt[len(lastEmitted):]})
-							m.evMu.Unlock()
-						}
-						finish("completed", txt, "")
+						txt, thought := extractMsgParts(last)
+						emitText(txt, thought)
+						finish("completed", txt, thought, "")
 						return
 					}
 				}
 			}
-			finish("failed", lastEmitted, "Freebuff session exited before replying.")
+			finish("failed", lastText, lastThought, "Freebuff session exited before replying.")
 			return
 		case <-timeout.C:
-			finish("failed", lastEmitted, "Freebuff reply timed out.")
+			finish("failed", lastText, lastThought, "Freebuff reply timed out.")
 			return
 		case <-ticker.C:
 			m.mu.Lock()
@@ -1341,7 +1380,7 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 				if expMsg == "" {
 					expMsg = "Freebuff session expired — tap Sign in to log in again."
 				}
-				finish("failed", lastEmitted, expMsg)
+				finish("failed", lastText, lastThought, expMsg)
 				return
 			}
 			if chatDir == "" {
@@ -1374,11 +1413,11 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 					}
 					title, kind, status := describeFreebuffTool(blk, msgs[i].IsComplete)
 					outText := truncateToolOutput(blk.Output)
-					sig := status + "|" + title + "|" + strconv.Itoa(len(outText))
-					if emittedTools[callID] == sig {
+					prev, seen := emittedTools[callID]
+					if seen && prev.status == status && prev.title == title && len(prev.out) == len(outText) {
 						continue
 					}
-					emittedTools[callID] = sig
+					emittedTools[callID] = emittedTool{status: status, title: title, kind: kind, out: outText}
 					m.evMu.Lock()
 					m.emitSessionEventLocked(sid, turnID, "tool.update", time.Now().UnixMilli(), map[string]interface{}{
 						"toolCallId": callID,
@@ -1403,16 +1442,10 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 						attention.Default().SetStep(attention.Freebuff, sid, stepKind, title)
 					}
 				}
-				txt := extractMsgText(msgs[i])
-				if len(txt) > len(lastEmitted) && strings.HasPrefix(txt, lastEmitted) {
-					delta := txt[len(lastEmitted):]
-					lastEmitted = txt
-					m.evMu.Lock()
-					m.emitSessionEventLocked(sid, turnID, "text.delta", time.Now().UnixMilli(), map[string]interface{}{"delta": delta})
-					m.evMu.Unlock()
-				}
+				txt, thought := extractMsgParts(msgs[i])
+				emitText(txt, thought)
 				if msgs[i].IsComplete {
-					finish("completed", txt, "")
+					finish("completed", txt, thought, "")
 					return
 				}
 				break
@@ -1421,20 +1454,35 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 	}
 }
 
-func extractMsgText(msg freebuffChatMsg) string {
-	var sb strings.Builder
+func isReasoningBlock(blk freebuffChatBlock) bool {
+	tt := strings.ToLower(strings.TrimSpace(blk.TextType))
+	return tt == "reasoning" || tt == "thinking" || tt == "thought"
+}
+
+func extractMsgParts(msg freebuffChatMsg) (content, thought string) {
+	var csb, tsb strings.Builder
 	if msg.Content != "" {
-		sb.WriteString(msg.Content)
+		csb.WriteString(msg.Content)
 	}
 	for _, blk := range msg.Blocks {
-		if blk.Type == "text" && blk.Content != "" && blk.Content != msg.Content {
-			if sb.Len() > 0 {
-				sb.WriteString("\n\n")
+		if blk.Type != "text" || blk.Content == "" {
+			continue
+		}
+		if isReasoningBlock(blk) {
+			if tsb.Len() > 0 {
+				tsb.WriteString("\n\n")
 			}
-			sb.WriteString(blk.Content)
+			tsb.WriteString(blk.Content)
+			continue
+		}
+		if blk.Content != msg.Content {
+			if csb.Len() > 0 {
+				csb.WriteString("\n\n")
+			}
+			csb.WriteString(blk.Content)
 		}
 	}
-	return sb.String()
+	return csb.String(), tsb.String()
 }
 
 func (m *Manager) hasTrustedMCPConfig(ws string) bool {

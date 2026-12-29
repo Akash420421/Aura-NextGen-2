@@ -228,7 +228,7 @@ object JarvisTasks {
                 }
                 id
             }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> error("${agent.name} tasks are not supported yet")
+            AgentKind.FREEBUFF, AgentKind.KILO -> error("${agent.name} tasks are not supported yet")
             AgentKind.CODEX -> {
                 val b = newCodexBackend()
                 if (b.state.value.isBlocking) b.refreshStatus()
@@ -414,7 +414,7 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> {
+            AgentKind.FREEBUFF, AgentKind.KILO -> {
                 vm.cliBackendOf(t.agent)?.sendMessage(outgoing)
             }
             AgentKind.API_KEY -> {
@@ -446,7 +446,7 @@ object JarvisTasks {
             AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.ZCODE -> (zcodeBackends[t.id] ?: vm.zcodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> vm.cliBackendOf(t.agent)?.stopStreaming()
+            AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(t.agent)?.stopStreaming()
             AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
@@ -485,7 +485,7 @@ object JarvisTasks {
             AgentKind.CODEX -> codexBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.DSH -> dshBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.ZCODE -> zcodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> vm.cliBackendOf(t.agent)?.messages?.value.orEmpty()
+            AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(t.agent)?.messages?.value.orEmpty()
             AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
@@ -606,7 +606,7 @@ object JarvisTasks {
         AgentKind.ZCODE -> zcodeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.zcodeBackend.isCurrentChatActivelyRunning.value) ||
             vm.zcodeBackend.conversations.value.any { it.id == t.id && it.isRunning }
-        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO ->
+        AgentKind.FREEBUFF, AgentKind.KILO ->
             vm.cliBackendOf(t.agent)?.conversations?.value?.any { it.id == t.id && it.isRunning } == true
         AgentKind.CLAUDE -> claudeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.claudeBackend.isCurrentChatActivelyRunning.value)
@@ -713,7 +713,7 @@ object JarvisTasks {
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "ZCode failed" }
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> {
+            AgentKind.FREEBUFF, AgentKind.KILO -> {
                 val b = vm.cliBackendOf(t.agent)
                 running = b?.isStreaming?.value == true
                 needsApproval = b?.pendingApprovals?.value?.isNotEmpty() == true

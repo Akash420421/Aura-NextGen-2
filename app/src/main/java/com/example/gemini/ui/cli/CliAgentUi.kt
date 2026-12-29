@@ -340,6 +340,10 @@ fun CliAgentSettingsScreen(backend: CliAgentChatBackend) {
                 if (!status?.binary.isNullOrBlank()) {
                     Text("Binary: ${status?.binary}", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
+                val mcpCount = status?.mcp_count ?: 0
+                if (mcpCount > 0) {
+                    Text("Aura MCP servers: $mcpCount synced", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (!status?.error.isNullOrBlank()) {
                     Text(status!!.error, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 }

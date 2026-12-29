@@ -58,7 +58,6 @@ Flags:
   --dsh-bin <path>          Custom DeepSeek Harness dsh executable (default: the app-installed one in ~/.local/share/dsh)
   --zcode-bin <path>        Custom path to the ZCode CLI or zcode.cjs (default: ~/.local/share/zcode/current/zcode.cjs)
   --freebuff-bin <path>     Custom path to the Freebuff CLI wrapper (default: ~/.local/bin/freebuff)
-  --qwen-bin <path>         Custom path to the Qwen Code CLI (default: ~/.local/bin/qwen)
   --kilo-bin <path>         Custom path to the Kilo CLI (default: ~/.local/bin/kilo)
   -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
   --show-token              Print the full token in the banner even when the output is not a terminal
@@ -76,7 +75,6 @@ Flags:
   --no-dsh                  Disable DeepSeek Harness (no /api/dsh endpoints, never runs dsh)
   --no-zcode                Disable ZCode (no /api/zcode endpoints, never runs zcode)
   --no-freebuff             Disable Freebuff (no /api/freebuff endpoints, never runs freebuff)
-  --no-qwen                 Disable Qwen Code (no /api/qwen endpoints, never runs qwen)
   --no-kilo                 Disable Kilo (no /api/kilo endpoints, never runs kilo)
   --no-agy-patch            Never patch the agy binary (desktop): the hub keeps the standard x-codeium-csrf-token header
   --agy-data-dir <name>     agy history folder under ~/.gemini (default antigravity-cli; antigravity, antigravity-ide)
@@ -180,8 +178,6 @@ func main() {
 	var noZcode bool
 	var customFreebuffBin string
 	var noFreebuff bool
-	var customQwenBin string
-	var noQwen bool
 	var customKiloBin string
 	var noKilo bool
 	var noAgyPatch bool
@@ -275,15 +271,6 @@ func main() {
 			}
 		case arg == "--no-freebuff":
 			noFreebuff = true
-		case strings.HasPrefix(arg, "--qwen-bin="):
-			customQwenBin = strings.TrimPrefix(arg, "--qwen-bin=")
-		case arg == "--qwen-bin":
-			if i+1 < len(os.Args) {
-				customQwenBin = os.Args[i+1]
-				i++
-			}
-		case arg == "--no-qwen":
-			noQwen = true
 		case strings.HasPrefix(arg, "--kilo-bin="):
 			customKiloBin = strings.TrimPrefix(arg, "--kilo-bin=")
 		case arg == "--kilo-bin":
@@ -450,7 +437,7 @@ func main() {
 	}
 	for name, off := range map[string]bool{
 		"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex,
-		"dsh": noDsh, "zcode": noZcode, "freebuff": noFreebuff, "qwen": noQwen, "kilo": noKilo,
+		"dsh": noDsh, "zcode": noZcode, "freebuff": noFreebuff, "kilo": noKilo,
 	} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
@@ -537,19 +524,6 @@ func main() {
 		mux.Handle("/api/freebuff/", freebuffMgr)
 	}
 
-	// Qwen Code: ACP v1 stdio agent (`qwen --acp`)
-	var qwenMgr *acpagent.Manager
-	if noQwen {
-		mux.HandleFunc("/api/qwen/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Qwen Code is turned off in the app"}`))
-		})
-	} else {
-		qwenMgr = acpagent.NewManager(acpagent.QwenSpec(), cfg.HomeDir, cfg.WorkspaceDir, customQwenBin)
-		mux.Handle("/api/qwen/", qwenMgr)
-	}
-
 	// Kilo: ACP v1 stdio agent (`kilo acp`)
 	var kiloMgr *acpagent.Manager
 	if noKilo {
@@ -585,9 +559,6 @@ func main() {
 	}
 	if freebuffMgr != nil {
 		attn.Handle(attention.Freebuff, freebuffMgr.AnswerAttention)
-	}
-	if qwenMgr != nil {
-		attn.Handle(attention.Qwen, qwenMgr.AnswerAttention)
 	}
 	if kiloMgr != nil {
 		attn.Handle(attention.Kilo, kiloMgr.AnswerAttention)
@@ -1014,9 +985,6 @@ func main() {
 	}
 	if freebuffMgr != nil {
 		freebuffMgr.StopAll()
-	}
-	if qwenMgr != nil {
-		qwenMgr.StopAll()
 	}
 	if kiloMgr != nil {
 		kiloMgr.StopAll()

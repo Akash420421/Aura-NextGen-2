@@ -49,3 +49,26 @@ func TestListAndReadFreebuffChats(t *testing.T) {
 		t.Fatalf("unexpected assistant msg: %+v", stored[1])
 	}
 }
+
+func TestExtractMsgPartsSeparatesReasoning(t *testing.T) {
+	msg := freebuffChatMsg{
+		Variant: "ai",
+		Blocks: []freebuffChatBlock{
+			{Type: "text", TextType: "reasoning", Content: "Let me think step by step."},
+			{Type: "tool", ToolCallID: "tc1", ToolName: "run_terminal_command"},
+			{Type: "text", TextType: "text", Content: "Final answer: 42."},
+		},
+		IsComplete: true,
+	}
+	content, thought := extractMsgParts(msg)
+	if content != "Final answer: 42." {
+		t.Fatalf("expected clean content without reasoning, got %q", content)
+	}
+	if thought != "Let me think step by step." {
+		t.Fatalf("expected reasoning in thought, got %q", thought)
+	}
+	stored := toStoredMessages([]freebuffChatMsg{msg}, "deepseek/deepseek-v4.1-flash")
+	if stored[0].Content != "Final answer: 42." || stored[0].Thought != "Let me think step by step." || len(stored[0].Tools) != 1 {
+		t.Fatalf("unexpected stored reasoning split: %+v", stored[0])
+	}
+}

@@ -50,9 +50,6 @@ val DirectApiAccent = Color(0xFFEA580C)
 /** Freebuff's color across the app. */
 val FreebuffAccent = Color(0xFF16A34A)
 
-/** Qwen Code's color across the app. */
-val QwenAccent = Color(0xFF6366F1)
-
 /** Kilo's color across the app. */
 val KiloAccent = Color(0xFFF59E0B)
 
@@ -66,7 +63,6 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
     AgentKind.FREEBUFF -> "Freebuff"
-    AgentKind.QWEN -> "Qwen"
     AgentKind.KILO -> "Kilo"
 }
 
@@ -79,7 +75,6 @@ fun AgentKind.accent(): Color = when (this) {
     AgentKind.ZCODE -> ZcodeAccent
     AgentKind.API_KEY -> DirectApiAccent
     AgentKind.FREEBUFF -> FreebuffAccent
-    AgentKind.QWEN -> QwenAccent
     AgentKind.KILO -> KiloAccent
 }
 

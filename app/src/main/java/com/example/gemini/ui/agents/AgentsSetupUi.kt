@@ -814,7 +814,6 @@ fun AgentsSettingsPage(
             AgentKind.CODEX to "Intelligent",
             AgentKind.OPENCODE to "Aura Free",
             AgentKind.FREEBUFF to "Freebuff",
-            AgentKind.QWEN to "Qwen Code",
             AgentKind.KILO to "Kilo",
             AgentKind.API_KEY to "API key",
             AgentKind.DSH to "API IDE",

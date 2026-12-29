@@ -140,7 +140,6 @@ object AttentionHub {
         "dsh" -> AgentKind.DSH
         "zcode" -> AgentKind.ZCODE
         "freebuff" -> AgentKind.FREEBUFF
-        "qwen" -> AgentKind.QWEN
         "kilo" -> AgentKind.KILO
         else -> null
     }
@@ -152,7 +151,6 @@ object AttentionHub {
         AgentKind.DSH -> "dsh"
         AgentKind.ZCODE -> "zcode"
         AgentKind.FREEBUFF -> "freebuff"
-        AgentKind.QWEN -> "qwen"
         AgentKind.KILO -> "kilo"
         else -> ""
     }
