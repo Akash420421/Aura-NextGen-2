@@ -266,17 +266,19 @@ func KiloSpec() Spec {
 	}
 
 	return Spec{
-		ID:              "kilo",
-		DisplayName:     "Kilo",
-		AttentionAgent:  attention.Kilo,
-		Args:            []string{"acp"},
-		InitTimeout:     90 * time.Second,
-		SupportsOAuth:   true,
-		AuthMethodID:    "kilo-login",
-		AllowAnonymous:  true,
-		ProviderPresets: presets,
-		LoginHint:       "Try Kilo device login or connect a free provider key (OpenRouter :free, Gemini AI Studio, Groq, or Kilo token).",
-		InstallHint:     "Kilo binary not found (~/.local/bin/kilo).",
+		ID:               "kilo",
+		DisplayName:      "Kilo",
+		AttentionAgent:   attention.Kilo,
+		Args:             []string{"acp"},
+		InitTimeout:      90 * time.Second,
+		SupportsOAuth:    true,
+		AuthMethodID:     "kilo-login",
+		AllowAnonymous:   true,
+		PreferFreeModels: true,
+		DefaultFreeModel: "kilo/kilo-auto/free",
+		ProviderPresets:  presets,
+		LoginHint:        "Try Kilo device login or connect a free provider key (OpenRouter :free, Gemini AI Studio, Groq, or Kilo token).",
+		InstallHint:      "Kilo binary not found (~/.local/bin/kilo).",
 		DefaultModes: []ModeInfo{
 			{ID: "code", Name: "Code", Description: "Default coding mode with tool permissions"},
 			{ID: "ask", Name: "Ask", Description: "Read-only answers without editing files"},
@@ -366,6 +368,9 @@ func KiloSpec() Spec {
 				return "", ""
 			}
 			m, _ := c["model"].(string)
+			if m == "kilo-auto/free" {
+				m = "kilo/kilo-auto/free"
+			}
 			p, _, _ := strings.Cut(m, "/")
 			return p, m
 		},
@@ -524,29 +529,41 @@ func KiloSpec() Spec {
 			fullModel := model
 			if !strings.Contains(fullModel, "/") {
 				fullModel = prov + "/" + model
+			} else if prov == "kilo" && fullModel == "kilo-auto/free" {
+				fullModel = "kilo/kilo-auto/free"
 			}
 			cfg["model"] = fullModel
-			provsMap, _ := cfg["provider"].(map[string]interface{})
-			if provsMap == nil {
-				provsMap = map[string]interface{}{}
+			// Do not write a partial keyless `provider.kilo` entry that shadows Kilo's logged-in account provider.
+			if key == "" && prov == "kilo" {
+				if provsMap, ok := cfg["provider"].(map[string]interface{}); ok {
+					delete(provsMap, "kilo")
+					if len(provsMap) == 0 {
+						delete(cfg, "provider")
+					}
+				}
+			} else {
+				provsMap, _ := cfg["provider"].(map[string]interface{})
+				if provsMap == nil {
+					provsMap = map[string]interface{}{}
+				}
+				pEntry := map[string]interface{}{
+					"models": map[string]interface{}{
+						model: map[string]interface{}{"name": model},
+					},
+				}
+				opts := map[string]interface{}{}
+				if baseURL != "" {
+					opts["baseURL"] = baseURL
+				}
+				if key != "" {
+					opts["apiKey"] = key
+				}
+				if len(opts) > 0 {
+					pEntry["options"] = opts
+				}
+				provsMap[prov] = pEntry
+				cfg["provider"] = provsMap
 			}
-			pEntry := map[string]interface{}{
-				"models": map[string]interface{}{
-					model: map[string]interface{}{"name": model},
-				},
-			}
-			opts := map[string]interface{}{}
-			if baseURL != "" {
-				opts["baseURL"] = baseURL
-			}
-			if key != "" {
-				opts["apiKey"] = key
-			}
-			if len(opts) > 0 {
-				pEntry["options"] = opts
-			}
-			provsMap[prov] = pEntry
-			cfg["provider"] = provsMap
 			cb, _ := json.MarshalIndent(cfg, "", "  ")
 			if err := os.WriteFile(cfgPath, cb, 0600); err != nil {
 				return AuthState{Success: false, Status: "error", Error: err.Error()}
@@ -577,12 +594,43 @@ func GooseSpec() Spec {
 	presets := []ProviderPreset{
 		{
 			ID:           "google",
-			Name:         "Google Gemini (Free tier)",
+			Name:         "Google Gemini (Free, no card)",
 			DefaultModel: "gemini-2.5-flash",
 			Models:       []string{"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"},
 			NeedsKey:     true,
-			FreeNote:     "Free API key from Google AI Studio.",
+			FreeNote:     "100% free API key from Google AI Studio (no card required).",
 			DocsURL:      "https://aistudio.google.com/apikey",
+		},
+		{
+			ID:           "groq",
+			Name:         "Groq (Free, no card)",
+			DefaultModel: "llama-3.3-70b-versatile",
+			Models:       []string{"llama-3.3-70b-versatile", "qwen/qwen3-32b"},
+			NeedsKey:     true,
+			FreeNote:     "Fast free tier key from Groq (no card required).",
+			DocsURL:      "https://console.groq.com/keys",
+		},
+		{
+			ID:           "openrouter",
+			Name:         "OpenRouter (:free, no card)",
+			DefaultModel: "qwen/qwen3-coder:free",
+			Models: []string{
+				"qwen/qwen3-coder:free",
+				"meta-llama/llama-3.3-70b-instruct:free",
+				"deepseek/deepseek-chat:free",
+			},
+			NeedsKey: true,
+			FreeNote: "Use an OpenRouter key with :free models (no card required).",
+			DocsURL:  "https://openrouter.ai/keys",
+		},
+		{
+			ID:           "ollama",
+			Name:         "Ollama (Local)",
+			BaseURL:      "http://127.0.0.1:11434",
+			DefaultModel: "qwen2.5-coder:7b",
+			Models:       []string{"qwen2.5-coder:7b", "llama3.2:3b"},
+			NeedsKey:     false,
+			FreeNote:     "No key needed — connects to a running local Ollama server.",
 		},
 		{
 			ID:           "opencode_zen",
@@ -593,43 +641,12 @@ func GooseSpec() Spec {
 			FreeNote:     "Requires an OPENCODE_API_KEY.",
 		},
 		{
-			ID:           "openrouter",
-			Name:         "OpenRouter (Free models)",
-			DefaultModel: "deepseek/deepseek-chat:free",
-			Models: []string{
-				"deepseek/deepseek-chat:free",
-				"qwen/qwen3-coder:free",
-				"meta-llama/llama-3.3-70b-instruct:free",
-			},
-			NeedsKey: true,
-			FreeNote: "Use an OpenRouter key with :free models.",
-			DocsURL:  "https://openrouter.ai/keys",
-		},
-		{
-			ID:           "groq",
-			Name:         "Groq (Free tier)",
-			DefaultModel: "llama-3.3-70b-versatile",
-			Models:       []string{"llama-3.3-70b-versatile", "qwen/qwen3-32b"},
-			NeedsKey:     true,
-			FreeNote:     "Free tier key from Groq.",
-			DocsURL:      "https://console.groq.com/keys",
-		},
-		{
 			ID:           "huggingface",
-			Name:         "Hugging Face",
-			DefaultModel: "Qwen/Qwen2.5-Coder-32B-Instruct",
+			Name:         "Hugging Face (Card required)",
+			DefaultModel: "Qwen/Qwen3-Coder-Next",
 			NeedsKey:     true,
-			FreeNote:     "Free Hugging Face token (HF_TOKEN).",
+			FreeNote:     "HF Inference Providers return HTTP 402 without a verified billing card. Prefer Google AI Studio, Groq, or OpenRouter :free.",
 			DocsURL:      "https://huggingface.co/settings/tokens",
-		},
-		{
-			ID:           "ollama",
-			Name:         "Ollama (Local)",
-			BaseURL:      "http://127.0.0.1:11434",
-			DefaultModel: "qwen2.5-coder:7b",
-			Models:       []string{"qwen2.5-coder:7b", "llama3.2:3b"},
-			NeedsKey:     false,
-			FreeNote:     "No key needed — connects to a running local Ollama server.",
 		},
 		{
 			ID:           "openai",

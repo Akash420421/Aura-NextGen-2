@@ -26,6 +26,7 @@ import java.util.concurrent.TimeUnit
 
 val CliAgentJson = Json {
     ignoreUnknownKeys = true
+    coerceInputValues = true
     explicitNulls = false
     encodeDefaults = true
     isLenient = true

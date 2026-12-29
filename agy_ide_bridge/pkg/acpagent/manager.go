@@ -215,26 +215,28 @@ func (s *subscriber) writeLoop() {
 
 // Spec configures one ACP-backed coding agent.
 type Spec struct {
-	ID              string
-	DisplayName     string
-	AttentionAgent  string
-	Args            []string
-	InitTimeout     time.Duration
-	SupportsOAuth   bool
-	AuthMethodID    string
-	AllowAnonymous  bool
-	DefaultModes    []ModeInfo
-	DefaultModels   []ModelInfo
-	ProviderPresets []ProviderPreset
-	DefaultBins     func(homeDir, prefix string) []string
-	ExtraEnv        func(homeDir, prefix string) []string
-	CheckAuth       func(homeDir string) AuthState
-	StartLogin      func(ctx context.Context, m *Manager, req LoginRequest) AuthState
-	Logout          func(ctx context.Context, m *Manager) error
-	ReadConfigModel func(homeDir string) (provider, model string)
-	WriteModel      func(homeDir, modelID string) error
-	LoginHint       string
-	InstallHint     string
+	ID               string
+	DisplayName      string
+	AttentionAgent   string
+	Args             []string
+	InitTimeout      time.Duration
+	SupportsOAuth    bool
+	AuthMethodID     string
+	AllowAnonymous   bool
+	PreferFreeModels bool
+	DefaultFreeModel string
+	DefaultModes     []ModeInfo
+	DefaultModels    []ModelInfo
+	ProviderPresets  []ProviderPreset
+	DefaultBins      func(homeDir, prefix string) []string
+	ExtraEnv         func(homeDir, prefix string) []string
+	CheckAuth        func(homeDir string) AuthState
+	StartLogin       func(ctx context.Context, m *Manager, req LoginRequest) AuthState
+	Logout           func(ctx context.Context, m *Manager) error
+	ReadConfigModel  func(homeDir string) (provider, model string)
+	WriteModel       func(homeDir, modelID string) error
+	LoginHint        string
+	InstallHint      string
 }
 
 // Manager manages one ACP agent process, its sessions, transcripts, auth state, and WS stream.
@@ -264,12 +266,15 @@ type Manager struct {
 	reqCounter  int64
 	liveModels  []ModelInfo
 	liveModes   []ModeInfo
+	hasModelOpt bool
+	hasModeOpt  bool
 	curModel    string
 	curMode     string
 	activeTurn  map[string]*activeTurnState
 	attnBuf     map[string]string
 	loadedSess  map[string]bool
 	sessionCanc map[string]context.CancelFunc
+	aliasSess   map[string]string // real ACP sessionId -> stored Aura sessionId (after recovery)
 
 	authMu    sync.Mutex
 	loginFlow AuthState
@@ -309,6 +314,7 @@ func NewManager(spec Spec, homeDir, workspaceDir, binPath string) *Manager {
 		attnBuf:      map[string]string{},
 		loadedSess:   map[string]bool{},
 		sessionCanc:  map[string]context.CancelFunc{},
+		aliasSess:    map[string]string{},
 	}
 }
 
@@ -492,6 +498,9 @@ func (m *Manager) currentModel() string {
 	pm, _ := m.readPrefs()
 	if pm != "" {
 		return pm
+	}
+	if m.Spec.DefaultFreeModel != "" {
+		return m.Spec.DefaultFreeModel
 	}
 	if len(m.Spec.DefaultModels) > 0 {
 		return m.Spec.DefaultModels[0].ID
@@ -872,6 +881,11 @@ func (m *Manager) handleUpdate(gen int64, u acp.Update) {
 	if sid == "" {
 		return
 	}
+	m.evMu.Lock()
+	if mapped, ok := m.aliasSess[sid]; ok && mapped != "" {
+		sid = mapped
+	}
+	m.evMu.Unlock()
 	ts := time.Now().UnixMilli()
 
 	var evType string
@@ -1190,6 +1204,7 @@ func (m *Manager) parseNewSessionConfig(raw json.RawMessage) {
 		}
 		switch cat {
 		case "model":
+			m.hasModelOpt = true
 			if len(opt.Options) > 0 {
 				models := make([]ModelInfo, 0, len(opt.Options))
 				for _, o := range opt.Options {
@@ -1211,10 +1226,41 @@ func (m *Manager) parseNewSessionConfig(raw json.RawMessage) {
 					m.liveModels = models
 				}
 			}
-			if opt.CurrentValue != "" && opt.CurrentValue != "unknown/unknown" {
-				m.curModel = opt.CurrentValue
+			chosen := opt.CurrentValue
+			if m.Spec.PreferFreeModels && len(m.liveModels) > 0 {
+				pm, _ := m.readPrefs()
+				// Auto-pick a free model if current is missing, unknown, or paid and user hasn't picked a model.
+				curIsFree := false
+				for _, lm := range m.liveModels {
+					if lm.ID == chosen && lm.Free {
+						curIsFree = true
+						break
+					}
+				}
+				if !curIsFree && (pm == "" || pm == "unknown/unknown" || pm == m.Spec.DefaultFreeModel || strings.Contains(strings.ToLower(pm), "free")) {
+					if m.Spec.DefaultFreeModel != "" {
+						for _, lm := range m.liveModels {
+							if lm.ID == m.Spec.DefaultFreeModel {
+								chosen = lm.ID
+								break
+							}
+						}
+					}
+					if chosen == opt.CurrentValue || chosen == "" || chosen == "unknown/unknown" {
+						for _, lm := range m.liveModels {
+							if lm.Free {
+								chosen = lm.ID
+								break
+							}
+						}
+					}
+				}
+			}
+			if chosen != "" && chosen != "unknown/unknown" {
+				m.curModel = chosen
 			}
 		case "mode":
+			m.hasModeOpt = true
 			if len(opt.Options) > 0 {
 				modes := make([]ModeInfo, 0, len(opt.Options))
 				for _, o := range opt.Options {
@@ -1299,14 +1345,18 @@ func (m *Manager) createSession(ctx context.Context, workspaceDir, modelID, mode
 		effModel = m.currentModel()
 	}
 	if effModel != "" && effModel != "unknown/unknown" {
-		_, _ = c.SetSessionModel(ctx, res.SessionID, effModel)
+		if _, err := m.setSessionModel(ctx, c, res.SessionID, effModel); err != nil {
+			m.logf("new session set_model warning (%s): %v", effModel, err)
+		}
 	}
 	effMode := strings.TrimSpace(modeID)
 	if effMode == "" {
 		effMode = m.currentMode()
 	}
 	if effMode != "" {
-		_, _ = c.SetSessionMode(ctx, res.SessionID, effMode)
+		if _, err := m.setSessionMode(ctx, c, res.SessionID, effMode); err != nil {
+			m.logf("new session set_mode warning (%s): %v", effMode, err)
+		}
 	}
 
 	now := time.Now().UnixMilli()
@@ -1391,13 +1441,17 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case path == "/auth/logout" && r.Method == http.MethodPost:
 		m.handleAuthLogout(w, r)
 	case path == "/models" && r.Method == http.MethodGet:
+		presets := m.Spec.ProviderPresets
+		if presets == nil {
+			presets = []ProviderPreset{}
+		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{
 			"success": true,
 			"models":  m.availableModels(),
 			"modes":   m.availableModes(),
 			"model":   m.currentModel(),
 			"mode":    m.currentMode(),
-			"presets": m.Spec.ProviderPresets,
+			"presets": presets,
 		})
 	case path == "/model" && r.Method == http.MethodPost:
 		m.handleSetModel(w, r)
@@ -1434,20 +1488,72 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (m *Manager) setSessionModel(ctx context.Context, c *acp.Client, sid, modelID string) (json.RawMessage, error) {
+	m.evMu.Lock()
+	preferCfg := m.hasModelOpt
+	m.evMu.Unlock()
+	if preferCfg {
+		if res, err := c.SetSessionConfigOption(ctx, sid, "model", modelID); err == nil {
+			return res, nil
+		}
+		return c.SetSessionModel(ctx, sid, modelID)
+	}
+	res, err := c.SetSessionModel(ctx, sid, modelID)
+	if err != nil && strings.Contains(err.Error(), "-32601") {
+		return c.SetSessionConfigOption(ctx, sid, "model", modelID)
+	}
+	return res, err
+}
+
+func (m *Manager) setSessionMode(ctx context.Context, c *acp.Client, sid, modeID string) (json.RawMessage, error) {
+	m.evMu.Lock()
+	preferCfg := m.hasModeOpt
+	m.evMu.Unlock()
+	if preferCfg {
+		if res, err := c.SetSessionConfigOption(ctx, sid, "mode", modeID); err == nil {
+			return res, nil
+		}
+		return c.SetSessionMode(ctx, sid, modeID)
+	}
+	res, err := c.SetSessionMode(ctx, sid, modeID)
+	if err != nil && strings.Contains(err.Error(), "-32601") {
+		return c.SetSessionConfigOption(ctx, sid, "mode", modeID)
+	}
+	return res, err
+}
+
 func (m *Manager) availableModels() []ModelInfo {
 	m.evMu.Lock()
 	live := append([]ModelInfo(nil), m.liveModels...)
 	m.evMu.Unlock()
+	source := live
+	if len(source) == 0 {
+		source = m.Spec.DefaultModels
+	}
 	seen := map[string]bool{}
-	out := []ModelInfo{}
-	for _, x := range append(live, m.Spec.DefaultModels...) {
+	out := make([]ModelInfo, 0, len(source))
+	for _, x := range source {
 		if x.ID == "" || seen[x.ID] {
 			continue
 		}
 		seen[x.ID] = true
 		out = append(out, x)
 	}
-	if cur := m.currentModel(); cur != "" && !seen[cur] && cur != "unknown/unknown" {
+	// Put preferred free model first, then remaining free models, then paid models.
+	defFree := m.Spec.DefaultFreeModel
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].ID == defFree && out[j].ID != defFree {
+			return true
+		}
+		if out[j].ID == defFree && out[i].ID != defFree {
+			return false
+		}
+		if out[i].Free != out[j].Free {
+			return out[i].Free
+		}
+		return false
+	})
+	if cur := m.currentModel(); cur != "" && !seen[cur] && cur != "unknown/unknown" && len(live) == 0 {
 		out = append([]ModelInfo{{ID: cur, DisplayName: cur, Description: "Configured model"}}, out...)
 	}
 	return out
@@ -1481,6 +1587,10 @@ func (m *Manager) authStatus() AuthState {
 
 func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 	bin, err := m.ResolveBinary()
+	presets := m.Spec.ProviderPresets
+	if presets == nil {
+		presets = []ProviderPreset{}
+	}
 	resp := map[string]interface{}{
 		"success":          true,
 		"agent":            m.Spec.ID,
@@ -1488,7 +1598,7 @@ func (m *Manager) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"workspace_dir":    m.effectiveWorkspace(""),
 		"supports_oauth":   m.Spec.SupportsOAuth,
 		"allow_anonymous":  m.Spec.AllowAnonymous,
-		"provider_presets": m.Spec.ProviderPresets,
+		"provider_presets": presets,
 		"login_hint":       m.Spec.LoginHint,
 		"models":           m.availableModels(),
 		"modes":            m.availableModes(),
@@ -1552,6 +1662,16 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 
 	st := m.Spec.StartLogin(r.Context(), m, req)
 	st.Success = st.Status != "error"
+	if st.Success && st.SignedIn && strings.TrimSpace(req.Provider) != "" {
+		m.evMu.Lock()
+		m.liveModels = nil
+		m.hasModelOpt = false
+		m.hasModeOpt = false
+		m.curModel = strings.TrimSpace(st.Model)
+		m.evMu.Unlock()
+		_, curMode := m.readPrefs()
+		m.writePrefs(strings.TrimSpace(st.Model), curMode)
+	}
 	m.authMu.Lock()
 	if st.Status != "" {
 		m.loginFlow = st
@@ -1620,7 +1740,7 @@ func (m *Manager) handleSetModel(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		if c != nil && c.Running() {
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			_, err := c.SetSessionModel(ctx, body.SessionID, mid)
+			_, err := m.setSessionModel(ctx, c, body.SessionID, mid)
 			cancel()
 			if err != nil {
 				m.logf("set_model warning: %v", err)
@@ -1651,7 +1771,7 @@ func (m *Manager) handleSetMode(w http.ResponseWriter, r *http.Request) {
 		m.mu.Unlock()
 		if c != nil && c.Running() {
 			ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
-			_, err := c.SetSessionMode(ctx, body.SessionID, mode)
+			_, err := m.setSessionMode(ctx, c, body.SessionID, mode)
 			cancel()
 			if err != nil {
 				m.logf("set_mode warning: %v", err)
@@ -1858,21 +1978,72 @@ func (m *Manager) runPromptTurn(
 		finish("failed", err.Error())
 		return
 	}
-	if modelOverride != "" && modelOverride != "unknown/unknown" {
-		_, _ = c.SetSessionModel(ctx, sid, modelOverride)
+	effModel := strings.TrimSpace(modelOverride)
+	if effModel == "" {
+		effModel = strings.TrimSpace(sf.Session.ModelID)
 	}
-	if modeOverride != "" {
-		_, _ = c.SetSessionMode(ctx, sid, modeOverride)
+	if effModel == "" {
+		effModel = m.currentModel()
+	}
+	if effModel != "" && effModel != "unknown/unknown" {
+		if _, err := m.setSessionModel(ctx, c, sid, effModel); err != nil {
+			m.logf("prompt set_model warning (%s): %v", effModel, err)
+		}
+	}
+	effMode := strings.TrimSpace(modeOverride)
+	if effMode == "" {
+		effMode = strings.TrimSpace(sf.Session.ModeID)
+	}
+	if effMode == "" {
+		effMode = m.currentMode()
+	}
+	if effMode != "" {
+		if _, err := m.setSessionMode(ctx, c, sid, effMode); err != nil {
+			m.logf("prompt set_mode warning (%s): %v", effMode, err)
+		}
 	}
 	promptCtx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
 	res, err := c.Prompt(promptCtx, sid, []acp.ContentBlock{acp.TextBlock(text)})
+	// Recover once if the ACP server dropped or never persisted this session ID.
+	if err != nil && strings.Contains(strings.ToLower(err.Error()), "session not found") {
+		m.evMu.Lock()
+		delete(m.loadedSess, sid)
+		m.evMu.Unlock()
+		if raw, nerr := c.Call(promptCtx, "session/new", map[string]interface{}{
+			"cwd":        m.effectiveWorkspace(firstNonEmpty(wsOverride, sf.Session.WorkspaceDir)),
+			"mcpServers": []acp.MCPServer{},
+		}); nerr == nil {
+			var nr struct {
+				SessionID string `json:"sessionId"`
+			}
+			if json.Unmarshal(raw, &nr) == nil && nr.SessionID != "" {
+				m.evMu.Lock()
+				m.aliasSess[nr.SessionID] = sid
+				m.loadedSess[nr.SessionID] = true
+				m.evMu.Unlock()
+				m.parseNewSessionConfig(raw)
+				if effModel != "" && effModel != "unknown/unknown" {
+					_, _ = m.setSessionModel(promptCtx, c, nr.SessionID, effModel)
+				}
+				if effMode != "" {
+					_, _ = m.setSessionMode(promptCtx, c, nr.SessionID, effMode)
+				}
+				res, err = c.Prompt(promptCtx, nr.SessionID, []acp.ContentBlock{acp.TextBlock(text)})
+			}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			finish("cancelled", "")
 			return
 		}
-		finish("failed", err.Error())
+		errMsg := err.Error()
+		lowErr := strings.ToLower(errMsg)
+		if strings.Contains(lowErr, "credits_exhausted") || (strings.Contains(errMsg, "402") && (strings.Contains(lowErr, "credit") || strings.Contains(lowErr, "huggingface") || strings.Contains(lowErr, "billing"))) {
+			errMsg += " — Switch Goose to a free no-card key (Google Gemini AI Studio, Groq, or OpenRouter :free) in Settings → Agents → Goose."
+		}
+		finish("failed", errMsg)
 		return
 	}
 	stop := "completed"

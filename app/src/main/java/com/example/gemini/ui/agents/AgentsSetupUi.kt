@@ -792,6 +792,7 @@ fun AgentsSettingsPage(
     onOpenAgentMemory: (() -> Unit)? = null,
     onOpenAgentSettings: () -> Unit = {},
     onNavigate: (SettingsSection) -> Unit = {},
+    onOpenAgent: ((AgentConfigRow) -> Unit)? = null,
     agentStatuses: List<AgentConfigRow> = emptyList()
 ) {
     val context = LocalContext.current
@@ -812,6 +813,10 @@ fun AgentsSettingsPage(
             AgentKind.AGY to "Expert",
             AgentKind.CODEX to "Intelligent",
             AgentKind.OPENCODE to "Aura Free",
+            AgentKind.FREEBUFF to "Freebuff",
+            AgentKind.QWEN to "Qwen Code",
+            AgentKind.KILO to "Kilo",
+            AgentKind.GOOSE to "Goose",
             AgentKind.API_KEY to "API key",
             AgentKind.DSH to "API IDE",
             AgentKind.CLAUDE to "Legacy"
@@ -918,7 +923,9 @@ fun AgentsSettingsPage(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clickable { onNavigate(row.section) }
+                                    .clickable {
+                                        if (onOpenAgent != null) onOpenAgent(row) else onNavigate(row.section)
+                                    }
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {

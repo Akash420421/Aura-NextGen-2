@@ -883,6 +883,15 @@ func (c *Client) SetSessionModel(ctx context.Context, sessionID, modelID string)
 	})
 }
 
+// SetSessionConfigOption requests a config option change (e.g. model/mode on ACP agents like Goose & Kilo).
+func (c *Client) SetSessionConfigOption(ctx context.Context, sessionID, configID, value string) (json.RawMessage, error) {
+	return c.request(ctx, "session/set_config_option", map[string]interface{}{
+		"sessionId": sessionID,
+		"configId":  configID,
+		"value":     value,
+	})
+}
+
 // Close closes stdin, gives the agent a short grace period, then kills it.
 func (c *Client) Close() error {
 	var err error

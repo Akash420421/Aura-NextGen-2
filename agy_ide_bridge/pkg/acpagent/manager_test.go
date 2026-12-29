@@ -29,6 +29,9 @@ func TestStatusAndAuthEndpoints(t *testing.T) {
 	if st["installed"] != false {
 		t.Fatalf("expected installed=false, got %v", st["installed"])
 	}
+	if _, ok := st["provider_presets"].([]interface{}); !ok {
+		t.Fatalf("expected provider_presets JSON array (not null), got %T (%v)", st["provider_presets"], st["provider_presets"])
+	}
 
 	// Qwen OAuth creds detected
 	qdir := filepath.Join(home, ".qwen")
@@ -76,5 +79,27 @@ func TestStatusAndAuthEndpoints(t *testing.T) {
 	}
 	if !km.authStatus().SignedIn {
 		t.Fatalf("expected kilo authStatus signed in after save")
+	}
+
+	// Kilo PreferFreeModels selects kilo/kilo-auto/free over a paid default model from session/new configOptions.
+	kmFree := NewManager(KiloSpec(), t.TempDir(), t.TempDir(), "/nonexistent/kilo")
+	kmFree.parseNewSessionConfig([]byte(`{
+		"configOptions": [{
+			"id": "model",
+			"category": "model",
+			"currentValue": "kilo/google/gemini-3-pro-image",
+			"options": [
+				{"value": "kilo/google/gemini-3-pro-image", "name": "Gemini 3 Pro Image"},
+				{"value": "kilo/nvidia/nemotron-3.5-lightning:free", "name": "Nemotron Free"},
+				{"value": "kilo/kilo-auto/free", "name": "Kilo Auto Free"}
+			]
+		}]
+	}`))
+	if got := kmFree.currentModel(); got != "kilo/kilo-auto/free" {
+		t.Fatalf("expected auto-selected free model kilo/kilo-auto/free, got %q", got)
+	}
+	mods := kmFree.availableModels()
+	if len(mods) != 3 || mods[0].ID != "kilo/kilo-auto/free" {
+		t.Fatalf("expected kilo/kilo-auto/free sorted first in 3 live models, got %+v", mods)
 	}
 }

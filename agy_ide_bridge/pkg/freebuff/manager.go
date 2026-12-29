@@ -120,13 +120,16 @@ type freebuffChatMeta struct {
 }
 
 type ptyProc struct {
-	cmd       *exec.Cmd
-	master    *os.File
-	wsDir     string
-	chatID    string // Freebuff's ISO chat dir if known
-	startedAt time.Time
-	done      chan struct{}
-	writeMu   sync.Mutex
+	cmd        *exec.Cmd
+	master     *os.File
+	wsDir      string
+	chatID     string // Freebuff's ISO chat dir if known
+	startedAt  time.Time
+	credsMtime time.Time
+	readyCh    chan struct{}
+	readyOnce  sync.Once
+	done       chan struct{}
+	writeMu    sync.Mutex
 }
 
 // Manager manages the hidden Freebuff PTY session, transcript watcher, and login flow.
@@ -135,11 +138,11 @@ type Manager struct {
 	WorkspaceDir string
 	BinPath      string
 
-	mu       sync.Mutex
-	proc     *ptyProc
-	gen      int64
-	lastErr  string
-	logs     []string
+	mu          sync.Mutex
+	proc        *ptyProc
+	gen         int64
+	lastErr     string
+	logs        []string
 	curModel    string
 	curMode     string
 	authInvalid bool
@@ -438,14 +441,19 @@ func (m *Manager) stopProcLocked() {
 }
 
 func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
+	var curCredsMod time.Time
+	if fi, serr := os.Stat(m.credsPath()); serr == nil {
+		curCredsMod = fi.ModTime()
+	}
 	m.mu.Lock()
 	if m.proc != nil {
 		select {
 		case <-m.proc.done:
 			m.proc = nil
 		default:
-			// Reuse if same workspace and compatible continue ID.
-			if m.proc.wsDir == ws && (continueID == "" || m.proc.chatID == continueID) {
+			credsChanged := !curCredsMod.IsZero() && !curCredsMod.Equal(m.proc.credsMtime)
+			// Reuse if same workspace, compatible continue ID, and credentials haven't changed since launch.
+			if !credsChanged && m.proc.wsDir == ws && (continueID == "" || m.proc.chatID == continueID) {
 				p := m.proc
 				m.mu.Unlock()
 				return p, nil
@@ -476,12 +484,14 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 		return nil, err
 	}
 	p := &ptyProc{
-		cmd:       cmd,
-		master:    master,
-		wsDir:     ws,
-		chatID:    continueID,
-		startedAt: time.Now(),
-		done:      make(chan struct{}),
+		cmd:        cmd,
+		master:     master,
+		wsDir:      ws,
+		chatID:     continueID,
+		startedAt:  time.Now(),
+		credsMtime: curCredsMod,
+		readyCh:    make(chan struct{}),
+		done:       make(chan struct{}),
 	}
 	m.proc = p
 	m.gen++
@@ -503,6 +513,9 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 					tail = tail[len(tail)-2048:]
 				}
 				low := strings.ToLower(tail)
+				if strings.Contains(low, "enter a coding task") || strings.Contains(low, "add to the current task") || strings.Contains(low, "/model to change") || strings.Contains(low, "session active") {
+					p.readyOnce.Do(func() { close(p.readyCh) })
+				}
 				if strings.Contains(low, "appears to be invalid") || strings.Contains(low, "please log in again") || strings.Contains(low, "press enter to login") {
 					var credsMod time.Time
 					if fi, serr := os.Stat(m.credsPath()); serr == nil {
@@ -1087,6 +1100,7 @@ func (m *Manager) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 		m.mu.Lock()
 		m.authInvalid = false
 		m.authErrMsg = ""
+		m.stopProcLocked()
 		m.mu.Unlock()
 		st := m.authStatus()
 		m.authMu.Lock()
@@ -1197,23 +1211,44 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 		finish("failed", "", err.Error())
 		return
 	}
-	// Give the TUI a short moment to initialize on cold start.
-	if time.Since(p.startedAt) < 2800*time.Millisecond {
+	// Wait for the Freebuff TUI input prompt to become ready (up to 8s) so early keystrokes aren't dropped.
+	select {
+	case <-p.readyCh:
 		select {
-		case <-time.After(2800*time.Millisecond - time.Since(p.startedAt)):
+		case <-time.After(450 * time.Millisecond):
 		case <-ctx.Done():
 			finish("cancelled", "", "")
 			return
 		}
+	case <-time.After(8 * time.Second):
+	case <-p.done:
+		finish("failed", "", "Freebuff exited before becoming ready.")
+		return
+	case <-ctx.Done():
+		finish("cancelled", "", "")
+		return
 	}
 
-	// Send single-line sanitized prompt + carriage return to submit in the Freebuff TUI.
+	// Send single-line sanitized prompt in 512-byte chunks (avoid PTY line-buffer truncation on long Aura expansions).
 	cleanPrompt := strings.ReplaceAll(strings.TrimSpace(text), "\r\n", " ")
 	cleanPrompt = strings.ReplaceAll(cleanPrompt, "\n", " ")
 	p.writeMu.Lock()
-	_, werr := p.master.Write([]byte(cleanPrompt))
+	var werr error
+	data := []byte(cleanPrompt)
+	for off := 0; off < len(data); off += 512 {
+		end := off + 512
+		if end > len(data) {
+			end = len(data)
+		}
+		if _, werr = p.master.Write(data[off:end]); werr != nil {
+			break
+		}
+		if end < len(data) {
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
 	if werr == nil {
-		time.Sleep(150 * time.Millisecond)
+		time.Sleep(220 * time.Millisecond)
 		_, werr = p.master.Write([]byte("\r"))
 	}
 	p.writeMu.Unlock()

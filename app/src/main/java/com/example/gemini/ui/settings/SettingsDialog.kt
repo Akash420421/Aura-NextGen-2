@@ -431,7 +431,7 @@ fun SettingsDialog(
         }
     }
     var zcodePage by remember { mutableStateOf(initialZcodePage ?: com.example.gemini.ui.zcode.ZcodeSettingsPage.ACCOUNT) }
-    var activeCliAgent by remember { mutableStateOf(initialCliAgent ?: com.example.gemini.domain.model.AgentKind.FREEBUFF) }
+    var activeCliAgent by remember { mutableStateOf(initialCliAgent ?: cliBackends.keys.firstOrNull() ?: com.example.gemini.domain.model.AgentKind.FREEBUFF) }
     LaunchedEffect(initialCliAgent) {
         if (initialCliAgent != null && cliBackends.containsKey(initialCliAgent)) {
             activeCliAgent = initialCliAgent
@@ -962,6 +962,14 @@ fun SettingsDialog(
                             onOpenAgentMemory = { nav.push(SettingsSection.AGENT_MEMORY) },
                             onOpenAgentSettings = { nav.push(SettingsSection.AGENT_SETTINGS) },
                             onNavigate = { nav.push(it) },
+                            onOpenAgent = { row ->
+                                if (row.agent.isCliAgent) {
+                                    activeCliAgent = row.agent
+                                    nav.push(SettingsSection.CLI_AGENT)
+                                } else {
+                                    nav.push(row.section)
+                                }
+                            },
                             agentStatuses = agentRows
                         )
                     }
@@ -1124,7 +1132,9 @@ fun SettingsDialog(
                         com.example.gemini.ui.zcode.ZcodeSettingsScreen(zcode, zcodePage)
                     }
                     SettingsSection.CLI_AGENT -> cliBackends[activeCliAgent]?.let { backend ->
-                        com.example.gemini.ui.cli.CliAgentSettingsScreen(backend)
+                        key(activeCliAgent) {
+                            com.example.gemini.ui.cli.CliAgentSettingsScreen(backend)
+                        }
                     }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         com.example.gemini.ui.opencode.OpenCodeSettingsScreen(

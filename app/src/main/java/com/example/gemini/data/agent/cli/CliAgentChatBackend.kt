@@ -220,7 +220,9 @@ class CliAgentChatBackend(
             }
             _availableModels.value = mapped
             if (_selectedModelId.value.isBlank() || mapped.none { it.id == _selectedModelId.value }) {
-                val next = st.model.takeIf { it.isNotBlank() } ?: mapped.first().id
+                val validServerModel = st.model.takeIf { id -> id.isNotBlank() && mapped.any { it.id == id } }
+                val firstFree = st.models.firstOrNull { it.free }?.id
+                val next = validServerModel ?: firstFree ?: mapped.first().id
                 _selectedModelId.value = next
                 prefs.edit().putString("model", next).apply()
             }
