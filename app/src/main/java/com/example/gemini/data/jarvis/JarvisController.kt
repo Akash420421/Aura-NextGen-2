@@ -2052,7 +2052,7 @@ object JarvisController {
     suspend fun stopChat(id: String): String {
         if (id.isBlank()) return "No chat."
         if (JarvisTasks.isTask(id)) return JarvisTasks.stop(id)
-        return when (agentOfChat(id)) {
+        return when (val kind = agentOfChat(id)) {
             AgentKind.CLAUDE -> {
                 when {
                     id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.CLAUDE.name -> jarvisClaude.stopStreaming()

@@ -145,7 +145,11 @@ fun CliAgentStatusBanner(
     val accent = backend.kind.accent()
 
     val (msg, btn) = when (state) {
-        CliAgentState.SIGNED_OUT -> (status?.auth_detail?.ifBlank { status.login_hint } ?: "Connect ${backend.displayName} to start chatting.") to "Sign in / Setup"
+        CliAgentState.SIGNED_OUT -> {
+            val s = status
+            val hint = s?.auth_detail?.ifBlank { s.login_hint }?.ifBlank { null }
+            (hint ?: "Connect ${backend.displayName} to start chatting.") to "Sign in / Setup"
+        }
         CliAgentState.NOT_INSTALLED -> (status?.error?.ifBlank { null } ?: "${backend.displayName} binary not found.") to "Check"
         else -> "${backend.displayName}: ${state.label}" to "Retry"
     }

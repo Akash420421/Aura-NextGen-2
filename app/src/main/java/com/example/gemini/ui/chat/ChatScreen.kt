@@ -800,7 +800,7 @@ fun ChatScreen(
                 state = st,
                 status = status,
                 serverRestarting = serverRestarting,
-                inStartupGrace = inStartupGrace,
+                inStartupGrace = isInitialGracePeriod,
                 onSetup = { overlay.showCliAgentLogin = k },
                 onRestartServer = restartLocalServer,
                 onRetry = { b.retryConnections() }
