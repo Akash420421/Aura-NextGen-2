@@ -223,8 +223,12 @@ fun ChatScreen(
     val isApiKeyChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.API_KEY
     val isDshChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.DSH
     val isZcodeChat = currentConv?.agent == com.example.gemini.domain.model.AgentKind.ZCODE
+    val activeCliAgentKind = currentConv?.agent?.takeIf { it.isCliAgent }
+    val activeCliBackend = activeCliAgentKind?.let { viewModel.cliBackendOf(it) }
+    val activeCliState = activeCliBackend?.state?.collectAsState()?.value
+    val activeCliStatus = activeCliBackend?.status?.collectAsState()?.value
     /** The chat on screen is Antigravity's (its hub, bridge banners and sign-in apply). */
-    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat
+    val isAgyChat = !isClaudeChat && !isOpenCodeChat && !isCodexChat && !isApiKeyChat && !isDshChat && !isZcodeChat && activeCliAgentKind == null
     val openCodeBackend = viewModel.openCodeBackend
     val openCodePending by openCodeBackend.pendingPermissions.collectAsState()
     val openCodeState by openCodeBackend.state.collectAsState()
@@ -786,7 +790,22 @@ fun ChatScreen(
             onRetry = { zcodeBackend.retryConnections() }
         )
     } else null
-    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry)
+    val agentEntries = listOfNotNull(agyEntry, claudeEntry, openCodeEntry, codexEntry, dshEntry, zcodeEntry, apiKeyEntry) +
+        viewModel.cliBackends.entries.filter { it.key in enabledAgents }.map { (k, b) ->
+            val st by b.state.collectAsState()
+            val status by b.status.collectAsState()
+            com.example.gemini.ui.agents.cliAgentStatusEntry(
+                agent = k,
+                displayName = b.displayName,
+                state = st,
+                status = status,
+                serverRestarting = serverRestarting,
+                inStartupGrace = inStartupGrace,
+                onSetup = { overlay.showCliAgentLogin = k },
+                onRestartServer = restartLocalServer,
+                onRetry = { b.retryConnections() }
+            )
+        }
 
     // Codex's "/" commands that open a screen of the app instead of going to Codex
     val handleCodexCommand: (com.example.gemini.data.agent.codex.CodexChatBackend.AppCommand) -> Unit = { cmd ->
@@ -1707,6 +1726,7 @@ fun ChatScreen(
         isOpenCodeChat = isOpenCodeChat,
         isApiKeyChat = isApiKeyChat,
         isZcodeChat = isZcodeChat,
+        activeCliAgentKind = activeCliAgentKind,
         isReadOnlyChat = isReadOnlyChat,
         isActivelyRunning = isActivelyRunning,
         isDevModeEnabled = isDevModeEnabled,
@@ -1880,6 +1900,9 @@ fun ChatScreen(
                             else if (viewModel.codexBackend.conversations.value.any { it.id == id }) viewModel.loadCodexMessages(id)
                             else if (viewModel.dshBackend.conversations.value.any { it.id == id }) viewModel.loadDshMessages(id)
                             else if (viewModel.zcodeBackend.conversations.value.any { it.id == id }) viewModel.loadZcodeMessages(id)
+                            else if (viewModel.cliBackends.values.any { b -> b.conversations.value.any { it.id == id } }) {
+                                viewModel.cliBackends.values.first { b -> b.conversations.value.any { it.id == id } }.loadMessages(id)
+                            }
                             else if (viewModel.directApiBackend.conversations.value.any { it.id == id }) viewModel.loadDirectApiMessages(id)
                             else viewModel.loadClaudeMessages(id)
                         },
@@ -2632,6 +2655,10 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.OPENCODE -> "Aura Free"
                                             com.example.gemini.domain.model.AgentKind.DSH -> "DeepSeek"
                                             com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
+                                            com.example.gemini.domain.model.AgentKind.FREEBUFF -> "Freebuff"
+                                            com.example.gemini.domain.model.AgentKind.QWEN -> "Qwen Code"
+                                            com.example.gemini.domain.model.AgentKind.KILO -> "Kilo"
+                                            com.example.gemini.domain.model.AgentKind.GOOSE -> "Goose"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
                                         }
@@ -2646,6 +2673,7 @@ fun ChatScreen(
                                 (isOpenCodeChat && openCodeState != com.example.gemini.data.agent.opencode.OpenCodeState.READY) ||
                                 (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) ||
                                 (isZcodeChat && zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.READY) ||
+                                (activeCliBackend != null && activeCliState != com.example.gemini.data.agent.cli.CliAgentState.READY) ||
                                 (isApiKeyChat && directApiConfigured.isEmpty())
                             if (isAuraHome && !needsAgentSetup) {
                                 com.example.gemini.ui.home.AuraChatWelcome(
@@ -2773,12 +2801,32 @@ fun ChatScreen(
                                         secondaryLabel = if (zcodeState == com.example.gemini.data.agent.zcode.ZcodeState.CHECKING) null else "Server logs",
                                         onSecondary = { overlay.showLocalServerOutputDialog = true }
                                     )
+                                } else if (activeCliBackend != null && activeCliState != com.example.gemini.data.agent.cli.CliAgentState.READY) {
+                                    com.example.gemini.ui.agents.AgentSetupPrompt(
+                                        agent = activeCliAgentKind!!,
+                                        title = when (activeCliState) {
+                                            com.example.gemini.data.agent.cli.CliAgentState.CHECKING -> "Starting ${activeCliBackend.displayName}…"
+                                            com.example.gemini.data.agent.cli.CliAgentState.NOT_INSTALLED -> "${activeCliBackend.displayName} not installed"
+                                            com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT -> "Set up ${activeCliBackend.displayName}"
+                                            else -> "${activeCliBackend.displayName} is unavailable"
+                                        },
+                                        message = activeCliStatus?.auth_detail?.ifBlank { activeCliStatus.login_hint }
+                                            ?: activeCliStatus?.error?.ifBlank { null }
+                                            ?: (activeCliState?.label ?: "Checking…"),
+                                        actionLabel = if (activeCliState == com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT) "Sign in / Setup" else "Retry",
+                                        onAction = {
+                                            if (activeCliState == com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT) overlay.showCliAgentLogin = activeCliAgentKind
+                                            else activeCliBackend.retryConnections()
+                                        },
+                                        secondaryLabel = if (activeCliState == com.example.gemini.data.agent.cli.CliAgentState.CHECKING) null else "Server logs",
+                                        onSecondary = { overlay.showLocalServerOutputDialog = true }
+                                    )
                                 } else if (com.example.gemini.ui.dsh.isDshChatOnScreen() && com.example.gemini.ui.dsh.dshStateOnScreen() != com.example.gemini.data.agent.dsh.DshState.READY) {
                                     com.example.gemini.ui.dsh.DshSetupPromptOnScreen(
                                         entry = agentEntries.firstOrNull { it.agent == com.example.gemini.domain.model.AgentKind.DSH },
                                         onServerLogs = { overlay.showLocalServerOutputDialog = true }
                                     )
-                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
+                                } else when (if (isClaudeChat || isOpenCodeChat || isCodexChat || isApiKeyChat || isZcodeChat || activeCliAgentKind != null || com.example.gemini.ui.dsh.isDshChatOnScreen()) null else systemConnectionState.status) {
                                     com.example.gemini.data.remote.SystemStatus.CHECKING_AUTH -> {
                                         com.example.gemini.ui.components.NewChatCheckingAuthPromptCard()
                                     }
@@ -3770,6 +3818,19 @@ fun ChatScreen(
                         onSelectModel = { overlay.showModelSelector = true }
                     )
                 }
+                if (activeCliBackend != null && !auraHomeVoice) {
+                    com.example.gemini.ui.cli.CliAgentApprovalPanel(backend = activeCliBackend)
+                    if (messages.isNotEmpty() && !serverRestarting) {
+                        com.example.gemini.ui.cli.CliAgentStatusBanner(
+                            backend = activeCliBackend,
+                            onOpenLogin = { overlay.showCliAgentLogin = activeCliAgentKind }
+                        )
+                    }
+                    com.example.gemini.ui.cli.CliAgentControlsStrip(
+                        backend = activeCliBackend,
+                        onSelectModel = { overlay.showModelSelector = true }
+                    )
+                }
                 if (com.example.gemini.ui.dsh.isDshChatOnScreen() && !auraHomeVoice) {
                     com.example.gemini.ui.dsh.DshControlsStripOnScreen()
                 }
@@ -3824,13 +3885,14 @@ fun ChatScreen(
                         com.example.gemini.ui.claude.ReadOnlySubagentNote(currentConv?.subagentTypeName)
                     } else ChatInputBar(
                         isOnline = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) !com.example.gemini.ui.dsh.dshStateOnScreen().isBlocking
+                            else if (activeCliBackend != null) activeCliState?.isBlocking != true
                             else if (isZcodeChat) !zcodeState.isBlocking
                             else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.OFFLINE && codexState != com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED && codexState != com.example.gemini.data.agent.codex.CodexState.DISABLED && codexState != com.example.gemini.data.agent.codex.CodexState.OUTDATED
                             else if (isOpenCodeChat) !openCodeState.isBlocking
                             else if (isClaudeChat) !claudeState.isBlocking
                             else if (isApiKeyChat) directApiConfigured.isNotEmpty()
                             else systemConnectionState.canSend,
-                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
+                        isAuth = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) true else if (activeCliBackend != null) activeCliState != com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT else if (isZcodeChat) zcodeState != com.example.gemini.data.agent.zcode.ZcodeState.SIGNED_OUT else if (isCodexChat) codexState != com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT else if (isOpenCodeChat || isApiKeyChat) true else if (isClaudeChat) claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNED_OUT && claudeChatState != com.example.gemini.data.agent.claude.ClaudeStatus.SIGNING_IN else systemConnectionState.isAuth,
                         offlineMessage = if (com.example.gemini.ui.dsh.isDshChatOnScreen()) when (com.example.gemini.ui.dsh.dshStateOnScreen()) {
                             com.example.gemini.data.agent.dsh.DshState.NOT_INSTALLED -> "Open Aura IDE is not installed yet. See Settings → Open Aura IDE."
                             com.example.gemini.data.agent.dsh.DshState.DISABLED, com.example.gemini.data.agent.dsh.DshState.OUTDATED -> "Restart the server to use Open Aura IDE."

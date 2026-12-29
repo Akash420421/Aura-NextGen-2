@@ -192,6 +192,8 @@ class ChatScreenOverlayState(
     var codexSettingsPage by mutableStateOf<com.example.gemini.ui.codex.CodexSettingsPage?>(null)
     var openZcodeSettings by mutableStateOf(false)
     var zcodeSettingsPage by mutableStateOf<com.example.gemini.ui.zcode.ZcodeSettingsPage?>(null)
+    var openCliAgentKind by mutableStateOf<com.example.gemini.domain.model.AgentKind?>(null)
+    var showCliAgentLogin by mutableStateOf<com.example.gemini.domain.model.AgentKind?>(null)
     var openApiKeySettings by mutableStateOf(false)
 
     var pendingMessageAction by mutableStateOf<PendingMessageAction?>(null)
@@ -220,6 +222,8 @@ class ChatScreenOverlayState(
         openOpenCodeSettings = false
         openCodexSettings = false
         openZcodeSettings = false
+        openCliAgentKind = null
+        showCliAgentLogin = null
         openApiKeySettings = false
         claudeSettingsPage = null
         zcodeSettingsPage = null
@@ -294,6 +298,7 @@ class ChatOverlayContext(
     val isOpenCodeChat: Boolean,
     val isApiKeyChat: Boolean,
     val isZcodeChat: Boolean = false,
+    val activeCliAgentKind: com.example.gemini.domain.model.AgentKind? = null,
     val isReadOnlyChat: Boolean,
     val isActivelyRunning: Boolean,
     val isDevModeEnabled: Boolean,
@@ -463,6 +468,17 @@ private fun ModelAndThinkingSheetsOverlay(
                 overlay.showSettingsDialog = true
             }
         ) { overlay.showModelSelector = false }
+    } else if (overlay.showModelSelector && ctx.activeCliAgentKind != null) {
+        val cliBackend = viewModel.cliBackendOf(ctx.activeCliAgentKind)
+        if (cliBackend != null) {
+            com.example.gemini.ui.cli.CliAgentModelSheet(
+                cliBackend,
+                onOpenSettings = {
+                    overlay.openCliAgentKind = ctx.activeCliAgentKind
+                    overlay.showSettingsDialog = true
+                }
+            ) { overlay.showModelSelector = false }
+        }
     } else if (overlay.showModelSelector) {
         ModelSelectorBottomSheet(
             selectedModelId = selectedModelId,
@@ -570,6 +586,14 @@ private fun SettingsDialogOverlay(
             viewModel.claudeBackend,
             viewModel.claudePrefs
         )
+    }
+
+    overlay.showCliAgentLogin?.let { cliKind ->
+        viewModel.cliBackendOf(cliKind)?.let { cliBackend ->
+            com.example.gemini.ui.cli.CliAgentLoginDialog(cliBackend) {
+                overlay.showCliAgentLogin = null
+            }
+        }
     }
 
     // Settings Full-Screen Animated Overlay
@@ -732,10 +756,13 @@ private fun SettingsDialogOverlay(
             initialDshPage = com.example.gemini.ui.dsh.DshScreen.settingsPage,
             zcode = viewModel.zcodeBackend,
             initialZcodePage = overlay.zcodeSettingsPage,
+            cliBackends = viewModel.cliBackends,
+            initialCliAgent = overlay.openCliAgentKind,
             initialSection = overlay.requestedSettingsSection
                 ?: if (overlay.openOpenCodeSettings) com.example.gemini.ui.settings.SettingsSection.OPENCODE
                 else if (overlay.openCodexSettings) com.example.gemini.ui.settings.SettingsSection.CODEX
                 else if (overlay.openZcodeSettings) com.example.gemini.ui.settings.SettingsSection.ZCODE
+                else if (overlay.openCliAgentKind != null) com.example.gemini.ui.settings.SettingsSection.CLI_AGENT
                 else if (overlay.openApiKeySettings) com.example.gemini.ui.settings.SettingsSection.API_KEY
                 else null,
             enabledAgents = enabledAgents,
@@ -761,6 +788,7 @@ private fun SettingsDialogOverlay(
                 overlay.codexSettingsPage = null
                 overlay.openZcodeSettings = false
                 overlay.zcodeSettingsPage = null
+                overlay.openCliAgentKind = null
                 overlay.openApiKeySettings = false
                 com.example.gemini.ui.dsh.DshScreen.settingsPage = null
             }

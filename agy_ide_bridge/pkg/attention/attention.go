@@ -28,6 +28,10 @@ const (
 	Codex    = "codex"
 	DSH      = "dsh"
 	ZCode    = "zcode"
+	Freebuff = "freebuff"
+	Qwen     = "qwen"
+	Kilo     = "kilo"
+	Goose    = "goose"
 )
 
 // Chat states.

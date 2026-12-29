@@ -22,6 +22,7 @@ import (
 	// DNS for Android (no /etc/resolv.conf there); a package so `go build main.go` includes it too
 	_ "gemini-server/pkg/androiddns"
 	// Let's Encrypt roots for Android 7.0 (its system store has none); see pkg/androidcerts
+	"gemini-server/pkg/acpagent"
 	_ "gemini-server/pkg/androidcerts"
 	"gemini-server/pkg/attention"
 	"gemini-server/pkg/checkpoint"
@@ -30,6 +31,7 @@ import (
 	"gemini-server/pkg/config"
 	"gemini-server/pkg/debrelocate"
 	"gemini-server/pkg/dsh"
+	"gemini-server/pkg/freebuff"
 	"gemini-server/pkg/handlers"
 	"gemini-server/pkg/hub"
 	"gemini-server/pkg/memory"
@@ -55,6 +57,10 @@ Flags:
   --codex-bin <path>        Custom path to the Codex CLI (default: codex on PATH or ~/.local/bin)
   --dsh-bin <path>          Custom DeepSeek Harness dsh executable (default: the app-installed one in ~/.local/share/dsh)
   --zcode-bin <path>        Custom path to the ZCode CLI or zcode.cjs (default: ~/.local/share/zcode/current/zcode.cjs)
+  --freebuff-bin <path>     Custom path to the Freebuff CLI wrapper (default: ~/.local/bin/freebuff)
+  --qwen-bin <path>         Custom path to the Qwen Code CLI (default: ~/.local/bin/qwen)
+  --kilo-bin <path>         Custom path to the Kilo CLI (default: ~/.local/bin/kilo)
+  --goose-bin <path>        Custom path to the Goose ACP binary/wrapper (default: ~/.local/bin/goose)
   -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
   --show-token              Print the full token in the banner even when the output is not a terminal
   --no-proxy-headers        Never take the client address from X-Forwarded-For
@@ -70,6 +76,10 @@ Flags:
   --no-codex                Disable Codex (no /api/codex endpoints, never runs the codex CLI)
   --no-dsh                  Disable DeepSeek Harness (no /api/dsh endpoints, never runs dsh)
   --no-zcode                Disable ZCode (no /api/zcode endpoints, never runs zcode)
+  --no-freebuff             Disable Freebuff (no /api/freebuff endpoints, never runs freebuff)
+  --no-qwen                 Disable Qwen Code (no /api/qwen endpoints, never runs qwen)
+  --no-kilo                 Disable Kilo (no /api/kilo endpoints, never runs kilo)
+  --no-goose                Disable Goose (no /api/goose endpoints, never runs goose)
   --no-agy-patch            Never patch the agy binary (desktop): the hub keeps the standard x-codeium-csrf-token header
   --agy-data-dir <name>     agy history folder under ~/.gemini (default antigravity-cli; antigravity, antigravity-ide)
   -d, --dir <path>          Custom workspace directory
@@ -170,6 +180,14 @@ func main() {
 	var noDsh bool
 	var customZcodeBin string
 	var noZcode bool
+	var customFreebuffBin string
+	var noFreebuff bool
+	var customQwenBin string
+	var noQwen bool
+	var customKiloBin string
+	var noKilo bool
+	var customGooseBin string
+	var noGoose bool
 	var noAgyPatch bool
 	var forceStart bool
 	var skipHub bool
@@ -252,6 +270,42 @@ func main() {
 			}
 		case arg == "--no-zcode":
 			noZcode = true
+		case strings.HasPrefix(arg, "--freebuff-bin="):
+			customFreebuffBin = strings.TrimPrefix(arg, "--freebuff-bin=")
+		case arg == "--freebuff-bin":
+			if i+1 < len(os.Args) {
+				customFreebuffBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-freebuff":
+			noFreebuff = true
+		case strings.HasPrefix(arg, "--qwen-bin="):
+			customQwenBin = strings.TrimPrefix(arg, "--qwen-bin=")
+		case arg == "--qwen-bin":
+			if i+1 < len(os.Args) {
+				customQwenBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-qwen":
+			noQwen = true
+		case strings.HasPrefix(arg, "--kilo-bin="):
+			customKiloBin = strings.TrimPrefix(arg, "--kilo-bin=")
+		case arg == "--kilo-bin":
+			if i+1 < len(os.Args) {
+				customKiloBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-kilo":
+			noKilo = true
+		case strings.HasPrefix(arg, "--goose-bin="):
+			customGooseBin = strings.TrimPrefix(arg, "--goose-bin=")
+		case arg == "--goose-bin":
+			if i+1 < len(os.Args) {
+				customGooseBin = os.Args[i+1]
+				i++
+			}
+		case arg == "--no-goose":
+			noGoose = true
 		case arg == "--no-agy-patch":
 			noAgyPatch = true
 		case arg == "--agy-data-dir":
@@ -407,7 +461,10 @@ func main() {
 	if runLogFile != nil {
 		h.RunLogPath = runLogFile.Path
 	}
-	for name, off := range map[string]bool{"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex, "dsh": noDsh, "zcode": noZcode} {
+	for name, off := range map[string]bool{
+		"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex,
+		"dsh": noDsh, "zcode": noZcode, "freebuff": noFreebuff, "qwen": noQwen, "kilo": noKilo, "goose": noGoose,
+	} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
 		}
@@ -480,6 +537,58 @@ func main() {
 		mux.Handle("/api/zcode/", zcodeMgr)
 	}
 
+	// Freebuff: hidden pure-Go PTY adapter reading ~/.config/manicode/projects/.../chat-messages.json
+	var freebuffMgr *freebuff.Manager
+	if noFreebuff {
+		mux.HandleFunc("/api/freebuff/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Freebuff is turned off in the app"}`))
+		})
+	} else {
+		freebuffMgr = freebuff.NewManager(cfg.HomeDir, cfg.WorkspaceDir, customFreebuffBin)
+		mux.Handle("/api/freebuff/", freebuffMgr)
+	}
+
+	// Qwen Code: ACP v1 stdio agent (`qwen --acp`)
+	var qwenMgr *acpagent.Manager
+	if noQwen {
+		mux.HandleFunc("/api/qwen/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Qwen Code is turned off in the app"}`))
+		})
+	} else {
+		qwenMgr = acpagent.NewManager(acpagent.QwenSpec(), cfg.HomeDir, cfg.WorkspaceDir, customQwenBin)
+		mux.Handle("/api/qwen/", qwenMgr)
+	}
+
+	// Kilo: ACP v1 stdio agent (`kilo acp`)
+	var kiloMgr *acpagent.Manager
+	if noKilo {
+		mux.HandleFunc("/api/kilo/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Kilo is turned off in the app"}`))
+		})
+	} else {
+		kiloMgr = acpagent.NewManager(acpagent.KiloSpec(), cfg.HomeDir, cfg.WorkspaceDir, customKiloBin)
+		mux.Handle("/api/kilo/", kiloMgr)
+	}
+
+	// Goose: ACP v1 stdio agent (`goose-acp`)
+	var gooseMgr *acpagent.Manager
+	if noGoose {
+		mux.HandleFunc("/api/goose/", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Goose is turned off in the app"}`))
+		})
+	} else {
+		gooseMgr = acpagent.NewManager(acpagent.GooseSpec(), cfg.HomeDir, cfg.WorkspaceDir, customGooseBin)
+		mux.Handle("/api/goose/", gooseMgr)
+	}
+
 	// What every Claude / OpenCode / Codex / DeepSeek Harness chat waits for and how its turns end
 	attn := attention.Default()
 	attn.SetSink(wsHub.Broadcast)
@@ -499,6 +608,18 @@ func main() {
 	}
 	if zcodeMgr != nil {
 		attn.Handle(attention.ZCode, zcodeMgr.AnswerAttention)
+	}
+	if freebuffMgr != nil {
+		attn.Handle(attention.Freebuff, freebuffMgr.AnswerAttention)
+	}
+	if qwenMgr != nil {
+		attn.Handle(attention.Qwen, qwenMgr.AnswerAttention)
+	}
+	if kiloMgr != nil {
+		attn.Handle(attention.Kilo, kiloMgr.AnswerAttention)
+	}
+	if gooseMgr != nil {
+		attn.Handle(attention.Goose, gooseMgr.AnswerAttention)
 	}
 
 	// Project checkpoints: a hidden copy of the project before each chat message (any agent), restore with preview
@@ -919,6 +1040,18 @@ func main() {
 	}
 	if zcodeMgr != nil {
 		zcodeMgr.StopAll()
+	}
+	if freebuffMgr != nil {
+		freebuffMgr.StopAll()
+	}
+	if qwenMgr != nil {
+		qwenMgr.StopAll()
+	}
+	if kiloMgr != nil {
+		kiloMgr.StopAll()
+	}
+	if gooseMgr != nil {
+		gooseMgr.StopAll()
 	}
 	agyWeb.Close()
 	if hubMgr != nil {

@@ -47,6 +47,18 @@ val ZcodeAccent = Color(0xFF0891B2)
 /** API Key's color across the app. */
 val DirectApiAccent = Color(0xFFEA580C)
 
+/** Freebuff's color across the app. */
+val FreebuffAccent = Color(0xFF16A34A)
+
+/** Qwen Code's color across the app. */
+val QwenAccent = Color(0xFF6366F1)
+
+/** Kilo's color across the app. */
+val KiloAccent = Color(0xFFF59E0B)
+
+/** Goose's color across the app. */
+val GooseAccent = Color(0xFF0EA5E9)
+
 fun AgentKind.label(): String = when (this) {
     AgentKind.AGY -> "Expert"
     AgentKind.CLAUDE -> "Claude"
@@ -55,6 +67,10 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.DSH -> "API IDE"
     AgentKind.ZCODE -> "Open Aura IDE"
     AgentKind.API_KEY -> "API key"
+    AgentKind.FREEBUFF -> "Freebuff"
+    AgentKind.QWEN -> "Qwen"
+    AgentKind.KILO -> "Kilo"
+    AgentKind.GOOSE -> "Goose"
 }
 
 fun AgentKind.accent(): Color = when (this) {
@@ -65,6 +81,10 @@ fun AgentKind.accent(): Color = when (this) {
     AgentKind.DSH -> DshAccent
     AgentKind.ZCODE -> ZcodeAccent
     AgentKind.API_KEY -> DirectApiAccent
+    AgentKind.FREEBUFF -> FreebuffAccent
+    AgentKind.QWEN -> QwenAccent
+    AgentKind.KILO -> KiloAccent
+    AgentKind.GOOSE -> GooseAccent
 }
 
 /**

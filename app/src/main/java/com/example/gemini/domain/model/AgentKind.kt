@@ -12,10 +12,17 @@ enum class AgentKind(
     CODEX("Intelligent", "Precision logic & verification"),
     DSH("API IDE", "Add your API key and start your IDE"),
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE", isLegacy = true),
-    API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys");
+    API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys"),
+    FREEBUFF("Freebuff", "Free coding TUI models (0 credits)"),
+    QWEN("Qwen Code", "Free Qwen Code OAuth & ACP agent"),
+    KILO("Kilo", "Kilo ACP agent & free providers"),
+    GOOSE("Goose", "Goose ACP agent (free providers)");
+
+    val isCliAgent: Boolean
+        get() = this == FREEBUFF || this == QWEN || this == KILO || this == GOOSE
 
     companion object {
-        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, DSH, API_KEY)
+        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, FREEBUFF, QWEN, KILO, GOOSE, DSH, API_KEY)
 
         /** Parses a persisted agent name, returning null for blank or removed agent names. */
         fun fromStoredName(raw: String?): AgentKind? {

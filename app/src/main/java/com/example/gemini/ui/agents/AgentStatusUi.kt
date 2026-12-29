@@ -335,6 +335,64 @@ fun zcodeStatusEntry(
     }
 }
 
+fun cliAgentStatusEntry(
+    agent: AgentKind,
+    displayName: String,
+    state: com.example.gemini.data.agent.cli.CliAgentState,
+    status: com.example.gemini.data.agent.cli.CliAgentStatus?,
+    serverRestarting: Boolean,
+    inStartupGrace: Boolean = false,
+    onSetup: () -> Unit,
+    onRestartServer: () -> Unit,
+    onRetry: () -> Unit
+): AgentStatusEntry {
+    val color = when (state) {
+        com.example.gemini.data.agent.cli.CliAgentState.READY -> SystemStatus.READY.dotColor
+        com.example.gemini.data.agent.cli.CliAgentState.CHECKING -> SystemStatus.STARTING.dotColor
+        com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT -> ClaudeStatus.SIGNED_OUT.dotColor
+        com.example.gemini.data.agent.cli.CliAgentState.OFFLINE,
+        com.example.gemini.data.agent.cli.CliAgentState.DISABLED,
+        com.example.gemini.data.agent.cli.CliAgentState.OUTDATED -> SystemStatus.OFFLINE.dotColor
+        else -> ClaudeStatus.ERROR.dotColor
+    }
+    if (serverRestarting) {
+        return AgentStatusEntry(agent, "Restarting…", SystemStatus.STARTING.dotColor, "The local server is restarting.", pending = true)
+    }
+    if (state == com.example.gemini.data.agent.cli.CliAgentState.OFFLINE && inStartupGrace) {
+        return AgentStatusEntry(agent, "Starting…", SystemStatus.STARTING.dotColor, "Starting the local server.", pending = true)
+    }
+    return when (state) {
+        com.example.gemini.data.agent.cli.CliAgentState.CHECKING -> AgentStatusEntry(agent, state.label, color, "Checking $displayName…", pending = true)
+        com.example.gemini.data.agent.cli.CliAgentState.READY -> AgentStatusEntry(
+            agent, state.label, color,
+            listOfNotNull(status?.active_provider?.takeIf { it.isNotBlank() }, status?.version?.takeIf { it.isNotBlank() }?.let { "v$it" })
+                .joinToString(" · ").ifBlank { displayName },
+            isReady = true
+        )
+        com.example.gemini.data.agent.cli.CliAgentState.SIGNED_OUT -> AgentStatusEntry(
+            agent, state.label, color,
+            status?.auth_detail?.ifBlank { status.login_hint } ?: "Sign in or configure $displayName.",
+            AgentStatusAction("Set up", onSetup),
+            isSignedOut = true
+        )
+        com.example.gemini.data.agent.cli.CliAgentState.NOT_INSTALLED -> AgentStatusEntry(
+            agent, state.label, color,
+            status?.error?.ifBlank { null } ?: "$displayName CLI not found.",
+            AgentStatusAction("Retry", onRetry)
+        )
+        com.example.gemini.data.agent.cli.CliAgentState.DISABLED,
+        com.example.gemini.data.agent.cli.CliAgentState.OUTDATED,
+        com.example.gemini.data.agent.cli.CliAgentState.OFFLINE -> AgentStatusEntry(
+            agent, state.label, color,
+            "Restart server to use $displayName.",
+            AgentStatusAction("Restart", onRestartServer)
+        )
+        com.example.gemini.data.agent.cli.CliAgentState.ERROR -> AgentStatusEntry(
+            agent, state.label, color, status?.error, AgentStatusAction("Retry", onRetry)
+        )
+    }
+}
+
 fun apiKeyStatusEntry(
     configuredCount: Int,
     modelCount: Int,
@@ -419,6 +477,10 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.CODEX -> Icon(painterResource(R.drawable.ic_agent_intelligent), null, tint = ink, modifier = Modifier.size(size * 0.62f))
                 AgentKind.DSH -> Icon(painterResource(R.drawable.ic_brand_open_aura_ide), null, tint = ink, modifier = Modifier.size(size * 0.56f))
                 AgentKind.ZCODE -> Icon(painterResource(R.drawable.ic_brand_zcode), null, tint = ink, modifier = Modifier.size(size * 0.52f))
+                AgentKind.FREEBUFF -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
+                AgentKind.QWEN -> Icon(Icons.Outlined.Search, null, tint = ink, modifier = Modifier.size(size * 0.52f))
+                AgentKind.KILO -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
+                AgentKind.GOOSE -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = ink, modifier = Modifier.size(size * 0.52f))
             }
         }

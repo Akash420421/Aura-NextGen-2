@@ -228,6 +228,7 @@ object JarvisTasks {
                 }
                 id
             }
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> error("${agent.name} tasks are not supported yet")
             AgentKind.CODEX -> {
                 val b = newCodexBackend()
                 if (b.state.value.isBlocking) b.refreshStatus()
@@ -413,6 +414,9 @@ object JarvisTasks {
                     b.sendMessage(outgoing)
                 }
             }
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> {
+                vm.cliBackendOf(t.agent)?.sendMessage(outgoing)
+            }
             AgentKind.API_KEY -> {
                 if (vm.currentConversation.value?.id == t.id) {
                     vm.directApiBackend.sendMessage(outgoing)
@@ -442,6 +446,7 @@ object JarvisTasks {
             AgentKind.CODEX -> (codexBackends[t.id] ?: vm.codexBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.DSH -> (dshBackends[t.id] ?: vm.dshBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
             AgentKind.ZCODE -> (zcodeBackends[t.id] ?: vm.zcodeBackend).interrupt(t.id).onFailure { return "Could not stop: ${it.message}" }
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(t.agent)?.stopStreaming()
             AgentKind.API_KEY -> (directApiBackends[t.id] ?: vm.directApiBackend).stopStreaming()
         }
         if (!quiet) put(t.copy(state = State.STOPPED, updatedAt = System.currentTimeMillis(), note = "Stopped", reported = true))
@@ -480,6 +485,7 @@ object JarvisTasks {
             AgentKind.CODEX -> codexBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.DSH -> dshBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.ZCODE -> zcodeBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(t.agent)?.messages?.value.orEmpty()
             AgentKind.API_KEY -> directApiBackends[t.id]?.messages?.value?.takeIf { it.isNotEmpty() } ?: runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
             AgentKind.AGY -> runCatching { JarvisController.readChat(t.id) }.getOrDefault(emptyList())
         }
@@ -600,6 +606,8 @@ object JarvisTasks {
         AgentKind.ZCODE -> zcodeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.zcodeBackend.isCurrentChatActivelyRunning.value) ||
             vm.zcodeBackend.conversations.value.any { it.id == t.id && it.isRunning }
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE ->
+            vm.cliBackendOf(t.agent)?.conversations?.value?.any { it.id == t.id && it.isRunning } == true
         AgentKind.CLAUDE -> claudeBackends[t.id]?.isCurrentChatActivelyRunning?.value == true ||
             (vm.currentConversation.value?.id == t.id && vm.claudeBackend.isCurrentChatActivelyRunning.value)
         AgentKind.AGY -> agyBusy(t.id)
@@ -703,6 +711,15 @@ object JarvisTasks {
                 val last = msgs.lastOrNull()
                 error = b.conversationError.value ?: last?.takeIf { !running && it.role == MessageRole.ASSISTANT && it.content.contains("<!-- error -->") }
                     ?.let { m -> Regex("\"userMessage\":\"((?:[^\"\\\\]|\\\\.)*)\"").find(m.content)?.groupValues?.get(1) ?: "ZCode failed" }
+                sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
+            }
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> {
+                val b = vm.cliBackendOf(t.agent)
+                running = b?.isStreaming?.value == true
+                needsApproval = b?.pendingApprovals?.value?.isNotEmpty() == true
+                val msgs = b?.messages?.value.orEmpty()
+                val last = msgs.lastOrNull()
+                error = b?.conversationError?.value
                 sig = "${msgs.size}:${last?.content?.length}:${last?.toolCalls?.size}:${last?.toolCalls?.lastOrNull()?.status}"
             }
             AgentKind.API_KEY -> {

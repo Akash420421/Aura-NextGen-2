@@ -59,7 +59,8 @@ class AgentPreferences(context: Context) {
 
         private fun key(agent: AgentKind) = "enabled_" + agent.name.lowercase()
 
-        private fun default(agent: AgentKind) = agent == AgentKind.AGY || agent == AgentKind.API_KEY
+        private fun default(agent: AgentKind) =
+            agent == AgentKind.AGY || agent == AgentKind.API_KEY || agent.isCliAgent
 
         private fun read(prefs: android.content.SharedPreferences): Set<AgentKind> {
             val migrated = AgentKind.entries.filter { agent ->

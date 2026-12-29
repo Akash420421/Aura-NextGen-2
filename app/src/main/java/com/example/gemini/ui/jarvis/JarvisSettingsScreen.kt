@@ -354,6 +354,10 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
         AgentKind.CODEX -> "Codex"
         AgentKind.DSH -> "API IDE"
         AgentKind.ZCODE -> "Open Aura IDE"
+        AgentKind.FREEBUFF -> "Freebuff"
+        AgentKind.QWEN -> "Qwen Code"
+        AgentKind.KILO -> "Kilo"
+        AgentKind.GOOSE -> "Goose"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -399,6 +403,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         AgentKind.CODEX -> vm.codexBackend.availableModels
                         AgentKind.DSH -> vm.dshBackend.availableModels
                         AgentKind.ZCODE -> vm.zcodeBackend.availableModels
+                        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)!!.availableModels
                         AgentKind.API_KEY -> vm.directApiBackend.availableModels
                         else -> vm.agyBackend.enabledModels
                     }).collectAsState()
@@ -522,13 +527,15 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                     AgentKind.CODEX -> reloadCodexMcp()
                                     AgentKind.DSH -> vm.dshBackend.settings.refresh()
                                     AgentKind.AGY -> vm.loadMcpServers()
-                                    AgentKind.ZCODE, AgentKind.API_KEY -> Unit
+                                    AgentKind.ZCODE, AgentKind.API_KEY,
+                                    AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> Unit
                                 }
                             }
                             val mcpState = when (agent) {
                                 AgentKind.CLAUDE -> claudeServers.firstOrNull { it.name == name }?.status
                                 AgentKind.AGY -> agyServers.firstOrNull { it.name == name }?.status
-                                AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.ZCODE, AgentKind.API_KEY -> null
+                                AgentKind.OPENCODE, AgentKind.CODEX, AgentKind.DSH, AgentKind.ZCODE, AgentKind.API_KEY,
+                                AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> null
                             }
                             val mcpAdded = when (agent) {
                                 AgentKind.CLAUDE -> claudeServers.any { it.name == name }
@@ -536,6 +543,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                 AgentKind.CODEX -> name in codexServers
                                 AgentKind.DSH -> dshConfig?.mcp?.any { it.name == name && !it.disabled } == true
                                 AgentKind.ZCODE -> true
+                                AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> true
                                 AgentKind.AGY -> agyServers.any { it.name == name }
                                 AgentKind.API_KEY -> true
                             }
@@ -579,7 +587,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                                         if (mcpAdded) vm.loadMcpServers()
                                         else vm.saveMcpServer(McpServerSpec(serverName = name, serverUrl = url, headers = headers))
                                     }
-                                    AgentKind.ZCODE, AgentKind.API_KEY -> Unit
+                                    AgentKind.ZCODE, AgentKind.API_KEY,
+                                    AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> Unit
                                 }
                             }
                         }

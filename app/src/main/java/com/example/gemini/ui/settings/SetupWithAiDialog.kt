@@ -67,6 +67,10 @@ private fun agentName(agent: AgentKind) = when (agent) {
     AgentKind.OPENCODE -> "OpenCode"
     AgentKind.DSH -> "API IDE"
     AgentKind.ZCODE -> "Open Aura IDE"
+    AgentKind.FREEBUFF -> "Freebuff"
+    AgentKind.QWEN -> "Qwen Code"
+    AgentKind.KILO -> "Kilo"
+    AgentKind.GOOSE -> "Goose"
     AgentKind.API_KEY -> "API key"
 }
 
@@ -77,6 +81,10 @@ private fun agentAccent(agent: AgentKind) = when (agent) {
     AgentKind.OPENCODE -> OpenCodeAccent
     AgentKind.DSH -> com.example.gemini.ui.components.DshAccent
     AgentKind.ZCODE -> com.example.gemini.ui.components.ZcodeAccent
+    AgentKind.FREEBUFF -> com.example.gemini.ui.components.FreebuffAccent
+    AgentKind.QWEN -> com.example.gemini.ui.components.QwenAccent
+    AgentKind.KILO -> com.example.gemini.ui.components.KiloAccent
+    AgentKind.GOOSE -> com.example.gemini.ui.components.GooseAccent
     AgentKind.API_KEY -> com.example.gemini.ui.components.DirectApiAccent
 }
 
@@ -111,6 +119,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.OPENCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.config/opencode/skills/<skill-name>/"
         AgentKind.DSH -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.dsh/skills/<skill-name>/"
         AgentKind.ZCODE -> "copy each skill folder (the folder holding SKILL.md, with all its files) to ~/.zcode/skills/<skill-name>/"
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> "skip skills: not configured yet for ${agent.name.lowercase()}"
         AgentKind.API_KEY -> "skip skills: direct API chat has none"
     }
     val plugins = when (agent) {
@@ -138,6 +147,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.ZCODE -> listOf(
             "Use `zcode plugins marketplace add <owner/repo>` or install its skills into ~/.zcode/skills/."
         )
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> listOf("Skip plugins: manage ${agent.name.lowercase()} setup from Settings.")
         AgentKind.API_KEY -> listOf("Skip plugins: direct API chat has none.")
     }
     val mcp = when (agent) {
@@ -147,6 +157,7 @@ fun repoSetupPrompt(source: String, agent: AgentKind, kind: RepoSetupKind): Stri
         AgentKind.OPENCODE -> "`opencode mcp add --global <name> -- <command> [args]`, or `opencode mcp add --global <name> --url <url>`; check with `opencode mcp list`"
         AgentKind.DSH -> "don't add MCP servers yourself: tell the user to add them in Aura AI (Settings → Open Aura IDE → MCP servers), with the command or URL to use"
         AgentKind.ZCODE -> "add MCP servers in `~/.zcode/` configuration or via ZCode plugins"
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> "skip MCP servers for now"
         AgentKind.API_KEY -> "skip MCP servers: direct API chat has no tools"
     }
     return buildString {

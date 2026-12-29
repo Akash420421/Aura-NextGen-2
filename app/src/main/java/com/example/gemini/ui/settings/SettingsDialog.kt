@@ -143,6 +143,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
     DSH_PAGE("API IDE", "Add your API key and start your IDE"),
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
     ZCODE_PAGE("Open Aura IDE", "Fast local & multi-provider coding IDE"),
+    CLI_AGENT("Free Agent", "Free CLI agent setup, login & models"),
     API_KEY("API key", "Use your own key with any provider"),
     CAPABILITIES("Capabilities & Plugins", "Core controls, MCP, skills & custom plugins"),
     CONNECTORS("Connectors & Permissions", "GitHub, personal context & authorizations"),
@@ -220,6 +221,7 @@ enum class SettingsSection(val title: String, val subtitle: String) {
         CODEX_PAGE -> CODEX
         DSH_PAGE -> DSH
         ZCODE_PAGE -> ZCODE
+        CLI_AGENT -> AGENTS
         TERMUX_API, X11_DESKTOP -> TERMUX_SUPPORT
         REA_GROUPS -> REA
         AGENT_SETTINGS -> AGENTS
@@ -378,6 +380,8 @@ fun SettingsDialog(
     initialDshPage: com.example.gemini.ui.dsh.DshSettingsPage? = null,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend? = null,
     initialZcodePage: com.example.gemini.ui.zcode.ZcodeSettingsPage? = null,
+    cliBackends: Map<com.example.gemini.domain.model.AgentKind, com.example.gemini.data.agent.cli.CliAgentChatBackend> = emptyMap(),
+    initialCliAgent: com.example.gemini.domain.model.AgentKind? = null,
     /** Opens on this page (e.g. Jarvis asked to show it); also switches to it while the dialog is open. */
     initialSection: SettingsSection? = null,
     enabledAgents: Set<com.example.gemini.domain.model.AgentKind> = setOf(com.example.gemini.domain.model.AgentKind.AGY),
@@ -391,13 +395,14 @@ fun SettingsDialog(
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage, initialZcodePage, claude, openCode, codex, dsh, zcode) {
+    val initialTarget = remember(initialSection, initialClaudePage, initialOpenCodePage, initialCodexPage, initialDshPage, initialZcodePage, initialCliAgent, claude, openCode, codex, dsh, zcode) {
         initialSection ?: when {
             initialClaudePage != null && claude != null -> SettingsSection.CLAUDE_PAGE
             initialOpenCodePage != null && openCode != null -> SettingsSection.OPENCODE_PAGE
             initialCodexPage != null && codex != null -> SettingsSection.CODEX_PAGE
             initialDshPage != null && dsh != null -> SettingsSection.DSH_PAGE
             initialZcodePage != null && zcode != null -> SettingsSection.ZCODE_PAGE
+            initialCliAgent != null && cliBackends.containsKey(initialCliAgent) -> SettingsSection.CLI_AGENT
             else -> SettingsSection.MAIN
         }
     }
@@ -426,6 +431,13 @@ fun SettingsDialog(
         }
     }
     var zcodePage by remember { mutableStateOf(initialZcodePage ?: com.example.gemini.ui.zcode.ZcodeSettingsPage.ACCOUNT) }
+    var activeCliAgent by remember { mutableStateOf(initialCliAgent ?: com.example.gemini.domain.model.AgentKind.FREEBUFF) }
+    LaunchedEffect(initialCliAgent) {
+        if (initialCliAgent != null && cliBackends.containsKey(initialCliAgent)) {
+            activeCliAgent = initialCliAgent
+            if (nav.current != SettingsSection.CLI_AGENT) nav.push(SettingsSection.CLI_AGENT)
+        }
+    }
     LaunchedEffect(initialZcodePage) {
         if (initialZcodePage != null && zcode != null) {
             zcodePage = initialZcodePage
@@ -457,6 +469,7 @@ fun SettingsDialog(
             SettingsSection.DSH, SettingsSection.DSH_PAGE ->
                 dsh != null && com.example.gemini.domain.model.AgentKind.DSH in enabledAgents
             SettingsSection.ZCODE, SettingsSection.ZCODE_PAGE -> false
+            SettingsSection.CLI_AGENT -> false
             SettingsSection.API_KEY ->
                 directApi != null && com.example.gemini.domain.model.AgentKind.API_KEY in enabledAgents
             SettingsSection.ANTIGRAVITY, SettingsSection.AGY_CLI, SettingsSection.AGY_ACCOUNT,
@@ -593,7 +606,9 @@ fun SettingsDialog(
                     ) {
                         Text(
                             text = if (isClaudePage) "Claude Code · ${claudePage.title}" else if (isOpenCodePage) "Aura Free · ${openCodePage.title}"
-                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "API IDE · ${dshPage.title}" else if (isZcodePage) "Open Aura IDE · ${zcodePage.title}" else currentSection.title,
+                                else if (isCodexPage) "Codex · ${codexPage.title}" else if (isDshPage) "API IDE · ${dshPage.title}" else if (isZcodePage) "Open Aura IDE · ${zcodePage.title}"
+                                else if (currentSection == SettingsSection.CLI_AGENT) cliBackends[activeCliAgent]?.displayName ?: "Free Agent"
+                                else currentSection.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
                             color = AuraIcons.Ink,
@@ -936,7 +951,8 @@ fun SettingsDialog(
                             codex = codex,
                             dsh = dsh,
                             zcode = zcode,
-                            directApi = directApi
+                            directApi = directApi,
+                            cliBackends = cliBackends
                         )
                         com.example.gemini.ui.agents.AgentsSettingsPage(
                             enabled = enabledAgents,
@@ -958,7 +974,8 @@ fun SettingsDialog(
                             codex = codex,
                             dsh = dsh,
                             zcode = zcode,
-                            directApi = directApi
+                            directApi = directApi,
+                            cliBackends = cliBackends
                         )
                         SettingsRowList(
                             cardBg = Color.White,
@@ -970,7 +987,14 @@ fun SettingsDialog(
                                         title = row.title,
                                         value = row.value,
                                         valueColor = row.valueColor,
-                                        onClick = { nav.push(row.section) }
+                                        onClick = {
+                                            if (row.agent.isCliAgent) {
+                                                activeCliAgent = row.agent
+                                                nav.push(SettingsSection.CLI_AGENT)
+                                            } else {
+                                                nav.push(row.section)
+                                            }
+                                        }
                                     )
                                 }
                             )
@@ -1098,6 +1122,9 @@ fun SettingsDialog(
                     }
                     SettingsSection.ZCODE_PAGE -> if (zcode != null) {
                         com.example.gemini.ui.zcode.ZcodeSettingsScreen(zcode, zcodePage)
+                    }
+                    SettingsSection.CLI_AGENT -> cliBackends[activeCliAgent]?.let { backend ->
+                        com.example.gemini.ui.cli.CliAgentSettingsScreen(backend)
                     }
                     SettingsSection.OPENCODE_PAGE -> if (openCode != null) {
                         com.example.gemini.ui.opencode.OpenCodeSettingsScreen(
@@ -1357,7 +1384,8 @@ private fun rememberAgentConfigRows(
     codex: com.example.gemini.data.agent.codex.CodexChatBackend?,
     dsh: com.example.gemini.data.agent.dsh.DshChatBackend?,
     zcode: com.example.gemini.data.agent.zcode.ZcodeChatBackend?,
-    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?
+    directApi: com.example.gemini.data.agent.apikey.DirectApiChatBackend?,
+    cliBackends: Map<com.example.gemini.domain.model.AgentKind, com.example.gemini.data.agent.cli.CliAgentChatBackend> = emptyMap()
 ): List<com.example.gemini.ui.agents.AgentConfigRow> {
     val agyOn = com.example.gemini.domain.model.AgentKind.AGY in enabledAgents
     val claudeOn = com.example.gemini.domain.model.AgentKind.CLAUDE in enabledAgents
@@ -1425,6 +1453,21 @@ private fun rememberAgentConfigRows(
             value = dshState?.label,
             valueColor = if (dshState == com.example.gemini.data.agent.dsh.DshState.READY) QuotaGreen else c.warning
         ) else null,
+        *cliBackends.entries.mapNotNull { (kind, backend) ->
+            if (kind !in enabledAgents) null
+            else {
+                val st = backend.state.collectAsState().value
+                com.example.gemini.ui.agents.AgentConfigRow(
+                    agent = kind,
+                    section = SettingsSection.CLI_AGENT,
+                    title = backend.displayName,
+                    icon = AuraIcons.Bolt,
+                    tint = AuraIcons.Ink,
+                    value = st.label,
+                    valueColor = if (st == com.example.gemini.data.agent.cli.CliAgentState.READY) QuotaGreen else c.warning
+                )
+            }
+        }.toTypedArray(),
         if (claude != null && claudeOn) com.example.gemini.ui.agents.AgentConfigRow(
             agent = com.example.gemini.domain.model.AgentKind.CLAUDE,
             section = SettingsSection.CLAUDE,
