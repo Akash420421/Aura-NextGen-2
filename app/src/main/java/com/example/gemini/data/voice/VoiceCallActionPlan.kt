@@ -86,7 +86,7 @@ object VoiceCallActionPlan {
 
     /**
      * Parses `steps` from a JSONArray of objects (`{action, target, verify}`), a JSONArray of
-     * strings, or a newline-delimited string.
+     * strings, a pure-Kotlin `List` of maps/strings, or a newline-delimited string.
      */
     fun parseSteps(raw: Any?): List<Step> {
         val out = mutableListOf<Step>()
@@ -96,26 +96,30 @@ object VoiceCallActionPlan {
                     val item = raw.opt(i)
                     when (item) {
                         is JSONObject -> {
-                            val action = item.optString("action").trim()
-                                .ifBlank { item.optString("step_action").trim() }
-                                .ifBlank { item.optString("instruction").trim() }
-                                .ifBlank { item.optString("do").trim() }
-                            if (action.isNotEmpty()) {
-                                val target = item.optString("target").trim()
-                                    .ifBlank { item.optString("element").trim() }
-                                    .ifBlank { item.optString("value").trim() }
-                                val verify = item.optString("verify").trim()
-                                    .ifBlank { item.optString("expect").trim() }
-                                    .ifBlank { item.optString("check").trim() }
-                                val idx = item.optInt("step", out.size + 1).takeIf { it > 0 } ?: (out.size + 1)
-                                out += Step(index = idx, action = action, target = target, verify = verify)
+                            val map = buildMap<String, Any?> {
+                                val keys = item.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = item.opt(k)
+                                    if (v != null && v !== JSONObject.NULL) put(k, v)
+                                }
                             }
+                            parseStepMap(map, out.size + 1)?.let { out += it }
                         }
                         is String -> {
                             val text = stripListPrefix(item)
-                            if (text.isNotEmpty()) {
-                                out += Step(index = out.size + 1, action = text)
-                            }
+                            if (text.isNotEmpty()) out += Step(index = out.size + 1, action = text)
+                        }
+                    }
+                }
+            }
+            is List<*> -> {
+                for (item in raw) {
+                    when (item) {
+                        is Map<*, *> -> parseStepMap(item, out.size + 1)?.let { out += it }
+                        is String -> {
+                            val text = stripListPrefix(item)
+                            if (text.isNotEmpty()) out += Step(index = out.size + 1, action = text)
                         }
                     }
                 }
@@ -130,6 +134,23 @@ object VoiceCallActionPlan {
             }
         }
         return out
+    }
+
+    private fun parseStepMap(item: Map<*, *>, defaultIndex: Int): Step? {
+        fun firstNonBlank(vararg keys: String): String =
+            keys.firstNotNullOfOrNull { k -> item[k]?.toString()?.trim()?.takeIf { it.isNotEmpty() } }.orEmpty()
+
+        val action = firstNonBlank("action", "step_action", "instruction", "do")
+        if (action.isEmpty()) return null
+        val target = firstNonBlank("target", "element", "value")
+        val verify = firstNonBlank("verify", "expect", "check")
+        val rawIdx = when (val v = item["step"]) {
+            is Number -> v.toInt()
+            is String -> v.trim().toIntOrNull()
+            else -> null
+        }
+        val idx = rawIdx?.takeIf { it > 0 } ?: defaultIndex
+        return Step(index = idx, action = action, target = target, verify = verify)
     }
 
     private fun stripListPrefix(line: String): String =

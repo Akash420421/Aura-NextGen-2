@@ -1,7 +1,5 @@
 package com.example.gemini.data.voice
 
-import org.json.JSONArray
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,26 +9,30 @@ class VoiceCallActionPlanTest {
 
     @Test
     fun parseSteps_handlesStructuredObjectsStringsAndMultilineText() {
-        val objArr = JSONArray().apply {
-            put(JSONObject().apply {
-                put("step", 1)
-                put("action", "Open app")
-                put("target", "YouTube")
-                put("verify", "YouTube home screen visible")
-            })
-            put(JSONObject().apply {
-                put("action", "Search")
-                put("target", "lofi music")
-                put("verify", "Search results shown")
-            })
-            put("3. Play first video")
-        }
-        val parsed = VoiceCallActionPlan.parseSteps(objArr)
+        // Note: Android local JVM unit tests stub org.json with default values, so test the shared
+        // pure-Kotlin List/Map/String path directly (JSONArray delegates into the same parser).
+        val items = listOf(
+            mapOf(
+                "step" to 1,
+                "action" to "Open app",
+                "target" to "YouTube",
+                "verify" to "YouTube home screen visible"
+            ),
+            mapOf(
+                "instruction" to "Search",
+                "element" to "lofi music",
+                "check" to "Search results shown"
+            ),
+            "3. Play first video"
+        )
+        val parsed = VoiceCallActionPlan.parseSteps(items)
         assertEquals(3, parsed.size)
         assertEquals("Open app", parsed[0].action)
         assertEquals("YouTube", parsed[0].target)
         assertEquals("YouTube home screen visible", parsed[0].verify)
         assertEquals("Search", parsed[1].action)
+        assertEquals("lofi music", parsed[1].target)
+        assertEquals("Search results shown", parsed[1].verify)
         assertEquals("Play first video", parsed[2].action)
 
         val textSteps = VoiceCallActionPlan.parseSteps("1. Open Settings\n- Tap Wi-Fi\n* Verify ON")
