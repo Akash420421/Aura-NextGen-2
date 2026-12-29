@@ -91,9 +91,14 @@ object CoordinateRiskPolicy {
         return ActionRiskLevel.MEDIUM
     }
 
+    private val STOPWORDS_2 = setOf(
+        "on", "of", "to", "in", "at", "no", "or", "is", "it", "by", "as", "an", "if", "do", "go", "up", "my", "me", "we", "be"
+    )
+
     private fun tokenize(text: String): Set<String> =
         text.lowercase(Locale.ROOT)
+            .replace(Regex("""([a-z0-9])-([a-z0-9])"""), "$1$2")
             .split(Regex("[^a-z0-9]+"))
-            .filter { it.length >= 3 }
+            .filter { it.length >= 2 && it !in STOPWORDS_2 }
             .toSet()
 }
