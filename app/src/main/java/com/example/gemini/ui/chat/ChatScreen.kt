@@ -2658,7 +2658,6 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.FREEBUFF -> "Freebuff"
                                             com.example.gemini.domain.model.AgentKind.QWEN -> "Qwen Code"
                                             com.example.gemini.domain.model.AgentKind.KILO -> "Kilo"
-                                            com.example.gemini.domain.model.AgentKind.GOOSE -> "Goose"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
                                         }

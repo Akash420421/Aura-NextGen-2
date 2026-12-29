@@ -480,7 +480,6 @@ fun AgentMark(agent: AgentKind, modifier: Modifier = Modifier, size: Dp = 32.dp,
                 AgentKind.FREEBUFF -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
                 AgentKind.QWEN -> Icon(Icons.Outlined.Search, null, tint = ink, modifier = Modifier.size(size * 0.52f))
                 AgentKind.KILO -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
-                AgentKind.GOOSE -> Icon(Icons.Outlined.Terminal, null, tint = ink, modifier = Modifier.size(size * 0.52f))
                 AgentKind.API_KEY -> Icon(Icons.Outlined.Key, null, tint = ink, modifier = Modifier.size(size * 0.52f))
             }
         }

@@ -409,7 +409,7 @@ description: Use when a message comes from the Aura AI Jarvis voice mode (hands-
         AgentKind.CODEX -> "~/.codex/skills/$SKILL_NAME"
         AgentKind.DSH -> "~/.dsh/skills/$SKILL_NAME"
         AgentKind.ZCODE -> "~/.zcode/skills/$SKILL_NAME"
-        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> "~/.auraai/skills/$SKILL_NAME"
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> "~/.auraai/skills/$SKILL_NAME"
         AgentKind.API_KEY -> "~/.auraai/skills/$SKILL_NAME"
     }
 

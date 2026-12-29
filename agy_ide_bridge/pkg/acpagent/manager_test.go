@@ -42,28 +42,6 @@ func TestStatusAndAuthEndpoints(t *testing.T) {
 		t.Fatalf("expected qwen signed in with oauth_creds.json")
 	}
 
-	// Goose provider config save & read
-	gm := NewManager(GooseSpec(), home, home, "/nonexistent/goose")
-	body := `{"provider":"openrouter","model":"deepseek/deepseek-chat:free","api_key":"sk-test"}`
-	lreq := httptest.NewRequest(http.MethodPost, "/api/goose/auth/login", strings.NewReader(body))
-	lrec := httptest.NewRecorder()
-	gm.ServeHTTP(lrec, lreq)
-	var lst AuthState
-	if err := json.Unmarshal(lrec.Body.Bytes(), &lst); err != nil {
-		t.Fatalf("bad goose login json: %v", err)
-	}
-	if !lst.SignedIn || lst.Provider != "openrouter" {
-		t.Fatalf("expected goose signed in openrouter, got %+v", lst)
-	}
-	// Secret must NOT appear in config.yaml
-	yamlBytes, err := os.ReadFile(filepath.Join(home, ".config", "goose", "config.yaml"))
-	if err != nil {
-		t.Fatalf("expected config.yaml: %v", err)
-	}
-	if strings.Contains(string(yamlBytes), "sk-test") {
-		t.Fatalf("api key leaked into config.yaml")
-	}
-
 	// Kilo provider config save & check
 	km := NewManager(KiloSpec(), home, home, "/nonexistent/kilo")
 	kbody := `{"provider":"openrouter","model":"qwen/qwen3-coder:free","api_key":"sk-kilo-test"}`

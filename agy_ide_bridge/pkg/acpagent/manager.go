@@ -1,4 +1,4 @@
-// Package acpagent hosts stdio ACP v1 coding agents (Qwen Code, Kilo, Goose)
+// Package acpagent hosts stdio ACP v1 coding agents (Qwen Code, Kilo)
 // behind one normalized REST + WebSocket contract at /api/<agent>/.
 //
 // Endpoints:
@@ -77,7 +77,7 @@ type ModeInfo struct {
 	Description string `json:"description,omitempty"`
 }
 
-// ProviderPreset describes a configurable provider for agents that accept API keys / URLs (e.g. Goose, Kilo).
+// ProviderPreset describes a configurable provider for agents that accept API keys / URLs (e.g. Kilo).
 type ProviderPreset struct {
 	ID           string   `json:"id"`
 	Name         string   `json:"name"`
@@ -2041,7 +2041,7 @@ func (m *Manager) runPromptTurn(
 		errMsg := err.Error()
 		lowErr := strings.ToLower(errMsg)
 		if strings.Contains(lowErr, "credits_exhausted") || (strings.Contains(errMsg, "402") && (strings.Contains(lowErr, "credit") || strings.Contains(lowErr, "huggingface") || strings.Contains(lowErr, "billing"))) {
-			errMsg += " — Switch Goose to a free no-card key (Google Gemini AI Studio, Groq, or OpenRouter :free) in Settings → Agents → Goose."
+			errMsg += " — Check provider credits or switch to a free model / provider key in Settings."
 		}
 		finish("failed", errMsg)
 		return

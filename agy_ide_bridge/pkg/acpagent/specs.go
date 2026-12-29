@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -110,6 +109,8 @@ func QwenSpec() Spec {
 			}
 
 			// Default: free Qwen OAuth device login via ACP authenticate("qwen-oauth").
+			// Stop any previous qwen --acp process so stale background OAuth polls don't trigger rate limits.
+			m.Stop()
 			loginCtx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			m.authMu.Lock()
 			m.loginStop = cancel
@@ -154,11 +155,15 @@ func QwenSpec() Spec {
 								Detail:   "Signed in with Qwen OAuth",
 							}
 						} else {
+							errMsg := err.Error()
+							if strings.Contains(strings.ToLower(errMsg), "too many requests") || strings.Contains(strings.ToLower(errMsg), "rate limit") {
+								errMsg = "Qwen server is temporarily rate-limiting OAuth requests — wait 1–2 minutes and tap Start Qwen Code Login once (avoid tapping repeatedly)."
+							}
 							m.loginFlow = AuthState{
 								Success: false,
 								Status:  "error",
 								Method:  "qwen-oauth",
-								Error:   err.Error(),
+								Error:   errMsg,
 							}
 						}
 						m.authMu.Unlock()
@@ -586,280 +591,6 @@ func KiloSpec() Spec {
 			return nil
 		},
 	}
-}
-
-// GooseSpec configures Goose ACP (`goose-acp`), storing provider config in ~/.config/goose/config.yaml
-// and secrets in ~/.config/goose/aura-secrets.json (injected as env vars with GOOSE_DISABLE_KEYRING=1).
-func GooseSpec() Spec {
-	presets := []ProviderPreset{
-		{
-			ID:           "google",
-			Name:         "Google Gemini (Free, no card)",
-			DefaultModel: "gemini-2.5-flash",
-			Models:       []string{"gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"},
-			NeedsKey:     true,
-			FreeNote:     "100% free API key from Google AI Studio (no card required).",
-			DocsURL:      "https://aistudio.google.com/apikey",
-		},
-		{
-			ID:           "groq",
-			Name:         "Groq (Free, no card)",
-			DefaultModel: "llama-3.3-70b-versatile",
-			Models:       []string{"llama-3.3-70b-versatile", "qwen/qwen3-32b"},
-			NeedsKey:     true,
-			FreeNote:     "Fast free tier key from Groq (no card required).",
-			DocsURL:      "https://console.groq.com/keys",
-		},
-		{
-			ID:           "openrouter",
-			Name:         "OpenRouter (:free, no card)",
-			DefaultModel: "qwen/qwen3-coder:free",
-			Models: []string{
-				"qwen/qwen3-coder:free",
-				"meta-llama/llama-3.3-70b-instruct:free",
-				"deepseek/deepseek-chat:free",
-			},
-			NeedsKey: true,
-			FreeNote: "Use an OpenRouter key with :free models (no card required).",
-			DocsURL:  "https://openrouter.ai/keys",
-		},
-		{
-			ID:           "ollama",
-			Name:         "Ollama (Local)",
-			BaseURL:      "http://127.0.0.1:11434",
-			DefaultModel: "qwen2.5-coder:7b",
-			Models:       []string{"qwen2.5-coder:7b", "llama3.2:3b"},
-			NeedsKey:     false,
-			FreeNote:     "No key needed — connects to a running local Ollama server.",
-		},
-		{
-			ID:           "opencode_zen",
-			Name:         "OpenCode Zen",
-			DefaultModel: "deepseek-v4.1-flash-free",
-			Models:       []string{"deepseek-v4.1-flash-free", "deepseek-v4-flash", "glm-5.3-flash"},
-			NeedsKey:     true,
-			FreeNote:     "Requires an OPENCODE_API_KEY.",
-		},
-		{
-			ID:           "huggingface",
-			Name:         "Hugging Face (Card required)",
-			DefaultModel: "Qwen/Qwen3-Coder-Next",
-			NeedsKey:     true,
-			FreeNote:     "HF Inference Providers return HTTP 402 without a verified billing card. Prefer Google AI Studio, Groq, or OpenRouter :free.",
-			DocsURL:      "https://huggingface.co/settings/tokens",
-		},
-		{
-			ID:           "openai",
-			Name:         "OpenAI-Compatible",
-			BaseURL:      "",
-			DefaultModel: "",
-			NeedsKey:     true,
-			FreeNote:     "Any OpenAI-compatible API endpoint and key.",
-		},
-	}
-
-	readGooseCfg := func(homeDir string) map[string]string {
-		out := map[string]string{}
-		raw, err := os.ReadFile(filepath.Join(homeDir, ".config", "goose", "aura-provider.json"))
-		if err != nil {
-			return out
-		}
-		_ = json.Unmarshal(raw, &out)
-		return out
-	}
-
-	providerEnvKey := func(provider string) string {
-		switch strings.ToLower(provider) {
-		case "google":
-			return "GOOGLE_API_KEY"
-		case "openrouter":
-			return "OPENROUTER_API_KEY"
-		case "groq":
-			return "GROQ_API_KEY"
-		case "opencode_zen":
-			return "OPENCODE_API_KEY"
-		case "huggingface":
-			return "HF_TOKEN"
-		case "openai":
-			return "OPENAI_API_KEY"
-		case "anthropic":
-			return "ANTHROPIC_API_KEY"
-		default:
-			return ""
-		}
-	}
-
-	return Spec{
-		ID:              "goose",
-		DisplayName:     "Goose",
-		AttentionAgent:  attention.Goose,
-		Args:            nil,
-		InitTimeout:     60 * time.Second,
-		SupportsOAuth:   false,
-		AllowAnonymous:  false,
-		ProviderPresets: presets,
-		LoginHint:       "Pick a free provider (Gemini AI Studio, OpenRouter :free, Groq, or local Ollama) to configure Goose.",
-		InstallHint:     "Goose ACP binary not found (~/.local/bin/goose).",
-		DefaultModes: []ModeInfo{
-			{ID: "auto", Name: "Auto", Description: "Run tools automatically"},
-			{ID: "approve", Name: "Approve", Description: "Ask before running tools"},
-			{ID: "smart_approve", Name: "Smart Approve", Description: "Ask for risky actions only"},
-			{ID: "chat", Name: "Chat", Description: "Chat without running tools"},
-		},
-		DefaultModels: []ModelInfo{
-			{ID: "gemini-2.5-flash", DisplayName: "Gemini 2.5 Flash", Description: "Google Gemini (Free tier)", Free: true},
-			{ID: "deepseek/deepseek-chat:free", DisplayName: "DeepSeek Chat (Free)", Description: "OpenRouter :free", Free: true},
-		},
-		DefaultBins: func(homeDir, prefix string) []string {
-			out := []string{filepath.Join(homeDir, ".local", "bin", "goose")}
-			if prefix != "" {
-				out = append(out, filepath.Join(prefix, "bin", "goose"))
-			}
-			return out
-		},
-		ExtraEnv: func(homeDir, prefix string) []string {
-			env := []string{"GOOSE_DISABLE_KEYRING=1"}
-			cfg := readGooseCfg(homeDir)
-			prov := cfg["provider"]
-			model := cfg["model"]
-			key := cfg["api_key"]
-			base := cfg["base_url"]
-			if prov != "" {
-				env = append(env, "GOOSE_PROVIDER="+prov)
-			}
-			if model != "" {
-				env = append(env, "GOOSE_MODEL="+model)
-			}
-			if key != "" {
-				if envK := providerEnvKey(prov); envK != "" {
-					env = append(env, envK+"="+key)
-					if prov == "google" {
-						env = append(env, "GEMINI_API_KEY="+key)
-					}
-				}
-			}
-			if base != "" {
-				switch prov {
-				case "ollama":
-					env = append(env, "OLLAMA_HOST="+base)
-				case "openai":
-					env = append(env, "OPENAI_HOST="+base)
-				}
-			}
-			return env
-		},
-		ReadConfigModel: func(homeDir string) (string, string) {
-			cfg := readGooseCfg(homeDir)
-			return cfg["provider"], cfg["model"]
-		},
-		WriteModel: func(homeDir, modelID string) error {
-			cfg := readGooseCfg(homeDir)
-			if len(cfg) == 0 {
-				return nil
-			}
-			cfg["model"] = modelID
-			return writeGooseFiles(homeDir, cfg)
-		},
-		CheckAuth: func(homeDir string) AuthState {
-			cfg := readGooseCfg(homeDir)
-			if cfg["provider"] != "" && cfg["model"] != "" {
-				return AuthState{
-					SignedIn: true,
-					Status:   "ready",
-					Method:   "provider",
-					Provider: cfg["provider"],
-					Model:    cfg["model"],
-					Detail:   fmt.Sprintf("Configured: %s / %s", cfg["provider"], cfg["model"]),
-				}
-			}
-			if _, err := os.Stat(filepath.Join(homeDir, ".config", "goose", "config.yaml")); err == nil {
-				return AuthState{
-					SignedIn: true,
-					Status:   "ready",
-					Method:   "config",
-					Detail:   "Using ~/.config/goose/config.yaml",
-				}
-			}
-			return AuthState{
-				SignedIn:   false,
-				Status:     "idle",
-				Detail:     "Choose a free provider (Gemini / OpenRouter :free / Groq / Ollama) to start Goose.",
-				NeedsSetup: true,
-			}
-		},
-		StartLogin: func(ctx context.Context, m *Manager, req LoginRequest) AuthState {
-			prov := strings.ToLower(strings.TrimSpace(req.Provider))
-			if prov == "" {
-				prov = "google"
-			}
-			model := strings.TrimSpace(req.Model)
-			base := strings.TrimSpace(req.BaseURL)
-			key := strings.TrimSpace(req.APIKey)
-			needsKey := true
-			for _, p := range presets {
-				if p.ID == prov {
-					if model == "" {
-						model = p.DefaultModel
-					}
-					if base == "" {
-						base = p.BaseURL
-					}
-					needsKey = p.NeedsKey
-					break
-				}
-			}
-			if needsKey && key == "" {
-				return AuthState{Success: false, Status: "error", Error: "API key is required for " + prov}
-			}
-			if model == "" {
-				return AuthState{Success: false, Status: "error", Error: "Model ID is required"}
-			}
-			cfg := map[string]string{
-				"provider": prov,
-				"model":    model,
-				"api_key":  key,
-				"base_url": base,
-			}
-			if err := writeGooseFiles(m.HomeDir, cfg); err != nil {
-				return AuthState{Success: false, Status: "error", Error: err.Error()}
-			}
-			m.Stop()
-			return AuthState{
-				Success:  true,
-				SignedIn: true,
-				Status:   "ready",
-				Method:   "provider",
-				Provider: prov,
-				Model:    model,
-				Detail:   fmt.Sprintf("Configured %s (%s)", prov, model),
-			}
-		},
-		Logout: func(ctx context.Context, m *Manager) error {
-			_ = os.Remove(filepath.Join(m.HomeDir, ".config", "goose", "aura-provider.json"))
-			_ = os.Remove(filepath.Join(m.HomeDir, ".config", "goose", "config.yaml"))
-			return nil
-		},
-	}
-}
-
-func writeGooseFiles(homeDir string, cfg map[string]string) error {
-	dir := filepath.Join(homeDir, ".config", "goose")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(filepath.Join(dir, "aura-provider.json"), b, 0600); err != nil {
-		return err
-	}
-	// Write clean config.yaml (no secret inside yaml; secret is injected via env var).
-	yaml := fmt.Sprintf("GOOSE_PROVIDER: %q\nGOOSE_MODEL: %q\nGOOSE_MODE: \"approve\"\nactive_provider: %q\n", cfg["provider"], cfg["model"], cfg["provider"])
-	if cfg["base_url"] != "" && cfg["provider"] == "ollama" {
-		yaml += fmt.Sprintf("OLLAMA_HOST: %q\n", cfg["base_url"])
-	}
-	return os.WriteFile(filepath.Join(dir, "config.yaml"), []byte(yaml), 0600)
 }
 
 func cleanChildEnv(extra []string, stripKeys ...string) []string {

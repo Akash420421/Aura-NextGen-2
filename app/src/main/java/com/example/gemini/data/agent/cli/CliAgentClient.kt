@@ -198,7 +198,7 @@ sealed class CliAgentSocketEvent {
 }
 
 /**
- * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `qwen`, `kilo`, `goose`).
+ * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `qwen`, `kilo`).
  */
 class CliAgentClient(
     val agentId: String,
@@ -435,7 +435,6 @@ class CliAgentClient(
             AgentKind.FREEBUFF -> "freebuff"
             AgentKind.QWEN -> "qwen"
             AgentKind.KILO -> "kilo"
-            AgentKind.GOOSE -> "goose"
             else -> kind.name.lowercase()
         }
     }

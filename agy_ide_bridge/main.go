@@ -60,7 +60,6 @@ Flags:
   --freebuff-bin <path>     Custom path to the Freebuff CLI wrapper (default: ~/.local/bin/freebuff)
   --qwen-bin <path>         Custom path to the Qwen Code CLI (default: ~/.local/bin/qwen)
   --kilo-bin <path>         Custom path to the Kilo CLI (default: ~/.local/bin/kilo)
-  --goose-bin <path>        Custom path to the Goose ACP binary/wrapper (default: ~/.local/bin/goose)
   -t, --token <token>       12-character security token for API & AGY CSRF obfuscation
   --show-token              Print the full token in the banner even when the output is not a terminal
   --no-proxy-headers        Never take the client address from X-Forwarded-For
@@ -79,7 +78,6 @@ Flags:
   --no-freebuff             Disable Freebuff (no /api/freebuff endpoints, never runs freebuff)
   --no-qwen                 Disable Qwen Code (no /api/qwen endpoints, never runs qwen)
   --no-kilo                 Disable Kilo (no /api/kilo endpoints, never runs kilo)
-  --no-goose                Disable Goose (no /api/goose endpoints, never runs goose)
   --no-agy-patch            Never patch the agy binary (desktop): the hub keeps the standard x-codeium-csrf-token header
   --agy-data-dir <name>     agy history folder under ~/.gemini (default antigravity-cli; antigravity, antigravity-ide)
   -d, --dir <path>          Custom workspace directory
@@ -186,8 +184,6 @@ func main() {
 	var noQwen bool
 	var customKiloBin string
 	var noKilo bool
-	var customGooseBin string
-	var noGoose bool
 	var noAgyPatch bool
 	var forceStart bool
 	var skipHub bool
@@ -297,15 +293,6 @@ func main() {
 			}
 		case arg == "--no-kilo":
 			noKilo = true
-		case strings.HasPrefix(arg, "--goose-bin="):
-			customGooseBin = strings.TrimPrefix(arg, "--goose-bin=")
-		case arg == "--goose-bin":
-			if i+1 < len(os.Args) {
-				customGooseBin = os.Args[i+1]
-				i++
-			}
-		case arg == "--no-goose":
-			noGoose = true
 		case arg == "--no-agy-patch":
 			noAgyPatch = true
 		case arg == "--agy-data-dir":
@@ -463,7 +450,7 @@ func main() {
 	}
 	for name, off := range map[string]bool{
 		"antigravity": skipHub, "claude": noClaude, "opencode": noOpenCode, "codex": noCodex,
-		"dsh": noDsh, "zcode": noZcode, "freebuff": noFreebuff, "qwen": noQwen, "kilo": noKilo, "goose": noGoose,
+		"dsh": noDsh, "zcode": noZcode, "freebuff": noFreebuff, "qwen": noQwen, "kilo": noKilo,
 	} {
 		if off {
 			h.AgentsOff = append(h.AgentsOff, name)
@@ -576,19 +563,6 @@ func main() {
 		mux.Handle("/api/kilo/", kiloMgr)
 	}
 
-	// Goose: ACP v1 stdio agent (`goose-acp`)
-	var gooseMgr *acpagent.Manager
-	if noGoose {
-		mux.HandleFunc("/api/goose/", func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusServiceUnavailable)
-			_, _ = w.Write([]byte(`{"success":false,"disabled":true,"error":"Goose is turned off in the app"}`))
-		})
-	} else {
-		gooseMgr = acpagent.NewManager(acpagent.GooseSpec(), cfg.HomeDir, cfg.WorkspaceDir, customGooseBin)
-		mux.Handle("/api/goose/", gooseMgr)
-	}
-
 	// What every Claude / OpenCode / Codex / DeepSeek Harness chat waits for and how its turns end
 	attn := attention.Default()
 	attn.SetSink(wsHub.Broadcast)
@@ -617,9 +591,6 @@ func main() {
 	}
 	if kiloMgr != nil {
 		attn.Handle(attention.Kilo, kiloMgr.AnswerAttention)
-	}
-	if gooseMgr != nil {
-		attn.Handle(attention.Goose, gooseMgr.AnswerAttention)
 	}
 
 	// Project checkpoints: a hidden copy of the project before each chat message (any agent), restore with preview
@@ -1049,9 +1020,6 @@ func main() {
 	}
 	if kiloMgr != nil {
 		kiloMgr.StopAll()
-	}
-	if gooseMgr != nil {
-		gooseMgr.StopAll()
 	}
 	agyWeb.Close()
 	if hubMgr != nil {

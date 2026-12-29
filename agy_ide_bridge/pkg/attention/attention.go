@@ -31,7 +31,6 @@ const (
 	Freebuff = "freebuff"
 	Qwen     = "qwen"
 	Kilo     = "kilo"
-	Goose    = "goose"
 )
 
 // Chat states.

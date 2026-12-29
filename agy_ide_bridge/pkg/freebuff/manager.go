@@ -2,11 +2,12 @@
 // reads its structured transcript files (~/.config/manicode/projects/<cwd-basename>/chats/<id>/).
 //
 // It exposes the exact same normalized REST + WebSocket contract as pkg/acpagent
-// at /api/freebuff/ so one Kotlin client/backend drives Freebuff, Qwen, Kilo, and Goose.
+// at /api/freebuff/ so one Kotlin client/backend drives Freebuff, Qwen, and Kilo.
 package freebuff
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -98,18 +99,24 @@ func (s *subscriber) writeLoop() {
 	}
 }
 
+type freebuffChatBlock struct {
+	Type       string          `json:"type"`
+	Content    string          `json:"content"`
+	ToolCallID string          `json:"toolCallId"`
+	ToolName   string          `json:"toolName"`
+	Input      json.RawMessage `json:"input"`
+	Output     string          `json:"output"`
+}
+
 type freebuffChatMsg struct {
-	ID             string `json:"id"`
-	Variant        string `json:"variant"` // user | ai
-	Content        string `json:"content"`
-	IsComplete     bool   `json:"isComplete"`
-	CompletionTime string `json:"completionTime"`
-	Credits        int    `json:"credits"`
-	Timestamp      string `json:"timestamp"`
-	Blocks         []struct {
-		Type    string `json:"type"`
-		Content string `json:"content"`
-	} `json:"blocks"`
+	ID             string              `json:"id"`
+	Variant        string              `json:"variant"` // user | ai
+	Content        string              `json:"content"`
+	IsComplete     bool                `json:"isComplete"`
+	CompletionTime string              `json:"completionTime"`
+	Credits        int                 `json:"credits"`
+	Timestamp      string              `json:"timestamp"`
+	Blocks         []freebuffChatBlock `json:"blocks"`
 }
 
 type freebuffChatMeta struct {
@@ -278,6 +285,7 @@ func (m *Manager) cleanEnv(bin string) []string {
 	add("TERM", "xterm-256color")
 	add("COLORTERM", "truecolor")
 	add("FREEBUFF_BINARY_TARGET", "linux-arm64")
+	add("FBB", bin)
 	add("NO_PROXY", "127.0.0.1,localhost,::1")
 	add("no_proxy", "127.0.0.1,localhost,::1")
 	if prefix != "" && merged["TMPDIR"] == "" {
@@ -468,10 +476,16 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 		m.mu.Unlock()
 		return nil, err
 	}
+	// Ensure Freebuff's terminal command broker resolves our wrapper script instead of ld-linux-aarch64.so.1.
+	m.ensureBrokerPatch()
+
 	_ = os.MkdirAll(ws, 0755)
 	args := []string{"--cwd", ws}
 	if continueID != "" && !strings.HasPrefix(continueID, "fb_new_") {
 		args = append(args, "--continue", continueID)
+	}
+	if m.hasTrustedMCPConfig(ws) {
+		args = append(args, "--trust-agents")
 	}
 	cmd := exec.Command(bin, args...)
 	cmd.Dir = ws
@@ -504,6 +518,7 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 	go func() {
 		buf := make([]byte, 8192)
 		tail := ""
+		tookOver := false
 		for {
 			n, rerr := master.Read(buf)
 			if n > 0 {
@@ -513,6 +528,15 @@ func (m *Manager) ensurePTY(ws, continueID string) (*ptyProc, error) {
 					tail = tail[len(tail)-2048:]
 				}
 				low := strings.ToLower(tail)
+				if !tookOver && (strings.Contains(low, "take over") || strings.Contains(low, "allows one session")) {
+					tookOver = true
+					go func() {
+						time.Sleep(250 * time.Millisecond)
+						p.writeMu.Lock()
+						_, _ = p.master.Write([]byte("\r"))
+						p.writeMu.Unlock()
+					}()
+				}
 				if strings.Contains(low, "enter a coding task") || strings.Contains(low, "add to the current task") || strings.Contains(low, "/model to change") || strings.Contains(low, "session active") {
 					p.readyOnce.Do(func() { close(p.readyCh) })
 				}
@@ -629,17 +653,33 @@ func toStoredMessages(msgs []freebuffChatMsg, modelID string) []acpagent.StoredM
 			role = "user"
 		}
 		var sb strings.Builder
+		var tools []acpagent.StoredTool
 		if msg.Content != "" {
 			sb.WriteString(msg.Content)
 		}
-		for _, blk := range msg.Blocks {
-			if blk.Type == "text" && blk.Content != "" {
-				if sb.Len() > 0 && msg.Content == "" {
-					sb.WriteString("\n")
-				}
-				if msg.Content != blk.Content {
+		for bi, blk := range msg.Blocks {
+			switch blk.Type {
+			case "text":
+				if blk.Content != "" && blk.Content != msg.Content {
+					if sb.Len() > 0 {
+						sb.WriteString("\n\n")
+					}
 					sb.WriteString(blk.Content)
 				}
+			case "tool":
+				callID := blk.ToolCallID
+				if callID == "" {
+					callID = fmt.Sprintf("fb_tool_%d_%d", i, bi)
+				}
+				title, kind, status := describeFreebuffTool(blk, msg.IsComplete)
+				tools = append(tools, acpagent.StoredTool{
+					ID:     callID,
+					Name:   blk.ToolName,
+					Title:  title,
+					Kind:   kind,
+					Status: status,
+					Output: truncateToolOutput(blk.Output),
+				})
 			}
 		}
 		id := msg.ID
@@ -650,6 +690,7 @@ func toStoredMessages(msgs []freebuffChatMsg, modelID string) []acpagent.StoredM
 			ID:        id,
 			Role:      role,
 			Content:   sb.String(),
+			Tools:     tools,
 			ModelID:   modelID,
 			CreatedAt: baseTs + int64(i)*1000,
 			Streaming: role == "assistant" && !msg.IsComplete,
@@ -1257,8 +1298,9 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 		return
 	}
 
-	// Poll chat-messages.json for streaming deltas & completion.
+	// Poll chat-messages.json for streaming deltas, live tool blocks & completion.
 	lastEmitted := ""
+	emittedTools := map[string]string{}
 	ticker := time.NewTicker(350 * time.Millisecond)
 	defer ticker.Stop()
 	timeout := time.NewTimer(6 * time.Minute)
@@ -1322,6 +1364,45 @@ func (m *Manager) runTurn(ctx context.Context, sid, turnID, text, ws string) {
 				if msgs[i].Variant != "ai" {
 					continue
 				}
+				for bi, blk := range msgs[i].Blocks {
+					if blk.Type != "tool" {
+						continue
+					}
+					callID := blk.ToolCallID
+					if callID == "" {
+						callID = fmt.Sprintf("fb_tool_%d_%d", i, bi)
+					}
+					title, kind, status := describeFreebuffTool(blk, msgs[i].IsComplete)
+					outText := truncateToolOutput(blk.Output)
+					sig := status + "|" + title + "|" + strconv.Itoa(len(outText))
+					if emittedTools[callID] == sig {
+						continue
+					}
+					emittedTools[callID] = sig
+					m.evMu.Lock()
+					m.emitSessionEventLocked(sid, turnID, "tool.update", time.Now().UnixMilli(), map[string]interface{}{
+						"toolCallId": callID,
+						"title":      title,
+						"kind":       kind,
+						"status":     status,
+						"output":     outText,
+					})
+					m.evMu.Unlock()
+					if status == "RUNNING" {
+						stepKind := "tool"
+						switch kind {
+						case "execute":
+							stepKind = "run"
+						case "read":
+							stepKind = "read"
+						case "edit":
+							stepKind = "edit"
+						case "fetch":
+							stepKind = "web"
+						}
+						attention.Default().SetStep(attention.Freebuff, sid, stepKind, title)
+					}
+				}
 				txt := extractMsgText(msgs[i])
 				if len(txt) > len(lastEmitted) && strings.HasPrefix(txt, lastEmitted) {
 					delta := txt[len(lastEmitted):]
@@ -1347,10 +1428,115 @@ func extractMsgText(msg freebuffChatMsg) string {
 	}
 	for _, blk := range msg.Blocks {
 		if blk.Type == "text" && blk.Content != "" && blk.Content != msg.Content {
+			if sb.Len() > 0 {
+				sb.WriteString("\n\n")
+			}
 			sb.WriteString(blk.Content)
 		}
 	}
 	return sb.String()
+}
+
+func (m *Manager) hasTrustedMCPConfig(ws string) bool {
+	candidates := []string{
+		filepath.Join(ws, ".agents", "mcp.json"),
+		filepath.Join(filepath.Dir(ws), ".agents", "mcp.json"),
+		filepath.Join(m.HomeDir, ".agents", "mcp.json"),
+	}
+	for _, p := range candidates {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
+			return true
+		}
+	}
+	return false
+}
+
+// ensureBrokerPatch fixes Freebuff's bundled Bun terminal-command broker on Android/Termux.
+// When launched via ld-linux-aarch64.so.1, process.execPath points to ld-linux instead of freebuff,
+// breaking run_terminal_command with "unrecognized option '--terminal-command-broker'".
+// Replacing process.execPath with process.env.FBB (exact 16-byte swap) lets ~/.local/bin/freebuff
+// pass its own wrapper path without shifting any ELF or Bun offsets.
+func (m *Manager) ensureBrokerPatch() {
+	if runtime.GOOS != "android" {
+		return
+	}
+	binPath := filepath.Join(m.HomeDir, ".config", "manicode", "freebuff")
+	raw, err := os.ReadFile(binPath)
+	if err != nil {
+		return
+	}
+	target := []byte("function l7A(){return{executable:process.execPath,")
+	repl := []byte("function l7A(){return{executable:process.env.FBB ,")
+	if len(target) != len(repl) || bytes.Count(raw, target) != 1 {
+		return
+	}
+	idx := bytes.Index(raw, target)
+	f, err := os.OpenFile(binPath, os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	_, _ = f.WriteAt(repl, int64(idx))
+	_ = f.Close()
+}
+
+func describeFreebuffTool(blk freebuffChatBlock, msgComplete bool) (title, kind, status string) {
+	name := strings.TrimSpace(blk.ToolName)
+	if name == "" {
+		name = "tool"
+	}
+	var inp map[string]interface{}
+	_ = json.Unmarshal(blk.Input, &inp)
+	title = name
+	switch name {
+	case "run_terminal_command":
+		kind = "execute"
+		if cmd, ok := inp["command"].(string); ok && strings.TrimSpace(cmd) != "" {
+			title = strings.TrimSpace(cmd)
+		}
+	case "write_file", "str_replace", "edit_file":
+		kind = "edit"
+		if p, ok := inp["path"].(string); ok && strings.TrimSpace(p) != "" {
+			title = name + ": " + strings.TrimSpace(p)
+		}
+	case "read_files", "list_directory", "find_files", "code_search":
+		kind = "read"
+		if p, ok := inp["path"].(string); ok && strings.TrimSpace(p) != "" {
+			title = name + ": " + strings.TrimSpace(p)
+		} else if q, ok := inp["query"].(string); ok && strings.TrimSpace(q) != "" {
+			title = name + ": " + strings.TrimSpace(q)
+		}
+	case "web_search", "read_docs":
+		kind = "fetch"
+		if q, ok := inp["query"].(string); ok && strings.TrimSpace(q) != "" {
+			title = name + ": " + strings.TrimSpace(q)
+		}
+	default:
+		kind = "tool"
+	}
+	if len(title) > 120 {
+		title = title[:117] + "..."
+	}
+	if blk.Output != "" {
+		low := strings.ToLower(blk.Output)
+		if strings.Contains(low, "broker failed") || strings.Contains(low, "unrecognized option") || strings.Contains(low, "error:") {
+			status = "FAILED"
+		} else {
+			status = "SUCCESS"
+		}
+	} else if msgComplete {
+		status = "SUCCESS"
+	} else {
+		status = "RUNNING"
+	}
+	return title, kind, status
+}
+
+func truncateToolOutput(out string) string {
+	const limit = 2000
+	if len(out) <= limit {
+		return out
+	}
+	return out[:limit] + "\n... (truncated)"
 }
 
 func (m *Manager) serveWS(w http.ResponseWriter, r *http.Request) {

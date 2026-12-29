@@ -816,7 +816,6 @@ fun AgentsSettingsPage(
             AgentKind.FREEBUFF to "Freebuff",
             AgentKind.QWEN to "Qwen Code",
             AgentKind.KILO to "Kilo",
-            AgentKind.GOOSE to "Goose",
             AgentKind.API_KEY to "API key",
             AgentKind.DSH to "API IDE",
             AgentKind.CLAUDE to "Legacy"

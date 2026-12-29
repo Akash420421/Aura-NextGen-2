@@ -1,5 +1,5 @@
 // Package acp is the shared Agent Client Protocol v1 client used by every
-// stdio-ACP coding agent (qwen --acp, kilo acp, goose acp).
+// stdio-ACP coding agent (qwen --acp, kilo acp).
 //
 // Wire format: newline-delimited JSON-RPC 2.0 over the child process's
 // stdin/stdout. The agent sends session/update notifications while a
@@ -9,7 +9,7 @@
 //
 // This package only speaks the protocol. Process lifecycle, HTTP/WS exposure
 // to the app, transcripts and attention wiring live in each agent's package
-// (pkg/qwen, pkg/kilo, pkg/goose), the same way pkg/zcode is organised.
+// (pkg/qwen, pkg/kilo), the same way pkg/zcode is organised.
 package acp
 
 import (
@@ -883,7 +883,7 @@ func (c *Client) SetSessionModel(ctx context.Context, sessionID, modelID string)
 	})
 }
 
-// SetSessionConfigOption requests a config option change (e.g. model/mode on ACP agents like Goose & Kilo).
+// SetSessionConfigOption requests a config option change (e.g. model/mode on ACP agents like Kilo).
 func (c *Client) SetSessionConfigOption(ctx context.Context, sessionID, configID, value string) (json.RawMessage, error) {
 	return c.request(ctx, "session/set_config_option", map[string]interface{}{
 		"sessionId": sessionID,

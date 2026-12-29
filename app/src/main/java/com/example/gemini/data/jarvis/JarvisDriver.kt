@@ -49,7 +49,7 @@ object JarvisDriver {
                 vm.dshBackend.conversations.value.any { it.id == id && it.isRunning }
             AgentKind.ZCODE -> zcode[id]?.isCurrentChatActivelyRunning?.value == true ||
                 vm.zcodeBackend.conversations.value.any { it.id == id && it.isRunning }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE ->
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO ->
                 vm.cliBackendOf(agentOf(id))?.conversations?.value?.any { it.id == id && it.isRunning } == true
             AgentKind.API_KEY -> directApi[id]?.isStreaming?.value == true ||
                 (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY && vm.directApiBackend.isStreaming.value)
@@ -69,7 +69,7 @@ object JarvisDriver {
             AgentKind.CODEX -> codex.getOrPut(id) { newCodex().also { it.selectConversation(id) } }
             AgentKind.DSH -> dsh.getOrPut(id) { newDsh().also { it.selectConversation(id) } }
             AgentKind.ZCODE -> zcode.getOrPut(id) { newZcode().also { it.selectConversation(id) } }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> Unit
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> Unit
             AgentKind.API_KEY -> directApi.getOrPut(id) { newDirectApi().also { it.selectConversation(id) } }
             AgentKind.AGY -> Unit
         }
@@ -174,7 +174,7 @@ object JarvisDriver {
                 if (fresh) delay(900) else if (b.currentConversation.value?.id != id) { b.selectConversation(id); delay(900) }
                 b.sendMessage(text)
             }
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE ->
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO ->
                 vm.cliBackendOf(agentOf(id))?.sendMessage(text)
             AgentKind.API_KEY -> if (screenFree) vm.directApiBackend.sendMessage(text) else {
                 val fresh = !directApi.containsKey(id)
@@ -201,7 +201,7 @@ object JarvisDriver {
             AgentKind.CODEX -> (codex[id] ?: vm.codexBackend).interrupt(id)
             AgentKind.DSH -> (dsh[id] ?: vm.dshBackend).interrupt(id)
             AgentKind.ZCODE -> (zcode[id] ?: vm.zcodeBackend).interrupt(id)
-            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agentOf(id))?.stopStreaming()
+            AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO -> vm.cliBackendOf(agentOf(id))?.stopStreaming()
             AgentKind.API_KEY -> (directApi[id] ?: vm.directApiBackend).stopStreaming()
             AgentKind.AGY -> hub.cancelCascadeInvocation(id)
         }
@@ -214,7 +214,7 @@ object JarvisDriver {
         AgentKind.CODEX -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.CODEX) vm.codexBackend.messages.value else codex[id]?.messages?.value
         AgentKind.DSH -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.DSH) vm.dshBackend.messages.value else dsh[id]?.messages?.value
         AgentKind.ZCODE -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.ZCODE) vm.zcodeBackend.messages.value else zcode[id]?.messages?.value
-        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO, AgentKind.GOOSE ->
+        AgentKind.FREEBUFF, AgentKind.QWEN, AgentKind.KILO ->
             if (onScreen(id)) vm.cliBackendOf(agentOf(id))?.messages?.value else null
         AgentKind.API_KEY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.API_KEY) vm.directApiBackend.messages.value else directApi[id]?.messages?.value
         AgentKind.AGY -> if (onScreen(id) && vm.currentConversation.value?.agent == AgentKind.AGY) vm.messages.value else null
