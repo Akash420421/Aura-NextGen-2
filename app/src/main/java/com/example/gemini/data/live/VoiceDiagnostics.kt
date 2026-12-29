@@ -213,6 +213,29 @@ object VoiceDiagnostics {
         logAction('I', "notif stage=$stage $detail")
     }
 
+    private val counters = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong>()
+
+    fun incCounter(name: String, delta: Long = 1L) {
+        if (name.isBlank()) return
+        counters.computeIfAbsent(name) { java.util.concurrent.atomic.AtomicLong(0L) }.addAndGet(delta)
+    }
+
+    fun getCounter(name: String): Long = counters[name]?.get() ?: 0L
+
+    fun snapshotCounters(): Map<String, Long> =
+        counters.entries.sortedBy { it.key }.associate { it.key to it.value.get() }
+
+    fun resetCounters() {
+        counters.clear()
+    }
+
+    fun dumpCounters(stage: String = "summary") {
+        val snap = snapshotCounters()
+        if (snap.isEmpty()) return
+        val detail = snap.entries.joinToString(" ") { "${it.key}=${it.value}" }
+        logActionEvent("diagnostics", stage, detail)
+    }
+
     fun logActionEvent(stage: String, actionName: String, detail: String) {
         logAction('I', "action stage=$stage name=$actionName $detail")
     }

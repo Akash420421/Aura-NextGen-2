@@ -80,6 +80,7 @@ class GeminiLiveWebSocket(
     private val sendLock = Any()
     var promptProvider: (() -> String)? = null
     var reconnectContextProvider: (() -> String?)? = null
+    @Volatile var onMediaFrameSent: ((forceImmediate: Boolean) -> Unit)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
     fun isManualActivityControlActive(): Boolean = (setupCompatTier <= 1)
@@ -2949,6 +2950,159 @@ class GeminiLiveWebSocket(
                     put("required", JSONArray().put("avoid_rule"))
                 })
             })
+
+            // Freefall-style coordinate tools (PRD FR-5; gated by VoiceFeatureFlags snapshot at build time)
+            if (VoiceFeatureFlags.coordTools.value) {
+                put(JSONObject().apply {
+                    put("name", "tap_at")
+                    put("description", "Taps a point (x,y in 0-1000 normalized coords of the latest screen frame, origin top-left). Always pass expected_label for icons/buttons (e.g. 'Like', 'Send') and expected_result for navigation goals (e.g. 'Messages'). Freshness-gated and target-risk checked: HIGH-risk targets (Send/Pay/Delete/Buy) return status=needs_confirmation — read back and ask user yes before retrying the IDENTICAL call. Never claim tapped unless status=success (verified=true).")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("x", JSONObject().apply {
+                                put("type", "INTEGER")
+                                put("description", "Normalized X coordinate 0-1000 from latest frame.")
+                            })
+                            put("y", JSONObject().apply {
+                                put("type", "INTEGER")
+                                put("description", "Normalized Y coordinate 0-1000 from latest frame.")
+                            })
+                            put("expected_label", JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Label expected at that point (e.g. 'Like', 'Settings', 'Send').")
+                            })
+                            put("expected_result", JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Expected post-tap screen text/title (e.g. 'Messages', sender name).")
+                            })
+                            put("expected_app", JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Optional expected foreground app/package hint.")
+                            })
+                            put("goal", JSONObject().apply {
+                                put("type", "STRING")
+                                put("description", "Brief goal for this tap.")
+                            })
+                        })
+                        put("required", JSONArray().put("x").put("y"))
+                    })
+                })
+
+                put(JSONObject().apply {
+                    put("name", "swipe_at")
+                    put("description", "Swipes between normalized 0-1000 coordinates (x1,y1 -> x2,y2) on the latest screen frame.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("x1", JSONObject().apply { put("type", "INTEGER"); put("description", "Start X (0-1000).") })
+                            put("y1", JSONObject().apply { put("type", "INTEGER"); put("description", "Start Y (0-1000).") })
+                            put("x2", JSONObject().apply { put("type", "INTEGER"); put("description", "End X (0-1000).") })
+                            put("y2", JSONObject().apply { put("type", "INTEGER"); put("description", "End Y (0-1000).") })
+                            put("duration_ms", JSONObject().apply { put("type", "INTEGER"); put("description", "Swipe duration 300-1200ms (default 450).") })
+                            put("expected_app", JSONObject().apply { put("type", "STRING"); put("description", "Optional foreground app hint.") })
+                            put("expected_result", JSONObject().apply { put("type", "STRING"); put("description", "Optional expected post-swipe text.") })
+                        })
+                        put("required", JSONArray().put("x1").put("y1").put("x2").put("y2"))
+                    })
+                })
+
+                put(JSONObject().apply {
+                    put("name", "long_press_at")
+                    put("description", "Long-presses at normalized 0-1000 coordinate (x,y) on the latest screen frame. Never LOW risk; sensitive targets require confirmation readback.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("x", JSONObject().apply { put("type", "INTEGER"); put("description", "Normalized X (0-1000).") })
+                            put("y", JSONObject().apply { put("type", "INTEGER"); put("description", "Normalized Y (0-1000).") })
+                            put("duration_ms", JSONObject().apply { put("type", "INTEGER"); put("description", "Hold duration 400-1500ms (default 600).") })
+                            put("expected_label", JSONObject().apply { put("type", "STRING"); put("description", "Expected label under the point.") })
+                            put("expected_result", JSONObject().apply { put("type", "STRING"); put("description", "Expected post-hold screen result.") })
+                            put("expected_app", JSONObject().apply { put("type", "STRING"); put("description", "Optional expected foreground app hint.") })
+                        })
+                        put("required", JSONArray().put("x").put("y"))
+                    })
+                })
+            }
+
+            // Click-through ink overlay tools (PRD FR-8 / FR-8A; gated by VoiceFeatureFlags snapshot)
+            if (VoiceFeatureFlags.inkOverlay.value) {
+                put(JSONObject().apply {
+                    put("name", "draw_text")
+                    put("description", "Draws a non-touchable rounded text card on screen (0-1000 normalized coords, origin top-left). Colors: red, green, blue, yellow, white, black, orange, cyan. Sizes: S, M, L.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("text", JSONObject().apply { put("type", "STRING"); put("description", "Short text to display (max 240 chars).") })
+                            put("x", JSONObject().apply { put("type", "INTEGER"); put("description", "Card top-left X (0-1000).") })
+                            put("y", JSONObject().apply { put("type", "INTEGER"); put("description", "Card top-left Y (0-1000).") })
+                            put("color", JSONObject().apply { put("type", "STRING"); put("description", "Named color only (default yellow).") })
+                            put("size", JSONObject().apply { put("type", "STRING"); put("description", "Text size: S, M (default), or L.") })
+                        })
+                        put("required", JSONArray().put("text").put("x").put("y"))
+                    })
+                })
+
+                put(JSONObject().apply {
+                    put("name", "draw_box")
+                    put("description", "Draws a non-touchable outline box on screen using normalized 0-1000 coordinates.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("x1", JSONObject().apply { put("type", "INTEGER") })
+                            put("y1", JSONObject().apply { put("type", "INTEGER") })
+                            put("x2", JSONObject().apply { put("type", "INTEGER") })
+                            put("y2", JSONObject().apply { put("type", "INTEGER") })
+                            put("color", JSONObject().apply { put("type", "STRING") })
+                            put("size", JSONObject().apply { put("type", "STRING") })
+                        })
+                        put("required", JSONArray().put("x1").put("y1").put("x2").put("y2"))
+                    })
+                })
+
+                put(JSONObject().apply {
+                    put("name", "draw_highlight")
+                    put("description", "Draws a non-touchable ellipse highlight centered at (x,y) in 0-1000 normalized coords.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("x", JSONObject().apply { put("type", "INTEGER") })
+                            put("y", JSONObject().apply { put("type", "INTEGER") })
+                            put("w_norm", JSONObject().apply { put("type", "INTEGER") })
+                            put("h_norm", JSONObject().apply { put("type", "INTEGER") })
+                            put("color", JSONObject().apply { put("type", "STRING") })
+                        })
+                        put("required", JSONArray().put("x").put("y"))
+                    })
+                })
+
+                if (VoiceFeatureFlags.animatedInk.value) {
+                    put(JSONObject().apply {
+                        put("name", "draw_arrow")
+                        put("description", "Draws an animated arrow pointing from (x1,y1) to (x2,y2) in normalized 0-1000 coords.")
+                        put("parameters", JSONObject().apply {
+                            put("type", "OBJECT")
+                            put("properties", JSONObject().apply {
+                                put("x1", JSONObject().apply { put("type", "INTEGER") })
+                                put("y1", JSONObject().apply { put("type", "INTEGER") })
+                                put("x2", JSONObject().apply { put("type", "INTEGER") })
+                                put("y2", JSONObject().apply { put("type", "INTEGER") })
+                                put("color", JSONObject().apply { put("type", "STRING") })
+                                put("size", JSONObject().apply { put("type", "STRING") })
+                            })
+                            put("required", JSONArray().put("x1").put("y1").put("x2").put("y2"))
+                        })
+                    })
+                }
+
+                put(JSONObject().apply {
+                    put("name", "clear_ink")
+                    put("description", "Clears all drawn ink marks from the screen immediately.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject())
+                    })
+                })
+            }
         }
     }
 
@@ -3310,13 +3464,19 @@ class GeminiLiveWebSocket(
     fun sendMediaChunk(jpegBytes: ByteArray, forceImmediate: Boolean = false) {
         if (!isConnected.get() || !isSetupComplete.get() || jpegBytes.isEmpty()) return
         val ws = webSocket ?: return
-        if (ws.queueSize() > wsQueueDropThresholdBytes) return
+        if (ws.queueSize() > wsQueueDropThresholdBytes) {
+            VoiceDiagnostics.incCounter("frame_dropped_queue")
+            return
+        }
 
         val now = android.os.SystemClock.elapsedRealtime()
         val minGap = if (forceImmediate) 120L else 1000L
         while (true) {
             val previous = lastVideoFrameSentAt.get()
-            if (now - previous < minGap) return
+            if (now - previous < minGap) {
+                VoiceDiagnostics.incCounter("frame_dropped_throttle")
+                return
+            }
             if (lastVideoFrameSentAt.compareAndSet(previous, now)) break
         }
         try {
@@ -3324,6 +3484,7 @@ class GeminiLiveWebSocket(
             val json = "{\"realtimeInput\":{\"video\":{\"mimeType\":\"image/jpeg\",\"data\":\"$base64Image\"}}}"
             sendSerialized(json, ws)
             mediaChunksSent++
+            runCatching { onMediaFrameSent?.invoke(forceImmediate) }
             if (mediaChunksSent % 10 == 1) {
                 Log.i(TAG, "Sent video frame #$mediaChunksSent to Gemini Live (${jpegBytes.size / 1024} KB)")
             }

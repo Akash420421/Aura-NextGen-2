@@ -33,6 +33,7 @@ import kotlinx.coroutines.launch
 class AuraLiveVoiceService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var statusJob: Job? = null
+    private var petAmpJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
@@ -62,6 +63,14 @@ class AuraLiveVoiceService : Service() {
         if (intent?.action == ACTION_STOP) {
             AuraLiveVoiceManager.stopSession()
             stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_INTERRUPT) {
+            AuraLiveVoiceManager.interruptSpeech()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_MUTE_TOGGLE) {
+            AuraLiveVoiceManager.toggleMute()
             return START_NOT_STICKY
         }
 
@@ -102,12 +111,35 @@ class AuraLiveVoiceService : Service() {
         }
 
         statusJob?.cancel()
+        var previousPhase = AuraLiveVoiceManager.phase.value
         statusJob = scope.launch {
             AuraLiveVoiceManager.phase.collectLatest { phase ->
+                if (VoiceFeatureFlags.voiceCues.value) {
+                    if ((previousPhase == AuraLiveVoiceManager.Phase.CONNECTING || previousPhase == AuraLiveVoiceManager.Phase.IDLE) &&
+                        (phase == AuraLiveVoiceManager.Phase.IDLE_READY || phase == AuraLiveVoiceManager.Phase.LISTENING)
+                    ) {
+                        VoiceCues.playReadyChime(applicationContext)
+                    } else if (previousPhase != AuraLiveVoiceManager.Phase.IDLE && phase == AuraLiveVoiceManager.Phase.IDLE) {
+                        VoiceCues.playEndChime(applicationContext)
+                    }
+                }
+                previousPhase = phase
+
                 if (phase == AuraLiveVoiceManager.Phase.IDLE && !AuraLiveVoiceManager.isSessionRequestedActive()) {
+                    com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
                     stopSelf()
                     return@collectLatest
                 }
+                val fgPkgNow = com.example.gemini.data.automation.AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                val auraFg = fgPkgNow.isNotBlank() && fgPkgNow.equals(packageName, ignoreCase = true)
+                com.example.gemini.ui.voice.PetCompanionOverlay.syncVisibility(
+                    context = applicationContext,
+                    sharingActive = ScreenCaptureManager.getInstance().isSharing.value,
+                    sessionLive = AuraLiveVoiceManager.isLive(),
+                    highRiskConfirmActive = AuraLiveVoiceManager.hasPendingHighRiskConfirm(),
+                    auraChatForeground = auraFg
+                )
+                com.example.gemini.ui.voice.PetCompanionOverlay.syncPhase(phase)
 
                 // Re-acquire after the wakelock timeout on long calls so the CPU never
                 // sleeps mid-conversation while the screen is off.
@@ -133,7 +165,16 @@ class AuraLiveVoiceService : Service() {
 
                 runCatching {
                     val nm = getSystemService(NotificationManager::class.java)
-                    nm.notify(NOTIF_ID, buildNotification(status))
+                    nm.notify(NOTIF_ID, buildNotification(status, isMuted = (phase == AuraLiveVoiceManager.Phase.MUTED)))
+                }
+            }
+        }
+
+        petAmpJob?.cancel()
+        petAmpJob = scope.launch {
+            AuraLiveVoiceManager.amplitude.collectLatest { amp ->
+                if (VoiceFeatureFlags.petCompanion.value) {
+                    com.example.gemini.ui.voice.PetCompanionOverlay.syncVoiceLevel(amp, AuraLiveVoiceManager.phase.value)
                 }
             }
         }
@@ -209,6 +250,8 @@ class AuraLiveVoiceService : Service() {
     }
 
     fun demoteFromMediaProjection() {
+        com.example.gemini.ui.voice.AuraInkOverlay.clearInk("share_stopped")
+        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         try {
             ensureForegroundService("Voice Mode active", includeMediaProjection = false)
             android.util.Log.i(TAG, "Foreground service demoted from MEDIA_PROJECTION")
@@ -231,7 +274,10 @@ class AuraLiveVoiceService : Service() {
         }
     }
 
-    private fun buildNotification(statusText: String): Notification {
+    private fun buildNotification(
+        statusText: String,
+        isMuted: Boolean = (AuraLiveVoiceManager.phase.value == AuraLiveVoiceManager.Phase.MUTED)
+    ): Notification {
         val spec = buildNotificationSpec(statusText)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0)
         val openIntent = PendingIntent.getActivity(
@@ -245,7 +291,7 @@ class AuraLiveVoiceService : Service() {
             flags
         )
 
-        return NotificationCompat.Builder(this, spec.channelId)
+        val builder = NotificationCompat.Builder(this, spec.channelId)
             .setSmallIcon(R.drawable.ic_aura_notification)
             .setContentTitle(spec.title)
             .setContentText(spec.text)
@@ -254,8 +300,25 @@ class AuraLiveVoiceService : Service() {
             .setCategory(spec.category)
             .setVisibility(spec.lockscreenVisibility)
             .setContentIntent(openIntent)
-            .addAction(0, spec.actionLabel, stopIntent)
-            .build()
+
+        if (VoiceFeatureFlags.notifications2a.value) {
+            val interruptIntent = PendingIntent.getService(
+                this, 2,
+                Intent(this, AuraLiveVoiceService::class.java).setAction(ACTION_INTERRUPT),
+                flags
+            )
+            val muteIntent = PendingIntent.getService(
+                this, 3,
+                Intent(this, AuraLiveVoiceService::class.java).setAction(ACTION_MUTE_TOGGLE),
+                flags
+            )
+            builder.addAction(0, "Interrupt", interruptIntent)
+            builder.addAction(0, if (isMuted) "Unmute" else "Mute", muteIntent)
+            builder.addAction(0, "End", stopIntent)
+        } else {
+            builder.addAction(0, spec.actionLabel, stopIntent)
+        }
+        return builder.build()
     }
 
     override fun onDestroy() {
@@ -263,6 +326,8 @@ class AuraLiveVoiceService : Service() {
             activeInstance = null
         }
         statusJob?.cancel()
+        petAmpJob?.cancel()
+        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         scope.cancel()
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()
@@ -282,6 +347,8 @@ class AuraLiveVoiceService : Service() {
         private const val NOTIF_ID = 8842
         private const val WAKELOCK_TIMEOUT_MS = 6 * 60 * 60 * 1000L // 6 hours; re-acquired per phase
         const val ACTION_STOP = "com.example.gemini.live.STOP"
+        const val ACTION_INTERRUPT = "com.example.gemini.live.INTERRUPT"
+        const val ACTION_MUTE_TOGGLE = "com.example.gemini.live.MUTE_TOGGLE"
 
         @Volatile
         private var activeInstance: AuraLiveVoiceService? = null

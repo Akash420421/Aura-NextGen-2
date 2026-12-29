@@ -58,9 +58,33 @@ class ScreenCaptureManager private constructor() {
     private var lastBitmapTime = 0L
     @Volatile
     private var lastSentFrameHash = 0L
+    @Volatile
+    private var lastCapturedFrameHash = 0L
+    @Volatile
+    private var lastCapturedAtElapsedMs = 0L
+    @Volatile
+    private var captureWidthPx = 0
+    @Volatile
+    private var captureHeightPx = 0
     private var minFrameIntervalMs = 1000L
     private val keepaliveFrameIntervalMs = 12_000L
     private var framesSent = 0
+
+    data class FrameMeta(
+        val frameHash: Long,
+        val capturedAtElapsedMs: Long,
+        val captureWidthPx: Int,
+        val captureHeightPx: Int
+    )
+
+    fun latestFrameMetadata(): FrameMeta = FrameMeta(
+        frameHash = lastCapturedFrameHash,
+        capturedAtElapsedMs = lastCapturedAtElapsedMs,
+        captureWidthPx = captureWidthPx,
+        captureHeightPx = captureHeightPx
+    )
+
+    fun lastBitmapAtMs(): Long = lastBitmapTime
 
     @Volatile
     private var latestBitmap: Bitmap? = null
@@ -100,6 +124,8 @@ class ScreenCaptureManager private constructor() {
         val scale = (maxDimension / maxOf(originalWidth, originalHeight)).coerceAtMost(1.0f)
         val captureWidth = (originalWidth * scale).toInt() and 1.inv()
         val captureHeight = (originalHeight * scale).toInt() and 1.inv()
+        this.captureWidthPx = captureWidth
+        this.captureHeightPx = captureHeight
 
         Log.i(TAG, "Starting screen capture: ${captureWidth}x${captureHeight} (orig: ${originalWidth}x${originalHeight}) at density $density")
 
@@ -218,6 +244,8 @@ class ScreenCaptureManager private constructor() {
                 if (changed || keepaliveDue) {
                     lastFrameTime = now
                     lastSentFrameHash = frameHash
+                    lastCapturedFrameHash = frameHash
+                    lastCapturedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
                     val jpegBytes = compressBitmapToJpeg(cleanBitmap, 72)
                     framesSent++
                     onFrameCallback?.invoke(jpegBytes)
@@ -255,7 +283,10 @@ class ScreenCaptureManager private constructor() {
             val bmp = latestBitmap ?: return null
             if (bmp.isRecycled) return null
             lastFrameTime = System.currentTimeMillis()
-            lastSentFrameHash = computeFrameHash(bmp)
+            val frameHash = computeFrameHash(bmp)
+            lastSentFrameHash = frameHash
+            lastCapturedFrameHash = frameHash
+            lastCapturedAtElapsedMs = android.os.SystemClock.elapsedRealtime()
             return compressBitmapToJpeg(bmp, quality)
         }
     }
@@ -289,6 +320,10 @@ class ScreenCaptureManager private constructor() {
         framesSent = 0
         lastBitmapTime = 0L
         lastSentFrameHash = 0L
+        lastCapturedFrameHash = 0L
+        lastCapturedAtElapsedMs = 0L
+        captureWidthPx = 0
+        captureHeightPx = 0
 
         try {
             virtualDisplay?.release()

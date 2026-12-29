@@ -94,6 +94,29 @@ object OcrGroundingEngine {
         }
     }
 
+    /** Public OCR line list wrapper for DM/inbox fallback (PRD FR-7 Phase 1b-OCR). */
+    suspend fun recognizeLines(bitmap: Bitmap): List<OcrBox> {
+        if (bitmap.isRecycled) return emptyList()
+        return recognizeBoxes(bitmap)
+    }
+
+    /** Reads visible OCR lines on the latest shared screen frame (max 400 chars). Empty when share is off. */
+    suspend fun recognizeLatestFrameText(maxChars: Int = 400): String {
+        val bitmap = ScreenCaptureManager.getInstance().getLatestBitmapCopy() ?: return ""
+        return try {
+            recognizeLines(bitmap)
+                .map { it.text }
+                .filter { it.isNotBlank() }
+                .joinToString(" | ")
+                .take(maxChars)
+        } catch (e: Exception) {
+            Log.w(TAG, "OCR latest-frame lines failed: ${e.message}")
+            ""
+        } finally {
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+    }
+
     private suspend fun recognizeBoxes(bitmap: Bitmap): List<OcrBox> {
         val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
         return try {

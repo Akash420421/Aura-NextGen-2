@@ -32,7 +32,11 @@ data class TaskActionResult(
     val message: String,
     val currentStateSummary: String = "",
     val requiresUserConfirmation: Boolean = false,
-    val verified: Boolean? = null
+    val verified: Boolean? = null,
+    val matchedLabel: String? = null,
+    val matchedBoundsNorm: List<Int>? = null,
+    val confidenceBasis: String? = null,
+    val code: String? = null
 ) {
     fun toJsonObject(): JSONObject {
         return JSONObject().apply {
@@ -45,6 +49,10 @@ data class TaskActionResult(
                 put("requires_confirmation", true)
             }
             verified?.let { put("verified", it) }
+            matchedLabel?.let { put("matched_label", it) }
+            matchedBoundsNorm?.let { put("matched_bounds_norm", org.json.JSONArray(it)) }
+            confidenceBasis?.let { put("confidence_basis", it) }
+            code?.let { put("code", it) }
         }
     }
 }
@@ -68,6 +76,24 @@ class VisualTaskOrchestrator(
 ) {
     companion object {
         private const val TAG = "VisualTaskOrchestrator"
+        private val NAMED_SYNONYM_HINTS = listOf(
+            "heart" to listOf("like", "double tap to like", "like_button"),
+            "dil" to listOf("like", "double tap to like", "like_button"),
+            "like icon" to listOf("like", "like_button"),
+            "dm" to listOf("direct", "message", "inbox"),
+            "inbox" to listOf("direct", "message", "inbox"),
+            "setting" to listOf("settings", "preferences", "menu_item_settings"),
+            "close" to listOf("close", "dismiss", "cancel"),
+            "skip" to listOf("skip"),
+            "incognito" to listOf("incognito", "private"),
+            "overflow" to listOf("menu_button", "more options", "overflow"),
+            "dot" to listOf("menu_button", "more options", "overflow")
+        )
+        private val NAMED_SPATIAL_TERMS = listOf(
+            "top-left", "top left", "top-center", "top center", "top-right", "top right",
+            "mid-left", "mid left", "mid-center", "mid center", "mid-right", "mid right",
+            "bottom-left", "bottom left", "bottom-center", "bottom center", "bottom-right", "bottom right"
+        )
 
         @Volatile
         private var instance: VisualTaskOrchestrator? = null
@@ -534,10 +560,7 @@ class VisualTaskOrchestrator(
     private suspend fun dispatchImmediateScreenFrame() {
         try {
             if (screenCaptureManager.isScreenShareActive()) {
-                val snapshot = screenCaptureManager.captureSnapshotJpeg(75)
-                if (snapshot != null) {
-                    AuraLiveVoiceManager.sendImmediateVideoFrame(snapshot)
-                }
+                AuraLiveVoiceManager.sendCleanPostActionFrame()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Failed dispatching immediate frame: ${e.message}")
@@ -636,7 +659,8 @@ class VisualTaskOrchestrator(
         y: Int? = null,
         allowChromeMenuForSettings: Boolean = false,
         forbidAddingInstagramLike: Boolean = false,
-        taskGoal: String = ""
+        taskGoal: String = "",
+        expectedResult: String? = null
     ): TaskActionResult = withContext(Dispatchers.IO) {
         if (taskGoal.isNotBlank()) AgentTaskEngine.begin(taskGoal)
         AgentTaskEngine.setState(AgentTaskEngine.State.OBSERVING)
@@ -790,6 +814,14 @@ class VisualTaskOrchestrator(
         // When Screen Share is active, Gemini can pass normalized coordinates (0-1000)
         // to directly tap any visual button, icon, or element with physical precision!
         if (x != null && y != null && x in 0..1000 && y in 0..1000 && screenCaptureManager.isSharing.value) {
+            if (AgentTaskEngine.isCancelled()) {
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "Tap cancelled before dispatch.",
+                    verified = false,
+                    code = "cancelled"
+                )
+            }
             val dm = realDisplayMetrics(service)
             var physicalX = (x / 1000f) * dm.widthPixels
             var physicalY = (y / 1000f) * dm.heightPixels
@@ -799,11 +831,18 @@ class VisualTaskOrchestrator(
             val hitElement = elementsBeforeVisualTap
                 .filter { it.isClickable && it.bounds.contains(physicalX.toInt(), physicalY.toInt()) }
                 .minByOrNull { it.bounds.width().toLong() * it.bounds.height().toLong() }
+            val hitBoundsNorm = hitElement?.let {
+                com.example.gemini.data.live.NormCoord.toNormBounds(
+                    it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom,
+                    dm.widthPixels, dm.heightPixels
+                )
+            }
+            val targetWords = targetName.lowercase(Locale.ROOT)
+                .replace("\\b(icon|button|item|the|on|screen)\\b".toRegex(), " ")
+                .split(Regex("[^a-z0-9]+"))
+                .filter { it.length >= 3 }
+            var confidenceBasis = "coordinate_only"
             if (hitElement != null && hitElement.hasTextOrDesc) {
-                val targetWords = targetName.lowercase(Locale.ROOT)
-                    .replace("\\b(icon|button|item|the|on|screen)\\b".toRegex(), " ")
-                    .split(Regex("[^a-z0-9]+"))
-                    .filter { it.length >= 3 }
                 val hitLabel = hitElement.primaryLabel.lowercase(Locale.ROOT)
                 val labelAgrees = targetWords.isEmpty() || targetWords.any { hitLabel.contains(it) } ||
                     targetName.lowercase(Locale.ROOT).contains(hitLabel)
@@ -811,12 +850,41 @@ class VisualTaskOrchestrator(
                     return@withContext TaskActionResult(
                         success = false,
                         message = "The screen point lands on '${hitElement.primaryLabel}', which does not match '$targetName'. No tap was made.",
-                        currentStateSummary = captureCurrentStateSummary(service)
+                        currentStateSummary = captureCurrentStateSummary(service),
+                        verified = false,
+                        matchedLabel = hitElement.primaryLabel,
+                        matchedBoundsNorm = hitBoundsNorm,
+                        confidenceBasis = "label_mismatch",
+                        code = "target_mismatch_look_again"
                     )
                 }
                 // Snap to the current clickable target's accessibility bounds rather than the model's estimated point.
                 physicalX = hitElement.bounds.exactCenterX()
                 physicalY = hitElement.bounds.exactCenterY()
+                confidenceBasis = if (targetWords.isEmpty()) "hit_snap" else "label_agreement"
+            } else if (targetWords.isNotEmpty() && !groundingEngine.isGoogleFlowSurface(elementsBeforeVisualTap)) {
+                // FR-5 rule 3: if point misses (or lands on a blank-label surface) while a matching labeled
+                // clickable control exists elsewhere, refuse and return its bounds so Gemini can re-aim.
+                val alternate = elementsBeforeVisualTap.firstOrNull { el ->
+                    el.isClickable && el.hasTextOrDesc &&
+                        targetWords.any { w -> el.primaryLabel.lowercase(Locale.ROOT).contains(w) }
+                }
+                if (alternate != null) {
+                    val altNorm = com.example.gemini.data.live.NormCoord.toNormBounds(
+                        alternate.bounds.left, alternate.bounds.top, alternate.bounds.right, alternate.bounds.bottom,
+                        dm.widthPixels, dm.heightPixels
+                    )
+                    return@withContext TaskActionResult(
+                        success = false,
+                        message = "Point ($x,$y) missed '$targetName'; found matching control '${alternate.primaryLabel}' at a different position. Inspect/re-aim before tapping.",
+                        currentStateSummary = captureCurrentStateSummary(service),
+                        verified = false,
+                        matchedLabel = alternate.primaryLabel,
+                        matchedBoundsNorm = altNorm,
+                        confidenceBasis = "label_mismatch",
+                        code = "target_mismatch_look_again"
+                    )
+                }
             }
 
             val rootPkg = service.getActiveRootNode()?.packageName?.toString() ?: ""
@@ -831,15 +899,25 @@ class VisualTaskOrchestrator(
                     Log.w(TAG, "Blocked accidental tap on Google Flow settings chip: '$targetName' at ($x, $y)")
                     return@withContext TaskActionResult(
                         success = false,
-                        message = "Refusing to click video settings chip. The prompt is ready; click the Generate arrow [→] on the right to start."
+                        message = "Refusing to click video settings chip. The prompt is ready; click the Generate arrow [→] on the right to start.",
+                        verified = false,
+                        code = "target_mismatch_look_again"
                     )
                 }
             }
 
-            // Suppress rapid duplicate clicks on identical coordinates within 1.8s
+            // Suppress rapid duplicate clicks on identical coordinates within 1.8s (refused, never success-shaped no-op)
             if (Math.abs(physicalX - lastClickPhysicalX) < 30f && Math.abs(physicalY - lastClickPhysicalY) < 30f && (now - lastClickTimestamp) < 1800L) {
                 Log.w(TAG, "Suppressed rapid duplicate click at ($physicalX, $physicalY)")
-                return@withContext TaskActionResult(true, "Already tapped at this location. Waiting for UI update.")
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "Already tapped at this location. Waiting for UI update.",
+                    verified = false,
+                    matchedLabel = hitElement?.primaryLabel?.takeIf { it.isNotBlank() },
+                    matchedBoundsNorm = hitBoundsNorm,
+                    confidenceBasis = confidenceBasis,
+                    code = "duplicate_suppressed"
+                )
             }
 
             val isSubmitIntent = targetLower.contains("generate") || targetLower.contains("submit") ||
@@ -866,22 +944,57 @@ class VisualTaskOrchestrator(
             val clicked = mutateUi("visual-click:$targetName") { service.clickAt(physicalX, physicalY) }
             val tapDelay = if (isBrowser) 800L else 400L
             delay(tapDelay)
+            if (AgentTaskEngine.isCancelled()) {
+                return@withContext TaskActionResult(
+                    success = clicked,
+                    message = if (clicked) "Tap dispatched, cancelled before post-tap frame." else "Tap cancelled.",
+                    verified = false,
+                    matchedLabel = hitElement?.primaryLabel?.takeIf { it.isNotBlank() },
+                    matchedBoundsNorm = hitBoundsNorm,
+                    confidenceBasis = confidenceBasis,
+                    code = "cancelled"
+                )
+            }
             dispatchImmediateScreenFrame()
             val rootAfterVisualTap = service.getActiveRootNode()
             val elementsAfterVisualTap = groundingEngine.scanScreen(rootAfterVisualTap)
             val postTapSignature = ScreenSignatureCalculator.computeSignature(rootAfterVisualTap)
-            val verified = !postTapSignature.isEquivalentTo(preTapSignature)
+            val signatureChanged = !postTapSignature.isEquivalentTo(preTapSignature)
+            val cleanExpected = expectedResult?.trim()?.takeIf { it.isNotBlank() }
+            val expectedMatched = cleanExpected?.let { exp ->
+                elementsAfterVisualTap.any {
+                    it.primaryLabel.contains(exp, ignoreCase = true) ||
+                        it.contentDescription.contains(exp, ignoreCase = true)
+                }
+            }
+            val verifiedNow = clicked && if (cleanExpected != null) {
+                expectedMatched == true
+            } else {
+                signatureChanged
+            }
             return@withContext TaskActionResult(
                 success = clicked,
                 message = if (!clicked) {
                     "Tap could not be dispatched for '$targetName'. No action was completed."
-                } else if (verified) {
-                    "Tapped '$targetName' and observed a screen change, but the requested result is not semantically verified. Inspect the fresh screen before continuing."
+                } else if (verifiedNow && cleanExpected != null) {
+                    "Tapped '$targetName' and verified expected result '$cleanExpected' on screen."
+                } else if (verifiedNow) {
+                    "Tapped '$targetName' and observed a screen change. Inspect if you need to confirm a specific item."
+                } else if (cleanExpected != null) {
+                    "Tap was dispatched for '$targetName', but expected result '$cleanExpected' was not observed yet. Inspect the screen before claiming success."
                 } else {
                     "Tap was dispatched for '$targetName', but a screen change was not detected. Do not claim it succeeded; inspect the screen before deciding what to do next."
                 },
                 currentStateSummary = groundingEngine.formatElementsSummary(elementsAfterVisualTap, rootAfterVisualTap),
-                verified = false
+                verified = verifiedNow,
+                matchedLabel = hitElement?.primaryLabel?.takeIf { it.isNotBlank() },
+                matchedBoundsNorm = hitBoundsNorm,
+                confidenceBasis = confidenceBasis,
+                code = when {
+                    !clicked -> "execution_failed"
+                    verifiedNow -> "success"
+                    else -> "executed_unverified"
+                }
             )
         }
         // Anti-Clear-Search Guard: prevent AI from reflexively clicking "Clear search" in the middle of a search task
@@ -1075,6 +1188,39 @@ class VisualTaskOrchestrator(
                 successMsg = "Chrome Incognito tab opened and verified.",
                 failMsg = "Tapped Chrome Incognito option, inspect current screen to confirm Incognito tab."
             )
+        }
+
+        if (groundedTarget != null) {
+            // FR-5 rule 5: refuse weak spatial/generic_image fallbacks when query names a specific non-media control.
+            val namedBasis = computeNamedConfidenceBasis(groundedTarget, targetName, elementId)
+            val queryLowerNamed = targetName.trim().lowercase(Locale.ROOT)
+            val isGenericMediaQuery = queryLowerNamed in setOf(
+                "image", "photo", "thumbnail", "picture", "first photo", "first image"
+            )
+            val qTokens = queryLowerNamed.split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
+            val matchedHay = "${groundedTarget.primaryLabel} ${groundedTarget.contentDescription} ${groundedTarget.viewId.substringAfterLast('/')}"
+                .lowercase(Locale.ROOT)
+            if ((namedBasis == "spatial" || namedBasis == "generic_image") &&
+                qTokens.isNotEmpty() &&
+                !isGenericMediaQuery &&
+                qTokens.none { matchedHay.contains(it) }
+            ) {
+                val dmNamed = realDisplayMetrics(service)
+                return@withContext TaskActionResult(
+                    success = false,
+                    message = "Grounding only found '${groundedTarget.primaryLabel}' via $namedBasis fallback, which does not match '$targetName'. No tap was made; inspect_screen and pass element_id or exact label.",
+                    currentStateSummary = captureCurrentStateSummary(service),
+                    verified = false,
+                    matchedLabel = groundedTarget.primaryLabel,
+                    matchedBoundsNorm = com.example.gemini.data.live.NormCoord.toNormBounds(
+                        groundedTarget.bounds.left, groundedTarget.bounds.top,
+                        groundedTarget.bounds.right, groundedTarget.bounds.bottom,
+                        dmNamed.widthPixels, dmNamed.heightPixels
+                    ),
+                    confidenceBasis = namedBasis,
+                    code = "target_mismatch_look_again"
+                )
+            }
         }
 
         if (groundedTarget == null) {
@@ -1844,6 +1990,42 @@ class VisualTaskOrchestrator(
             Log.i(TAG, "Using real input bounds $realInputRect (ignoring model coordinates x=$x y=$y)")
         } else if (x != null && y != null && x in 0..1000 && y in 0..1000 &&
             (!(isGoogleFlowPage || isGoogleAiStudioPage) || screenCaptureManager.hasRecentFrame())) {
+            if (com.example.gemini.data.live.VoiceFeatureFlags.freshnessGate.value) {
+                val reg = com.example.gemini.data.live.FrameRegistry.latest()
+                val wm = service.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+                @Suppress("DEPRECATION")
+                val rotation = runCatching { wm?.defaultDisplay?.rotation ?: 0 }.getOrDefault(0)
+                val meta = screenCaptureManager.latestFrameMetadata()
+                val sigNow = runCatching { ScreenSignatureCalculator.computeSignature(service.getActiveRootNode()) }.getOrNull()
+                val freshness = com.example.gemini.data.live.FrameFreshness.decide(
+                    reg = reg,
+                    nowRev = AutomationAccessibilityService.uiChanges.value.revision,
+                    nowPkg = service.foregroundPackage.orEmpty(),
+                    nowSig = sigNow,
+                    nowRotation = rotation,
+                    nowCaptureWidthPx = meta.captureWidthPx,
+                    nowCaptureHeightPx = meta.captureHeightPx,
+                    screenAvailable = service.getActiveRootNode() != null,
+                    stabilityPassed = true,
+                    nowElapsedMs = android.os.SystemClock.elapsedRealtime()
+                )
+                if (freshness == com.example.gemini.data.live.Freshness.STALE) {
+                    return@withContext TaskActionResult(
+                        success = false,
+                        message = "The screen changed since the last frame; coordinate fallback refused. Inspect the screen before typing.",
+                        verified = false,
+                        code = "screen_changed_look_again"
+                    )
+                }
+                if (freshness == com.example.gemini.data.live.Freshness.UNKNOWN) {
+                    return@withContext TaskActionResult(
+                        success = false,
+                        message = "Cannot confirm the screen still matches the last frame; coordinate fallback refused. Inspect the screen before typing.",
+                        verified = false,
+                        code = "frame_state_unknown"
+                    )
+                }
+            }
             val dm = realDisplayMetrics(service)
             val physicalX = (x / 1000f) * dm.widthPixels
             val physicalY = (y / 1000f) * dm.heightPixels
@@ -2505,7 +2687,38 @@ class VisualTaskOrchestrator(
                 "$freshStamp$settingsBanner[Refreshed multi-window accessibility tree (including Chrome WebView & popup menus). Target by element_id, exact label, or icon synonym.]\n"
             }
         }
-        val summary = screenSource + groundingEngine.formatElementsSummary(elements, root) + otpNotice
+        val chatListBlock = if (com.example.gemini.data.live.VoiceFeatureFlags.dmShaping.value) {
+            groundingEngine.formatChatListSummary(elements, root)?.also {
+                com.example.gemini.data.live.VoiceDiagnostics.incCounter("dm_rows_shaped")
+            }
+        } else {
+            null
+        }
+        val ocrFallbackBlock = if (chatListBlock != null &&
+            com.example.gemini.data.live.VoiceFeatureFlags.dmOcrFallback.value &&
+            screenCaptureManager.isSharing.value &&
+            (chatListBlock.contains("unread=unknown") || chatListBlock.contains("preview=\"\""))
+        ) {
+            val ocrText = runCatching { OcrGroundingEngine.recognizeLatestFrameText(400) }.getOrDefault("")
+            if (ocrText.isNotBlank()) {
+                com.example.gemini.data.live.VoiceDiagnostics.incCounter("dm_ocr_fallback_used")
+                "[OCR_FALLBACK] $ocrText"
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val baseSummary = screenSource + groundingEngine.formatElementsSummary(elements, root) + otpNotice
+        val summary = buildString {
+            append(baseSummary)
+            if (chatListBlock != null) {
+                append("\n\n").append(chatListBlock)
+            }
+            if (ocrFallbackBlock != null) {
+                append("\n").append(ocrFallbackBlock)
+            }
+        }
         AgentTaskEngine.observe(
             ScreenSignatureCalculator.computeSignature(root),
             pkgName,
@@ -3212,6 +3425,29 @@ class VisualTaskOrchestrator(
         return lower.contains("switch") || lower.contains("toggle") ||
                 lower.contains("enable") || lower.contains("disable") ||
                 lower.contains("turn on") || lower.contains("turn off")
+    }
+
+    private fun computeNamedConfidenceBasis(
+        el: UiElementInfo,
+        targetName: String,
+        elementId: Int?
+    ): String {
+        val q = targetName.trim().lowercase(Locale.ROOT)
+        val lbl = el.primaryLabel.trim().lowercase(Locale.ROOT)
+        val desc = el.contentDescription.trim().lowercase(Locale.ROOT)
+        val vid = el.viewId.substringAfterLast('/').lowercase(Locale.ROOT)
+        if (elementId != null && el.id == elementId) return "element_id_label_match"
+        if (q.isNotBlank() && (lbl == q || desc == q)) return "exact"
+        if (q.isNotBlank() && (lbl.contains(q) || desc.contains(q) || vid.contains(q))) return "substring"
+        val qTokens = q.split(Regex("[^a-z0-9]+")).filter { it.length >= 3 }
+        if (qTokens.any { lbl.contains(it) || desc.contains(it) || vid.contains(it) }) return "token"
+        val synMatch = NAMED_SYNONYM_HINTS.any { (k, vals) ->
+            q.contains(k) && vals.any { v -> lbl.contains(v) || desc.contains(v) || vid.contains(v) }
+        }
+        if (synMatch) return "synonym"
+        if (NAMED_SPATIAL_TERMS.any { q.contains(it) }) return "spatial"
+        if (el.isImageOrThumbnail) return "generic_image"
+        return "token"
     }
 
     private fun isSensitiveTarget(target: String, desc: String?): Boolean {

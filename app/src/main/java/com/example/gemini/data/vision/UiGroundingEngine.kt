@@ -311,6 +311,11 @@ class UiGroundingEngine {
         if (queryLower.contains("setting")) {
             extras += listOf("settings", "preferences", "menu_item_settings")
         }
+        if (queryLower.contains("heart") || queryLower.contains("like icon") ||
+            queryLower.contains("thumbs up") || queryLower.contains("dil")
+        ) {
+            extras += listOf("like", "double tap to like", "row_feed_button_like", "like_button")
+        }
         return extras
     }
 
@@ -814,8 +819,10 @@ class UiGroundingEngine {
         for (spatial in spatialTerms) {
             if (combinedText.contains(spatial)) {
                 val normSpatial = spatial.replace(" ", "-")
+                val screenW = (elements.maxOfOrNull { it.bounds.right } ?: 1080).coerceAtLeast(1)
+                val screenHActual = (elements.maxOfOrNull { it.bounds.bottom } ?: 2400).coerceAtLeast(1)
                 val matched = elements.filter { it.isImageOrThumbnail }.firstOrNull { el ->
-                    val elSpatial = getSpatialPosition(el.bounds, 1080, 2400).lowercase(Locale.ROOT)
+                    val elSpatial = getSpatialPosition(el.bounds, screenW, screenHActual).lowercase(Locale.ROOT)
                     elSpatial == normSpatial
                 }
                 if (matched != null) return matched
@@ -992,6 +999,36 @@ class UiGroundingEngine {
             sb.append("\n")
         }
         return sb.toString().trim()
+    }
+
+    /**
+     * Shapes chat-list / DM-inbox rows into a compact structured `[CHAT_LIST]` block
+     * appended to `inspect_screen` results (PRD FR-7). Never invents an unread count.
+     */
+    fun formatChatListSummary(elements: List<UiElementInfo>, root: AccessibilityNodeInfo? = null): String? {
+        val (pkg, title) = extractScreenContext(root, elements)
+        val screenBounds = Rect()
+        root?.getBoundsInScreen(screenBounds)
+        val screenW = if (screenBounds.width() > 0) screenBounds.width() else elements.maxOfOrNull { it.bounds.right } ?: 1080
+        val nodes = elements
+            .filter {
+                !it.isGenericContainer &&
+                    (it.text.isNotBlank() || it.contentDescription.isNotBlank() || it.viewId.isNotBlank())
+            }
+            .map { el ->
+                ChatListShaper.NodeInput(
+                    id = el.id,
+                    text = el.text,
+                    contentDescription = el.contentDescription,
+                    viewId = el.viewId,
+                    left = el.bounds.left,
+                    top = el.bounds.top,
+                    right = el.bounds.right,
+                    bottom = el.bounds.bottom,
+                    isClickable = el.isClickable
+                )
+            }
+        return ChatListShaper.shape(pkg, title, screenW, nodes)
     }
 
     /** Flow pages contain their own search and project controls; they are not web search results. */

@@ -92,6 +92,14 @@ jobs:
             --tests "com.example.gemini.domain.model.AgentKindSwitcherTest" \
             --tests "com.example.gemini.ui.gallery.ImageGalleryDeduplicatorTest" \
             --tests "com.example.gemini.ui.agents.Phase6ThemeDeclutterAccountSyncTest" \
+            --tests "com.example.gemini.data.live.FrameRegistryTest" \
+            --tests "com.example.gemini.data.live.NormCoordTest" \
+            --tests "com.example.gemini.data.live.CoordinateRiskPolicyTest" \
+            --tests "com.example.gemini.data.live.TaskAnchorPolicyTest" \
+            --tests "com.example.gemini.data.live.VoiceFeatureFlagsTest" \
+            --tests "com.example.gemini.data.vision.DmChatListShapingTest" \
+            --tests "com.example.gemini.ui.voice.InkMarkStoreTest" \
+            --tests "com.example.gemini.ui.voice.PetGazeMapperTest" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests

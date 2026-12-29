@@ -334,12 +334,12 @@ object PhoneControlKernel {
                 RiskTier.SENSITIVE_READ
 
             "set_volume", "set_brightness", "set_flashlight", "set_ringer_mode",
-            "set_device_setting", "scroll_screen", "swipe_reel", "open_app",
+            "set_device_setting", "scroll_screen", "swipe_reel", "swipe_at", "open_app",
             "open_in_app_browser", "manage_calendar" -> RiskTier.DEVICE_CONTROL
 
             "send_whatsapp_message", "send_whatsapp_images", "reply_whatsapp_notification",
-            "call_contact", "dial_number", "click_ui_element", "answer_quiz_question",
-            "type_text", "manage_notifications" -> RiskTier.EXTERNAL_EFFECT
+            "call_contact", "dial_number", "click_ui_element", "tap_at", "long_press_at",
+            "answer_quiz_question", "type_text", "manage_notifications" -> RiskTier.EXTERNAL_EFFECT
 
             "close_app", "clear_all_recent_apps", "forget_memory", "android_uninstall_app" ->
                 RiskTier.DESTRUCTIVE
@@ -358,7 +358,10 @@ object PhoneControlKernel {
             hasMcqContext: Boolean = false
         ): String? {
             val toolL = toolName.lowercase(Locale.ROOT)
-            val isClickOrMcqTool = toolL in setOf("answer_quiz_question", "click_ui_element", "click", "browser_click")
+            val isClickOrMcqTool = toolL in setOf(
+                "answer_quiz_question", "click_ui_element", "click", "browser_click",
+                "tap_at", "long_press_at"
+            )
             if (!isClickOrMcqTool) return null
             if (!isQuizReadOnly()) return null
 

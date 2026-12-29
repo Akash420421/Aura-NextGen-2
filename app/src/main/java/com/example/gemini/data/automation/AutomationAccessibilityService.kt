@@ -496,6 +496,27 @@ class AutomationAccessibilityService : AccessibilityService() {
         return dispatchGesture(gesture, null, mainHandler)
     }
 
+    fun swipeAt(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long = 450L): Boolean {
+        markUiMutation()
+        val clampedDuration = durationMs.coerceIn(150L, 1500L)
+        val path = Path().apply {
+            moveTo(x1, y1)
+            lineTo(x2, y2)
+        }
+        val stroke = GestureDescription.StrokeDescription(path, 0, clampedDuration)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, mainHandler)
+    }
+
+    fun longPressAt(x: Float, y: Float, durationMs: Long = 600L): Boolean {
+        markUiMutation()
+        val clampedDuration = durationMs.coerceIn(400L, 1500L)
+        val path = Path().apply { moveTo(x, y) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, clampedDuration)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+        return dispatchGesture(gesture, null, mainHandler)
+    }
+
     fun tapAtPercentage(xPercent: Float, yPercent: Float): Boolean {
         val dm = resources.displayMetrics
         val x = (xPercent / 100f) * dm.widthPixels

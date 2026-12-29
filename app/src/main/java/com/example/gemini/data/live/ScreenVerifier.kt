@@ -204,7 +204,8 @@ class ScreenVerifier(
         before: ScreenSnapshot?,
         expectedResult: String? = null,
         hardwareStateCheck: (() -> Pair<Boolean, String>)? = null,
-        waitMs: Long = VoiceConfig.ACTION_POSTCHECK_WAIT_MS
+        waitMs: Long = VoiceConfig.ACTION_POSTCHECK_WAIT_MS,
+        isCancelled: () -> Boolean = { false }
     ): PostcheckResult {
         if (hardwareStateCheck != null) {
             sleepFn(120L)
@@ -224,6 +225,14 @@ class ScreenVerifier(
         var latestAfter: ScreenSnapshot? = null
 
         while (clockMs() - start <= waitMs) {
+            if (isCancelled()) {
+                return PostcheckResult(
+                    verified = false,
+                    reason = "Cancelled during postcheck verification.",
+                    beforeHash = beforeHash,
+                    afterHash = latestAfter?.treeHash ?: beforeHash
+                )
+            }
             val snap = stateSource.observeSnapshot()
             latestAfter = snap
             if (snap != null) {

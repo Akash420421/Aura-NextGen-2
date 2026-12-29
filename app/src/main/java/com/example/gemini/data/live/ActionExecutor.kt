@@ -71,6 +71,17 @@ class ActionExecutor(
         cancelledFlag.set(false)
     }
 
+    fun isCancelled(): Boolean = cancelledFlag.get()
+
+    fun hasPendingHighRiskConfirm(): Boolean {
+        val pending = pendingHighRiskConfirm ?: return false
+        if (clockMs() - pending.createdAtMs > VoiceConfig.ACTION_CONFIRMATION_TIMEOUT_MS) {
+            pendingHighRiskConfirm = null
+            return false
+        }
+        return !pending.approved
+    }
+
     fun markHighRiskConfirmationFromUtterance(normalizedUtterance: String) {
         val pending = pendingHighRiskConfirm ?: return
         if (clockMs() - pending.createdAtMs > VoiceConfig.ACTION_CONFIRMATION_TIMEOUT_MS) {
@@ -276,8 +287,20 @@ class ActionExecutor(
             val post = verifier.postcheck(
                 before = pre.snapshot,
                 expectedResult = request.expectedResult,
-                hardwareStateCheck = hardwareStateCheck
+                hardwareStateCheck = hardwareStateCheck,
+                isCancelled = { cancelledFlag.get() }
             )
+            if (cancelledFlag.get()) {
+                return@withLock ActionExecutionOutcome(
+                    success = false,
+                    status = "CANCELLED",
+                    verified = false,
+                    message = "Action '${request.actionName}' cancelled during verification.",
+                    attempts = attempt,
+                    snapshot = pre.snapshot,
+                    extraData = stepResult.extraData
+                )
+            }
             VoiceDiagnostics.logActionEvent(
                 "postcheck",
                 request.actionName,

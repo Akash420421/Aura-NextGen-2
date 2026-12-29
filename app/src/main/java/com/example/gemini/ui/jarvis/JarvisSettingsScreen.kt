@@ -1180,6 +1180,35 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         chosen.toDoubleOrNull()?.let { agyPrefs.setSpeed(it) }
                     }
                 }
+                JCard(cardBg, cardBorder, "Freefall advance (beta)") {
+                    val vf = com.example.gemini.data.live.VoiceFeatureFlags
+                    val frameReg by vf.frameRegistry.state.collectAsState()
+                    val freshness by vf.freshnessGate.state.collectAsState()
+                    val coordTools by vf.coordTools.state.collectAsState()
+                    val targetRisk by vf.targetRisk.state.collectAsState()
+                    val taskAnchor by vf.taskAnchor.state.collectAsState()
+                    val dmShaping by vf.dmShaping.state.collectAsState()
+                    val dmOcr by vf.dmOcrFallback.state.collectAsState()
+                    val ink by vf.inkOverlay.state.collectAsState()
+                    val animInk by vf.animatedInk.state.collectAsState()
+                    val notif2a by vf.notifications2a.state.collectAsState()
+                    val cues by vf.voiceCues.state.collectAsState()
+                    val pet by vf.petCompanion.state.collectAsState()
+
+                    JHint("Core Freefall-style features default ON; DM OCR fallback and Visi pet companion are opt-in (default OFF). Tool-declaration toggles (coordinate tools, ink overlay, animated ink) apply on the next voice session; dispatch gates apply immediately.")
+                    JSwitch("Frame identity registry", "Tracks sent frames for freshness gating.", frameReg) { vf.frameRegistry.set(it) }
+                    JSwitch("Freshness gate", "Blocks stale coordinate taps without false-refusing clock ticks.", freshness) { vf.freshnessGate.set(it) }
+                    JSwitch("Coordinate tools (next session)", "Enables tap_at, swipe_at and long_press_at in 0-1000 frame space.", coordTools) { vf.coordTools.set(it) }
+                    JSwitch("Target-aware risk policy", "Promotes Send/Pay/Delete coordinate taps to readback confirmation.", targetRisk) { vf.targetRisk.set(it) }
+                    JSwitch("Task anchor & anti-drift", "Re-injects spoken goal after 3 observe/scroll calls without acting.", taskAnchor) { vf.taskAnchor.set(it) }
+                    JSwitch("DM / inbox structured read", "Adds [CHAT_LIST] rows to inspect_screen results.", dmShaping) { vf.dmShaping.set(it) }
+                    JSwitch("DM OCR fallback", "Adds [OCR_FALLBACK] text when inbox preview/unread is missing.", dmOcr) { vf.dmOcrFallback.set(it) }
+                    JSwitch("Ink overlay (next session)", "Non-touchable draw_text/draw_box/draw_highlight/clear_ink overlay.", ink) { vf.inkOverlay.set(it) }
+                    JSwitch("Animated ink & arrow (next session)", "Path stroke animations, typewriter reveal, and draw_arrow.", animInk) { vf.animatedInk.set(it) }
+                    JSwitch("Notification actions (2A)", "Adds Interrupt, Mute/Unmute and End buttons to the voice notification.", notif2a) { vf.notifications2a.set(it) }
+                    JSwitch("Ready & end chimes (2B)", "Plays short tones respecting silent/vibrate mode.", cues) { vf.voiceCues.set(it) }
+                    JSwitch("Visi pet companion (beta, opt-in)", "Shows an edge-peeking face during screen sharing (OFF creates zero WebView).", pet) { vf.petCompanion.set(it) }
+                }
             }
             JarvisSettingsPage.MEMORY -> {
                 JCard(cardBg, cardBorder, "Persistent Memory") {
