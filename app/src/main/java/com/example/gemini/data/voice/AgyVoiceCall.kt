@@ -253,6 +253,7 @@ object AgyVoiceCall {
             s.player.start()
             s.startPulses()
             _state.update { it.copy(statusText = "Connecting to the voice agent…") }
+            VoiceCallApiActionBridge.onCallStarted(app)
             openSocket(s)
         }
     }
@@ -310,6 +311,7 @@ object AgyVoiceCall {
             if (session !== s) return@launch
             s.conversationId = tid
             _state.update { it.copy(conversationId = tid, statusText = "Connecting voice…") }
+            VoiceCallApiActionBridge.onCallStarted(app)
             s.route.begin()
             s.player.start()
             s.startPulses()
@@ -350,6 +352,7 @@ object AgyVoiceCall {
         s.endRequested = true
         _state.update { it.copy(phase = Phase.ENDING, statusText = "Ending…", agentSpeaking = false, userSpeaking = false) }
         s.micRunning = false
+        VoiceCallApiActionBridge.onCallEnded()
         s.player.clear()
         s.player.enqueue(Chimes.end)
         if (s.provider == Provider.CODEX) runCatching { s.ws?.send("""{"type":"stop"}""") }
@@ -890,6 +893,7 @@ object AgyVoiceCall {
         }
         s.endRequested = true
         runCatching { s.ws?.close(1000, null) }
+        VoiceCallApiActionBridge.onCallEnded()
         s.release()
         _micLevel.value = 0f
         _voiceLevel.value = 0f
@@ -904,6 +908,7 @@ object AgyVoiceCall {
         s.release()
         if (session === s) {
             session = null
+            VoiceCallApiActionBridge.onCallEnded()
             // Restore offline wake-word only if no replacement call started and Live Voice isn't running
             if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
                 com.example.gemini.data.live.VoskWakeWordEngine.resumeAfterLiveSession()

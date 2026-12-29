@@ -1253,7 +1253,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
         }
 
-        // 4) Local device / app / camera / map / WhatsApp tools
+        // 4) Let multi-step or verification-heavy commands go to the Voice Call planner
+        //    so it can send a full structured plan to the fast API Action executor instead of
+        //    being half-intercepted by a single-shot regex.
+        if (com.example.gemini.data.voice.VoiceCallActionPlan.isMultiStepActionUtterance(lower)) {
+            return CallingModeBridgeResult(handled = false)
+        }
+
+        // 5) Local device / app / camera / map / WhatsApp tools
         tryCallingModeLocalToolCommand(ctx, clean, normalized, lower)?.let { return it }
 
         // 5) Fast-path parser (volume, scroll, reels, gallery image sending)
@@ -3487,6 +3494,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     // --- Native Tool Execution ---
+
+    internal suspend fun executeToolForVoiceCallBridge(
+        context: Context,
+        name: String,
+        args: JSONObject
+    ): JSONObject {
+        if (appContext == null) appContext = context.applicationContext
+        if (phoneControlManager == null) phoneControlManager = PhoneControlManager(context.applicationContext)
+        return executeTool(name, args)
+    }
 
     private suspend fun executeTool(name: String, args: JSONObject): JSONObject {
         val context = appContext ?: return JSONObject().put("status", "error").put("message", "Context unavailable")

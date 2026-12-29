@@ -100,6 +100,7 @@ jobs:
             --tests "com.example.gemini.data.vision.DmChatListShapingTest" \
             --tests "com.example.gemini.ui.voice.InkMarkStoreTest" \
             --tests "com.example.gemini.ui.voice.PetGazeMapperTest" \
+            --tests "com.example.gemini.data.voice.VoiceCallActionPlanTest" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests

@@ -37,7 +37,9 @@ object JarvisMcp {
         "end your turn, the app reports back with a <jarvis_events> message. For multi-step work FIRST create a plan/mind-map with " +
         "jarvis_mission_set (goal, done_when, steps) and keep it current; execute, then VERIFY the result, and say clearly " +
         "\"Kaam ho gaya\" only after verification (never before). App help: jarvis_app_guide, jarvis_get_config, " +
-        "jarvis_open_settings. Ask before deleting anything."
+        "jarvis_open_settings. Ask before deleting anything. When Voice Call mode is active and the user asks for " +
+        "a phone/UI/app/browser action (especially multi-step), plan exact ordered steps with a verify check for each " +
+        "step and call jarvis_fast_action instead of slow one-by-one taps; speak DONE only if verified=true."
 
     private const val POLL_STOP = "Stop polling. The task is still working, and checking again will not make it faster. END YOUR TURN now " +
         "(start any other independent task first): the app sends you a <jarvis_events> message the moment it finishes, fails or needs you."
@@ -219,6 +221,34 @@ object JarvisMcp {
         put(tool("jarvis_stop_all",
             "Emergency stop: silence Jarvis, drop queued messages, and stop the Jarvis chat's current work (tasks keep running). Use when the user says stop or cancel.", emptyList()))
         // ---- state and app help
+        put(tool("jarvis_fast_action",
+            "ACTIVE VOICE CALL ONLY. Sends a structured, verified action plan to the fast headless Gemini Live API action executor " +
+                "attached to the current Voice Call (no mic/speaker conflict). Use this instead of slow one-by-one android_tap calls " +
+                "whenever the user asks to open apps, navigate UI, search/click in browser, fill fields, toggle settings, or run multi-step " +
+                "phone actions during a Voice Call. Always specify exact ordered steps with action, target, and verify criteria. " +
+                "Only set approved=true after the user explicitly confirmed a high-risk action (like sending a message). " +
+                "Returns status (DONE/PARTIAL/FAILED/NEEDS_CONFIRMATION), verified boolean, per-step tool logs, and proof.",
+            listOf("goal", "steps"),
+            "goal" to prop("string", "Exact end goal to achieve"),
+            "target_app" to prop("string", "Optional starting app/screen/URL (e.g. YouTube, WhatsApp, Chrome, Settings)"),
+            "steps" to JSONObject().apply {
+                put("type", "array")
+                put("description", "Ordered steps to execute and verify in sequence")
+                put("items", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("step", prop("integer", "1-based step number"))
+                        put("action", prop("string", "Exact action to perform (e.g. open app, tap, type, scroll, read screen)"))
+                        put("target", prop("string", "Exact button label, field, contact, query, URL, or value"))
+                        put("verify", prop("string", "How to verify this step actually worked before continuing"))
+                    })
+                    put("required", JSONArray().put("action"))
+                })
+            },
+            "final_verify" to prop("string", "Final screen/state proof required before returning DONE"),
+            "on_failure" to prop("string", "Optional fallback or stop instruction if a step fails"),
+            "approved" to prop("boolean", "true ONLY if the user explicitly confirmed a high-risk action"),
+            "timeout_seconds" to prop("integer", "Max seconds to wait for execution (default 28, range 10..60)")))
         put(tool("jarvis_get_state",
             "Where the user is and what is going on: the screen, the IDE project and open files, the chat on screen, tasks, running chats, " +
                 "approvals waiting, and Jarvis' own mode. The context note of each message already has most of this."))
@@ -415,6 +445,11 @@ object JarvisMcp {
     }
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
+        if (name == "jarvis_fast_action") {
+            val cleanArgs = JSONObject(args.toString())
+            cleanArgs.remove("_mcp_session")
+            return executeVoiceCallFastAction(cleanArgs)
+        }
         if (!JarvisController.isAttached) return error("The app is still starting. Try again in a moment.")
         if (!JarvisPreferences.enabled.value) return error("Jarvis is turned off. The user can turn it on in Settings → Aura Voice & Speech.")
         JarvisController.onToolCall(name)
@@ -554,6 +589,7 @@ object JarvisMcp {
                     mine.forEach { JarvisTasks.stop(it.id) }
                     text(if (mine.isEmpty()) "None of your tasks is running." else "Stopped ${mine.size} task${if (mine.size == 1) "" else "s"} of yours.")
                 } else { JarvisController.stopEverything(); text("Stopped.") }
+                "jarvis_fast_action" -> executeVoiceCallFastAction(args)
                 "jarvis_get_state" -> getState()
                 "jarvis_app_guide" -> appGuide(args)
                 "jarvis_get_config" -> getConfig(args)
@@ -679,11 +715,15 @@ object JarvisMcp {
 
     // ---------------- helpers
 
+    private suspend fun executeVoiceCallFastAction(args: JSONObject): JSONObject =
+        com.example.gemini.data.voice.VoiceCallApiActionBridge.executeFromMcp(args)
+
     private val vm get() = JarvisController.vm
 
     /** The card line for a tool, so the user sees progress even when the model forgets jarvis_status. */
     private fun friendlyStatus(name: String, args: JSONObject): String? = when (name) {
         "jarvis_speak", "jarvis_ask", "jarvis_status", "jarvis_stop_all", "jarvis_list_timers", "jarvis_ignore", "jarvis_help" -> null
+        "jarvis_fast_action" -> "Running fast action plan"
         "jarvis_get_state" -> "Checking what's on screen"
         "jarvis_get_usage" -> "Checking your usage"
         "jarvis_task_start" -> "Starting ${args.optString("title").take(30).ifBlank { "a task" }}"
@@ -862,6 +902,7 @@ object JarvisMcp {
         "zcode" -> AgentKind.ZCODE
         "freebuff" -> AgentKind.FREEBUFF
         "kilo" -> AgentKind.KILO
+        "goose" -> AgentKind.GOOSE
         "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
@@ -886,7 +927,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.FREEBUFF -> "Freebuff"; AgentKind.KILO -> "Kilo"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.FREEBUFF -> "Freebuff"; AgentKind.KILO -> "Kilo"; AgentKind.GOOSE -> "Goose"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** True for short greetings or conversational pings that must NOT receive the heavy sub-agent repo-scan brief. */
     private fun isSimpleGreetingOrPing(text: String): Boolean {
@@ -1445,7 +1486,7 @@ object JarvisMcp {
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
-        AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
+        AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
@@ -1599,7 +1640,7 @@ object JarvisMcp {
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
             Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "freebuff" -> AgentKind.FREEBUFF; "kilo" -> AgentKind.KILO; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "freebuff" -> AgentKind.FREEBUFF; "kilo" -> AgentKind.KILO; "goose" -> AgentKind.GOOSE; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
                     a == null -> "Use claude, agy, opencode, codex, dsh, zcode or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."

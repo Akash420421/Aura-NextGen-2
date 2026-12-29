@@ -47,7 +47,8 @@ object AndroidAutomation {
         "Ids are only valid for the latest tree, so read it again after the screen changes. " +
         "For anything the tools don't cover, use android_adb_shell (ADB, Shizuku or root). In the terminal: `adb shell …` (ADB), `rish -c '…'` (Shizuku, as the shell user), `su -c '…'` (Root). Ask the user before anything destructive or " +
         "outward-facing: uninstalling, deleting, sending messages, payments, changing security settings. " +
-        "If a tool says a permission, ADB, Shizuku or root is missing, tell the user exactly what to do and stop."
+        "If a tool says a permission, ADB, Shizuku or root is missing, tell the user exactly what to do and stop. " +
+        "When Voice Call mode is active, prefer android_fast_action with exact ordered steps and verify checks for multi-step phone/UI actions instead of slow one-by-one taps."
 
     private const val VIRTUAL_INSTRUCTIONS = " A virtual screen is enabled: apps you open run on a hidden second screen, so the user " +
         "can keep using their phone. Screen tools target it by default (screen: \"virtual\"); use screen: \"main\" only to look at " +
@@ -185,6 +186,33 @@ object AndroidAutomation {
     }
 
     private fun baseTools(): JSONArray = JSONArray().apply {
+        put(tool("android_fast_action",
+            "ACTIVE VOICE CALL ONLY. Sends a structured, verified action plan to the fast headless Gemini Live API action executor " +
+                "attached to the current Voice Call (no mic/speaker conflict; auto-minimizes the call overlay before reading/tapping other apps). " +
+                "Prefer this over slow one-by-one android_tap calls during an active Voice Call. Always provide ordered steps with action, target, and verify criteria. " +
+                "Set approved=true ONLY after explicit user confirmation for high-risk actions.",
+            listOf("goal", "steps"),
+            "goal" to prop("string", "Exact end goal to achieve"),
+            "target_app" to prop("string", "Optional starting app/screen/URL"),
+            "steps" to JSONObject().apply {
+                put("type", "array")
+                put("description", "Ordered steps to execute and verify in sequence")
+                put("items", JSONObject().apply {
+                    put("type", "object")
+                    put("properties", JSONObject().apply {
+                        put("step", prop("integer", "1-based step number"))
+                        put("action", prop("string", "Exact action to perform"))
+                        put("target", prop("string", "Exact element, app, query, URL, or value"))
+                        put("verify", prop("string", "How to verify this step worked before continuing"))
+                    })
+                    put("required", JSONArray().put("action"))
+                })
+            },
+            "final_verify" to prop("string", "Final proof required before returning DONE"),
+            "on_failure" to prop("string", "Optional fallback or stop instruction if blocked"),
+            "approved" to prop("boolean", "true ONLY if the user explicitly confirmed a high-risk action"),
+            "timeout_seconds" to prop("integer", "Max wait seconds (default 28, range 10..60)")
+        ))
         put(tool("android_get_status", "Phone state: screen size, app in front, screen on/locked, and whether screenshots and ADB are available."))
         put(tool("android_get_device_info",
             "Device details: battery (level, charging, temperature, health), device and Android build, RAM, storage, CPU, display, " +
@@ -372,6 +400,9 @@ object AndroidAutomation {
     // ---------------- calls ----------------
 
     suspend fun call(context: Context, name: String, args: JSONObject): JSONObject {
+        if (name == "android_fast_action") {
+            return com.example.gemini.data.voice.VoiceCallApiActionBridge.executeFromMcp(args)
+        }
         if (name == "android_set_volume") {
             return setVolumeTool(context, args)
         }

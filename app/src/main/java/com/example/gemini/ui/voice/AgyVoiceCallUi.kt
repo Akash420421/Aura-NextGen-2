@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
@@ -42,22 +43,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.CallEnd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ClosedCaption
 import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Hearing
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -89,7 +97,10 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -129,6 +140,7 @@ import com.example.gemini.data.voice.AgyVoiceCall
 import com.example.gemini.data.voice.AgyVoiceCall.AudioOutput
 import com.example.gemini.data.voice.AgyVoiceCall.Phase
 import com.example.gemini.data.voice.AgyVoicePreferences
+import com.example.gemini.data.voice.VoiceCallApiActionBridge
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.cos
@@ -198,7 +210,7 @@ fun AgyVoiceCallScreen(agentWorking: Boolean, onOpenAgySettings: () -> Unit) {
     }
 }
 
-private enum class CallPanel { VOICES, PICKER, LOG }
+private enum class CallPanel { VOICES, PICKER, LOG, API_CHAT }
 
 @Composable
 private fun CallContent(
@@ -215,6 +227,8 @@ private fun CallContent(
     val clock = rememberCallClock(st.connectedAt)
     val showVoices = panel == CallPanel.VOICES
     val showLog = panel == CallPanel.LOG
+    val showApiChat = panel == CallPanel.API_CHAT
+    val apiBridgeState by VoiceCallApiActionBridge.state.collectAsState()
 
     // a call keeps the screen on; a light tap when the agent picks up and when the call drops
     com.example.gemini.ui.components.KeepScreenOn(st.active)
@@ -233,7 +247,7 @@ private fun CallContent(
     ) {
         Column(
             Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)
-                .then(if (showVoices || showLog) Modifier.clearAndSetSemantics { } else Modifier)
+                .then(if (showVoices || showLog || showApiChat) Modifier.clearAndSetSemantics { } else Modifier)
         ) {
             // ---- top bar (original Aura AI minimalist studio header)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -263,16 +277,51 @@ private fun CallContent(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                Surface(
-                    onClick = { show(CallPanel.LOG) },
-                    shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 2.5.dp,
-                    border = HairlineBorder,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Info, "Call log", tint = Ink, modifier = Modifier.size(19.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val apiDotColor = when {
+                        apiBridgeState.busy -> Color(0xFFD97706)
+                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.READY -> Color(0xFF16A34A)
+                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.CONNECTING -> Color(0xFF2563EB)
+                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.NO_API_KEY ||
+                            apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.ERROR -> CallRed
+                        else -> Color(0xFFA1A1AA)
+                    }
+                    Box {
+                        Surface(
+                            onClick = { show(CallPanel.API_CHAT) },
+                            shape = CircleShape,
+                            color = Color.White,
+                            shadowElevation = 2.5.dp,
+                            border = HairlineBorder,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Bolt, "Action API Chat", tint = Ink, modifier = Modifier.size(20.dp))
+                            }
+                        }
+                        Box(
+                            Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 3.dp, end = 3.dp)
+                                .size(9.dp)
+                                .clip(CircleShape)
+                                .background(Color.White)
+                                .padding(1.5.dp)
+                                .clip(CircleShape)
+                                .background(apiDotColor)
+                        )
+                    }
+                    Surface(
+                        onClick = { show(CallPanel.LOG) },
+                        shape = CircleShape,
+                        color = Color.White,
+                        shadowElevation = 2.5.dp,
+                        border = HairlineBorder,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Info, "Call log", tint = Ink, modifier = Modifier.size(19.dp))
+                        }
                     }
                 }
             }
@@ -392,6 +441,21 @@ private fun CallContent(
             modifier = Modifier.align(Alignment.BottomCenter)
         ) {
             CallLogPanel(st.log) { show(null) }
+        }
+
+        // ---- Action API chat scrim (active strictly during Voice Call)
+        AnimatedVisibility(visible = showApiChat, enter = fadeIn(), exit = fadeOut()) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)).clearAndSetSemantics { }.clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null
+            ) { show(null) })
+        }
+        AnimatedVisibility(
+            visible = showApiChat,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            ApiActionChatPanel(apiBridgeState) { show(null) }
         }
     }
 
@@ -955,6 +1019,200 @@ private fun CallLogPanel(log: List<String>, onClose: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             Surface(onClick = onClose, shape = RoundedCornerShape(50), color = Ink, modifier = Modifier.fillMaxWidth()) {
                 Text("Done", color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 11.dp))
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ action api chat
+
+/**
+ * In-call Action API Chat connected to the headless Gemini Live executor.
+ * Shows structured plans pushed by the Voice Call agent, live tool verification logs,
+ * and lets the user type action commands directly without interrupting the call mic.
+ */
+@Composable
+private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -> Unit) {
+    var draft by remember { mutableStateOf("") }
+    val list = rememberLazyListState()
+    LaunchedEffect(st.messages.size) {
+        if (st.messages.isNotEmpty()) list.animateScrollToItem(st.messages.lastIndex)
+    }
+    val dotColor = when {
+        st.busy -> Color(0xFFD97706)
+        st.connection == VoiceCallApiActionBridge.ConnectionState.READY -> Color(0xFF16A34A)
+        st.connection == VoiceCallApiActionBridge.ConnectionState.CONNECTING -> Color(0xFF2563EB)
+        st.connection == VoiceCallApiActionBridge.ConnectionState.NO_API_KEY ||
+            st.connection == VoiceCallApiActionBridge.ConnectionState.ERROR -> CallRed
+        else -> Color(0xFFA1A1AA)
+    }
+    val sendDraft = {
+        val text = draft.trim()
+        if (text.isNotEmpty()) {
+            VoiceCallApiActionBridge.submitUserCommand(text)
+            draft = ""
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        color = Color.White,
+        shadowElevation = 10.dp,
+        modifier = Modifier.fillMaxWidth().imePadding().pointerInput(Unit) { detectTapGestures {} }
+    ) {
+        Column(Modifier.systemBarsPadding().padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE4E4E7)))
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Bolt, null, tint = Ink, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Action API Chat", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.semantics { heading() })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(dotColor))
+                        Text(st.statusText, color = MutedInk, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+                if (st.messages.isNotEmpty()) {
+                    IconButton(onClick = { VoiceCallApiActionBridge.clearHistory() }, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Rounded.DeleteOutline, "Clear action chat", tint = MutedInk, modifier = Modifier.size(19.dp))
+                    }
+                }
+                Text(
+                    "Close", color = MutedInk, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.clip(RoundedCornerShape(50)).clickable(role = Role.Button) { onClose() }
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            if (st.messages.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = SoftSurface,
+                    border = HairlineBorder,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                ) {
+                    Text(
+                        "Voice Call se aane wale structured action plans yahan dikhenge. " +
+                            "Tum khud bhi koi command type karke fast API executor ko bhej sakte ho — call ka mic disturb nahi hoga.",
+                        color = MutedInk,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+            } else {
+                LazyColumn(
+                    state = list,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 340.dp)
+                ) {
+                    items(st.messages, key = { it.id }) { entry ->
+                        val isOutgoing = entry.role == VoiceCallApiActionBridge.EntryRole.USER_TEXT ||
+                            entry.role == VoiceCallApiActionBridge.EntryRole.CALL_PLAN
+                        val isTool = entry.role == VoiceCallApiActionBridge.EntryRole.TOOL
+                        val chipColor = when (entry.status.uppercase()) {
+                            "DONE", "SUCCESS", "OK" -> Color(0xFF16A34A)
+                            "NEEDS_CONFIRMATION", "PARTIAL", "TIMEOUT" -> Color(0xFFD97706)
+                            "ERROR", "FAILED", "REFUSED", "OFF", "CANCELLED" -> CallRed
+                            else -> MutedInk
+                        }
+                        val cardBg = when (entry.role) {
+                            VoiceCallApiActionBridge.EntryRole.USER_TEXT -> Ink
+                            VoiceCallApiActionBridge.EntryRole.CALL_PLAN -> Color(0xFFF1F5F9)
+                            VoiceCallApiActionBridge.EntryRole.TOOL -> Color(0xFFFAFAFA)
+                            VoiceCallApiActionBridge.EntryRole.SYSTEM -> Color(0xFFFFFBEB)
+                            VoiceCallApiActionBridge.EntryRole.EXECUTOR -> SoftSurface
+                        }
+                        val textColor = if (entry.role == VoiceCallApiActionBridge.EntryRole.USER_TEXT) Color.White else Ink
+                        Column(
+                            Modifier.fillMaxWidth(),
+                            horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(entry.title, color = MutedInk, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
+                                if (entry.status.isNotBlank() && !isOutgoing) {
+                                    Text(entry.status, color = chipColor, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(if (isTool) 10.dp else 14.dp),
+                                color = cardBg,
+                                border = if (entry.role == VoiceCallApiActionBridge.EntryRole.USER_TEXT) null else HairlineBorder
+                            ) {
+                                Text(
+                                    entry.text,
+                                    color = textColor,
+                                    fontSize = if (isTool) 11.5.sp else 12.5.sp,
+                                    lineHeight = if (isTool) 16.sp else 17.5.sp,
+                                    fontFamily = if (isTool) androidx.compose.ui.text.font.FontFamily.Monospace else androidx.compose.ui.text.font.FontFamily.Default,
+                                    modifier = Modifier.widthIn(max = 310.dp).padding(
+                                        horizontal = if (isTool) 10.dp else 12.dp,
+                                        vertical = if (isTool) 6.dp else 8.dp
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = SoftSurface,
+                    border = HairlineBorder,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
+                        if (draft.isEmpty()) {
+                            Text("Type an action command…", color = MutedInk, fontSize = 13.5.sp)
+                        }
+                        BasicTextField(
+                            value = draft,
+                            onValueChange = { draft = it },
+                            singleLine = false,
+                            maxLines = 3,
+                            textStyle = TextStyle(color = Ink, fontSize = 13.5.sp, lineHeight = 18.sp),
+                            cursorBrush = SolidColor(Ink),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                            keyboardActions = KeyboardActions(onSend = { sendDraft() }),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                }
+                if (st.busy) {
+                    Surface(
+                        onClick = { VoiceCallApiActionBridge.cancelCurrentRun() },
+                        shape = CircleShape,
+                        color = CallRed,
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.Stop, "Cancel action", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                } else {
+                    val canSend = draft.isNotBlank() && st.active
+                    Surface(
+                        onClick = sendDraft,
+                        enabled = canSend,
+                        shape = CircleShape,
+                        color = if (canSend) Ink else Color(0xFFD4D4D8),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.AutoMirrored.Rounded.Send, "Send command", tint = Color.White, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
             }
         }
     }
