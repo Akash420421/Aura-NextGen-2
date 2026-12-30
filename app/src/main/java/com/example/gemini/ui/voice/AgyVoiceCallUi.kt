@@ -432,7 +432,7 @@ private fun CallContent(
                 ) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Confirm action", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                        Text(pending.summary, color = InkSoft, fontSize = 13.sp, maxLines = 3)
+                        Text(pending.summary, color = MutedInk, fontSize = 13.sp, maxLines = 3)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 onClick = { VoiceCallApiActionBridge.cancelPendingAction() },
