@@ -143,39 +143,7 @@ object WhatsAppSendStrategy {
     /** Reads the currently open WhatsApp chat header title from Accessibility so 'isko photo/msg bhej de' auto-targets the active chat. */
     fun detectActiveWhatsAppChatTitle(): String? {
         val svc = AutomationAccessibilityService.instance ?: return null
-        val root = svc.getActiveRootNode(forceRefresh = true) ?: return null
-        val pkg = root.packageName?.toString()?.lowercase(java.util.Locale.ROOT).orEmpty()
-        if (!pkg.contains("whatsapp")) return null
-        val q = ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
-        q.add(root)
-        var scanned = 0
-        var headerCandidate: String? = null
-        var hasComposer = false
-        val rect = android.graphics.Rect()
-        while (q.isNotEmpty() && scanned < 120) {
-            val n = q.removeFirst()
-            scanned++
-            val vid = n.viewIdResourceName?.lowercase(java.util.Locale.ROOT).orEmpty()
-            val txt = n.text?.toString()?.trim().orEmpty()
-            n.getBoundsInScreen(rect)
-            if (vid.contains("entry") || vid.contains("composer")) hasComposer = true
-            if ((vid.contains("conversation_contact_name") || (rect.top in 40..280 && n.isVisibleToUser && !n.isEditable && txt.length >= 2)) &&
-                !txt.equals("WhatsApp", ignoreCase = true) &&
-                !txt.equals("Chats", ignoreCase = true) &&
-                !txt.equals("Navigate up", ignoreCase = true) &&
-                !txt.contains("last seen", ignoreCase = true) &&
-                !txt.equals("online", ignoreCase = true) &&
-                !txt.equals("typing...", ignoreCase = true)
-            ) {
-                if (vid.contains("conversation_contact_name") || headerCandidate == null) {
-                    headerCandidate = txt
-                }
-            }
-            for (i in 0 until n.childCount.coerceAtMost(24)) {
-                n.getChild(i)?.let { q.add(it) }
-            }
-        }
-        return if (hasComposer) headerCandidate else null
+        return svc.detectWhatsAppChatTitle()
     }
 
     private fun normalizePhoneDigits(rawNumber: String): String? {

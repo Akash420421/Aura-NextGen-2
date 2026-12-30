@@ -9,6 +9,8 @@ import android.util.Log
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.gemini.AntiGemApplication
+import com.example.gemini.data.actions.whatsapp.WhatsAppChatVerifier
+import com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy
 import com.example.gemini.data.automation.AutomationAccessibilityService
 import com.example.gemini.data.automation.PhoneControlKernel
 import com.example.gemini.data.automation.agent.*
@@ -2000,7 +2002,7 @@ class VisualTaskOrchestrator(
                 val freshness = com.example.gemini.data.live.FrameFreshness.decide(
                     reg = reg,
                     nowRev = AutomationAccessibilityService.uiChanges.value.revision,
-                    nowPkg = service.foregroundPackage.orEmpty(),
+                    nowPkg = runCatching { service.resolveForegroundPackage() }.getOrDefault("").ifBlank { service.foregroundPackage.orEmpty() },
                     nowSig = sigNow,
                     nowRotation = rotation,
                     nowCaptureWidthPx = meta.captureWidthPx,
@@ -2290,9 +2292,15 @@ class VisualTaskOrchestrator(
     }
 
     private fun verifyTextInNode(node: AccessibilityNodeInfo, snippet: String): Boolean {
+        if (node.isEditable) return false
+        val vid = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
         val text = node.text?.toString()?.lowercase() ?: ""
         val desc = node.contentDescription?.toString()?.lowercase() ?: ""
-        if (text.contains(snippet) || desc.contains(snippet)) return true
+        if (!vid.contains("entry") && !vid.contains("composer") &&
+            (text.contains(snippet) || desc.contains(snippet))
+        ) {
+            return true
+        }
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
             if (verifyTextInNode(child, snippet)) return true
@@ -2749,7 +2757,7 @@ class VisualTaskOrchestrator(
         var currentPkg = ""
         while (System.currentTimeMillis() - start < timeoutMs) {
             val root = service.getActiveRootNode()
-            currentPkg = (root?.packageName?.toString() ?: service.foregroundPackage ?: "").lowercase(Locale.ROOT)
+            currentPkg = (root?.packageName?.toString() ?: service.resolveForegroundPackage()).lowercase(Locale.ROOT)
             if (currentPkg.isNotBlank() && !currentPkg.contains("com.example.gemini") && !currentPkg.contains("com.aura.ai") && !currentPkg.contains("com.termux")) {
                 if (expectedToken.isBlank() || currentPkg.contains(expectedToken)) {
                     delay(450) // Let initial UI controls settle
@@ -2759,7 +2767,7 @@ class VisualTaskOrchestrator(
             delay(250)
         }
         val rootAfter = service.getActiveRootNode()
-        val finalPkg = rootAfter?.packageName?.toString() ?: service.foregroundPackage ?: "unknown"
+        val finalPkg = rootAfter?.packageName?.toString() ?: service.resolveForegroundPackage().ifBlank { "unknown" }
         val elements = if (rootAfter != null) groundingEngine.scanScreen(rootAfter) else emptyList()
         val summary = if (rootAfter != null) groundingEngine.formatElementsSummary(elements, rootAfter) else "Screen loading..."
         finalPkg to summary
@@ -2810,7 +2818,7 @@ class VisualTaskOrchestrator(
             return@withContext TaskActionResult(false, "Accessibility Service is not running. Permission popup shown to the user.")
         }
 
-        val currentFgPkg = service.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
+        val currentFgPkg = service.resolveForegroundPackage().lowercase(Locale.ROOT)
         val cleanExplicitPkg = explicitPackageName?.trim()?.lowercase(Locale.ROOT)?.takeIf { it.contains("whatsapp") }
         val needsLaunch = if (cleanExplicitPkg != null) {
             currentFgPkg != cleanExplicitPkg
@@ -2841,7 +2849,7 @@ class VisualTaskOrchestrator(
             waitForAppInForeground(cleanExplicitPkg ?: "whatsapp", timeoutMs = 4500L)
             delay(400L)
             // Slow phones can take a moment to bring WhatsApp to foreground; retry once with the resolved package.
-            if (!service.foregroundPackage.orEmpty().lowercase(Locale.ROOT).contains("whatsapp")) {
+            if (!service.resolveForegroundPackage().lowercase(Locale.ROOT).contains("whatsapp")) {
                 val retryPkg = cleanExplicitPkg ?: "com.whatsapp"
                 runCatching {
                     val retryIntent = context.packageManager.getLaunchIntentForPackage(retryPkg)?.apply {
@@ -2855,10 +2863,10 @@ class VisualTaskOrchestrator(
                 delay(450L)
             }
         }
-        if (!service.foregroundPackage.orEmpty().lowercase(Locale.ROOT).contains("whatsapp")) {
+        if (!service.resolveForegroundPackage().lowercase(Locale.ROOT).contains("whatsapp")) {
             return@withContext TaskActionResult(
                 success = false,
-                message = "WhatsApp screen foreground mein nahi aa rahi (current app: ${service.foregroundPackage ?: "unknown"}).",
+                message = "WhatsApp screen foreground mein nahi aa rahi (current app: ${service.resolveForegroundPackage().ifBlank { "unknown" }}).",
                 currentStateSummary = captureCurrentStateSummary(service),
                 verified = false
             )
@@ -2877,6 +2885,18 @@ class VisualTaskOrchestrator(
         }
         val queryLower = effectiveTarget.lowercase(Locale.ROOT).trim()
         val queryTokens = queryLower.split(Regex("\\s+")).filter { it.length >= 2 }
+        val allowSelfTarget = WhatsAppChatVerifier.isSelfReference(recipientName) ||
+            WhatsAppChatVerifier.isSelfReference(effectiveTarget)
+        val expectedPhoneDigits = if (!isPronoun && !allowSelfTarget) {
+            runCatching {
+                val matches = com.example.gemini.data.automation.ContactCaller.findMatches(context, effectiveTarget)
+                if (matches.size == 1) {
+                    com.example.gemini.data.automation.AuraContactsManager
+                        .normalizePhoneDigitsForDeepLink(matches.first().number)
+                        .takeIf { it.isNotBlank() }
+                } else null
+            }.getOrNull()
+        } else null
 
         // Check if the requested contact chat is ALREADY open on screen (toolbar title matches, or pronoun/preferOpenThread in active composer)
         val initialRoot = service.getActiveRootNode(forceRefresh = true)
@@ -2886,7 +2906,8 @@ class VisualTaskOrchestrator(
             val l = el.primaryLabel.lowercase(Locale.ROOT)
             v.contains("entry") || v.contains("composer") || (el.isEditable && (l == "message" || l.startsWith("message")))
         }
-        val currentChatMatches = initiallyInComposer && (
+        val activeHeaderIsSelf = WhatsAppChatVerifier.isSelfChatRowLabel(activeOpenTitle)
+        val currentChatMatches = initiallyInComposer && (!activeHeaderIsSelf || allowSelfTarget) && (
             isPronoun ||
                 preferOpenThread ||
                 (!activeOpenTitle.isNullOrBlank() && queryTokens.isNotEmpty() &&
@@ -2915,6 +2936,7 @@ class VisualTaskOrchestrator(
             var visibleMatchRow = initialElems.firstOrNull { el ->
                 !el.isEditable &&
                     el.bounds.top > 220 &&
+                    (allowSelfTarget || !WhatsAppChatVerifier.isSelfChatRowLabel(el.primaryLabel)) &&
                     (el.viewId.contains("conversations_row_contact_name", true) ||
                         el.viewId.contains("contactpicker_row_name", true) ||
                         (!el.viewId.contains("last_message", true) && !el.viewId.contains("single_msg", true))) &&
@@ -2964,6 +2986,7 @@ class VisualTaskOrchestrator(
                 visibleMatchRow = elemsNow.firstOrNull { el ->
                     !el.isEditable &&
                         el.bounds.top > 220 &&
+                        (allowSelfTarget || !WhatsAppChatVerifier.isSelfChatRowLabel(el.primaryLabel)) &&
                         (el.viewId.contains("conversations_row_contact_name", true) ||
                             el.viewId.contains("contactpicker_row_name", true)) &&
                         el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
@@ -3078,6 +3101,7 @@ class VisualTaskOrchestrator(
                             val vId = el.viewId.lowercase(Locale.ROOT)
                             val desc = el.contentDescription.lowercase(Locale.ROOT)
                             val lblLower = el.primaryLabel.lowercase(Locale.ROOT)
+                            (allowSelfTarget || !WhatsAppChatVerifier.isSelfChatRowLabel(el.primaryLabel)) &&
                             !el.isEditable &&
                             el.bounds.top > 220 &&
                             !vId.contains("search_src_text") &&
@@ -3164,15 +3188,18 @@ class VisualTaskOrchestrator(
             }
         }
 
-        // Verify post-open header didn't land on an unrelated chat like Uber!
-        val openedHeader = com.example.gemini.data.actions.whatsapp.WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
-        if (!openedHeader.isNullOrBlank() && queryTokens.isNotEmpty() &&
-            !isPronoun &&
-            queryTokens.none { openedHeader.lowercase(Locale.ROOT).contains(it) }
-        ) {
+        // Verify post-open header didn't land on an unrelated/self chat like "<Name> (You)".
+        val openedHeader = WhatsAppSendStrategy.detectActiveWhatsAppChatTitle()
+        val openedHeaderVerified = when {
+            openedHeader.isNullOrBlank() -> false
+            allowSelfTarget -> true
+            isPronoun -> !WhatsAppChatVerifier.isSelfChatTitle(openedHeader)
+            else -> WhatsAppChatVerifier.headerMatchesTarget(openedHeader, effectiveTarget, expectedPhoneDigits)
+        }
+        if (!openedHeaderVerified) {
             return@withContext TaskActionResult(
                 success = false,
-                message = "Safety guard: '$effectiveTarget' ki jagah '$openedHeader' chat khul rahi thi, isliye message nahi bheja.",
+                message = "Safety guard: '$effectiveTarget' ke liye verified chat header nahi mila (actual: '${openedHeader ?: "unknown"}'), isliye message nahi bheja.",
                 currentStateSummary = captureCurrentStateSummary(service),
                 verified = false
             )
@@ -3188,16 +3215,21 @@ class VisualTaskOrchestrator(
             )
         }
 
-        // Step 4: Verify chat composer is open and REPLACE text cleanly so placeholder NEVER glues onto message!
+        // Step 4: Type into composer without blind submit; awaitWhatsAppAutoSend verifies header + draft before Send.
         val msgTypeRes = handleType(
             text = message,
             targetInputName = "Message",
-            submit = true,
+            submit = false,
             clearExisting = true
         )
 
-        var sentVerified = service.awaitWhatsAppAutoSend(timeoutMs = 3500L)
-        val snippetLower = message.trim().take(24).lowercase(Locale.ROOT)
+        var sentVerified = service.awaitWhatsAppAutoSend(
+            timeoutMs = 5500L,
+            expectedRecipient = effectiveTarget,
+            expectedPhoneDigits = expectedPhoneDigits,
+            expectedMessage = message
+        )
+        val snippetLower = WhatsAppChatVerifier.messageSnippet(message)
         // Step 5 (Dual Verification): verify composer cleared OR message bubble actually rendered in chat!
         if (!sentVerified && msgTypeRes.success) {
             delay(350L)
@@ -3214,8 +3246,7 @@ class VisualTaskOrchestrator(
                         (v.contains("entry") || v.contains("composer"))
                 }
                 val stillInsideComposer = composerAfter != null &&
-                    snippetLower.isNotBlank() &&
-                    composerAfter.text.lowercase(Locale.ROOT).contains(snippetLower)
+                    WhatsAppChatVerifier.draftMatchesMessage(composerAfter.text, message)
                 // Retry tapping visible Send button if text is in composer but wasn't submitted yet.
                 // Prefer verified accessibility node, then a strict bottom-right non-mic clickable fallback.
                 val sendBtn = afterElems.firstOrNull { el ->
@@ -3240,13 +3271,23 @@ class VisualTaskOrchestrator(
                             el.bounds.height() < dmSend.heightPixels * 0.18f
                     }.maxByOrNull { it.bounds.right }
                 } else null
-                if (sendBtn != null) {
+                if (sendBtn != null && stillInsideComposer) {
                     service.performClickAtRect(sendBtn.bounds)
                     delay(500L)
                 } else if (stillInsideComposer) {
-                    service.awaitWhatsAppAutoSend(timeoutMs = 1200L)
+                    service.awaitWhatsAppAutoSend(
+                        timeoutMs = 1800L,
+                        expectedRecipient = effectiveTarget,
+                        expectedPhoneDigits = expectedPhoneDigits,
+                        expectedMessage = message
+                    )
                 }
-                sentVerified = verifyTextInTree(service, snippetLower) || service.awaitWhatsAppAutoSend(timeoutMs = 1200L)
+                sentVerified = verifyTextInTree(service, snippetLower) || service.awaitWhatsAppAutoSend(
+                    timeoutMs = 1800L,
+                    expectedRecipient = effectiveTarget,
+                    expectedPhoneDigits = expectedPhoneDigits,
+                    expectedMessage = message
+                )
                 if (!sentVerified) {
                     delay(250L)
                     afterElems = groundingEngine.scanScreen(service.getActiveRootNode(forceRefresh = true))

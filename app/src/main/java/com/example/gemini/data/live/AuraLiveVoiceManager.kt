@@ -2249,7 +2249,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val enforceMale = (resolvedPersona == "male")
         val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
         appContext?.let { com.example.gemini.data.automation.PhoneControlKernel.AccessibilityHintStore.init(it) }
-        val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+        val fgPkg = resolveForegroundPackageSafe()
         val savedUserName = AuraMemoryV2.getRememberedUserName()
         val learnedMistakesBlock = com.example.gemini.data.agent.AgentHabitAndMistakeStore.formatPromptBlock(fgPkg)
         val nowStr = runCatching { formatLocalDateTime() }.getOrDefault("")
@@ -2627,7 +2627,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
             }
             val svc = AutomationAccessibilityService.instance
-            val fgPkg = svc?.foregroundPackage.orEmpty()
+            val fgPkg = resolveForegroundPackageSafe()
             val inBuiltOpen = ChatContextBridge.isInBuiltBrowserActive()
             val summary = when {
                 inBuiltOpen -> {
@@ -2830,7 +2830,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             return
         }
         val svc = AutomationAccessibilityService.instance
-        val fgPkg = svc?.foregroundPackage.orEmpty()
+        val fgPkg = resolveForegroundPackageSafe()
         val lastObs = com.example.gemini.data.automation.agent.AgentTaskEngine.current()?.lastObservation.orEmpty()
         val hint = HindiAsrNormalizer.ScreenContextHint(
             foregroundPackage = fgPkg,
@@ -3498,12 +3498,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     internal suspend fun executeToolForVoiceCallBridge(
         context: Context,
         name: String,
-        args: JSONObject
+        args: JSONObject,
+        approvedHighRisk: Boolean = false
     ): JSONObject {
         if (appContext == null) appContext = context.applicationContext
         if (phoneControlManager == null) phoneControlManager = PhoneControlManager(context.applicationContext)
-        return executeTool(name, args)
+        // Never trust a model-supplied approval flag: only the Kotlin bridge can set this private key
+        // (after an explicit user confirm in Action API Chat or a pre-approved plan).
+        val effectiveArgs = runCatching { JSONObject(args.toString()) }.getOrDefault(JSONObject())
+        effectiveArgs.remove(BRIDGE_APPROVAL_ARG)
+        if (approvedHighRisk) effectiveArgs.put(BRIDGE_APPROVAL_ARG, true)
+        return executeTool(name, effectiveArgs)
     }
+
+    private const val BRIDGE_APPROVAL_ARG = "__voice_call_bridge_approved"
 
     private suspend fun executeTool(name: String, args: JSONObject): JSONObject {
         val context = appContext ?: return JSONObject().put("status", "error").put("message", "Context unavailable")
@@ -3688,7 +3696,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 nextAction = "draw_box"
             )
         }
-        val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+        val fgPkg = resolveForegroundPackageSafe()
         val outcome = when (name) {
             "clear_ink" -> {
                 com.example.gemini.ui.voice.AuraInkOverlay.clearInk("tool")
@@ -3789,7 +3797,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val meta = scm.latestFrameMetadata()
         val uiChange = AutomationAccessibilityService.uiChanges.value
         val svc = AutomationAccessibilityService.instance
-        val fgPkg = svc?.foregroundPackage.orEmpty()
+        val fgPkg = resolveForegroundPackageSafe()
         val rotation = appContext?.let { currentDisplayRotation(it) } ?: 0
         val sig = runCatching {
             svc?.getActiveRootNode()?.let { root ->
@@ -3921,7 +3929,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 put("message", "Accessibility service is unavailable.")
             }
 
-        val fgPkg = service.foregroundPackage.orEmpty()
+        val fgPkg = resolveForegroundPackageSafe()
         if (isAuraPackage(fgPkg, context.packageName) && !ChatContextBridge.isSettingsOrModalActive()) {
             return coordRefusalJson(
                 code = "aura_foreground_native_tools",
@@ -4016,7 +4024,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             freshness = FrameFreshness.decide(
                 reg = reg,
                 nowRev = AutomationAccessibilityService.uiChanges.value.revision,
-                nowPkg = service.foregroundPackage.orEmpty(),
+                nowPkg = resolveForegroundPackageSafe(),
                 nowSig = sigNow,
                 nowRotation = currentDisplayRotation(context),
                 nowCaptureWidthPx = metaNow.captureWidthPx,
@@ -4374,7 +4382,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "open_chat_by_name", "open_chat" -> {
                     val name = args.optString("chat_name").ifBlank { args.optString("name").ifBlank { args.optString("title").ifBlank { args.optString("id") } } }.trim()
-                    val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty().lowercase(Locale.ROOT)
+                    val fgPkg = resolveForegroundPackageSafe().lowercase(Locale.ROOT)
                     val explicitAuraChat = listOf(
                         "aura", "antigem", "history", "pinned chat", "website", "chat",
                         "pehle", "minute", "min ", "ghante", "hour", "kal", "aaj", "image", "photo", "video", "cat", "wal"
@@ -4607,7 +4615,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 filePath = genRes.filePath,
                                 caption = genRes.caption
                             )
-                            val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                            val fgPkg = resolveForegroundPackageSafe()
                             val auraInForeground = fgPkg.isBlank() || isAuraPackage(fgPkg, context.packageName)
                             if (showInChat && auraInForeground) {
                                 ChatContextBridge.openCurrentVoiceChat()
@@ -5716,7 +5724,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                     // Guard: if user is inside Instagram/YouTube/Chrome/Facebook/Snapchat and did NOT
                     // explicitly name WhatsApp, block accidental WhatsApp launch & message send!
-                    val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage
+                    val fgPkg = resolveForegroundPackageSafe().ifBlank { null }
                     if (WhatsAppCrossAppGuard.shouldBlockCrossAppSend(
                             foregroundPackage = fgPkg,
                             lastUserUtterance = lastUserUtterance,
@@ -5762,8 +5770,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         val lastUtteranceIsConsent = confirmYesRegex.containsMatchIn(lastSpokenLower) &&
                             !confirmNoRegex.containsMatchIn(lastSpokenLower)
                         val pendingApproved = actionExecutor.isConfirmedForPendingHighRisk("send_whatsapp_message", recipient, message)
+                        val bridgeApproved = args.optBoolean(BRIDGE_APPROVAL_ARG, false)
                         // A clear spoken yes on the current turn is enough; don't re-ask even if the model forgot confirmed=true.
-                        val userAlreadyConfirmed = pendingApproved || lastUtteranceIsConsent || (argConfirmed && (
+                        val userAlreadyConfirmed = bridgeApproved || pendingApproved || lastUtteranceIsConsent || (argConfirmed && (
                             explicitWhatsAppSpeech && (
                                 lastSpokenLower.contains("confirm") ||
                                     lastSpokenLower.contains("pakka") ||
@@ -5802,15 +5811,30 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                     extraData = mapOf("current_state" to uiRes.currentStateSummary)
                                 )
                             } else {
-                                when (val waResult = WhatsAppMessenger.sendMessage(context, recipient, message, appNumber, true)) {
+                                when (val waResult = WhatsAppMessenger.sendMessage(context, recipient, message, appNumber, true, autoSend = false)) {
                                     is WhatsAppMessenger.SendResult.Success -> {
-                                        val sentVerified = AutomationAccessibilityService.instance?.awaitWhatsAppAutoSend(timeoutMs = 5000L) ?: true
-                                        ActionStepResult(
-                                            executed = true,
-                                            message = "Message sent to ${waResult.contactName} on WhatsApp.",
-                                            skipPostcheckVerification = true,
-                                            alreadyVerifiedByStep = sentVerified
-                                        )
+                                        val a11y = AutomationAccessibilityService.instance
+                                        val sentVerified = a11y?.awaitWhatsAppAutoSend(
+                                            timeoutMs = 6500L,
+                                            expectedRecipient = waResult.contactName,
+                                            expectedPhoneDigits = waResult.phoneNumber,
+                                            expectedMessage = message
+                                        ) == true
+                                        if (sentVerified) {
+                                            ActionStepResult(
+                                                executed = true,
+                                                message = "Message sent to ${waResult.contactName} on WhatsApp (verified destination + draft + send).",
+                                                skipPostcheckVerification = true,
+                                                alreadyVerifiedByStep = true
+                                            )
+                                        } else {
+                                            ActionStepResult(
+                                                executed = false,
+                                                message = "Safety guard: WhatsApp chat opened for '${waResult.contactName}', lekin destination/draft/send verify nahi hua — message NOT confirmed sent.",
+                                                skipPostcheckVerification = true,
+                                                alreadyVerifiedByStep = false
+                                            )
+                                        }
                                     }
                                     is WhatsAppMessenger.SendResult.RequiresConfirmation -> {
                                         ActionStepResult(
@@ -5873,9 +5897,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             put(
                                 "message",
                                 if (needsConfirmNow && execOutcome.requiresConfirmation) {
-                                    "NOT SENT YET — ask the user ONCE to confirm: recipient '$recipient', message '$message'. " +
-                                        "NEVER say 'bhej diya' yet. When the user says haan/yes/bhej do, immediately call send_whatsapp_message again with the same " +
-                                        "recipient_name and message and confirmed=true; do NOT ask for confirmation again."
+                                    "NOT SENT YET — confirmation chahiye: recipient '$recipient', message '$message'. " +
+                                        "Action API Chat panel me Confirm dabao, ya user 'haan/yes/bhej do' bole/type kare. " +
+                                        "Model: NEVER claim 'bhej diya'; STOP now and return STATUS: NEEDS_CONFIRMATION."
                                 } else execOutcome.message
                             )
                             (execOutcome.extraData["current_state"] as? String)?.takeIf { it.isNotBlank() }?.let {
@@ -5985,7 +6009,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         val lastUtteranceIsConsent = confirmYesRegex.containsMatchIn(lastSpokenLower) &&
                             !confirmNoRegex.containsMatchIn(lastSpokenLower)
                         val pendingApproved = actionExecutor.isConfirmedForPendingHighRisk("send_telegram_message", recipient, message)
-                        val userAlreadyConfirmed = pendingApproved || lastUtteranceIsConsent ||
+                        val bridgeApproved = args.optBoolean(BRIDGE_APPROVAL_ARG, false)
+                        val userAlreadyConfirmed = bridgeApproved || pendingApproved || lastUtteranceIsConsent ||
                             (argConfirmed && lastSpokenLower.contains("telegram"))
 
                         val execOutcome = actionExecutor.execute(
@@ -6063,7 +6088,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             put(
                                 "message",
                                 if (needsConfirmNow && execOutcome.requiresConfirmation) {
-                                    "Ask the user ONCE to confirm Telegram send: recipient '$recipient', message '$message'. When they say haan/yes/bhej do, call send_telegram_message again with confirmed=true."
+                                    "NOT SENT YET — Telegram confirmation chahiye: recipient '$recipient', message '$message'. " +
+                                        "Action API Chat panel me Confirm dabao, ya user 'haan/yes/bhej do' bole/type kare. " +
+                                        "Model: NEVER claim sent; STOP now and return STATUS: NEEDS_CONFIRMATION."
                                 } else execOutcome.message
                             )
                         }
@@ -6421,7 +6448,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 put("verified", verifiedFlag)
                                 put("message", stepResult.optString("message", ""))
                             })
-                            val fg = AutomationAccessibilityService.instance?.foregroundPackage ?: "global"
+                            val fg = resolveForegroundPackageSafe().ifBlank { "global" }
                             com.example.gemini.data.agent.AutonomousTaskLoop.StepExecutionOutcome(
                                 success = stepOk,
                                 verified = verifiedFlag,
@@ -6953,7 +6980,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 }
 
                 "click_ui_element" -> {
-                    val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                    val fgPkg = resolveForegroundPackageSafe()
                     val reqTarget = args.optString("target_name", "")
                         .ifBlank { args.optString("text", "") }
                         .ifBlank { args.optString("description", "") }
@@ -7062,7 +7089,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             val gateState = FrameFreshness.decide(
                                 reg = regForGate,
                                 nowRev = AutomationAccessibilityService.uiChanges.value.revision,
-                                nowPkg = svcForGate?.foregroundPackage.orEmpty(),
+                                nowPkg = resolveForegroundPackageSafe(),
                                 nowSig = sigNow,
                                 nowRotation = currentDisplayRotation(context),
                                 nowCaptureWidthPx = metaNow.captureWidthPx,
@@ -7194,7 +7221,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val x = if (args.has("x")) args.optInt("x") else null
                     val y = if (args.has("y")) args.optInt("y") else null
 
-                    val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                    val fgPkg = resolveForegroundPackageSafe()
                     if (ChatContextBridge.isInBuiltBrowserActive()) {
                         performBrowserType(
                             context = context,
@@ -7371,7 +7398,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "inspect_screen", "read_screen" -> {
                     val a11y = AutomationAccessibilityService.instance
-                    val pkg = a11y?.foregroundPackage ?: a11y?.getActiveRootNode()?.packageName?.toString() ?: "unknown"
+                    val pkg = resolveForegroundPackageSafe().ifBlank {
+                        a11y?.getActiveRootNode()?.packageName?.toString() ?: "unknown"
+                    }
                     if (ChatContextBridge.isInBuiltBrowserActive()) {
                         val appState = ChatContextBridge.inspectAppState()
                         val (ok, domTree) = callBrowserMcpText(
@@ -7411,7 +7440,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     if (scm.isSharing.value) {
                         JSONObject().put("status", "success").put("message", "Screen sharing is already active.")
                     } else {
-                        val fgPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+                        val fgPkg = resolveForegroundPackageSafe()
                         if (isAuraPackage(fgPkg, context.packageName)) {
                             JSONObject().put("status", "error")
                                 .put("message", "Screen share is not needed while Aura AI is in the foreground. Use inspect_app_state() or check_task_status() for direct visibility.")
@@ -8173,7 +8202,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             val deadline = System.currentTimeMillis() + timeoutMs
             while (System.currentTimeMillis() < deadline) {
                 val svc = AutomationAccessibilityService.instance
-                if (svc != null && svc.foregroundPackage == mapsPkg) {
+                if (svc != null && resolveForegroundPackageSafe() == mapsPkg) {
                     for (lbl in labels) {
                         if (svc.clickNodeWithText(lbl)) {
                             return lbl
@@ -8318,7 +8347,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
             "next_step", "status", "read_eta" -> {
                 val svc = AutomationAccessibilityService.instance
-                if (svc != null && svc.foregroundPackage == mapsPkg) {
+                if (svc != null && resolveForegroundPackageSafe() == mapsPkg) {
                     val snap = svc.readScreenContent(includeAllWindows = false, maxBlocks = 60)
                     val lines = snap.readableLines
                         .map { it.trim() }
@@ -8588,7 +8617,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         com.example.gemini.data.automation.PhoneControlKernel.RiskPolicyGate.checkExecutionBlocked(
             toolName = "browser_click",
             targetName = targetName.orEmpty(),
-            foregroundPkg = AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
+            foregroundPkg = resolveForegroundPackageSafe()
         )?.let { blockReason ->
             return JSONObject().apply {
                 put("status", "blocked")
@@ -8921,11 +8950,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
             "delete_last_whatsapp_message" -> {
                 val argConfirm = args.optBoolean("confirm", false) || args.optBoolean("confirmed", false)
+                val bridgeApproved = args.optBoolean(BRIDGE_APPROVAL_ARG, false)
                 val execOut = actionExecutor.execute(
                     request = ActionExecutionRequest(
                         actionName = "delete_last_whatsapp_message",
                         expectedApp = "whatsapp",
-                        confirmedByUser = argConfirm || actionExecutor.isConfirmedForPendingHighRisk("delete_last_whatsapp_message", null, null),
+                        confirmedByUser = bridgeApproved || argConfirm || actionExecutor.isConfirmedForPendingHighRisk("delete_last_whatsapp_message", null, null),
                         riskOverride = ActionRiskLevel.HIGH,
                         highRiskRecipient = "last WhatsApp message",
                         highRiskContent = "Delete for everyone",
@@ -9019,7 +9049,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             "record_user_correction" -> {
                 com.example.gemini.data.agent.AgentHabitAndMistakeStore.init(context.applicationContext)
                 val ctxKey = args.optString("context", "").ifBlank {
-                    AutomationAccessibilityService.instance?.foregroundPackage ?: "global"
+                    resolveForegroundPackageSafe().ifBlank { "global" }
                 }
                 val mistake = args.optString("mistake", "User corrected Aura behavior")
                 val avoidRule = args.optString("avoid_rule", "").trim()
@@ -9106,6 +9136,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return pkg == ownPkg || pkg == "com.example.gemini" || pkg == "com.aura.ai"
     }
 
+    private fun resolveForegroundPackageSafe(): String {
+        val svc = AutomationAccessibilityService.instance ?: return ""
+        val resolved = runCatching { svc.resolveForegroundPackage() }.getOrDefault("")
+        return resolved.ifBlank { svc.foregroundPackage.orEmpty() }
+    }
+
     private fun deviceResultToJson(res: PhoneControlManager.DeviceControlResult): JSONObject {
         return JSONObject().apply {
             put("status", if (res.success) "success" else "error")
@@ -9123,7 +9159,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         fun isAuraVisibleNow(): Boolean {
             val resumed = ChatContextBridge.isMainActivityResumed
             val svc = AutomationAccessibilityService.instance
-            val a11yPkg = svc?.foregroundPackage.orEmpty()
+            val a11yPkg = resolveForegroundPackageSafe()
             return if (svc != null && a11yPkg.isNotBlank()) {
                 isAuraPackage(a11yPkg, ownPkg) && resumed
             } else {

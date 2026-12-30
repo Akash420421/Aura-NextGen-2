@@ -2493,6 +2493,15 @@ fun ChatScreen(
                     val isVoiceActive = isAuraHome && auraHomeVoice && isScreenVisible
                     val isVoicePaused = !isVoiceActive || drawerState.isOpen
 
+                    LaunchedEffect(isScreenVisible, isAuraHome, auraHomeVoice, isDrawerOpen, overlay.showSettingsDialog) {
+                        com.example.gemini.ui.visi.VisiCompanionState.setChatUi(
+                            onChatScreen = isScreenVisible,
+                            voiceTabActive = isAuraHome && auraHomeVoice,
+                            drawerOpen = isDrawerOpen,
+                            settingsOpen = overlay.showSettingsDialog
+                        )
+                    }
+
                     if (isAuraHome) {
                         Box(
                             modifier = Modifier

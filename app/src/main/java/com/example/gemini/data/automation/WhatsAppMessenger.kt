@@ -54,6 +54,11 @@ object WhatsAppMessenger {
             if (digits.isEmpty()) {
                 return DirectTarget.Error(SendResult.Error("No valid phone number digits for $trimmed."))
             }
+            if (!ContactCaller.isSelfReference(trimmed) && ContactCaller.isSelfPhoneNumber(context, digits)) {
+                return DirectTarget.Error(
+                    SendResult.Error("Safety guard: that phone number is your own number, not another contact.")
+                )
+            }
             return DirectTarget.Ready(trimmed, digits)
         }
 
@@ -81,6 +86,11 @@ object WhatsAppMessenger {
         val phoneDigits = AuraContactsManager.normalizePhoneDigitsForDeepLink(targetContact.number)
         if (phoneDigits.isEmpty()) {
             return DirectTarget.Error(SendResult.Error("No valid phone number digits for ${targetContact.name}."))
+        }
+        if (!ContactCaller.isSelfReference(trimmed) && ContactCaller.isSelfPhoneNumber(context, phoneDigits)) {
+            return DirectTarget.Error(
+                SendResult.Error("Safety guard: '$trimmed' resolved to your own phone number, not another contact.")
+            )
         }
         return DirectTarget.Ready(targetContact.name, phoneDigits)
     }
@@ -192,7 +202,8 @@ object WhatsAppMessenger {
         recipientName: String,
         message: String,
         appNumber: Int? = null,
-        confirmed: Boolean = true
+        confirmed: Boolean = true,
+        autoSend: Boolean = true
     ): SendResult {
         val target = when (val resolved = resolveTarget(context, recipientName)) {
             is DirectTarget.Error -> return resolved.result
@@ -222,7 +233,13 @@ object WhatsAppMessenger {
         val isClone = (appNumber ?: 1) == 2 || (targetApp != null && targetApp.isDualOrWorkProfile)
 
         return if (launchDirectChatIntent(context, target.phoneDigits, encodedMessage, chosenPackage, isClone)) {
-            AutomationAccessibilityService.instance?.scheduleWhatsAppAutoSend()
+            if (autoSend) {
+                AutomationAccessibilityService.instance?.scheduleWhatsAppAutoSend(
+                    expectedRecipient = target.contactName,
+                    expectedPhoneDigits = target.phoneDigits,
+                    expectedMessage = message
+                )
+            }
             val targetAppName = targetApp?.label ?: if (chosenPackage.contains("w4b")) "WhatsApp Business" else "WhatsApp"
             SendResult.Success(target.contactName, target.phoneDigits, targetAppName)
         } else {

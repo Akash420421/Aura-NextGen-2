@@ -176,6 +176,8 @@ class MainActivity : SafeComponentActivity() {
         })
         runCatching { com.example.gemini.data.voice.AgyVoicePreferences.init(this) }
         runCatching { com.example.gemini.data.voice.VoiceCallLauncher.publishShortcut(this) }
+        runCatching { com.example.gemini.ui.visi.VisiCompanionPrefs.init(this) }
+        runCatching { com.example.gemini.ui.visi.VisiCompanionOverlay.attach(this) }
         // Smart Advanced calling runs inside Live Voice Mode; never mount a separate call bubble while it is active.
         if (!com.example.gemini.data.live.AuraLiveVoiceManager.isLive()) {
             runCatching { com.example.gemini.ui.voice.AgyVoiceBubble.attach(this) }
@@ -909,6 +911,20 @@ class MainActivity : SafeComponentActivity() {
                                         onDismiss = { prefsForNotice.dismissSettingsResetNotice() }
                                     )
                                 }
+
+                                // Visi full-body roaming companion (Chat page only in-app; background overlay handles other apps)
+                                val visiIsStreaming by chatViewModel.isStreaming.collectAsState()
+                                val visiIsWorking by chatViewModel.isCurrentChatActivelyRunning.collectAsState()
+                                val visiMessages by chatViewModel.messages.collectAsState()
+                                val visiLatestAssistantText = remember(visiMessages) {
+                                    visiMessages.lastOrNull { it.role == com.example.gemini.domain.model.MessageRole.ASSISTANT && it.content.isNotBlank() }?.content
+                                }
+                                com.example.gemini.ui.visi.VisiChatCompanionLayer(
+                                    isOnChatViewMode = currentViewMode == AppViewMode.CHAT,
+                                    isStreaming = visiIsStreaming,
+                                    isWorking = visiIsWorking && !visiIsStreaming,
+                                    latestAssistantText = visiLatestAssistantText
+                                )
 
                                 // Another chat needs you or has finished: a small banner at the top
                                 com.example.gemini.ui.attention.AttentionBanner()

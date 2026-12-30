@@ -36,11 +36,13 @@ const bodies_ts_1 = require("visi:parts/bodies.ts");
 const visi_attention_ts_1 = require("visi:attention.ts");
 const BODY_SHOWN = 0.19;
 const CANVAS_TALLER = 1.25;
+const FULL_CANVAS_TALLER = 1.32;
 let visi = null;
 let mounted = null;
 let canvas = null;
 let box = null;
 let paused = false;
+let faceMode = "peek";
 const host = () => window.AndroidBridge;
 const report = (what, error) => host()?.error(`${what}: ${error instanceof Error ? error.message : String(error)}`);
 const near = (a, b) => Math.abs(a - b) < 1e-4;
@@ -48,16 +50,43 @@ const frame = window.requestAnimationFrame
     ? window.requestAnimationFrame.bind(window)
     : (callback) => setTimeout(() => callback(Date.now()), 16);
 window.requestAnimationFrame = ((callback) => paused ? window.setTimeout(() => callback(performance.now()), 1000) : frame(callback));
-function open(head, body) {
+function open(head, body, mode) {
+    if (mode === "full" || mode === "peek")
+        faceMode = mode;
     if (visi)
         return;
     visi = (0, visi_state_ts_1.createVisi)({ head: head, body: body, followPointer: false, ballWhileWorking: false, restingMood: "warm" });
+}
+function setMode(mode) {
+    if (mode !== "full" && mode !== "peek")
+        return;
+    if (faceMode === mode)
+        return;
+    faceMode = mode;
+    layout();
 }
 function layout() {
     if (!canvas || !box || !visi)
         return;
     const width = box.clientWidth || 150;
     const figure = (0, figure_ts_1.figureFor)({ head: visi.state.head, body: visi.state.body });
+    if (faceMode === "full") {
+        const tall = Math.round(width * FULL_CANVAS_TALLER);
+        const unit = (0, visi_attention_ts_1.unitPx)({ width, height: tall });
+        canvas.style.width = `${width}px`;
+        canvas.style.height = `${tall}px`;
+        canvas.style.top = "0px";
+        box.style.height = `${tall}px`;
+        const metrics = {
+            h: tall,
+            cx: width / 2,
+            cy: tall / 2 - figure_ts_1.HEAD_LIFT * unit,
+            rx: figure.wide * unit * 1.3,
+            ry: figure.half * unit * 1.15,
+        };
+        host()?.metrics(JSON.stringify(metrics));
+        return;
+    }
     const tall = Math.round(width * CANVAS_TALLER);
     const unit = (0, visi_attention_ts_1.unitPx)({ width, height: tall });
     const room = (0.14 + 0.6 * figure.half) * unit;
@@ -170,6 +199,7 @@ const api = {
     open,
     init,
     apply,
+    setMode,
     accent,
     target,
     voice,
@@ -187,6 +217,7 @@ const api = {
             body: state?.body ?? "",
             activity: state?.activity ?? "idle",
             feeling: state?.feeling ? { pleasure, arousal, dominance } : null,
+            mode: faceMode,
         };
     },
     names: () => ({ figures: [...figure_ts_1.FIGURE_NAMES], heads: [...heads_ts_1.HEAD_NAMES], bodies: [...bodies_ts_1.BODY_NAMES], pairs: figure_ts_1.PAIRS.length }),

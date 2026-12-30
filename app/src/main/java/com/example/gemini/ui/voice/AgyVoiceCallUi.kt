@@ -279,7 +279,7 @@ private fun CallContent(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     val apiDotColor = when {
-                        apiBridgeState.busy -> Color(0xFFD97706)
+                        apiBridgeState.busy || apiBridgeState.pendingConfirmation != null -> Color(0xFFD97706)
                         apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.READY -> Color(0xFF16A34A)
                         apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.CONNECTING -> Color(0xFF2563EB)
                         apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.NO_API_KEY ||
@@ -1039,7 +1039,7 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
         if (st.messages.isNotEmpty()) list.animateScrollToItem(st.messages.lastIndex)
     }
     val dotColor = when {
-        st.busy -> Color(0xFFD97706)
+        st.busy || st.pendingConfirmation != null -> Color(0xFFD97706)
         st.connection == VoiceCallApiActionBridge.ConnectionState.READY -> Color(0xFF16A34A)
         st.connection == VoiceCallApiActionBridge.ConnectionState.CONNECTING -> Color(0xFF2563EB)
         st.connection == VoiceCallApiActionBridge.ConnectionState.NO_API_KEY ||
@@ -1092,8 +1092,8 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)
                 ) {
                     Text(
-                        "Voice Call se aane wale structured action plans yahan dikhenge. " +
-                            "Tum khud bhi koi command type karke fast API executor ko bhej sakte ho — call ka mic disturb nahi hoga.",
+                        "Voice Call ke action plans aur live tool logs yahan dikhenge. " +
+                            "Neeche command type karke fast API executor ko bhej sakte ho — call ka mic disturb nahi hoga.",
                         color = MutedInk,
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -1160,6 +1160,67 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                 }
             }
             Spacer(Modifier.height(10.dp))
+            val pendingConfirm = st.pendingConfirmation
+            if (pendingConfirm != null && !st.busy) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFFFFBEB),
+                    border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                ) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(
+                            "Confirmation chahiye",
+                            color = Color(0xFF92400E),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            pendingConfirm.summary,
+                            color = Ink,
+                            fontSize = 12.5.sp,
+                            lineHeight = 17.5.sp
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            "Confirm dabao ya 'haan' type karo. Cancel ke liye 'cancel'.",
+                            color = MutedInk,
+                            fontSize = 11.sp
+                        )
+                        Spacer(Modifier.height(9.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                onClick = { VoiceCallApiActionBridge.confirmPendingAction() },
+                                shape = RoundedCornerShape(50),
+                                color = Color(0xFF16A34A)
+                            ) {
+                                Text(
+                                    "Confirm",
+                                    color = Color.White,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
+                                )
+                            }
+                            Surface(
+                                onClick = { VoiceCallApiActionBridge.cancelPendingAction() },
+                                shape = RoundedCornerShape(50),
+                                color = Color.White,
+                                border = HairlineBorder
+                            ) {
+                                Text(
+                                    "Cancel",
+                                    color = Ink,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1173,7 +1234,7 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                 ) {
                     Box(Modifier.padding(horizontal = 14.dp, vertical = 11.dp)) {
                         if (draft.isEmpty()) {
-                            Text("Type an action command…", color = MutedInk, fontSize = 13.5.sp)
+                            Text("Command type karo…", color = MutedInk, fontSize = 13.5.sp)
                         }
                         BasicTextField(
                             value = draft,

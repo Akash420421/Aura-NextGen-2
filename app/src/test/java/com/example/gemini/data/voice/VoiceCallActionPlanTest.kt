@@ -134,6 +134,24 @@ class VoiceCallActionPlanTest {
     }
 
     @Test
+    fun confirmationParsing_handlesHinglishHindiAndRejections() {
+        assertTrue(VoiceCallActionPlan.isConfirmationReply("haan"))
+        assertTrue(VoiceCallActionPlan.isConfirmationReply("haan bhej do"))
+        assertTrue(VoiceCallActionPlan.isConfirmationReply("हाँ भेज दो"))
+        assertTrue(VoiceCallActionPlan.isConfirmationReply("yes send it"))
+        assertFalse(VoiceCallActionPlan.isConfirmationReply("nahi mat bhejo"))
+        assertFalse(VoiceCallActionPlan.isConfirmationReply("cancel"))
+        assertTrue(VoiceCallActionPlan.isRejectionReply("nahi"))
+        assertTrue(VoiceCallActionPlan.isRejectionReply("cancel"))
+        assertTrue(VoiceCallActionPlan.isRejectionReply("मत भेजो"))
+        assertFalse(VoiceCallActionPlan.isRejectionReply("haan bhej do"))
+        assertFalse(VoiceCallActionPlan.isConfirmationReply("open whatsapp"))
+        assertFalse(VoiceCallActionPlan.isConfirmationReply("whatsapp pe akash ko hello bhej do"))
+        assertTrue(VoiceCallActionPlan.isConfirmationReply("theek hai bhej do"))
+        assertTrue(VoiceCallActionPlan.isRejectionReply("please mat bhejo"))
+    }
+
+    @Test
     fun isMultiStepActionUtterance_routesChainedAndVerifiedCommandsOnly() {
         assertTrue(VoiceCallActionPlan.isMultiStepActionUtterance("youtube khol ke lofi music search karo aur pehla video play karo"))
         assertTrue(VoiceCallActionPlan.isMultiStepActionUtterance("settings kholo aur wifi on karke verify karo"))

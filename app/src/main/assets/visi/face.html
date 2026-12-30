@@ -41,7 +41,8 @@
       var params = new URLSearchParams(window.location.search || "");
       var head = params.get("head") || "capsule";
       var body = params.get("body") || "slight";
-      face.open(head, body);
+      var mode = params.get("mode") === "full" ? "full" : "peek";
+      face.open(head, body, mode);
       face.init();
     })();
   </script>

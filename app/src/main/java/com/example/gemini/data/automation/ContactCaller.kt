@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.ContactsContract
+import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import com.example.gemini.data.actions.whatsapp.WhatsAppChatVerifier
 import java.util.Locale
 
 /**
@@ -17,6 +19,69 @@ object ContactCaller {
     data class Contact(val name: String, val number: String)
 
     fun hasContactsPermission(context: Context): Boolean = hasPermission(context, Manifest.permission.READ_CONTACTS)
+
+    fun isSelfReference(raw: String): Boolean = WhatsAppChatVerifier.isSelfReference(raw)
+
+    private fun phoneTail(raw: String): String {
+        val digits = raw.filter { it.isDigit() }
+        return if (digits.length > 10) digits.takeLast(10) else digits
+    }
+
+    /**
+     * Reads the user's own phone number(s) from the Contacts profile + telephony line when available.
+     * Used only to stop "message Akash" accidentally resolving to the user's own self-chat.
+     */
+    @Suppress("DEPRECATION")
+    fun getSelfPhoneTails(context: Context): Set<String> {
+        val tails = mutableSetOf<String>()
+        if (hasPermission(context, Manifest.permission.READ_CONTACTS)) {
+            val resolver = context.contentResolver
+            val profileRawIds = mutableListOf<Long>()
+            runCatching {
+                resolver.query(
+                    ContactsContract.Profile.CONTENT_RAW_CONTACTS_URI,
+                    arrayOf(ContactsContract.RawContacts._ID),
+                    null,
+                    null,
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        profileRawIds.add(cursor.getLong(0))
+                    }
+                }
+            }
+            for (rawId in profileRawIds) {
+                runCatching {
+                    resolver.query(
+                        ContactsContract.Data.CONTENT_URI,
+                        arrayOf(ContactsContract.Data.DATA1),
+                        "${ContactsContract.Data.RAW_CONTACT_ID} = ? AND ${ContactsContract.Data.MIMETYPE} = ?",
+                        arrayOf(rawId.toString(), ContactsContract.CommonDataKinds.Phone.CONTENT_ITEM_TYPE),
+                        null
+                    )?.use { cursor ->
+                        while (cursor.moveToNext()) {
+                            val number = cursor.getString(0)?.trim().orEmpty()
+                            val tail = phoneTail(number)
+                            if (tail.length >= 7) tails.add(tail)
+                        }
+                    }
+                }
+            }
+        }
+        runCatching {
+            val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
+            val line = tm?.line1Number.orEmpty()
+            val tail = phoneTail(line)
+            if (tail.length >= 7) tails.add(tail)
+        }
+        return tails
+    }
+
+    fun isSelfPhoneNumber(context: Context, phoneNumber: String?): Boolean {
+        val tail = phoneTail(phoneNumber.orEmpty())
+        if (tail.length < 7) return false
+        return tail in getSelfPhoneTails(context)
+    }
 
     sealed class CallResult {
         data class Success(val contact: Contact) : CallResult()
@@ -69,6 +134,9 @@ object ContactCaller {
         // 1. Check Custom Contacts first (Nicknames & Custom numbers take priority!)
         val customMatch = AuraContactsManager.findCustomMatch(cleanQuery)
         if (customMatch != null) {
+            if (!isSelfReference(cleanQuery) && isSelfPhoneNumber(context, customMatch.number)) {
+                return emptyList()
+            }
             return listOf(Contact(customMatch.name, customMatch.number))
         }
 
@@ -107,7 +175,18 @@ object ContactCaller {
 
         if (allContacts.isEmpty()) return emptyList()
 
-        val distinctContacts = allContacts.distinctBy { it.number.filter(Char::isDigit) }
+        val distinctContactsRaw = allContacts.distinctBy { it.number.filter(Char::isDigit) }
+        val allowSelf = isSelfReference(cleanQuery)
+        val selfTails = if (allowSelf) emptySet() else getSelfPhoneTails(context)
+        val distinctContacts = if (selfTails.isEmpty()) {
+            distinctContactsRaw
+        } else {
+            distinctContactsRaw.filterNot { contact ->
+                val tail = phoneTail(contact.number)
+                tail.length >= 7 && tail in selfTails
+            }
+        }
+        if (distinctContacts.isEmpty()) return emptyList()
 
         val aliases = when (cleanQuery) {
             "mom", "mum", "mummy", "mother", "maa", "ammi" -> setOf("mom", "mum", "mummy", "mother", "maa", "ammi", "mommy")

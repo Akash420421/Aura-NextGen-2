@@ -2144,6 +2144,94 @@ private fun AppearanceSubScreen(
 
         // Jump-to-bottom button: single compact row opening its customization dialog
         JumpButtonSettingRow(cardBg = Color.White, cardBorder = BorderStroke(0.6.dp, Color(0x12000000)))
+
+        AppearanceGroupLabel("Companion")
+
+        // Visi full-body roaming companion: toggle + character picker sheet
+        VisiCompanionSettingRow()
+    }
+}
+
+/** Compact single-row entry in Appearance settings for toggling and customizing the Visi companion. */
+@Composable
+private fun VisiCompanionSettingRow() {
+    val enabled by com.example.gemini.ui.visi.VisiCompanionPrefs.enabled.collectAsState()
+    val roamEnabled by com.example.gemini.ui.visi.VisiCompanionPrefs.roamEnabled.collectAsState()
+    val head by com.example.gemini.ui.visi.VisiCompanionPrefs.head.collectAsState()
+    val body by com.example.gemini.ui.visi.VisiCompanionPrefs.body.collectAsState()
+    var showPicker by remember { mutableStateOf(false) }
+
+    val label = com.example.gemini.ui.visi.VisiCompanionLogic.resolveDisplayLabel(head, body)
+    val summary = when {
+        !enabled -> "Off · Tap to enable or pick character"
+        roamEnabled -> "$label · Free roam 60 FPS"
+        else -> "$label · Pinned"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        shadowElevation = 2.5.dp,
+        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        modifier = Modifier
+            .searchableSetting(
+                SettingsSection.APPEARANCE,
+                "Visi Companion",
+                hint = "Full-body animated character on Chat page and over other apps when Aura is closed.",
+                keywords = "visi face pet companion character roam floating overlay"
+            )
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(role = Role.Button) { showPicker = true }
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier.size(28.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Psychology,
+                    contentDescription = null,
+                    tint = Color(0xFF111111),
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Visi Companion",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color(0xFF111111)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = summary,
+                    fontSize = 12.5.sp,
+                    color = Color(0xFF6B7280)
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = { com.example.gemini.ui.visi.VisiCompanionPrefs.setEnabled(it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = Color(0xFF111111),
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = Color(0xFFD1D5DB),
+                    uncheckedBorderColor = Color.Transparent
+                )
+            )
+        }
+    }
+
+    if (showPicker) {
+        com.example.gemini.ui.visi.VisiCharacterPickerSheet(onDismiss = { showPicker = false })
     }
 }
 

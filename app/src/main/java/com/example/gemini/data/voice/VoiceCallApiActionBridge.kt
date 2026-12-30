@@ -41,6 +41,12 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
     private const val TAG = "VoiceCallApiAction"
     private const val MAX_MESSAGES = 80
     private const val READY_WAIT_MS = 10_000L
+    private const val PENDING_CONFIRM_TTL_MS = 120_000L
+    private val CONFIRMABLE_HIGH_RISK_TOOLS = setOf(
+        "send_whatsapp_message",
+        "send_telegram_message",
+        "delete_last_whatsapp_message"
+    )
 
     enum class ConnectionState { OFF, NO_API_KEY, CONNECTING, READY, ERROR }
     enum class EntryRole { CALL_PLAN, USER_TEXT, TOOL, EXECUTOR, SYSTEM }
@@ -54,6 +60,15 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
         val timestampMs: Long = System.currentTimeMillis()
     )
 
+    data class PendingConfirmation(
+        val toolName: String,
+        val argsJson: String,
+        val recipient: String = "",
+        val message: String = "",
+        val summary: String,
+        val createdAtMs: Long = System.currentTimeMillis()
+    )
+
     data class State(
         val active: Boolean = false,
         val connection: ConnectionState = ConnectionState.OFF,
@@ -61,7 +76,8 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
         val busy: Boolean = false,
         val statusText: String = "Inactive",
         val error: String? = null,
-        val messages: List<ChatEntry> = emptyList()
+        val messages: List<ChatEntry> = emptyList(),
+        val pendingConfirmation: PendingConfirmation? = null
     )
 
     data class ExecutionReport(
@@ -87,6 +103,7 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
         val goal: String,
         val generation: Long,
         val startMs: Long = System.currentTimeMillis(),
+        val approvedHighRisk: Boolean = false,
         val textBuffer: StringBuilder = StringBuilder(),
         val tools: CopyOnWriteArrayList<ToolLog> = CopyOnWriteArrayList(),
         @Volatile var hadToolError: Boolean = false,
@@ -167,12 +184,22 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
     }
 
     fun cancelCurrentRun() {
+        val pending = currentPendingConfirmation()
+        if (pending != null) {
+            _state.update { it.copy(pendingConfirmation = null) }
+            appendEntry(
+                EntryRole.SYSTEM,
+                "Cancelled",
+                "Pending action cancel kar diya: ${pending.summary}",
+                status = "CANCELLED"
+            )
+        }
         val run = activeRun ?: return
         run.cancelled = true
         activeRun = null
         run.completion.complete("CANCELLED: Stopped by user.")
         appendEntry(EntryRole.SYSTEM, "Stopped", "Cancelled running action: ${run.goal}", status = "CANCELLED")
-        _state.update { it.copy(busy = false, statusText = "Resetting executor…") }
+        _state.update { it.copy(busy = false, pendingConfirmation = null, statusText = "Resetting executor…") }
         // Reset the socket so any in-flight server generation/audio/tool calls are discarded cleanly.
         val app = appContext
         val scope = bridgeScope
@@ -255,6 +282,19 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
             appendEntry(EntryRole.SYSTEM, "Inactive", "Action API chat is only active during a Voice Call.", status = "OFF")
             return
         }
+        val pending = currentPendingConfirmation()
+        if (pending != null) {
+            if (VoiceCallActionPlan.isConfirmationReply(clean)) {
+                scope.launch { executePendingConfirmation(pending, clean) }
+                return
+            }
+            if (VoiceCallActionPlan.isRejectionReply(clean)) {
+                scope.launch { cancelPendingActionInternal(pending, clean) }
+                return
+            }
+            // A brand-new command supersedes the old pending confirmation.
+            _state.update { it.copy(pendingConfirmation = null) }
+        }
         scope.launch {
             executePrompt(
                 goal = clean,
@@ -265,6 +305,147 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
                 timeoutMs = 60_000L
             )
         }
+    }
+
+    /** Called from the Action API Chat confirmation card. */
+    fun confirmPendingAction() {
+        val pending = currentPendingConfirmation() ?: return
+        val scope = bridgeScope ?: return
+        if (!_state.value.active || _state.value.busy) return
+        scope.launch { executePendingConfirmation(pending, "Confirm") }
+    }
+
+    /** Called from the Action API Chat confirmation card. */
+    fun cancelPendingAction() {
+        val pending = currentPendingConfirmation() ?: return
+        val scope = bridgeScope ?: return
+        if (!_state.value.active) return
+        scope.launch { cancelPendingActionInternal(pending, "Cancel") }
+    }
+
+    private fun currentPendingConfirmation(): PendingConfirmation? {
+        val pending = _state.value.pendingConfirmation ?: return null
+        if (System.currentTimeMillis() - pending.createdAtMs > PENDING_CONFIRM_TTL_MS) {
+            _state.update { it.copy(pendingConfirmation = null) }
+            return null
+        }
+        return pending
+    }
+
+    private fun buildPendingConfirmation(
+        toolName: String,
+        args: JSONObject,
+        msg: String
+    ): PendingConfirmation? {
+        if (toolName !in CONFIRMABLE_HIGH_RISK_TOOLS) return null
+        val recipient = args.optString("recipient_name", "")
+            .ifBlank { args.optString("contact_name", "") }
+            .ifBlank { args.optString("phone_number", "") }
+            .trim()
+        val body = args.optString("message", "").trim()
+        val summary = when {
+            toolName == "send_whatsapp_message" && recipient.isNotBlank() && body.isNotBlank() ->
+                "WhatsApp par \"$body\" → $recipient bhejna hai?"
+            toolName == "send_telegram_message" && recipient.isNotBlank() && body.isNotBlank() ->
+                "Telegram par \"$body\" → $recipient bhejna hai?"
+            toolName == "delete_last_whatsapp_message" ->
+                "Last WhatsApp message ko \"Delete for everyone\" karna hai?"
+            else -> msg.ifBlank { "Action '$toolName' confirm karna hai?" }.take(220)
+        }
+        val cleanArgs = runCatching { JSONObject(args.toString()) }.getOrDefault(JSONObject()).apply {
+            remove("__voice_call_bridge_approved")
+        }
+        return PendingConfirmation(
+            toolName = toolName,
+            argsJson = cleanArgs.toString(),
+            recipient = recipient,
+            message = body,
+            summary = summary
+        )
+    }
+
+    private suspend fun executePendingConfirmation(pending: PendingConfirmation, userText: String) {
+        val ctx = appContext ?: return
+        if (!_state.value.active) return
+        if (System.currentTimeMillis() - pending.createdAtMs > PENDING_CONFIRM_TTL_MS) {
+            _state.update { it.copy(pendingConfirmation = null) }
+            appendEntry(EntryRole.SYSTEM, "Confirmation expired", "Pehle wala confirmation expire ho gaya. Command phir se bhejo.", status = "EXPIRED")
+            return
+        }
+        runMutex.withLock {
+            if (!_state.value.active) return@withLock
+            val latest = _state.value.pendingConfirmation
+            if (latest == null || latest.createdAtMs != pending.createdAtMs) return@withLock
+            _state.update {
+                it.copy(
+                    pendingConfirmation = null,
+                    busy = true,
+                    statusText = "Confirming: ${pending.toolName}"
+                )
+            }
+            appendEntry(EntryRole.USER_TEXT, "You", userText, status = "SENT")
+            val t0 = System.currentTimeMillis()
+            val args = runCatching { JSONObject(pending.argsJson) }.getOrDefault(JSONObject())
+            val res = runCatching {
+                withContext(Dispatchers.IO) {
+                    AuraLiveVoiceManager.executeToolForVoiceCallBridge(
+                        context = ctx,
+                        name = pending.toolName,
+                        args = args,
+                        approvedHighRisk = true
+                    )
+                }
+            }.getOrElse { e ->
+                JSONObject().put("status", "error").put("message", e.message ?: "Tool execution failed")
+            }
+            val dt = System.currentTimeMillis() - t0
+            val statusStr = res.optString("status", "error").lowercase(Locale.ROOT)
+            val msg = res.optString("message", statusStr).take(400)
+            val needsConfAgain = statusStr == "needs_confirmation" || statusStr == "pending_confirmation"
+            val verified = res.optBoolean("verified", true)
+            val sentOk = res.optBoolean("sent", true)
+            val ok = statusStr in setOf("success", "ok", "done", "verified", "executed") &&
+                !needsConfAgain && verified && sentOk
+            appendEntry(
+                role = EntryRole.TOOL,
+                title = "${pending.toolName} • ${dt}ms",
+                text = msg,
+                status = statusStr.uppercase(Locale.ROOT)
+            )
+            appendEntry(
+                role = EntryRole.EXECUTOR,
+                title = "Confirmed • ${dt}ms",
+                text = when {
+                    ok -> "Ho gaya: $msg"
+                    needsConfAgain -> "Confirm ke baad bhi action complete nahi hua: $msg"
+                    else -> "Action complete nahi hua: $msg"
+                },
+                status = when {
+                    ok -> "DONE"
+                    needsConfAgain -> "NEEDS_CONFIRMATION"
+                    else -> "FAILED"
+                }
+            )
+            _state.update {
+                it.copy(
+                    busy = false,
+                    statusText = readinessLabel(it.connection)
+                )
+            }
+        }
+    }
+
+    private suspend fun cancelPendingActionInternal(pending: PendingConfirmation, userText: String) {
+        val latest = _state.value.pendingConfirmation
+        if (latest == null || latest.createdAtMs != pending.createdAtMs) return
+        _state.update { it.copy(pendingConfirmation = null) }
+        appendEntry(EntryRole.USER_TEXT, "You", userText, status = "SENT")
+        appendEntry(
+            EntryRole.SYSTEM,
+            "Cancelled",
+            "Pending action cancel kar diya: ${pending.summary}",
+            status = "CANCELLED"
+        )
     }
 
     /** Executes a structured plan pushed by the active Voice Call agent (`jarvis_fast_action`). */
@@ -317,7 +498,8 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
             entryRole = EntryRole.CALL_PLAN,
             entryTitle = "Call Plan (${plan.steps.size} steps)",
             entryPreview = preview,
-            timeoutMs = timeoutMs.coerceIn(10_000L, 90_000L)
+            timeoutMs = timeoutMs.coerceIn(10_000L, 90_000L),
+            approvedHighRisk = plan.approved
         )
     }
 
@@ -327,7 +509,8 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
         entryRole: EntryRole,
         entryTitle: String,
         entryPreview: String,
-        timeoutMs: Long
+        timeoutMs: Long,
+        approvedHighRisk: Boolean = false
     ): ExecutionReport = runMutex.withLock {
         val startMs = System.currentTimeMillis()
         val ctx = appContext
@@ -345,6 +528,7 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
             )
         }
 
+        _state.update { it.copy(pendingConfirmation = null) }
         appendEntry(entryRole, entryTitle, entryPreview, status = "SENT")
 
         val apiKey = resolveApiKey()
@@ -397,7 +581,12 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
             )
         }
 
-        val run = ActiveRun(goal = goal, generation = sessionGeneration, startMs = startMs)
+        val run = ActiveRun(
+            goal = goal,
+            generation = sessionGeneration,
+            startMs = startMs,
+            approvedHighRisk = approvedHighRisk
+        )
         activeRun = run
         _state.update { it.copy(busy = true, statusText = "Executing: ${goal.take(44)}") }
 
@@ -697,7 +886,12 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
                         }
                         runCatching {
                             withContext(Dispatchers.IO) {
-                                AuraLiveVoiceManager.executeToolForVoiceCallBridge(ctx, call.name, call.args)
+                                AuraLiveVoiceManager.executeToolForVoiceCallBridge(
+                                    context = ctx,
+                                    name = call.name,
+                                    args = call.args,
+                                    approvedHighRisk = run?.approvedHighRisk == true
+                                )
                             }
                         }.getOrElse { e ->
                             JSONObject().put("status", "error").put("message", e.message ?: "Tool execution failed")
@@ -719,6 +913,23 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
                         text = msg,
                         status = statusStr.uppercase(Locale.ROOT)
                     )
+                    val explicitApprovalPending = statusStr == "needs_confirmation" || statusStr == "pending_confirmation"
+                    if (needsConf && explicitApprovalPending) {
+                        val pending = buildPendingConfirmation(call.name, call.args, msg)
+                        if (pending != null) {
+                            _state.update { it.copy(pendingConfirmation = pending) }
+                            appendEntry(
+                                role = EntryRole.SYSTEM,
+                                title = "Confirmation chahiye",
+                                text = "${pending.summary}\nConfirm dabao, ya 'haan' / 'cancel' type karo.",
+                                status = "NEEDS_CONFIRMATION"
+                            )
+                            res.put(
+                                "confirmation_ui",
+                                "Confirmation card shown in Action API Chat. STOP now and report STATUS: NEEDS_CONFIRMATION; do not call the tool again."
+                            )
+                        }
+                    }
                     responses.put(JSONObject().apply {
                         put("id", call.id)
                         put("name", call.name)

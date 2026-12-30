@@ -232,6 +232,56 @@ object VoiceCallActionPlan {
         append("Execute all steps now and reply with STATUS / STEPS / VERIFIED / NEXT.")
     }
 
+    private val CONFIRM_STRONG_TOKENS = setOf(
+        "haan", "han", "ha", "yes", "yeah", "yep", "yup", "confirm", "confirmed",
+        "approve", "approved", "pakka", "bilkul", "ok", "okay", "theek", "thik", "sahi",
+        "bhej", "bhejo", "bhejna", "bech", "becho", "send", "kar", "karo",
+        "हां", "हाँ", "भेज", "भेजो", "बेच", "बेचो", "कर", "करो", "कन्फर्म", "कंफर्म",
+        "पक्का", "बिल्कुल", "ठीक", "सही"
+    )
+    private val CONFIRM_FILLER_TOKENS = setOf(
+        "do", "de", "dena", "it", "now", "go", "ahead", "please", "pls", "abhi", "jaldi",
+        "yaar", "bhai", "bro", "ji", "hai", "दो", "दे", "देना", "जी", "अभी", "है"
+    )
+    private val CONFIRM_ALLOWED_TOKENS = CONFIRM_STRONG_TOKENS + CONFIRM_FILLER_TOKENS
+
+    private val REJECT_STRONG_TOKENS = setOf(
+        "nahi", "nahin", "no", "nope", "don't", "dont", "not", "mat", "cancel",
+        "cancelled", "reject", "decline", "ruko", "stop",
+        "नहीं", "नही", "मत", "कैंसल", "रद्द", "रुको", "बंद", "ना"
+    )
+    private val REJECT_FILLER_TOKENS = setOf(
+        "do", "send", "it", "bhej", "bhejo", "bhejna", "bech", "becho", "kar", "karo",
+        "please", "pls", "abhi", "jaldi", "yaar", "bhai", "bro", "ji", "hai",
+        "भेज", "भेजो", "बेच", "बेचो", "कर", "करो", "है", "दो", "दे", "जी", "अभी",
+        "haan", "han", "ha", "ok", "okay", "theek", "thik", "हां", "हाँ", "ठीक"
+    )
+    private val REJECT_ALLOWED_TOKENS = REJECT_STRONG_TOKENS + REJECT_FILLER_TOKENS
+
+    private fun confirmationTokens(text: String): List<String> =
+        text.lowercase(Locale.ROOT)
+            .replace('\u2019', '\'')
+            .replace(Regex("""[^\p{L}\p{M}\p{N}']+"""), " ")
+            .trim()
+            .split(Regex("""\s+"""))
+            .filter { it.isNotBlank() }
+
+    fun isConfirmationReply(text: String): Boolean {
+        if (text.isBlank() || isRejectionReply(text)) return false
+        val tokens = confirmationTokens(text)
+        if (tokens.isEmpty()) return false
+        if (tokens.any { it !in CONFIRM_ALLOWED_TOKENS }) return false
+        return tokens.any { it in CONFIRM_STRONG_TOKENS }
+    }
+
+    fun isRejectionReply(text: String): Boolean {
+        if (text.isBlank()) return false
+        val tokens = confirmationTokens(text)
+        if (tokens.isEmpty()) return false
+        if (tokens.any { it !in REJECT_ALLOWED_TOKENS }) return false
+        return tokens.any { it in REJECT_STRONG_TOKENS }
+    }
+
     fun formatDirectUserCommand(command: String): String {
         val clean = command.trim()
         return buildString {

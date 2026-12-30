@@ -27,6 +27,7 @@ import android.view.accessibility.AccessibilityWindowInfo
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import com.example.gemini.R
+import com.example.gemini.data.actions.whatsapp.WhatsAppChatVerifier
 import com.example.gemini.data.automation.agent.ScreenSignatureCalculator
 import com.example.gemini.data.live.DeviceControlHelper
 import com.example.gemini.data.permissions.AuraPermissionGate
@@ -252,25 +253,31 @@ class AutomationAccessibilityService : AccessibilityService() {
             event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
             event.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED
         recordUiEvent(immediate = isStructuralChange)
+        val eventPkg = event.packageName?.toString()
+        val isWindowState = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
-                event.packageName?.toString()?.let {
-                    foregroundPackage = it
-                    _activePackage.value = it
+                if (!shouldIgnoreOwnPackageForegroundEvent(eventPkg, isWindowState)) {
+                    eventPkg?.let {
+                        foregroundPackage = it
+                        _activePackage.value = it
+                    }
+                    event.className?.toString()?.let { foregroundClass = it }
                 }
-                event.className?.toString()?.let { foregroundClass = it }
                 AuraScreenObserver.processAccessibilityEvent(event)
-                maybeTriggerEventYouTubeAdSkip(event.packageName?.toString())
-                maybeTriggerEventReelAdSkip(event.packageName?.toString())
+                maybeTriggerEventYouTubeAdSkip(eventPkg)
+                maybeTriggerEventReelAdSkip(eventPkg)
             }
             AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED -> {
-                event.packageName?.toString()?.let {
-                    foregroundPackage = it
-                    _activePackage.value = it
+                if (!shouldIgnoreOwnPackageForegroundEvent(eventPkg, isWindowState)) {
+                    eventPkg?.let {
+                        foregroundPackage = it
+                        _activePackage.value = it
+                    }
                 }
-                AuraScreenObserver.scheduleContentCheck(event.packageName?.toString())
-                maybeTriggerEventYouTubeAdSkip(event.packageName?.toString())
-                maybeTriggerEventReelAdSkip(event.packageName?.toString())
+                AuraScreenObserver.scheduleContentCheck(eventPkg)
+                maybeTriggerEventYouTubeAdSkip(eventPkg)
+                maybeTriggerEventReelAdSkip(eventPkg)
             }
             AccessibilityEvent.TYPE_NOTIFICATION_STATE_CHANGED -> {
                 try {
@@ -419,6 +426,81 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     private fun isOwnAuraPackage(pkg: String): Boolean {
         return pkg == packageName || pkg == "com.example.gemini" || pkg == "com.aura.ai"
+    }
+
+    /**
+     * Aura's call bubble / caption updates are accessibility/content events from our own package.
+     * They must never overwrite a real third-party app (WhatsApp/Chrome/etc.) as foreground just
+     * because Aura has an active overlay window.
+     */
+    private fun shouldIgnoreOwnPackageForegroundEvent(eventPkg: String?, isWindowState: Boolean): Boolean {
+        if (eventPkg.isNullOrBlank() || !isOwnAuraPackage(eventPkg)) return false
+        if (hasFocusedOrActiveExternalAppWindow()) return true
+        if (!isWindowState) {
+            val current = foregroundPackage.orEmpty()
+            if (current.isNotBlank() && !isOwnAuraPackage(current)) return true
+        }
+        return false
+    }
+
+    private fun hasFocusedOrActiveExternalAppWindow(): Boolean {
+        return runCatching {
+            windows.any { win ->
+                win.type == AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    (win.isFocused || win.isActive) &&
+                    runCatching {
+                        val pkg = win.root?.packageName?.toString().orEmpty()
+                        pkg.isNotBlank() && !isOwnAuraPackage(pkg)
+                    }.getOrDefault(false)
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Resolves the package that should actually receive automation input. Prefers the focused/active
+     * non-Aura application window so a minimized Voice Call overlay cannot masquerade as Aura's chat UI.
+     */
+    fun resolveForegroundPackage(): String {
+        try {
+            val appWindows = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+            fun pkgOf(win: AccessibilityWindowInfo): String =
+                runCatching { win.root?.packageName?.toString() }.getOrNull().orEmpty()
+
+            // 1. A really focused app window wins. If it is Aura, only return Aura when no
+            // focused/active external app window exists (i.e. Voice Call overlay is not minimizing
+            // over WhatsApp/Chrome).
+            val focused = appWindows.firstOrNull { it.isFocused }
+            val focusedPkg = focused?.let { pkgOf(it) }.orEmpty()
+            if (focusedPkg.isNotBlank()) {
+                if (!isOwnAuraPackage(focusedPkg)) return focusedPkg
+                if (!hasFocusedOrActiveExternalAppWindow()) return focusedPkg
+            }
+
+            // 2. Active non-Aura window (e.g. WhatsApp while Aura call overlay is visible).
+            val ordered = appWindows.sortedByDescending { win ->
+                (if (win.isFocused) 100_000 else 0) +
+                    (if (win.isActive) 50_000 else 0) +
+                    win.layer * 10
+            }
+            val activeExternal = ordered.firstNotNullOfOrNull { win ->
+                val pkg = pkgOf(win)
+                pkg.takeIf { it.isNotBlank() && !isOwnAuraPackage(it) && (win.isActive || win.isFocused) }
+            }
+            if (!activeExternal.isNullOrBlank()) return activeExternal
+
+            // 3. Top non-Aura application window while Aura is only an overlay.
+            val anyExternal = ordered.firstNotNullOfOrNull { win ->
+                val pkg = pkgOf(win)
+                pkg.takeIf { it.isNotBlank() && !isOwnAuraPackage(it) }
+            }
+            if (!anyExternal.isNullOrBlank()) return anyExternal
+
+            val top = ordered.firstNotNullOfOrNull { win ->
+                pkgOf(win).takeIf { it.isNotBlank() }
+            }
+            if (!top.isNullOrBlank()) return top
+        } catch (_: Exception) {}
+        return foregroundPackage.orEmpty()
     }
 
     /**
@@ -2506,14 +2588,36 @@ class AutomationAccessibilityService : AccessibilityService() {
      * - Verified Send button check (strictly ensuring it is NOT the mic/voice note button).
      * - Zero blind retries to prevent accidental audio recording.
      */
-    fun scheduleWhatsAppAutoSend() {
+    fun scheduleWhatsAppAutoSend(
+        expectedRecipient: String? = null,
+        expectedPhoneDigits: String? = null,
+        expectedMessage: String? = null
+    ) {
         mainHandler.postDelayed({
-            val root = getActiveRootNode() ?: return@postDelayed
-            val inputField = findEditableInputField(root)
+            val root = getActiveRootNode(forceRefresh = true) ?: return@postDelayed
+            val pkg = root.packageName?.toString().orEmpty().lowercase(Locale.ROOT)
+            if (!pkg.contains("whatsapp")) {
+                Log.w(TAG, "scheduleWhatsAppAutoSend aborted: foreground is not WhatsApp ($pkg)")
+                return@postDelayed
+            }
+            if (!expectedRecipient.isNullOrBlank()) {
+                val header = detectWhatsAppChatTitle(root)
+                if (!WhatsAppChatVerifier.headerMatchesTarget(header, expectedRecipient, expectedPhoneDigits)) {
+                    Log.w(TAG, "scheduleWhatsAppAutoSend aborted: destination mismatch expected=$expectedRecipient actual=$header")
+                    return@postDelayed
+                }
+            }
+            val inputField = findEditableInputField(root) ?: return@postDelayed
+            if (!expectedMessage.isNullOrBlank() &&
+                !WhatsAppChatVerifier.draftMatchesMessage(inputField.text?.toString(), expectedMessage)
+            ) {
+                Log.w(TAG, "scheduleWhatsAppAutoSend aborted: composer draft does not match expected message")
+                return@postDelayed
+            }
 
             var sent = false
             // Step 1: Direct Enter injection on the focused editable text field
-            if (inputField != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 sent = inputField.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
                 if (sent) {
                     Log.i(TAG, "Direct ACTION_IME_ENTER executed on WhatsApp input field.")
@@ -2549,49 +2653,182 @@ class AutomationAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Synchronously waits for WhatsApp's chat composer to open, triggers the verified Send button
-     * (or ACTION_IME_ENTER), and waits for the message to dispatch before returning.
-     * Essential for multi-step workflows (e.g., "WhatsApp kholo, Rahul ko message karo Hi, aur WhatsApp close kar do").
+     * Reads the current WhatsApp chat header title from Accessibility (prefers conversation_contact_name,
+     * then falls back to the top non-editable title row while a composer is visible).
      */
-    suspend fun awaitWhatsAppAutoSend(timeoutMs: Long = 5500L): Boolean = withContext(Dispatchers.IO) {
-        val start = System.currentTimeMillis()
-        delay(650) // Allow WhatsApp activity transition to settle
-        var sent = false
-        while (System.currentTimeMillis() - start < timeoutMs) {
-            val root = getActiveRootNode(forceRefresh = true)
-            val pkg = root?.packageName?.toString()?.lowercase(Locale.ROOT) ?: ""
-            if (root != null && pkg.contains("whatsapp")) {
-                val sendNode = findVerifiedWhatsAppSendButton(root)
-                if (sendNode != null) {
-                    clickNodeAndTap(sendNode)
-                    Log.i(TAG, "awaitWhatsAppAutoSend: Clicked verified WhatsApp Send button.")
-                    sent = true
-                    break
-                }
-                val inputField = findEditableInputField(root)
-                if (inputField != null && !inputField.text.isNullOrBlank()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                        val enterOk = inputField.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id)
-                        if (enterOk) {
-                            delay(250)
-                            val refreshedRoot = getActiveRootNode()
-                            val refreshedSend = if (refreshedRoot != null) findVerifiedWhatsAppSendButton(refreshedRoot) else null
-                            if (refreshedSend != null) {
-                                clickNodeAndTap(refreshedSend)
-                            }
-                            Log.i(TAG, "awaitWhatsAppAutoSend: Dispatched ACTION_IME_ENTER on WhatsApp input field.")
-                            sent = true
-                            break
-                        }
+    fun detectWhatsAppChatTitle(rootArg: AccessibilityNodeInfo? = null): String? {
+        val root = rootArg ?: getActiveRootNode(forceRefresh = true) ?: return null
+        val pkg = root.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty()
+        if (!pkg.contains("whatsapp")) return null
+        val q = ArrayDeque<AccessibilityNodeInfo>()
+        q.add(root)
+        var scanned = 0
+        var headerCandidate: String? = null
+        var hasComposer = false
+        val rect = Rect()
+        while (q.isNotEmpty() && scanned < 150) {
+            val n = q.removeFirst()
+            scanned++
+            val vid = n.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+            val txt = n.text?.toString()?.trim().orEmpty()
+            n.getBoundsInScreen(rect)
+            if (vid.contains("entry") || vid.contains("composer")) hasComposer = true
+            if (txt.isNotBlank() &&
+                (vid.contains("conversation_contact_name") ||
+                    (rect.top in 40..280 && n.isVisibleToUser && !n.isEditable && txt.length >= 2))
+            ) {
+                val lower = txt.lowercase(Locale.ROOT)
+                val ignored = lower == "whatsapp" || lower == "chats" || lower == "navigate up" ||
+                    lower.contains("last seen") || lower == "online" || lower == "typing..."
+                if (!ignored) {
+                    if (vid.contains("conversation_contact_name") || headerCandidate == null) {
+                        headerCandidate = txt
                     }
                 }
             }
-            delay(250)
+            for (i in 0 until n.childCount.coerceAtMost(24)) {
+                n.getChild(i)?.let { q.add(it) }
+            }
         }
-        if (sent) {
-            delay(650) // Let WhatsApp commit the outgoing message bubble before any subsequent close_app step
+        return if (hasComposer) headerCandidate else null
+    }
+
+    private fun whatsAppMessageBubbleVisible(root: AccessibilityNodeInfo, expectedMessage: String): Boolean {
+        val snippet = WhatsAppChatVerifier.messageSnippet(expectedMessage)
+        if (snippet.isBlank()) return false
+        fun walk(node: AccessibilityNodeInfo, depth: Int): Boolean {
+            if (depth > 14) return false
+            if (node.isEditable) return false
+            val vid = node.viewIdResourceName?.lowercase(Locale.ROOT).orEmpty()
+            if (!vid.contains("entry") && !vid.contains("composer")) {
+                val text = node.text?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                val desc = node.contentDescription?.toString()?.lowercase(Locale.ROOT).orEmpty()
+                if (text.contains(snippet) || desc.contains(snippet)) return true
+            }
+            for (i in 0 until node.childCount.coerceAtMost(24)) {
+                val child = node.getChild(i) ?: continue
+                if (walk(child, depth + 1)) return true
+            }
+            return false
         }
-        sent
+        return walk(root, 0)
+    }
+
+    /**
+     * Waits for WhatsApp's chat composer, verifies the opened chat header matches the intended
+     * recipient, verifies the prefilled draft matches the expected message, triggers Send once,
+     * then verifies the draft cleared / bubble appeared before returning true.
+     */
+    suspend fun awaitWhatsAppAutoSend(
+        timeoutMs: Long = 5500L,
+        expectedRecipient: String? = null,
+        expectedPhoneDigits: String? = null,
+        expectedMessage: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        val start = System.currentTimeMillis()
+        val deadline = start + timeoutMs
+        var headerMismatchSince = 0L
+        var sentByUs = false
+        var sentAtMs = 0L
+        delay(650) // Allow WhatsApp activity transition to settle
+        while (System.currentTimeMillis() < deadline) {
+            val root = getActiveRootNode(forceRefresh = true)
+            val pkg = root?.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            if (root != null && pkg.contains("whatsapp")) {
+                val header = detectWhatsAppChatTitle(root)
+                val headerOk = expectedRecipient.isNullOrBlank() ||
+                    WhatsAppChatVerifier.headerMatchesTarget(header, expectedRecipient, expectedPhoneDigits)
+                if (!headerOk) {
+                    if (headerMismatchSince == 0L) headerMismatchSince = System.currentTimeMillis()
+                    // Give WhatsApp a moment to settle its deep link, then abort before touching Send.
+                    if (System.currentTimeMillis() - headerMismatchSince > 1800L && !header.isNullOrBlank()) {
+                        Log.w(TAG, "awaitWhatsAppAutoSend: destination mismatch expected=$expectedRecipient actual=$header")
+                        return@withContext false
+                    }
+                    delay(220)
+                    continue
+                }
+                headerMismatchSince = 0L
+
+                val inputField = findEditableInputField(root)
+                val composerText = inputField?.text?.toString().orEmpty()
+                if (!expectedMessage.isNullOrBlank() && composerText.isNotBlank() &&
+                    !WhatsAppChatVerifier.draftMatchesMessage(composerText, expectedMessage)
+                ) {
+                    Log.w(TAG, "awaitWhatsAppAutoSend: composer draft mismatch; refusing to send")
+                    return@withContext false
+                }
+                if (!expectedMessage.isNullOrBlank() && composerText.isBlank() &&
+                    whatsAppMessageBubbleVisible(root, expectedMessage)
+                ) {
+                    Log.i(TAG, "awaitWhatsAppAutoSend: message bubble already visible; verified.")
+                    return@withContext true
+                }
+
+                val sendNode = findVerifiedWhatsAppSendButton(root)
+                val canSendNow = inputField != null && composerText.isNotBlank() &&
+                    (expectedMessage.isNullOrBlank() ||
+                        WhatsAppChatVerifier.draftMatchesMessage(composerText, expectedMessage))
+                if (canSendNow) {
+                    if (sendNode != null) {
+                        clickNodeAndTap(sendNode)
+                        Log.i(TAG, "awaitWhatsAppAutoSend: Clicked verified WhatsApp Send button.")
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        val enterOk = inputField!!.performAction(
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+                        )
+                        if (!enterOk) {
+                            delay(250)
+                            continue
+                        }
+                        Log.i(TAG, "awaitWhatsAppAutoSend: Dispatched ACTION_IME_ENTER on WhatsApp input field.")
+                    } else {
+                        delay(250)
+                        continue
+                    }
+                    sentByUs = true
+                    sentAtMs = System.currentTimeMillis()
+                    delay(350)
+                    break
+                }
+                // If the composer is empty after a previous send attempt, verify bubble or cleared draft.
+                if (sentByUs && composerText.isBlank()) {
+                    delay(250)
+                    break
+                }
+            }
+            delay(220)
+        }
+        if (!sentByUs) return@withContext false
+
+        // Post-send proof: header must still match and composer must clear or the message bubble appear.
+        val verifyDeadline = System.currentTimeMillis() + 2200L
+        while (System.currentTimeMillis() < verifyDeadline) {
+            val root = getActiveRootNode(forceRefresh = true)
+            val pkg = root?.packageName?.toString()?.lowercase(Locale.ROOT).orEmpty()
+            if (root != null && pkg.contains("whatsapp")) {
+                val header = detectWhatsAppChatTitle(root)
+                if (!expectedRecipient.isNullOrBlank() &&
+                    !WhatsAppChatVerifier.headerMatchesTarget(header, expectedRecipient, expectedPhoneDigits)
+                ) {
+                    Log.w(TAG, "awaitWhatsAppAutoSend: destination changed after send expected=$expectedRecipient actual=$header")
+                    return@withContext false
+                }
+                val input = findEditableInputField(root)
+                val text = input?.text?.toString().orEmpty()
+                val draftStillThere = !expectedMessage.isNullOrBlank() &&
+                    WhatsAppChatVerifier.draftMatchesMessage(text, expectedMessage)
+                val bubbleVisible = !expectedMessage.isNullOrBlank() &&
+                    whatsAppMessageBubbleVisible(root, expectedMessage)
+                if (!draftStillThere && (bubbleVisible || text.isBlank())) {
+                    delay(250)
+                    return@withContext true
+                }
+            }
+            delay(180)
+        }
+        Log.w(TAG, "awaitWhatsAppAutoSend: send not verified after ${System.currentTimeMillis() - sentAtMs}ms")
+        false
     }
 
     private fun findEditableInputField(node: AccessibilityNodeInfo): AccessibilityNodeInfo? {
