@@ -2857,7 +2857,9 @@ class AutomationAccessibilityService : AccessibilityService() {
         val isSend = desc == "send" || desc == "send message" || desc.startsWith("send ") ||
             text == "send" || viewId.endsWith(":id/send") || viewId.contains("send_btn") ||
             viewId.contains("send_button")
-        if (isSend) return node
+        if (isSend) {
+            return if (node.isClickable) node else node.parent?.takeIf { it.isClickable } ?: node
+        }
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue

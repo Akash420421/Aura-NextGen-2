@@ -126,20 +126,9 @@ class AuraLiveVoiceService : Service() {
                 previousPhase = phase
 
                 if (phase == AuraLiveVoiceManager.Phase.IDLE && !AuraLiveVoiceManager.isSessionRequestedActive()) {
-                    com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
                     stopSelf()
                     return@collectLatest
                 }
-                val fgPkgNow = com.example.gemini.data.automation.AutomationAccessibilityService.instance?.foregroundPackage.orEmpty()
-                val auraFg = fgPkgNow.isNotBlank() && fgPkgNow.equals(packageName, ignoreCase = true)
-                com.example.gemini.ui.voice.PetCompanionOverlay.syncVisibility(
-                    context = applicationContext,
-                    sharingActive = ScreenCaptureManager.getInstance().isSharing.value,
-                    sessionLive = AuraLiveVoiceManager.isLive(),
-                    highRiskConfirmActive = AuraLiveVoiceManager.hasPendingHighRiskConfirm(),
-                    auraChatForeground = auraFg
-                )
-                com.example.gemini.ui.voice.PetCompanionOverlay.syncPhase(phase)
 
                 // Re-acquire after the wakelock timeout on long calls so the CPU never
                 // sleeps mid-conversation while the screen is off.
@@ -171,13 +160,7 @@ class AuraLiveVoiceService : Service() {
         }
 
         petAmpJob?.cancel()
-        petAmpJob = scope.launch {
-            AuraLiveVoiceManager.amplitude.collectLatest { amp ->
-                if (VoiceFeatureFlags.petCompanion.value) {
-                    com.example.gemini.ui.voice.PetCompanionOverlay.syncVoiceLevel(amp, AuraLiveVoiceManager.phase.value)
-                }
-            }
-        }
+        petAmpJob = null
 
         return START_NOT_STICKY
     }
@@ -251,7 +234,6 @@ class AuraLiveVoiceService : Service() {
 
     fun demoteFromMediaProjection() {
         com.example.gemini.ui.voice.AuraInkOverlay.clearInk("share_stopped")
-        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         try {
             ensureForegroundService("Voice Mode active", includeMediaProjection = false)
             android.util.Log.i(TAG, "Foreground service demoted from MEDIA_PROJECTION")
@@ -327,7 +309,6 @@ class AuraLiveVoiceService : Service() {
         }
         statusJob?.cancel()
         petAmpJob?.cancel()
-        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         scope.cancel()
         runCatching {
             if (wakeLock?.isHeld == true) wakeLock?.release()

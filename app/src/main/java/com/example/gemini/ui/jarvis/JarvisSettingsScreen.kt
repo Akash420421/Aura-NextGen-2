@@ -1193,9 +1193,8 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val animInk by vf.animatedInk.state.collectAsState()
                     val notif2a by vf.notifications2a.state.collectAsState()
                     val cues by vf.voiceCues.state.collectAsState()
-                    val pet by vf.petCompanion.state.collectAsState()
 
-                    JHint("Core Freefall-style features default ON; DM OCR fallback and Visi pet companion are opt-in (default OFF). Tool-declaration toggles (coordinate tools, ink overlay, animated ink) apply on the next voice session; dispatch gates apply immediately.")
+                    JHint("Core Freefall-style features default ON; DM OCR fallback is opt-in (default OFF). Tool-declaration toggles (coordinate tools, ink overlay, animated ink) apply on the next voice session; dispatch gates apply immediately.")
                     JSwitch("Frame identity registry", "Tracks sent frames for freshness gating.", frameReg) { vf.frameRegistry.set(it) }
                     JSwitch("Freshness gate", "Blocks stale coordinate taps without false-refusing clock ticks.", freshness) { vf.freshnessGate.set(it) }
                     JSwitch("Coordinate tools (next session)", "Enables tap_at, swipe_at and long_press_at in 0-1000 frame space.", coordTools) { vf.coordTools.set(it) }
@@ -1207,7 +1206,6 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JSwitch("Animated ink & arrow (next session)", "Path stroke animations, typewriter reveal, and draw_arrow.", animInk) { vf.animatedInk.set(it) }
                     JSwitch("Notification actions (2A)", "Adds Interrupt, Mute/Unmute and End buttons to the voice notification.", notif2a) { vf.notifications2a.set(it) }
                     JSwitch("Ready & end chimes (2B)", "Plays short tones respecting silent/vibrate mode.", cues) { vf.voiceCues.set(it) }
-                    JSwitch("Visi pet companion (beta, opt-in)", "Shows an edge-peeking face during screen sharing (OFF creates zero WebView).", pet) { vf.petCompanion.set(it) }
                 }
             }
             JarvisSettingsPage.MEMORY -> {

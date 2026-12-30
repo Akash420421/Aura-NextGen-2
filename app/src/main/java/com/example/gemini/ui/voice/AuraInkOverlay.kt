@@ -243,14 +243,13 @@ object AuraInkOverlay {
         return view.windowToken != null && view.visibility == View.VISIBLE && !temporarilyHidden && !store.isEmpty()
     }
 
-    fun isAnyOverlayVisible(): Boolean = isOverlayVisible() || PetCompanionOverlay.isVisible()
+    fun isAnyOverlayVisible(): Boolean = isOverlayVisible()
 
     fun setVisibleForCapture(visible: Boolean) {
         runOnMain {
             temporarilyHidden = !visible
             overlayView?.visibility = if (visible && !store.isEmpty()) View.VISIBLE else View.INVISIBLE
         }
-        PetCompanionOverlay.setVisibleForCapture(visible)
     }
 
     fun drawText(

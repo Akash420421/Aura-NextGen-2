@@ -265,6 +265,7 @@ fun FloatingBrowserOverlay(
                                 contentDescription = "Expand browser fullscreen",
                                 isDarkTheme = isDarkTheme,
                                 onClick = {
+                                    sessionManager.markMediaPlayingBeforeReparent(tab)
                                     FloatingBrowserState.onEnteredFullScreenBrowser()
                                     sessionManager.switchTab(tab.id)
                                     onExpandFullScreen()
@@ -302,6 +303,7 @@ fun FloatingBrowserOverlay(
                             }
                             AndroidView(
                                 factory = { ctx ->
+                                    sessionManager.markMediaPlayingBeforeReparent(tab)
                                     val wv = sessionManager.ensureWebViewAttached(ctx, tab, isDarkTheme)
                                     (wv.parent as? ViewGroup)?.removeView(wv)
                                     wv.layoutParams = ViewGroup.LayoutParams(
@@ -318,7 +320,9 @@ fun FloatingBrowserOverlay(
                                 },
                                 update = { container ->
                                     val wv = sessionManager.ensureWebViewAttached(container.context, tab, isDarkTheme)
-                                    if (wv.parent != container) {
+                                    val reparented = wv.parent != container
+                                    if (reparented) {
+                                        sessionManager.markMediaPlayingBeforeReparent(tab)
                                         (wv.parent as? ViewGroup)?.removeView(wv)
                                         container.removeAllViews()
                                         container.addView(wv)
@@ -332,6 +336,9 @@ fun FloatingBrowserOverlay(
                                         wv.settings.forceDark = WebSettings.FORCE_DARK_OFF
                                     }
                                     wv.onResume()
+                                    if (reparented && tab.mediaWasPlayingBeforeReparent) {
+                                        sessionManager.resumeMediaAfterReparent(tab, wv)
+                                    }
                                 },
                                 onRelease = { container ->
                                     container.removeAllViews()

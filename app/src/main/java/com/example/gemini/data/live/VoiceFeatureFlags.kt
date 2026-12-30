@@ -77,7 +77,6 @@ object VoiceFeatureFlags {
     // Phase 2 flags
     val notifications2a = pref("vf_notifications_2a", true)
     val voiceCues = pref("vf_voice_cues", true)
-    val petCompanion = pref("vf_pet_companion", false) // opt-in (preserves 2026-12-20 voice-orb spec)
 
     fun allPrefs(): List<Pref<*>> = all.toList()
 

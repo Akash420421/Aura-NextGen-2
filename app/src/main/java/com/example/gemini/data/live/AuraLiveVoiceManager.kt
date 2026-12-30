@@ -43,6 +43,9 @@ import com.example.gemini.data.vision.ScreenCaptureManager
 import com.example.gemini.data.vision.VisualTaskOrchestrator
 import com.example.gemini.ui.browser.BrowserSessionManager
 import com.example.gemini.ui.browser.mcp.BrowserMcp
+import com.example.gemini.ui.voice.TouchProtectionOverlay
+import com.example.gemini.ui.voice.VisualExplainerOverlay
+import com.example.gemini.ui.voice.VisualExplainerState
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -263,7 +266,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         FrameRegistry.clear()
         taskAnchorPolicy.reset()
         com.example.gemini.ui.voice.AuraInkOverlay.removeOverlay()
-        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         VoiceDiagnostics.dumpCounters("handoff")
         scope?.cancel()
         scope = null
@@ -1581,7 +1583,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         actionExecutor.requestCancel("interrupt")
         sessionController.dispatch(VoiceSessionController.VoiceEvent.CancelTurn("interrupt"))
         com.example.gemini.ui.voice.AuraInkOverlay.bumpGenerationForBargeIn()
-        com.example.gemini.ui.voice.PetCompanionOverlay.releaseGaze()
         _spokenSentence.value = ""
         VoiceDiagnostics.logActionEvent("interrupt", "speech", "phase=${_phase.value}")
     }
@@ -2048,7 +2049,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             onBargeInConfirmed = {
                 actionExecutor.requestCancel("barge_in_confirmed")
                 com.example.gemini.ui.voice.AuraInkOverlay.bumpGenerationForBargeIn()
-                com.example.gemini.ui.voice.PetCompanionOverlay.releaseGaze()
                 volumeToolCalledInCurrentTurn = false
                 anyToolCalledInCurrentTurn = false
                 currentTurnId.incrementAndGet()
@@ -2148,7 +2148,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         FrameRegistry.clear()
         taskAnchorPolicy.reset()
         com.example.gemini.ui.voice.AuraInkOverlay.removeOverlay()
-        com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
         VoiceDiagnostics.dumpCounters("session_end")
 
         scope?.cancel()
@@ -2302,7 +2301,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             sb.append("- Grounding: before tapping an icon (like/heart, DM, send), pass expected_label (e.g. 'Like') and expected_result for navigation goals (e.g. 'Messages'). If a result says matched_label differs or target_mismatch_look_again, do NOT tap again at the same point — inspect_screen and re-aim.\n")
             sb.append("- Never claim you tapped, liked, opened or sent anything unless the tool result status is success (verified:true). executed_unverified/refused/needs_confirmation means it is NOT done — inspect or ask.\n")
             sb.append("- High-risk: if status is needs_confirmation, read back readback.recipient/content to the user, ask for explicit yes, then retry the IDENTICAL call after they confirm.\n")
-            sb.append("- Ink: use draw_text/draw_box/draw_arrow/draw_highlight to explain on screen (animations play automatically when enabled); colors are named only (red/green/blue/yellow/white/black/orange/cyan), sizes S/M/L. Ink/pet occupies the bottom-right corner zone — avoid anchoring text there. Ink is NOT visible to you in frames; do not draw on top of your own previous marks — inspect first if unsure.\n")
+            sb.append("- Ink: use draw_text/draw_box/draw_arrow/draw_highlight to explain on screen (animations play automatically when enabled); colors are named only (red/green/blue/yellow/white/black/orange/cyan), sizes S/M/L. Ink occupies the bottom-right corner zone — avoid anchoring text there. Ink is NOT visible to you in frames; do not draw on top of your own previous marks — inspect first if unsure.\n")
+            sb.append("- Visual Explainer (`visual_explain`): When teaching, comparing options, explaining workflows, summarizing key facts, quizzing, or guiding someone through an app screen, ALWAYS call `visual_explain(action='show', title=..., subtitle=..., mode='concept_cards'|'step_flow'|'compare_table'|'key_facts'|'screen_tour'|'quiz_check', steps=[...])` while narrating concisely. In `screen_tour`, pass `box_norm=[x1,y1,x2,y2]` (0..1000) and optional `arrow_from=[x,y]` so the spotlight and arrow sync live over the real screen. Use `next`/`prev`/`jump`/`reveal`/`close` to step or dismiss.\n")
+            sb.append("- Touch Protection (`touch_protection`): When user asks for 'touch protection', 'pocket mode', 'jeb mode', 'touch lock', or 'touch band karo', call `touch_protection(action='enable')` immediately; for off/hatao call `action='disable'`. Also, if the user mentions keeping the phone in their pocket/jeb, riding a bike, or walking while wanting audio/AI active, proactively suggest Touch Protection ONCE in one short sentence ('Chahein to main Touch Protection on kar dun taki jeb me galat click na ho?').\n")
+            sb.append("- Locked-Phone Background Actions: When the phone is locked, keep running background-safe tools directly (API/MCP, calls, media, browser, notifications, timers, memories, touch_protection). If a tool returns `status='needs_unlock'`, honestly ask the user to unlock the screen for that UI tap/read instead of pretending it ran.\n")
+            sb.append("- Audio & Language Quality Lock: NEVER speak placeholder/meta tokens like 'No speech.', bracketed tags, or internal tool notes. Strictly stay in the user's active language/Hinglish without randomly flipping mid-sentence. Keep Hindi verb gender consistent (masculine/neutral for Akash, e.g. 'aap sahi keh rahe hain'), use natural everyday Hinglish instead of stiff robotic phrasing ('prakriya aarambh karta hoon' mat bolo), and never loop identical greetings, apologies, or short refusals.\n")
             sb.append("- Task discipline: your current goal is the user's latest request (re-injected as [SYSTEM] notices if you drift). If you have inspected/scrolled several times without acting, either act now or ask one clarifying question.\n")
             sb.append("- If a tool returns screen_changed_look_again or frame_state_unknown, look again (inspect_screen or wait for a new frame) — never retry the same coordinates blindly.\n")
             sb.append("- DM: for chat lists, use the [CHAT_LIST] block in inspect_screen results: tap rows by element_id; unread=unknown means the count is not readable — do not invent a number.\n\n")
@@ -3511,6 +3514,125 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return executeTool(name, effectiveArgs)
     }
 
+    private fun executeVisualExplainerOrPocketTool(name: String, args: JSONObject, context: Context): JSONObject? {
+        return when (name) {
+            "touch_protection" -> {
+                val action = args.optString("action", "status").trim().lowercase(Locale.ROOT)
+                when (action) {
+                    "status" -> JSONObject()
+                        .put("status", "success")
+                        .put("verified", true)
+                        .put("active", TouchProtectionOverlay.isActive())
+                        .put("message", if (TouchProtectionOverlay.isActive()) "Touch Protection is ON." else "Touch Protection is OFF.")
+                    "disable", "off", "stop", "remove" -> {
+                        TouchProtectionOverlay.disable()
+                        JSONObject()
+                            .put("status", "success")
+                            .put("verified", true)
+                            .put("active", false)
+                            .put("message", "Touch Protection disabled.")
+                    }
+                    else -> {
+                        val ok = TouchProtectionOverlay.enable(context)
+                        if (ok) {
+                            JSONObject()
+                                .put("status", "success")
+                                .put("verified", true)
+                                .put("active", true)
+                                .put("message", "Touch Protection ON kar diya hai. Pocket touches block honge; hatane ke liye handle ko right slide karein.")
+                        } else {
+                            JSONObject()
+                                .put("status", "needs_permission")
+                                .put("verified", false)
+                                .put("active", false)
+                                .put("message", "Display over other apps (overlay) permission chahiye Touch Protection chalu karne ke liye.")
+                        }
+                    }
+                }
+            }
+            "visual_explain" -> {
+                val action = args.optString("action", "show").trim().lowercase(Locale.ROOT)
+                when (action) {
+                    "close", "hide", "dismiss", "clear" -> {
+                        VisualExplainerOverlay.hideAndClear()
+                        JSONObject().put("status", "success").put("verified", true).put("message", "Visual explainer closed.")
+                    }
+                    "next" -> {
+                        val deck = VisualExplainerState.step(+1)
+                            ?: return JSONObject().put("status", "error").put("verified", false).put("message", "No visual guide is currently open.")
+                        VisualExplainerOverlay.syncInkForCurrent(context)
+                        JSONObject().put("status", "success").put("verified", true).put("step", deck.counterLabel()).put("title", deck.activeStep?.title.orEmpty())
+                    }
+                    "prev", "previous", "back" -> {
+                        val deck = VisualExplainerState.step(-1)
+                            ?: return JSONObject().put("status", "error").put("verified", false).put("message", "No visual guide is currently open.")
+                        VisualExplainerOverlay.syncInkForCurrent(context)
+                        JSONObject().put("status", "success").put("verified", true).put("step", deck.counterLabel()).put("title", deck.activeStep?.title.orEmpty())
+                    }
+                    "jump" -> {
+                        val idx = (args.optInt("step_index", 1) - 1).coerceAtLeast(0)
+                        val deck = VisualExplainerState.jumpTo(idx)
+                            ?: return JSONObject().put("status", "error").put("verified", false).put("message", "No visual guide is currently open.")
+                        VisualExplainerOverlay.syncInkForCurrent(context)
+                        JSONObject().put("status", "success").put("verified", true).put("step", deck.counterLabel()).put("title", deck.activeStep?.title.orEmpty())
+                    }
+                    "reveal" -> {
+                        val deck = VisualExplainerState.toggleAnswer()
+                            ?: return JSONObject().put("status", "error").put("verified", false).put("message", "No visual guide is currently open.")
+                        JSONObject().put("status", "success").put("verified", true).put("answer_revealed", deck.answerRevealed)
+                    }
+                    else -> {
+                        val rawSteps = args.optJSONArray("steps") ?: JSONArray()
+                        val stepMaps = buildList {
+                            for (i in 0 until rawSteps.length()) {
+                                val obj = rawSteps.optJSONObject(i) ?: continue
+                                val map = mutableMapOf<String, Any?>()
+                                val keys = obj.keys()
+                                while (keys.hasNext()) {
+                                    val k = keys.next()
+                                    val v = obj.opt(k)
+                                    map[k] = when (v) {
+                                        is JSONArray -> List(v.length()) { j -> v.opt(j) }
+                                        JSONObject.NULL -> null
+                                        else -> v
+                                    }
+                                }
+                                add(map)
+                            }
+                        }
+                        val deck = VisualExplainerState.show(
+                            title = args.optString("title", "Visual Guide"),
+                            subtitle = args.optString("subtitle", ""),
+                            modeRaw = args.optString("mode", "concept_cards"),
+                            steps = stepMaps,
+                            leftHeader = args.optString("left_header", "Option A"),
+                            rightHeader = args.optString("right_header", "Option B")
+                        ) ?: return JSONObject()
+                            .put("status", "error")
+                            .put("verified", false)
+                            .put("message", "Visual guide ke liye kam se kam 1 valid step (title/detail) chahiye.")
+                        val shown = VisualExplainerOverlay.showDeck(context, deck)
+                        if (shown) {
+                            JSONObject()
+                                .put("status", "success")
+                                .put("verified", true)
+                                .put("mode", deck.mode.key)
+                                .put("steps_count", deck.steps.size)
+                                .put("message", "Visual explainer '${deck.title}' (${deck.steps.size} steps) dikha diya hai.")
+                        } else {
+                            VisualExplainerState.dismiss()
+                            JSONObject()
+                                .put("status", "needs_permission")
+                                .put("verified", false)
+                                .put("message", "Overlay (Display over other apps) permission chahiye Visual Explainer dikhane ke liye.")
+                        }
+                    }
+                }
+            }
+            else -> null
+        }
+    }
+
     private const val BRIDGE_APPROVAL_ARG = "__voice_call_bridge_approved"
 
     private suspend fun executeTool(name: String, args: JSONObject): JSONObject {
@@ -3519,7 +3641,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         Log.i(TAG, "Executing tool '$name' with args: $args")
 
         return try {
-            val result = executeJiwaPhoneAction(name, args)
+            if (NotificationPipeline.isKeyguardLocked(context) &&
+                LockedScreenActionPolicy.classify(name) == LockedScreenActionPolicy.Access.REQUIRES_UNLOCK
+            ) {
+                return JSONObject()
+                    .put("status", "needs_unlock")
+                    .put("verified", false)
+                    .put("tool", name)
+                    .put("message", LockedScreenActionPolicy.lockedRefusalMessage(name))
+            }
+            val result = executeVisualExplainerOrPocketTool(name, args, context)
+                ?: executeJiwaPhoneAction(name, args)
                 ?: executeFreefallCoordTool(name, args, context)
                 ?: executeInkTool(name, args, context)
                 ?: executeChatAndNavTool(name, args, context)
@@ -3700,7 +3832,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val outcome = when (name) {
             "clear_ink" -> {
                 com.example.gemini.ui.voice.AuraInkOverlay.clearInk("tool")
-                com.example.gemini.ui.voice.PetCompanionOverlay.releaseGaze()
                 com.example.gemini.ui.voice.AuraInkOverlay.DrawOutcome(true, "success", "Cleared all ink marks.")
             }
             "draw_text" -> com.example.gemini.ui.voice.AuraInkOverlay.drawText(
@@ -3745,16 +3876,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 epoch = inkEpoch,
                 foregroundPkg = fgPkg
             )
-        }
-        if (outcome.ok && name != "clear_ink") {
-            val (gx, gy) = when (name) {
-                "draw_box", "draw_arrow" -> {
-                    ((args.optInt("x1", 500) + args.optInt("x2", 500)) / 2f) to
-                        ((args.optInt("y1", 500) + args.optInt("y2", 500)) / 2f)
-                }
-                else -> args.optInt("x", 500).toFloat() to args.optInt("y", 500).toFloat()
-            }
-            com.example.gemini.ui.voice.PetCompanionOverlay.lookAtInk(gx, gy)
         }
         return JSONObject().apply {
             put("status", if (outcome.ok) "success" else "error")
@@ -3875,11 +3996,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             "target_mismatch_look_again" -> VoiceDiagnostics.incCounter("coord_target_mismatch")
             "duplicate_suppressed" -> VoiceDiagnostics.incCounter("coord_duplicate_suppressed")
             "cancelled" -> VoiceDiagnostics.incCounter("coord_cancelled")
-        }
-        if (code in setOf("screen_changed_look_again", "target_mismatch_look_again")) {
-            com.example.gemini.ui.voice.PetCompanionOverlay.accent("shake")
-        } else if (code == "frame_state_unknown") {
-            com.example.gemini.ui.voice.PetCompanionOverlay.accent("tilt")
         }
         if (freshness != null) {
             VoiceDiagnostics.logActionEvent(
@@ -4193,7 +4309,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
         if (execOut.requiresConfirmation) {
             VoiceDiagnostics.incCounter("coord_needs_confirmation")
-            com.example.gemini.ui.voice.PetCompanionOverlay.hideAndDestroy()
             return JSONObject().apply {
                 put("status", "needs_confirmation")
                 put("code", "high_risk_confirm_required")
@@ -4233,7 +4348,6 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         val verified = execOut.verified
         if (executed) {
             VoiceDiagnostics.incCounter(if (verified) "coord_verified" else "coord_executed_unverified")
-            if (verified) com.example.gemini.ui.voice.PetCompanionOverlay.accent("soft-nod")
         }
 
         val postSig = runCatching {

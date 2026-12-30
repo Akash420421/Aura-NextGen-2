@@ -55,6 +55,12 @@ object WhatsAppChatVerifier {
             raw == "you"
     }
 
+    /** True when a WhatsApp chat header is Meta AI (never treat as a human contact unless explicitly asked). */
+    fun isMetaAiTitle(title: String?): Boolean {
+        val norm = normalizeText(title.orEmpty())
+        return norm == "meta ai" || norm.startsWith("meta ai ")
+    }
+
     fun headerMatchesTarget(
         header: String?,
         recipientName: String?,
@@ -62,6 +68,8 @@ object WhatsAppChatVerifier {
     ): Boolean {
         if (header.isNullOrBlank()) return false
         val target = recipientName.orEmpty().trim()
+        val targetNorm = normalizeText(target)
+        if (isMetaAiTitle(header) && targetNorm != "meta ai") return false
         val selfReference = isSelfReference(target)
         if (!selfReference && isSelfChatTitle(header)) return false
         if (selfReference) {
@@ -75,7 +83,15 @@ object WhatsAppChatVerifier {
     fun draftMatchesMessage(draft: String?, expectedMessage: String?): Boolean {
         if (expectedMessage.isNullOrBlank()) return true
         if (draft.isNullOrBlank()) return false
-        return normalizeMessage(draft) == normalizeMessage(expectedMessage)
+        val d = normalizeMessage(draft)
+        val e = normalizeMessage(expectedMessage)
+        if (d == e) return true
+        // Tolerate case, curly quotes, NBSP, zero-width chars and trailing punctuation
+        // (e.g. "Hello" vs "hello", "1 baj gaya hai." vs "1 baj gaya hai") while still
+        // rejecting any genuinely different leftover draft.
+        val dw = normalizeMessageWords(draft)
+        val ew = normalizeMessageWords(expectedMessage)
+        return dw.isNotEmpty() && dw == ew
     }
 
     fun messageSnippet(message: String): String =
@@ -120,5 +136,20 @@ object WhatsAppChatVerifier {
             .trim()
 
     private fun normalizeMessage(raw: String): String =
-        raw.trim().replace(SPACES, " ")
+        raw.replace('\u00A0', ' ')
+            .replace("\u200B", "")
+            .replace("\u200C", "")
+            .replace("\u200D", "")
+            .replace('\uFEFF', ' ')
+            .replace('\u2019', '\'')
+            .replace('\u2018', '\'')
+            .trim()
+            .replace(SPACES, " ")
+            .lowercase(Locale.ROOT)
+
+    private fun normalizeMessageWords(raw: String): String =
+        normalizeMessage(raw)
+            .replace(NON_WORD, " ")
+            .replace(SPACES, " ")
+            .trim()
 }

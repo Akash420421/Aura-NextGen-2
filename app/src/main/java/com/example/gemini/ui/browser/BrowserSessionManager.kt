@@ -144,6 +144,10 @@ class BrowserTabSession(
     var aiLocked by mutableStateOf(false)
     var aiBusy by mutableStateOf(false)
     var userUnlocked by mutableStateOf(false)
+    // Preserves playing media across BrowserScreen <-> FloatingBrowserOverlay WebView reparenting
+    @Volatile var mediaWasPlayingBeforeReparent: Boolean = false
+    @Volatile var reparentResumeUntilMs: Long = 0L
+
     var isOnScreen by mutableStateOf(false)
 
     // Browser MCP: keyboard/zoom lock while an agent acts (short, automatic), the agent's explicit lock (browser_lock,
@@ -293,6 +297,35 @@ class BrowserSessionManager private constructor() {
          */
         fun injectDesktopSpoofing(view: WebView?, url: String? = view?.url) {
             if (BrowserIdentity.isGoogleSignInUrl(url)) return
+            val host = runCatching { Uri.parse(url.orEmpty()).host?.lowercase().orEmpty() }.getOrNull().orEmpty()
+            // On YouTube, BrowserIdentity already applies real native desktop User-Agent + Sec-CH-UA hints.
+            // Monkey-patching navigator.platform / window.screen / userAgentData breaks YouTube's desktop
+            // player integrity/MSE checks after ~30-90s with "Something went wrong". Only enforce viewport.
+            val isYouTubeHost = host == "youtu.be" || host == "youtube.com" || host.endsWith(".youtube.com")
+            if (isYouTubeHost) {
+                val ytViewportJs = """
+                (function(){
+                  try {
+                    function applyDesktopViewport() {
+                      try {
+                        if (window.__antigemInputLock) { window.__antigemInputLock.applyViewport(); return; }
+                        var meta = document.querySelector('meta[name="viewport"]');
+                        if (!meta) {
+                          meta = document.createElement('meta');
+                          meta.name = 'viewport';
+                          (document.head || document.documentElement).appendChild(meta);
+                        }
+                        meta.setAttribute('content', 'width=1280, minimum-scale=0.1, maximum-scale=5.0, user-scalable=yes');
+                      } catch(e) {}
+                    }
+                    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyDesktopViewport);
+                    applyDesktopViewport();
+                  } catch(e) {}
+                })();
+                """.trimIndent()
+                runCatching { view?.evaluateJavascript(ytViewportJs, null) }
+                return
+            }
             val fullVersion = BrowserIdentity.chromeFullVersion(WebSettings.getDefaultUserAgent(view?.context ?: return))
             val majorVersion = fullVersion.substringBefore('.')
             // With native client hints, navigator.userAgentData is already the desktop Chrome one
@@ -597,6 +630,34 @@ class BrowserSessionManager private constructor() {
             }
             prefs.edit().putString("shortcuts_json", arr.toString()).commit()
         } catch (_: Exception) {}
+    }
+
+    fun markMediaPlayingBeforeReparent(tab: BrowserTabSession?) {
+        val t = tab ?: return
+        val wv = t.webView ?: return
+        if (YouTubeMediaSessionManager.isTrackedBrowserWebView(wv) &&
+            YouTubeMediaSessionManager.isCurrentlyPlaying()
+        ) {
+            t.mediaWasPlayingBeforeReparent = true
+            t.reparentResumeUntilMs = System.currentTimeMillis() + 3000L
+        }
+    }
+
+    fun resumeMediaAfterReparent(tab: BrowserTabSession, wv: WebView) {
+        val js = "(function(){try{var v=document.querySelector('#movie_player video,video,audio');if(v&&v.paused&&!v.ended){var p=v.play();if(p&&p.catch)p.catch(function(){});}}catch(e){}})();"
+        for (delayMs in longArrayOf(80L, 260L, 600L)) {
+            mainHandler.postDelayed({
+                if (tab.webView === wv && wv.isAttachedToWindow) {
+                    runCatching { wv.onResume() }
+                    runCatching { wv.evaluateJavascript(js, null) }
+                }
+            }, delayMs)
+        }
+        mainHandler.postDelayed({
+            if (System.currentTimeMillis() >= tab.reparentResumeUntilMs) {
+                tab.mediaWasPlayingBeforeReparent = false
+            }
+        }, 3100L)
     }
 
     fun flushCookies() {
@@ -1638,10 +1699,33 @@ class BrowserSessionManager private constructor() {
             private fun blocksFlowInput() = tab.blocksUserInput || tab.agentInputLock
 
             private fun shouldKeepMediaAlive(): Boolean {
-                if (!isAttachedToWindow) return false
+                // Keep window visibility reported as VISIBLE across BrowserScreen <-> FloatingBrowserOverlay
+                // reparenting too (when isAttachedToWindow briefly flips false during removeView -> addView).
+                if (tab.mediaWasPlayingBeforeReparent || System.currentTimeMillis() < tab.reparentResumeUntilMs) {
+                    return true
+                }
                 return runCatching {
-                    YouTubeMediaSessionManager.isTrackedBrowserWebView(this) || isMediaKeepAliveUrl(tab.url)
+                    YouTubeMediaSessionManager.isTrackedBrowserWebView(this) ||
+                        FloatingBrowserState.state.value.mode != FloatingBrowserState.Mode.HIDDEN ||
+                        isMediaKeepAliveUrl(tab.url)
                 }.getOrDefault(false)
+            }
+
+            override fun onDetachedFromWindow() {
+                if (YouTubeMediaSessionManager.isTrackedBrowserWebView(this) &&
+                    YouTubeMediaSessionManager.isCurrentlyPlaying()
+                ) {
+                    tab.mediaWasPlayingBeforeReparent = true
+                    tab.reparentResumeUntilMs = System.currentTimeMillis() + 3000L
+                }
+                super.onDetachedFromWindow()
+            }
+
+            override fun onAttachedToWindow() {
+                super.onAttachedToWindow()
+                if (tab.mediaWasPlayingBeforeReparent || System.currentTimeMillis() < tab.reparentResumeUntilMs) {
+                    resumeMediaAfterReparent(tab, this)
+                }
             }
 
             override fun onWindowVisibilityChanged(visibility: Int) {
@@ -2321,14 +2405,9 @@ class BrowserSessionManager private constructor() {
                   var player = document.querySelector('#movie_player, .html5-video-player, ytm-player');
                   if (!player) return;
                   var btn = findSkipBtn(player);
-                  if (btn) { btn.click(); return; }
-                  var isAd = player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting');
-                  if (isAd) {
-                    var v = player.querySelector('video');
-                    if (v && isFinite(v.duration) && v.duration > 0 && v.duration <= 180) {
-                      v.currentTime = Math.max(0, v.duration - 0.1);
-                    }
-                  }
+                  // Only click YouTube's real Skip Ad button; NEVER force-seek ad videos
+                  // (seeking v.currentTime triggers "Something went wrong" on Desktop YouTube).
+                  if (btn) { btn.click(); }
                 } catch(e) {}
               }
               setInterval(trySkip, 600);

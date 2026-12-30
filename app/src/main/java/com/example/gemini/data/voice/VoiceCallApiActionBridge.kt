@@ -245,7 +245,7 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
             onFailure = args.optString("on_failure").trim(),
             approved = args.optBoolean("approved", false)
         )
-        val timeoutMs = (args.optInt("timeout_seconds", 28).coerceIn(10, 60)) * 1000L
+        val timeoutMs = (args.optInt("timeout_seconds", 45).coerceIn(10, 90)) * 1000L
         val report = executeStructuredPlan(plan, timeoutMs)
         val toolsArr = JSONArray()
         for (t in report.tools) {
@@ -926,7 +926,7 @@ object VoiceCallApiActionBridge : GeminiLiveWebSocket.Listener {
                             )
                             res.put(
                                 "confirmation_ui",
-                                "Confirmation card shown in Action API Chat. STOP now and report STATUS: NEEDS_CONFIRMATION; do not call the tool again."
+                                "Confirmation banner shown on call screen. STOP now and report STATUS: NEEDS_CONFIRMATION; do not call the tool again."
                             )
                         }
                     }

@@ -278,39 +278,8 @@ private fun CallContent(
                     )
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val apiDotColor = when {
-                        apiBridgeState.busy || apiBridgeState.pendingConfirmation != null -> Color(0xFFD97706)
-                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.READY -> Color(0xFF16A34A)
-                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.CONNECTING -> Color(0xFF2563EB)
-                        apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.NO_API_KEY ||
-                            apiBridgeState.connection == VoiceCallApiActionBridge.ConnectionState.ERROR -> CallRed
-                        else -> Color(0xFFA1A1AA)
-                    }
-                    Box {
-                        Surface(
-                            onClick = { show(CallPanel.API_CHAT) },
-                            shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 2.5.dp,
-                            border = HairlineBorder,
-                            modifier = Modifier.size(40.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Rounded.Bolt, "Action API Chat", tint = Ink, modifier = Modifier.size(20.dp))
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 3.dp, end = 3.dp)
-                                .size(9.dp)
-                                .clip(CircleShape)
-                                .background(Color.White)
-                                .padding(1.5.dp)
-                                .clip(CircleShape)
-                                .background(apiDotColor)
-                        )
-                    }
+                    // Action API runs internally under the hood during Voice Call; keep the button hidden
+                    // so the call UI stays minimal and uncluttered.
                     Surface(
                         onClick = { show(CallPanel.LOG) },
                         shape = CircleShape,
@@ -443,19 +412,52 @@ private fun CallContent(
             CallLogPanel(st.log) { show(null) }
         }
 
-        // ---- Action API chat scrim (active strictly during Voice Call)
-        AnimatedVisibility(visible = showApiChat, enter = fadeIn(), exit = fadeOut()) {
-            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)).clearAndSetSemantics { }.clickable(
-                interactionSource = remember { MutableInteractionSource() }, indication = null
-            ) { show(null) })
-        }
+        // ---- Internal Action API confirmation banner ONLY when a high-risk action waits for approval.
+        val pendingConfirm = apiBridgeState.pendingConfirmation
         AnimatedVisibility(
-            visible = showApiChat,
+            visible = pendingConfirm != null,
             enter = slideInVertically { it } + fadeIn(),
             exit = slideOutVertically { it } + fadeOut(),
-            modifier = Modifier.align(Alignment.BottomCenter)
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 104.dp)
         ) {
-            ApiActionChatPanel(apiBridgeState) { show(null) }
+            pendingConfirm?.let { pending ->
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.White,
+                    shadowElevation = 6.dp,
+                    border = HairlineBorder,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Confirm action", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        Text(pending.summary, color = InkSoft, fontSize = 13.sp, maxLines = 3)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Surface(
+                                onClick = { VoiceCallApiActionBridge.cancelPendingAction() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = Color(0xFFF3F4F6),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                    Text("Cancel", color = Ink, fontWeight = FontWeight.Medium, fontSize = 13.sp)
+                                }
+                            }
+                            Surface(
+                                onClick = { VoiceCallApiActionBridge.confirmPendingAction() },
+                                shape = RoundedCornerShape(12.dp),
+                                color = Ink,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
+                                    Text("Confirm", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

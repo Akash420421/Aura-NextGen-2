@@ -62,13 +62,12 @@ class VoiceFeatureFlagsTest {
         assertTrue(VoiceFeatureFlags.animatedInk.value)
         assertTrue(VoiceFeatureFlags.notifications2a.value)
         assertTrue(VoiceFeatureFlags.voiceCues.value)
-        assertFalse(VoiceFeatureFlags.petCompanion.value)
 
         VoiceFeatureFlags.coordTools.set(false)
         assertFalse(prefs.getBoolean("vf_coord_tools", true))
         assertFalse(VoiceFeatureFlags.coordTools.value)
-        VoiceFeatureFlags.petCompanion.set(true)
-        assertTrue(prefs.getBoolean("vf_pet_companion", false))
-        assertTrue(VoiceFeatureFlags.petCompanion.value)
+        VoiceFeatureFlags.dmOcrFallback.set(true)
+        assertTrue(prefs.getBoolean("vf_dm_ocr_fallback", false))
+        assertTrue(VoiceFeatureFlags.dmOcrFallback.value)
     }
 }

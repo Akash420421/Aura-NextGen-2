@@ -161,4 +161,14 @@ class VoiceCallActionPlanTest {
         assertFalse(VoiceCallActionPlan.isMultiStepActionUtterance("youtube par lofi song play karo"))
         assertFalse(VoiceCallActionPlan.isMultiStepActionUtterance("whatsapp pe rahul ko hello bhejo"))
     }
+
+    @Test
+    fun shouldPreferBrowserInCallingMode_routesWebAndWhatsAppTasksFirst() {
+        assertTrue(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("WhatsApp par Akash ko hello bhejo"))
+        assertTrue(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("YouTube par song play karo"))
+        assertTrue(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("Gmail inbox check karo"))
+        assertTrue(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("Google search latest news"))
+        assertFalse(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("flashlight on karo"))
+        assertFalse(VoiceCallActionPlan.shouldPreferBrowserInCallingMode("volume 50 percent"))
+    }
 }

@@ -19,14 +19,17 @@ class WhatsAppChatVerifierTest {
     }
 
     @Test
-    fun `header matches intended recipient and rejects self chat or unrelated chat`() {
+    fun `header matches intended recipient and rejects self chat Meta AI or unrelated chat`() {
         assertTrue(WhatsAppChatVerifier.headerMatchesTarget("Akash", "Akash"))
         assertTrue(WhatsAppChatVerifier.headerMatchesTarget("Akash Sharma", "Akash"))
+        assertTrue(WhatsAppChatVerifier.headerMatchesTarget("Maa 💕", "Maa"))
         assertTrue(WhatsAppChatVerifier.headerMatchesTarget("+91 98765 43210", "9876543210"))
-        assertFalse(WhatsAppChatVerifier.headerMatchesTarget("अंकित (You)", "Akash"))
+        assertFalse(WhatsAppChatVerifier.headerMatchesTarget("आकाश (You)", "Akash"))
         assertFalse(WhatsAppChatVerifier.headerMatchesTarget("Message yourself", "Akash"))
+        assertFalse(WhatsAppChatVerifier.headerMatchesTarget("Meta AI", "Maa"))
         assertFalse(WhatsAppChatVerifier.headerMatchesTarget("Uber", "Akash"))
         assertFalse(WhatsAppChatVerifier.headerMatchesTarget("", "Akash"))
+        assertTrue(WhatsAppChatVerifier.isMetaAiTitle("Meta AI"))
     }
 
     @Test
@@ -39,11 +42,14 @@ class WhatsAppChatVerifierTest {
     }
 
     @Test
-    fun `draft must exactly match intended message after whitespace normalization`() {
+    fun `draft normalizes case whitespace zero-width chars and trailing punctuation`() {
         assertTrue(WhatsAppChatVerifier.draftMatchesMessage("hello", "hello"))
+        assertTrue(WhatsAppChatVerifier.draftMatchesMessage("Hello", "hello"))
         assertTrue(WhatsAppChatVerifier.draftMatchesMessage("  hello   bro ", "hello bro"))
+        assertTrue(WhatsAppChatVerifier.draftMatchesMessage("Kab tak aa rahi hai? 1 baj gaya hai.", "kab tak aa rahi hai 1 baj gaya hai"))
+        assertTrue(WhatsAppChatVerifier.draftMatchesMessage("hello\u00A0world\u200B", "hello world"))
         assertFalse(WhatsAppChatVerifier.draftMatchesMessage("", "hello"))
         assertFalse(WhatsAppChatVerifier.draftMatchesMessage("hello Akash", "hello"))
-        assertFalse(WhatsAppChatVerifier.draftMatchesMessage("Hello", "hello"))
+        assertFalse(WhatsAppChatVerifier.draftMatchesMessage("good night", "hello"))
     }
 }

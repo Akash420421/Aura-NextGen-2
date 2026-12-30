@@ -632,6 +632,7 @@ fun BrowserScreen(
                         // Small / Floating Window button (replaces Open in Chrome)
                         IconButton(
                             onClick = {
+                                sessionManager.markMediaPlayingBeforeReparent(activeTab)
                                 FloatingBrowserState.openFloating(tabId = activeTab?.id)
                                 onClose()
                             },
@@ -900,9 +901,14 @@ fun BrowserScreen(
                                         tab.scrollY = scrollY
                                     }
 
+                                    val floatingActiveForTab = FloatingBrowserState.state.value.mode != FloatingBrowserState.Mode.HIDDEN &&
+                                        (FloatingBrowserState.state.value.tabId ?: activeTabId) == tab.id
+                                    val trackedMedia = com.example.gemini.data.media.YouTubeMediaSessionManager.isTrackedBrowserWebView(wv)
                                     if (isActive && isVisible && !isHomePage) {
                                         wv.onResume()
-                                    } else if (!tab.isBackgroundActive) {
+                                    } else if (floatingActiveForTab || trackedMedia || tab.mediaWasPlayingBeforeReparent || tab.isBackgroundActive) {
+                                        wv.onResume()
+                                    } else {
                                         wv.onPause()
                                     }
                                 },

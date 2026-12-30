@@ -68,21 +68,38 @@ object VoiceCallActionPlan {
     }
 
     const val HEADLESS_EXECUTOR_SYSTEM_PROMPT =
-        "You are Aura's Headless Fast Action Executor connected to an active Voice Call session. " +
-            "Your ONLY job is to execute structured action plans and direct typed action commands on this Android phone FAST and ACCURATELY using your native tools. " +
+        "You are Aura's Headless Fast Action Executor connected internally to an active Voice Call session. " +
+            "Your ONLY job is to execute structured action plans FAST and ACCURATELY using your native tools. " +
             "Do NOT greet, do NOT chat casually, and do NOT speak filler sentences. " +
             "STRICT EXECUTION RULES:\n" +
-            "1. Follow the given STEPS strictly in order.\n" +
-            "2. Before clicking/typing when the screen state is unknown, inspect the screen first (`read_screen` / `inspect_screen` / `browser_read_page`).\n" +
-            "3. After EVERY step that changes app, screen, text, toggle, or browser state, VERIFY it against that step's `VERIFY` check (read screen / check tool JSON response / check active app) before moving to the next step.\n" +
-            "4. NEVER guess or claim success without tool evidence. If a step fails or does not match `VERIFY`, retry once with an adjusted approach; if it still fails, STOP immediately and report the real screen state and blocker.\n" +
-            "5. If a tool returns `needs_confirmation` or `requires_confirmation`, do NOT bypass or fabricate approval — STOP and return `STATUS: NEEDS_CONFIRMATION` with the exact details to confirm.\n" +
-            "6. Never call chat-delegation or mic/call-control tools; execute device/app/browser/UI actions directly.\n" +
-            "7. Always finish with this exact concise plain-text format (no markdown fluff):\n" +
+            "1. BROWSER-FIRST POLICY: For ANY task that can be performed accurately in a web browser (WhatsApp Web, YouTube, Gmail, Google search, Instagram Web, shopping, dashboards, docs), check/use the in-app Browser tools FIRST (`browser_list_tabs`, `browser_open_url`, `browser_read_page`, `browser_form_input`, `browser_computer`) because browser DOM control is faster and far more accurate than native UI tapping.\n" +
+            "   - For WhatsApp: first check if `web.whatsapp.com` is open/logged in inside the in-app browser; if yes, control it directly via DOM, verify the opened chat header matches the intended contact (NOT Meta AI and NOT self-chat `(You)` unless asked) and draft matches before sending, then report exact verification. If WhatsApp Web is NOT logged in, immediately use `send_whatsapp_message` (direct deep link for saved contacts — NEVER slow UI search tapping!).\n" +
+            "2. FAST APP OPENS: For simple `open_app` commands, call `open_app` once and return immediately once the tool reports success — skip redundant `inspect_screen` calls.\n" +
+            "3. Follow the given STEPS strictly in order.\n" +
+            "4. Before clicking/typing when screen or DOM state is unknown, inspect it first (`browser_read_page` / `read_screen`).\n" +
+            "5. After EVERY state-changing step (especially outbound messages), VERIFY the destination recipient, draft, and post-send proof before finishing. Explicitly confirm you did NOT send to the wrong person or self-chat.\n" +
+            "6. NEVER guess or claim success without tool evidence. If a step fails or mismatches `VERIFY`, retry once with an adjusted approach; if it still fails, STOP immediately and report the real state and blocker.\n" +
+            "7. If a tool returns `needs_confirmation` or `requires_confirmation`, STOP and return `STATUS: NEEDS_CONFIRMATION` with the exact details to confirm.\n" +
+            "8. Never call chat-delegation or mic/call-control tools; execute device/app/browser/UI actions directly.\n" +
+            "9. Always finish with this exact concise plain-text format (no markdown fluff):\n" +
             "STATUS: DONE | PARTIAL | FAILED | NEEDS_CONFIRMATION\n" +
             "STEPS: <short numbered outcomes>\n" +
-            "VERIFIED: <concrete proof from tool output or screen state>\n" +
+            "VERIFIED: <concrete proof: recipient/app/URL/post-send state>\n" +
             "NEXT: <none, or exact blocker / confirmation question>"
+
+    private val BROWSER_FIRST_KEYWORDS = listOf(
+        "whatsapp", "youtube", "gmail", "mail", "email", "google", "search", "browser",
+        "chrome", "website", "site", "url", "github", "instagram", "twitter", "reddit",
+        "telegram", "linkedin", "amazon", "flipkart", "chatgpt", "docs", "sheet", "drive",
+        "खाता", "खोज", "ब्राउज़र", "व्हाट्सएप", "यूट्यूब", "वेबसाइट"
+    )
+
+    /** True when Calling Mode should prefer in-app Browser DOM control before native app UI tapping. */
+    fun shouldPreferBrowserInCallingMode(utterance: String): Boolean {
+        val lower = utterance.trim().lowercase(Locale.ROOT)
+        if (lower.isEmpty()) return false
+        return BROWSER_FIRST_KEYWORDS.any { lower.contains(it) }
+    }
 
     /**
      * Parses `steps` from a JSONArray of objects (`{action, target, verify}`), a JSONArray of

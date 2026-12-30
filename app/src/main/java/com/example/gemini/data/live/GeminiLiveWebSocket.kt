@@ -3102,6 +3102,61 @@ class GeminiLiveWebSocket(
                         put("properties", JSONObject())
                     })
                 })
+
+                put(JSONObject().apply {
+                    put("name", "visual_explain")
+                    put("description", "Shows a rich interactive frosted-glass Visual Explainer overlay (6 modes: concept_cards, step_flow, compare_table, key_facts, screen_tour synced with on-screen spotlight/arrows, quiz_check). Use this whenever explaining a concept, workflow, comparison, screen guide, or step-by-step topic visually while speaking. Supports action='show'|'next'|'prev'|'jump'|'reveal'|'close'.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("action", JSONObject().apply { put("type", "STRING"); put("description", "show | next | prev | jump | reveal | close") })
+                            put("title", JSONObject().apply { put("type", "STRING") })
+                            put("subtitle", JSONObject().apply { put("type", "STRING") })
+                            put("mode", JSONObject().apply { put("type", "STRING"); put("description", "concept_cards | step_flow | compare_table | key_facts | screen_tour | quiz_check") })
+                            put("left_header", JSONObject().apply { put("type", "STRING") })
+                            put("right_header", JSONObject().apply { put("type", "STRING") })
+                            put("step_index", JSONObject().apply { put("type", "INTEGER"); put("description", "1-based step index when action='jump'") })
+                            put("steps", JSONObject().apply {
+                                put("type", "ARRAY")
+                                put("items", JSONObject().apply {
+                                    put("type", "OBJECT")
+                                    put("properties", JSONObject().apply {
+                                        put("badge", JSONObject().apply { put("type", "STRING") })
+                                        put("title", JSONObject().apply { put("type", "STRING") })
+                                        put("detail", JSONObject().apply { put("type", "STRING") })
+                                        put("highlight", JSONObject().apply { put("type", "STRING") })
+                                        put("example", JSONObject().apply { put("type", "STRING") })
+                                        put("left", JSONObject().apply { put("type", "STRING") })
+                                        put("right", JSONObject().apply { put("type", "STRING") })
+                                        put("answer", JSONObject().apply { put("type", "STRING") })
+                                        put("color", JSONObject().apply { put("type", "STRING") })
+                                        put("box_norm", JSONObject().apply {
+                                            put("type", "ARRAY")
+                                            put("items", JSONObject().apply { put("type", "INTEGER") })
+                                            put("description", "[x1, y1, x2, y2] in 0..1000 coords for screen_tour spotlight")
+                                        })
+                                        put("arrow_from", JSONObject().apply {
+                                            put("type", "ARRAY")
+                                            put("items", JSONObject().apply { put("type", "INTEGER") })
+                                            put("description", "[x, y] arrow tail in 0..1000 coords")
+                                        })
+                                    })
+                                })
+                            })
+                        })
+                    })
+                })
+
+                put(JSONObject().apply {
+                    put("name", "touch_protection")
+                    put("description", "Enables or disables OLED Touch Protection (Pocket Mode) overlay that blocks all accidental pocket touches while keeping screen, media, and Aura AI active. User can manually unlock by sliding the handle right. action='enable'|'disable'|'status'.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("action", JSONObject().apply { put("type", "STRING"); put("description", "enable | disable | status") })
+                        })
+                    })
+                })
             }
         }
     }
