@@ -308,14 +308,24 @@ object VisiCompanionLogic {
         private fun pickNextWaypoint(bounds: RoamBounds) {
             startX = curX
             startY = curY
+            val midX = (bounds.minX + bounds.maxX) * 0.5f
+            val onLeft = curX < midX
             val roll = random.nextFloat()
-            // 35% of the time drift near a left or right edge for a playful peeking vibe; 65% anywhere freely.
-            val nx = when {
-                roll < 0.18f -> bounds.minX + random.nextFloat() * (bounds.width() * 0.08f)
-                roll < 0.35f -> bounds.maxX - random.nextFloat() * (bounds.width() * 0.08f)
+            val minDist = (bounds.width() * 0.18f).coerceAtMost(bounds.width() * 0.8f)
+            // 35% of the time glide across to the opposite horizontal edge for a playful peeking vibe.
+            var nx = when {
+                roll < 0.35f -> {
+                    if (onLeft) bounds.maxX - random.nextFloat() * (bounds.width() * 0.10f)
+                    else bounds.minX + random.nextFloat() * (bounds.width() * 0.10f)
+                }
                 else -> bounds.minX + random.nextFloat() * bounds.width()
             }
-            val ny = bounds.minY + random.nextFloat() * bounds.height()
+            var ny = bounds.minY + random.nextFloat() * bounds.height()
+            // Avoid tiny unnoticeable hops when there is plenty of viewport room.
+            if (hypot((nx - startX).toDouble(), (ny - startY).toDouble()).toFloat() < minDist) {
+                nx = if (onLeft) bounds.maxX - random.nextFloat() * (bounds.width() * 0.18f)
+                else bounds.minX + random.nextFloat() * (bounds.width() * 0.18f)
+            }
             targetX = bounds.clampX(nx)
             targetY = bounds.clampY(ny)
             val dist = hypot((targetX - startX).toDouble(), (targetY - startY).toDouble()).toFloat()

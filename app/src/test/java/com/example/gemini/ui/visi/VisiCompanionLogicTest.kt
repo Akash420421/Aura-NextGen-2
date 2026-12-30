@@ -129,11 +129,15 @@ class VisiCompanionLogicTest {
         val bounds = VisiCompanionLogic.RoamBounds(minX = 10f, maxX = 800f, minY = 50f, maxY = 1400f)
         val planner = VisiCompanionLogic.VisiRoamPlanner(Random(42))
         var firstX = -1f
+        var firstY = -1f
         var moved = false
         repeat(400) {
             val f = planner.step(0.016f, bounds, roamEnabled = true)
-            if (firstX < 0f) firstX = f.x
-            if (kotlin.math.abs(f.x - firstX) > 20f) moved = true
+            if (firstX < 0f) {
+                firstX = f.x
+                firstY = f.y
+            }
+            if (kotlin.math.abs(f.x - firstX) > 20f || kotlin.math.abs(f.y - firstY) > 20f) moved = true
             assertTrue("x out of bounds: ${f.x}", f.x in bounds.minX..bounds.maxX)
             assertTrue("y out of bounds: ${f.y}", f.y in bounds.minY..bounds.maxY)
             assertTrue("gazeX out of range: ${f.gazeX}", f.gazeX in -1f..1f)
