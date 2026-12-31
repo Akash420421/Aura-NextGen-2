@@ -1347,6 +1347,7 @@ private fun ToolsAndAttachmentsOverlay(
 
     // Guided New-User Setup Checklist Sheet
     if (overlay.showGuidedSetupSheet) {
+        val setupToolsInstalled by viewModel.isLocalToolsInstalled.collectAsState(initial = false)
         val setupOpenCodeState by viewModel.openCodeBackend.state.collectAsState()
         val setupCodexState by viewModel.codexBackend.chatState.collectAsState()
         val setupGooseState by viewModel.gooseBackend.state.collectAsState()
@@ -1354,9 +1355,9 @@ private fun ToolsAndAttachmentsOverlay(
         val setupAgyAuth by viewModel.agyAuthInfo.collectAsState()
         val setupVoiceKey by com.example.gemini.data.jarvis.JarvisPreferences.liveApiKey.state.collectAsState()
         com.example.gemini.ui.settings.GuidedSetupSheet(
-            isLocalToolsInstalled = isLocalToolsInstalled,
+            isLocalToolsInstalled = setupToolsInstalled,
             apiKeyConfigured = setupApiKeyIds.isNotEmpty(),
-            expertReady = isLocalToolsInstalled && setupAgyAuth.isLoggedIn,
+            expertReady = setupToolsInstalled && setupAgyAuth.isLoggedIn,
             intelligentReady = setupCodexState == com.example.gemini.data.agent.codex.CodexState.READY,
             auraFreeReady = setupOpenCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY,
             gooseReady = setupGooseState == com.example.gemini.data.agent.cli.CliAgentState.READY,

@@ -6513,7 +6513,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 Phase.WORKING,
                                 com.example.gemini.ui.home.resolveVoiceToolStatus(
                                     toolName = action,
-                                    stepIndex = (planStep.id - 1).coerceAtLeast(0),
+                                    stepIndex = planSteps.indexOfFirst { it.id == planStep.id }.coerceAtLeast(0),
                                     totalSteps = planSteps.size
                                 )
                             )
