@@ -54,10 +54,10 @@ object JarvisPreferences {
     /** Jarvis is available (the Jarvis chip, the MCP server and the voice controls are active). */
     val enabled = pref("enabled", false)
     /**
-     * Reversible kill-switch for the separate Antigravity/Codex Voice Call stack (AgyVoiceCall).
-     * Default OFF while using the upgraded Aura Live Voice engine; flip to true to re-enable without deleting code.
+     * Reversible kill-switch for the Antigravity/Codex Voice Call stack (AgyVoiceCall).
+     * Enabled by default so Live Calling Mode works seamlessly; set false only to pause it.
      */
-    val legacyVoiceCallEnabled = pref("legacy_voice_call_enabled", false)
+    val legacyVoiceCallEnabled = pref("legacy_voice_call_enabled", true)
     /**
      * The voice side of Jarvis: the floating button, the microphone, the wake phrase and replies read out loud. Off =
      * "chat only": Jarvis works only in the Jarvis chats the user opens from the chat list, silently.

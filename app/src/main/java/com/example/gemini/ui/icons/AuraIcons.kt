@@ -76,9 +76,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
  * (replacing the custom hand-drawn vector paths).
  */
 object AuraIcons {
-    val Ink: Color = Color(0xFF111111)
-    val InkSoft: Color = Color(0xFF181818)
-    val Muted: Color = Color(0xFF9E9E9E)
+    val Ink: Color get() = com.example.gemini.theme.AppColors.onBackground
+    val InkSoft: Color get() = com.example.gemini.theme.AppColors.onBackground.copy(alpha = 0.90f)
+    val Muted: Color get() = com.example.gemini.theme.AppColors.textSecondary
 
     // Navigation & Chrome
     val ArrowBack: ImageVector get() = Icons.AutoMirrored.Outlined.ArrowBack

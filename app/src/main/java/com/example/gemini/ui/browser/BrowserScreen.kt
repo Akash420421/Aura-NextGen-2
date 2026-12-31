@@ -733,20 +733,20 @@ fun BrowserScreen(
                                 },
                             contentAlignment = Alignment.Center
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isIncognitoActive) Color(0xFF111111) else Color.Transparent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.VisibilityOff,
-                                    contentDescription = if (isIncognitoActive) "Exit Incognito" else "Incognito Mode",
-                                    tint = if (isIncognitoActive) Color.White else Color(0xFF111111),
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (isIncognitoActive) com.example.gemini.theme.AppColors.onBackground else Color.Transparent),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.VisibilityOff,
+                            contentDescription = if (isIncognitoActive) "Exit Incognito" else "Incognito Mode",
+                            tint = if (isIncognitoActive) com.example.gemini.theme.AppColors.background else com.example.gemini.theme.AppColors.onBackground,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
                         }
 
                         // 2. Bookmarks (left of Home)
@@ -754,7 +754,7 @@ fun BrowserScreen(
                             icon = Icons.Outlined.Bookmarks,
                             contentDescription = "Bookmarks",
                             iconSize = 22.dp,
-                            tint = Color(0xFF111111),
+                            tint = com.example.gemini.theme.AppColors.onBackground,
                             onClick = { showBookmarksSheet = true }
                         )
 
@@ -763,7 +763,7 @@ fun BrowserScreen(
                             icon = if (isHomePage) Icons.Rounded.Home else Icons.Outlined.Home,
                             contentDescription = "Home",
                             iconSize = 24.dp,
-                            tint = Color(0xFF111111),
+                            tint = com.example.gemini.theme.AppColors.onBackground,
                             onClick = {
                                 sessionManager.openUrl("about:blank", tabId = activeTabId, newTab = false)
                                 textFieldValue = TextFieldValue("")
@@ -786,7 +786,7 @@ fun BrowserScreen(
                                 modifier = Modifier
                                     .size(23.dp)
                                     .border(
-                                        BorderStroke(1.8.dp, Color(0xFF111111)),
+                                        BorderStroke(1.8.dp, com.example.gemini.theme.AppColors.onBackground),
                                         RoundedCornerShape(7.dp)
                                     ),
                                 contentAlignment = Alignment.Center
@@ -795,7 +795,7 @@ fun BrowserScreen(
                                     text = if (tabCount > 99) ":)" else "$tabCount",
                                     fontSize = if (tabCount > 9) 10.sp else 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF111111)
+                                    color = com.example.gemini.theme.AppColors.onBackground
                                 )
                             }
                         }
@@ -805,7 +805,7 @@ fun BrowserScreen(
                             icon = Icons.Rounded.MoreVert,
                             contentDescription = "More options",
                             iconSize = 23.dp,
-                            tint = Color(0xFF111111),
+                            tint = com.example.gemini.theme.AppColors.onBackground,
                             onClick = { showMoreMenu = true }
                         )
                     }
@@ -964,9 +964,9 @@ fun BrowserScreen(
                 activeAlert?.let { alert ->
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = Color.White,
-                        shadowElevation = 6.dp,
-                        border = BorderStroke(0.6.dp, Color(0x16000000)),
+                        color = com.example.gemini.theme.AppColors.card,
+                        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 6.dp,
+                        border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -976,7 +976,7 @@ fun BrowserScreen(
                             Icon(
                                 Icons.Outlined.Notifications,
                                 contentDescription = null,
-                                tint = Color(0xFF111111),
+                                tint = com.example.gemini.theme.AppColors.onBackground,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(10.dp))
@@ -985,7 +985,7 @@ fun BrowserScreen(
                                     text = "${alert.appName} · ${alert.sender}",
                                     fontSize = 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF111111),
+                                    color = com.example.gemini.theme.AppColors.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -993,7 +993,7 @@ fun BrowserScreen(
                                     Text(
                                         text = alert.text,
                                         fontSize = 11.5.sp,
-                                        color = Color(0xFF52525B),
+                                        color = com.example.gemini.theme.AppColors.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1006,7 +1006,7 @@ fun BrowserScreen(
                                 Icon(
                                     Icons.Default.Close,
                                     contentDescription = "Dismiss notification",
-                                    tint = Color(0xFF71717A),
+                                    tint = com.example.gemini.theme.AppColors.textSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                             }
@@ -1469,10 +1469,10 @@ private fun BrowserMenuSheet(
                 val canBack = activeTab?.canGoBack == true || activeTab?.webView?.canGoBack() == true
                 val canFwd = activeTab?.canGoForward == true || activeTab?.webView?.canGoForward() == true
                 IconButton(onClick = { closeThen(onGoBack) }, enabled = canBack, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.ChevronLeft, "Back", tint = if (canBack) Color(0xFF111111) else Color(0xFFC5C5C2))
+                    Icon(Icons.Rounded.ChevronLeft, "Back", tint = if (canBack) com.example.gemini.theme.AppColors.onBackground else com.example.gemini.theme.AppColors.textSecondary.copy(alpha = 0.45f))
                 }
                 IconButton(onClick = { closeThen(onGoForward) }, enabled = canFwd, modifier = Modifier.size(36.dp)) {
-                    Icon(Icons.Rounded.ChevronRight, "Forward", tint = if (canFwd) Color(0xFF111111) else Color(0xFFC5C5C2))
+                    Icon(Icons.Rounded.ChevronRight, "Forward", tint = if (canFwd) com.example.gemini.theme.AppColors.onBackground else com.example.gemini.theme.AppColors.textSecondary.copy(alpha = 0.45f))
                 }
             }
 
@@ -2957,16 +2957,16 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        containerColor = Color.White,
+        containerColor = com.example.gemini.theme.AppColors.card,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Icon(
                     imageVector = Icons.Outlined.VpnLock,
                     contentDescription = null,
-                    tint = if (vpn.isProtected) Color(0xFF16A34A) else Color(0xFF111111),
+                    tint = if (vpn.isProtected) Color(0xFF16A34A) else com.example.gemini.theme.AppColors.onBackground,
                     modifier = Modifier.size(22.dp)
                 )
-                Text("Browser VPN & Proxy", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = Color(0xFF111111))
+                Text("Browser VPN & Proxy", fontWeight = FontWeight.Bold, fontSize = 17.sp, color = com.example.gemini.theme.AppColors.onBackground)
             }
         },
         text = {
@@ -2976,7 +2976,7 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
             ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFF7F7F5),
+                    color = com.example.gemini.theme.AppColors.fill,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -2994,7 +2994,7 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
                             text = vpn.statusLabel,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = Color(0xFF111111),
+                            color = com.example.gemini.theme.AppColors.onBackground,
                             modifier = Modifier.weight(1f)
                         )
                     }
@@ -3005,17 +3005,17 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(16.dp), tint = Color(0xFF111111))
+                    Icon(Icons.Outlined.Settings, null, modifier = Modifier.size(16.dp), tint = com.example.gemini.theme.AppColors.onBackground)
                     Spacer(Modifier.width(8.dp))
-                    Text("Open Android VPN settings", color = Color(0xFF111111), fontSize = 13.sp)
+                    Text("Open Android VPN settings", color = com.example.gemini.theme.AppColors.onBackground, fontSize = 13.sp)
                 }
 
-                HorizontalDivider(thickness = 0.6.dp, color = Color(0xFFECECE9))
+                HorizontalDivider(thickness = 0.6.dp, color = com.example.gemini.theme.AppColors.border)
 
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) {
-                        Text("Custom Browser Proxy", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111))
-                        Text("Route in-app browser traffic through HTTP or SOCKS5", fontSize = 11.5.sp, color = Color(0xFF6B7280))
+                        Text("Custom Browser Proxy", fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = com.example.gemini.theme.AppColors.onBackground)
+                        Text("Route in-app browser traffic through HTTP or SOCKS5", fontSize = 11.5.sp, color = com.example.gemini.theme.AppColors.textSecondary)
                     }
                     Switch(checked = enabled, onCheckedChange = { enabled = it })
                 }
@@ -3050,7 +3050,7 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                        Text("Bypass local addresses (localhost / LAN)", fontSize = 12.sp, color = Color(0xFF3A3D42), modifier = Modifier.weight(1f))
+                        Text("Bypass local addresses (localhost / LAN)", fontSize = 12.sp, color = com.example.gemini.theme.AppColors.textSecondary, modifier = Modifier.weight(1f))
                         Checkbox(checked = bypassLocal, onCheckedChange = { bypassLocal = it })
                     }
                 }
@@ -3077,7 +3077,10 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
                         feedback = res.exceptionOrNull()?.message
                     }
                 },
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF111111), contentColor = Color.White),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = com.example.gemini.theme.AppColors.onBackground,
+                    contentColor = com.example.gemini.theme.AppColors.background
+                ),
                 shape = RoundedCornerShape(12.dp)
             ) {
                 Text("Save")
@@ -3085,7 +3088,7 @@ private fun BrowserVpnDialog(onDismiss: () -> Unit) {
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = Color(0xFF3A3D42))
+                Text("Close", color = com.example.gemini.theme.AppColors.textSecondary)
             }
         }
     )

@@ -302,6 +302,7 @@ fun AuraVoiceWelcome(
     modifier: Modifier = Modifier
 ) {
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
     val voiceBridgeMode by com.example.gemini.data.live.AuraLiveVoiceManager.voiceBridgeMode.collectAsState()
@@ -359,16 +360,11 @@ fun AuraVoiceWelcome(
                 )
                 if (voiceBridgeMode != com.example.gemini.data.live.VoiceBridgeMode.NORMAL) {
                     Spacer(Modifier.height(10.dp))
-                    val dotColor = if (voiceBridgeMode == com.example.gemini.data.live.VoiceBridgeMode.SMART_ADVANCED) {
-                        Color(0xFFDC2626)
-                    } else {
-                        Color(0xFF16A34A)
-                    }
                     Box(
                         modifier = Modifier
                             .size(8.dp)
                             .clip(CircleShape)
-                            .background(dotColor)
+                            .background(Color(0xFF16A34A))
                             .clickable {
                                 com.example.gemini.data.live.AuraLiveVoiceManager.setVoiceBridgeMode(
                                     mode = com.example.gemini.data.live.VoiceBridgeMode.NORMAL,
@@ -382,13 +378,13 @@ fun AuraVoiceWelcome(
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFFFF4E5),
-                        border = BorderStroke(1.dp, Color(0xFFFFCC80))
+                        color = com.example.gemini.theme.AppColors.warningContainer,
+                        border = BorderStroke(1.dp, com.example.gemini.theme.AppColors.warning.copy(alpha = 0.45f))
                     ) {
                         Text(
                             text = stringResource(R.string.voice_aec_headphones_hint),
                             fontSize = 11.5.sp,
-                            color = Color(0xFF7A4100),
+                            color = if (isDark) com.example.gemini.theme.AppColors.warning else Color(0xFF7A4100),
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                         )
                     }
@@ -444,6 +440,7 @@ fun AuraVoiceActions(
     onToggleAuto: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val liveStatus by com.example.gemini.data.live.AuraLiveVoiceManager.statusText.collectAsState()
     val isSharing by com.example.gemini.data.vision.ScreenCaptureManager.getInstance().isSharing.collectAsState()
@@ -511,8 +508,9 @@ fun AuraVoiceActions(
         Box(modifier = Modifier.padding(top = 14.dp)) {
             Surface(
                 shape = centerButtonShape,
-                color = Color.White,
-                shadowElevation = 3.dp,
+                color = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White,
+                border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+                shadowElevation = if (isDark) 0.dp else 3.dp,
                 modifier = Modifier
                     .defaultMinSize(minWidth = 156.dp, minHeight = 56.dp)
                     .height(56.dp)
@@ -681,9 +679,10 @@ fun VoiceLanguagePickerModal(
 private fun VoiceSideAction(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
-    iconTint: Color = AuraInk,
+    iconTint: Color = AuraIcons.Ink,
     onClick: () -> Unit
 ) {
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.wrapContentWidth()
@@ -691,8 +690,9 @@ private fun VoiceSideAction(
         Surface(
             onClick = onClick,
             shape = CircleShape,
-            color = Color.White,
-            shadowElevation = 3.dp,
+            color = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White,
+            border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
+            shadowElevation = if (isDark) 0.dp else 3.dp,
             modifier = Modifier.size(56.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -707,7 +707,7 @@ private fun VoiceSideAction(
         Spacer(Modifier.height(6.dp))
         Text(
             text = label,
-            color = AuraInk,
+            color = MaterialTheme.colorScheme.onSurface,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,

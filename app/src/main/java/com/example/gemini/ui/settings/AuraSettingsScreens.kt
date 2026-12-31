@@ -82,13 +82,13 @@ fun MemoryAndInstructionsSubScreen(
                     "Slash Commands"
                 ) { onNavigate(SettingsSection.SLASH_COMMANDS) }
             ),
-            cardBg = Color.White
+            cardBg = com.example.gemini.theme.AppColors.card
         )
         Text(
             "Custom system prompt",
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
+            color = com.example.gemini.theme.AppColors.onBackground,
             modifier = Modifier.padding(start = 8.dp)
         )
         com.example.gemini.ui.agents.AgentSystemPromptEditorCard()
@@ -127,14 +127,14 @@ fun CapabilitiesSubScreen(
             "Core Controls",
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
+            color = com.example.gemini.theme.AppColors.onBackground,
             modifier = Modifier.padding(start = 8.dp)
         )
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000))
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -153,7 +153,7 @@ fun CapabilitiesSubScreen(
                         onCheckedChange = { AgentMemory.setEnabled(it) }
                     )
                 }
-                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
+                HorizontalDivider(color = com.example.gemini.theme.AppColors.border, thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CAPABILITIES,
@@ -176,9 +176,9 @@ fun CapabilitiesSubScreen(
         // Lightpanda Optional Headless Browser Engine (on-demand download, zero APK bloat)
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier.searchableSetting(
                 SettingsSection.CAPABILITIES,
                 "Fast Headless Web Engine",
@@ -238,7 +238,10 @@ fun CapabilitiesSubScreen(
                         Button(
                             onClick = { scope.launch { LightpandaManager.install(context) } },
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = AuraIcons.Ink, contentColor = Color.White)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = AuraIcons.Ink,
+                                contentColor = com.example.gemini.theme.AppColors.background
+                            )
                         ) {
                             Icon(Icons.Outlined.Download, null, modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(8.dp))
@@ -253,7 +256,7 @@ fun CapabilitiesSubScreen(
             "Extensions",
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
+            color = com.example.gemini.theme.AppColors.onBackground,
             modifier = Modifier.padding(start = 8.dp)
         )
         SettingsRowGroup(
@@ -269,7 +272,7 @@ fun CapabilitiesSubScreen(
                     "WebView Extensions / Custom Plugins"
                 ) { onNavigate(SettingsSection.WEBVIEW_EXTENSIONS) }
             ),
-            cardBg = Color.White
+            cardBg = com.example.gemini.theme.AppColors.card
         )
     }
 }
@@ -293,9 +296,9 @@ fun NotificationsSubScreen(
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier
                 .fillMaxWidth()
                 .searchableSetting(
@@ -325,10 +328,10 @@ fun NotificationsSubScreen(
                     checked = vibrateOnDone,
                     onCheckedChange = { com.example.gemini.data.agent.ChatCompletionMonitor.setVibrate(it) },
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFF111111),
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                        checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                        uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                        uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                         uncheckedBorderColor = Color.Transparent
                     )
                 )
@@ -358,10 +361,10 @@ private fun CapabilityToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF111111),
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFFE4E4E7),
+                checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                 uncheckedBorderColor = Color.Transparent
             )
         )
@@ -423,7 +426,7 @@ fun ConnectorsSubScreen(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (isTermux) {
-            Text("Integrations", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
+            Text("Integrations", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground, modifier = Modifier.padding(start = 8.dp))
             SettingsRowGroup(
                 items = listOf(
                     SettingsRowItem(
@@ -435,16 +438,16 @@ fun ConnectorsSubScreen(
                         iconRes = R.drawable.ic_github_mark
                     ) { onNavigate(SettingsSection.GITHUB) }
                 ),
-                cardBg = Color.White
+                cardBg = com.example.gemini.theme.AppColors.card
             )
         }
 
-        Text("Personal Context", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
+        Text("Personal Context", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground, modifier = Modifier.padding(start = 8.dp))
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000))
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
@@ -465,7 +468,7 @@ fun ConnectorsSubScreen(
                         }
                     )
                 }
-                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
+                HorizontalDivider(color = com.example.gemini.theme.AppColors.border, thickness = 0.6.dp)
                 Box(
                     Modifier.searchableSetting(
                         SettingsSection.CONNECTORS,
@@ -490,7 +493,7 @@ fun ConnectorsSubScreen(
             }
         }
 
-        Text("Permissions", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F), modifier = Modifier.padding(start = 8.dp))
+        Text("Permissions", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground, modifier = Modifier.padding(start = 8.dp))
         SettingsRowGroup(
             items = listOf(
                 SettingsRowItem(
@@ -499,7 +502,7 @@ fun ConnectorsSubScreen(
                     "System Authorizations"
                 ) { onNavigate(SettingsSection.JARVIS_PERMISSIONS) }
             ),
-            cardBg = Color.White
+            cardBg = com.example.gemini.theme.AppColors.card
         )
     }
 }
@@ -563,7 +566,7 @@ fun DeviceToolsSubScreen(
     }
 
     SettingsCategorizedList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         categories = listOfNotNull(
             SettingsCategoryGroup(
                 title = "Use this phone",
@@ -642,7 +645,7 @@ fun ServersAndWorkspaceSubScreen(
     }
 
     SettingsRowList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         groups = listOf(
             listOf(
                 SettingsRowItem(
@@ -698,7 +701,7 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Surface(shape = RoundedCornerShape(20.dp), color = Color.White, border = BorderStroke(0.9.dp, Color(0xFFE8E8E6))) {
+        Surface(shape = RoundedCornerShape(20.dp), color = com.example.gemini.theme.AppColors.card, border = BorderStroke(0.9.dp, com.example.gemini.theme.AppColors.border)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(Icons.Outlined.Lock, null, tint = AuraIcons.Ink, modifier = Modifier.size(22.dp))
@@ -710,7 +713,7 @@ fun PrivacySubScreen(cardBg: Color, cardBorder: BorderStroke) {
                     lineHeight = 18.sp,
                     color = AuraIcons.Muted
                 )
-                HorizontalDivider(color = Color(0xFFEEEEEE), thickness = 0.6.dp)
+                HorizontalDivider(color = com.example.gemini.theme.AppColors.border, thickness = 0.6.dp)
                 Text(
                     "• Analytics & crash telemetry: Off\n• Live screen frames: Active voice sessions only\n• Automation: On-device Accessibility only",
                     fontSize = 12.5.sp,

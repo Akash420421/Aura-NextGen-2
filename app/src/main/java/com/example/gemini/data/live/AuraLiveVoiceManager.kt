@@ -90,7 +90,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val _lastTranscript = MutableStateFlow("")
     val lastTranscript: StateFlow<String> = _lastTranscript.asStateFlow()
 
-    /** 3-mode Live Voice bridge state: NORMAL (no dot), ADVANCED (green dot), SMART_ADVANCED (red dot). */
+    /** 2-mode Live Voice bridge state: NORMAL (no dot), ADVANCED / Live Calling (green dot). */
     private val _voiceBridgeMode = MutableStateFlow(VoiceBridgeMode.NORMAL)
     val voiceBridgeMode: StateFlow<VoiceBridgeMode> = _voiceBridgeMode.asStateFlow()
 
@@ -128,13 +128,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         agent: String? = null,
         model: String? = null
     ) {
+        // Only 2 modes exist: NORMAL and ADVANCED (Live Calling Mode). Collapse legacy SMART_ADVANCED.
+        val normalizedMode = if (mode == VoiceBridgeMode.SMART_ADVANCED) VoiceBridgeMode.ADVANCED else mode
         if (!agent.isNullOrBlank()) {
             selectedAdvancedAgentOverride = ChatContextBridge.parseAgentKind(agent)
         }
         if (model != null) {
             selectedAdvancedModelOverride = model.trim().takeIf { it.isNotBlank() }
         }
-        if (mode == VoiceBridgeMode.NORMAL) {
+        if (normalizedMode == VoiceBridgeMode.NORMAL) {
             selectedAdvancedModelOverride = null
             lastAdvancedPrompt = null
             if (!suspendedForSmartCall) {
@@ -143,19 +145,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 proactiveStatusJob?.cancel()
             }
         }
-        val changed = _voiceBridgeMode.value != mode
-        _voiceBridgeMode.value = mode
-        _advancedMode.value = mode != VoiceBridgeMode.NORMAL
-        if (mode == VoiceBridgeMode.ADVANCED) {
+        val changed = _voiceBridgeMode.value != normalizedMode
+        _voiceBridgeMode.value = normalizedMode
+        _advancedMode.value = normalizedMode != VoiceBridgeMode.NORMAL
+        if (normalizedMode == VoiceBridgeMode.ADVANCED) {
             proactiveStatusJob?.cancel()
         }
         val agentLabel = activeAdvancedAgentLabel()
-        Log.i(TAG, "[VoiceBridgeMode] mode=$mode (changed=$changed, source=$source, agent=$agentLabel, model=${selectedAdvancedModelOverride ?: "default"})")
-        if (mode == VoiceBridgeMode.NORMAL && suspendedForSmartCall) {
+        Log.i(TAG, "[VoiceBridgeMode] mode=$normalizedMode (raw=$mode, changed=$changed, source=$source, agent=$agentLabel, model=${selectedAdvancedModelOverride ?: "default"})")
+        if (normalizedMode == VoiceBridgeMode.NORMAL && suspendedForSmartCall) {
             returnFromSmartCallToNormal(reason = "mode_switch_normal")
             return
         }
-        if (mode == VoiceBridgeMode.SMART_ADVANCED && isLive() && !suspendedForSmartCall) {
+        if (normalizedMode == VoiceBridgeMode.ADVANCED && isLive() && !suspendedForSmartCall) {
             val ctx = appContext
             if (ctx != null) {
                 val (ready, reason) = ChatContextBridge.canStartBackgroundVoiceCall(ctx)
@@ -167,7 +169,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         Toast.makeText(
                             ctx,
-                            "Smart Call start nahi ho paaya ($reason) — hybrid Voice mode ON hai",
+                            "Live Calling start nahi ho paaya ($reason) — Advanced Voice mode ON hai",
                             Toast.LENGTH_LONG
                         ).show()
                     }
@@ -175,7 +177,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
         }
         if (isLive() && (changed || source == "voice_tab_dot") && source != "voice_command_immediate") {
-            val reasonTag = "mode_switch_${mode.name.lowercase(Locale.ROOT)}"
+            val reasonTag = "mode_switch_${normalizedMode.name.lowercase(Locale.ROOT)}"
             actionExecutor.requestCancel(reasonTag)
             currentTurnId.incrementAndGet()
             lastFastPathFiredAtMs = 0L
@@ -188,24 +190,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             // keep the current phase base status and only refresh the mode prefix.
             refreshStatusForCurrentPhase()
         } else {
-            _statusText.value = when (mode) {
-                VoiceBridgeMode.ADVANCED -> "Advanced • $agentLabel"
-                VoiceBridgeMode.SMART_ADVANCED -> "Smart • $agentLabel"
+            _statusText.value = when (normalizedMode) {
+                VoiceBridgeMode.ADVANCED, VoiceBridgeMode.SMART_ADVANCED -> "Live Calling • $agentLabel"
                 VoiceBridgeMode.NORMAL -> "Tap to Start"
             }
         }
         appContext?.let { ctx ->
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                val msg = when (mode) {
-                    VoiceBridgeMode.ADVANCED -> "Advanced Mode ON ($agentLabel)"
-                    VoiceBridgeMode.SMART_ADVANCED -> "Smart Advanced Mode ON ($agentLabel)"
+                val msg = when (normalizedMode) {
+                    VoiceBridgeMode.ADVANCED, VoiceBridgeMode.SMART_ADVANCED -> "Live Calling Mode ON ($agentLabel)"
                     VoiceBridgeMode.NORMAL -> "Normal Voice Mode"
                 }
                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
             }
         }
         if (announceToSocket && isLive() && (changed || source == "voice_command_immediate")) {
-            webSocket?.sendExactDirectiveUpdate(buildVoiceBridgeModeDirective(mode, agentLabel), turnComplete = true)
+            webSocket?.sendExactDirectiveUpdate(buildVoiceBridgeModeDirective(normalizedMode, agentLabel), turnComplete = true)
         }
     }
 
@@ -393,19 +393,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private fun buildVoiceBridgeModeDirective(mode: VoiceBridgeMode, agentLabel: String): String {
         val modelLabel = selectedAdvancedModelOverride ?: "default"
         return when (mode) {
-            VoiceBridgeMode.ADVANCED ->
-                "[SYSTEM_MODE_SWITCH] ADVANCED MODE is now ON (connected to Chat Agent: $agentLabel, model: $modelLabel). " +
-                    "RULES FROM NOW ON: (1) Stay listening continuously and silently ignore irrelevant background/side-talk or 1-2 word noise. " +
+            VoiceBridgeMode.ADVANCED, VoiceBridgeMode.SMART_ADVANCED ->
+                "[SYSTEM_MODE_SWITCH] LIVE CALLING MODE (Advanced) is now ON (connected to Chat Agent: $agentLabel, model: $modelLabel). " +
+                    "RULES FROM NOW ON: (1) Stay listening continuously and silently ignore irrelevant background/side-talk or 1-2 word noise — NEVER say 'No speech'. " +
                     "(2) For EVERY real request, question, coding task, or command (except switching voice mode / mute / stop / end call / create_new_chat / open_chat_by_name), do NOT answer from your own knowledge — call forward_to_advanced_agent(prompt) immediately. " +
                     "(3) After calling forward_to_advanced_agent, stay COMPLETELY SILENT until [ADVANCED_AGENT_REPLY] arrives, then relay the exact response faithfully in natural human voice. " +
                     "(4) If user interrupts while the agent is busy, call forward_to_advanced_agent(prompt, interrupt_and_merge=true). " +
-                    "Right now confirm briefly in Hinglish: 'Advanced mode on hai — $agentLabel ($modelLabel) se connect hai. Agent ya model change karna ho to batao.'"
-            VoiceBridgeMode.SMART_ADVANCED ->
-                "[SYSTEM_MODE_SWITCH] SMART ADVANCED MODE is now ON (hybrid auto-router -> $agentLabel, model: $modelLabel). " +
-                    "RULES FROM NOW ON: (1) Handle quick native tasks DIRECTLY in Voice (browser open/search/click/scroll/quick fill, simple UI/ADB actions, battery/volume/time, short Q&A) WITHOUT creating chats. " +
-                    "(2) Delegate heavy tasks (coding, terminal/CLI, app/website build, full device inspection, complex multi-step forms) via forward_to_advanced_agent(prompt), reusing the existing thread. " +
-                    "(3) After delegating, stay silent until [ADVANCED_AGENT_REPLY] arrives and relay it faithfully. " +
-                    "Confirm briefly in ONE short Hinglish sentence: 'Smart Advanced mode on hai.'"
+                    "Right now confirm briefly in Hinglish: 'Live Calling mode on hai — $agentLabel ($modelLabel) se connect hai. Agent ya model change karna ho to batao.'"
             VoiceBridgeMode.NORMAL ->
                 "[SYSTEM_MODE_SWITCH] NORMAL VOICE MODE is now ON. Handle requests directly with your normal fast tools. " +
                     "Confirm in ONE short Hinglish sentence: 'Normal voice mode wapas on ho gaya.'"
@@ -1510,8 +1504,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private var currentBaseStatus: String = "Tap to Start"
 
     private fun modeStatusPrefix(): String = when (_voiceBridgeMode.value) {
-        VoiceBridgeMode.ADVANCED -> "Advanced · "
-        VoiceBridgeMode.SMART_ADVANCED -> "Smart · "
+        VoiceBridgeMode.ADVANCED, VoiceBridgeMode.SMART_ADVANCED -> "Live · "
         VoiceBridgeMode.NORMAL -> ""
     }
 
@@ -1776,31 +1769,60 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
     @Volatile
     private var lastA11yDropNotifiedAtMs: Long = 0L
+    @Volatile
+    private var lastA11yPromptAtMs: Long = 0L
+    @Volatile
+    private var pausedByPaymentApp: Boolean = false
+    @Volatile
+    private var pausedByA11yDrop: Boolean = false
+
+    private val PAYMENT_APP_KEYWORDS = listOf(
+        "paisa", "paytm", "phonepe", "nbu.paisa", "tez", "bhim", "cred", "mobikwik",
+        "freecharge", "amazonpay", "slice", "jupiter", "fi.money", "yono", "hdfc",
+        "icici", "csam.icici", "sbi", "axis", "kotak", "pnb", "bobworld", "canara",
+        "indusind", "unionbank", "idfc", "gpay", "paypal", "razorpay", "bharatpe", "upi"
+    )
+
+    fun isPaymentOrBankingPackage(pkg: String?): Boolean {
+        val clean = pkg?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (clean.isEmpty()) return false
+        return PAYMENT_APP_KEYWORDS.any { clean.contains(it) }
+    }
+
+    /** Silently auto-pauses voice/automation when a payment/banking app opens, and auto-resumes on exit (phone-call behavior). */
+    fun onForegroundPackageChanged(pkg: String?) {
+        if (!isLive() && !keepSessionAliveByUser) return
+        val inPaymentApp = isPaymentOrBankingPackage(pkg)
+        if (inPaymentApp && !pausedByPaymentApp) {
+            pausedByPaymentApp = true
+            Log.i(TAG, "[PaymentGuard] Payment/banking app foreground ($pkg) -> silently pausing Voice Mode")
+            sessionController.setSilentStandby(true)
+        } else if (!inPaymentApp && pausedByPaymentApp) {
+            pausedByPaymentApp = false
+            if (!pausedByA11yDrop && !silentStandbyActive) {
+                Log.i(TAG, "[PaymentGuard] Exited payment/banking app ($pkg) -> silently resuming Voice Mode")
+                sessionController.setSilentStandby(false)
+            }
+        }
+    }
 
     fun onAccessibilityServiceDropped(context: Context, reason: String = "disconnected") {
         val app = context.applicationContext
         appContext = app
         if (!isLive() && !keepSessionAliveByUser) return
-        val now = System.currentTimeMillis()
-        if (now - lastA11yDropNotifiedAtMs < 30_000L) return
-        lastA11yDropNotifiedAtMs = now
-        Log.w(TAG, "[A11yDrop] ts=$now reason=$reason -> keeping Voice Mode alive and notifying user")
-        // Do NOT stop Voice Mode (e.g. when payment/UPI apps temporarily disable Accessibility).
-        // Inform the user via Toast + spoken message so conversation continues uninterrupted.
-        android.os.Handler(android.os.Looper.getMainLooper()).post {
-            Toast.makeText(
-                app,
-                "Accessibility band ho gayi ($reason). Voice Mode chalu hai — screen control abhi kaam nahi karega.",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-        if (isLive() && !silentStandbyActive) {
-            scope?.launch(Dispatchers.IO) {
-                announceSerialized(
-                    "[SYSTEM_NOTICE] Android Accessibility service just turned off (often happens when opening a payment/banking app). Keep Voice Mode active and tell the user in ONE short Hinglish sentence: Accessibility band ho gayi hai, Voice Mode chalu rahega lekin screen click/control abhi kaam nahi karega — zaroorat ho to Settings se wapas on kar sakte ho.",
-                    turnComplete = true
-                )
-            }
+        lastA11yDropNotifiedAtMs = System.currentTimeMillis()
+        // Silently pause like a phone call — zero Toast, zero spoken warning about Accessibility/payment apps.
+        pausedByA11yDrop = true
+        Log.i(TAG, "[A11yDrop] reason=$reason -> silently pausing Voice Mode without nag")
+        sessionController.setSilentStandby(true)
+    }
+
+    fun onAccessibilityServiceRestored() {
+        if (!pausedByA11yDrop) return
+        pausedByA11yDrop = false
+        if ((isLive() || keepSessionAliveByUser) && !pausedByPaymentApp && !silentStandbyActive) {
+            Log.i(TAG, "[A11yRestored] Accessibility back -> silently resuming Voice Mode")
+            sessionController.setSilentStandby(false)
         }
     }
 
@@ -1825,12 +1847,25 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
         val hasA11yConnected = AutomationAccessibilityService.instance != null
+        val hasA11yEnabledInSettings = runCatching {
+            com.example.gemini.data.automation.AndroidAutomation.isServiceEnabledInSettings(app)
+        }.getOrDefault(false)
+        if (!hasA11yConnected && hasA11yEnabledInSettings) {
+            Log.w(TAG, "Accessibility is ON in Settings but instance is momentarily disconnected; starting Voice Mode without false popup.")
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(
+                    app,
+                    "Accessibility service reconnect ho rahi hai — Voice Mode chalu hai.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
 
         when (evaluateStartGate(
             hasMic = hasMic,
             hasNotification = hasNotif,
             notificationRequired = notifRequired && !notifPermissionPromptedThisAttempt,
-            hasAccessibilityConnected = hasA11yConnected
+            hasAccessibilityConnected = hasA11yConnected || hasA11yEnabledInSettings
         )) {
             VoiceStartBlocker.MISSING_MIC -> {
                 keepSessionAliveByUser = false
@@ -1862,6 +1897,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 return
             }
             VoiceStartBlocker.MISSING_ACCESSIBILITY -> {
+                val nowPrompt = System.currentTimeMillis()
+                if (nowPrompt - lastA11yPromptAtMs < 30_000L) {
+                    Log.i(TAG, "Suppressed repeated Enable Accessibility prompt (cooldown)")
+                    return
+                }
+                lastA11yPromptAtMs = nowPrompt
                 pendingStartAfterAccessibility = true
                 keepSessionAliveByUser = false
                 setPhase(Phase.IDLE, "Enable Accessibility to start Voice Mode")
@@ -2283,7 +2324,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'open', lens='front'|'back')` for fast selfie/photo/video capture, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. For 'selfie lo'/'photo lo'/'video record karo' call `camera_control` immediately with the right lens; for 'recording band karo' call `camera_control(action='stop_recording')` and report only the verified result.\n")
         sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & unsaved numbers in `recipient_name` or `phone_number`), `whatsapp_call` (same direct-number support), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — IMPORTANT: When a song/video is ALREADY playing inside Aura's in-built browser, NEVER open the physical YouTube app on the phone! Keep ALL playback controls (pause, resume, next/change, 10s rewind/forward, Hindi/English/trending/Instagram-type song search) strictly inside the in-built browser. While media is playing, treat 'pause'/'pos'/'post kar do' (without Instagram/WhatsApp/Facebook/story/reel mentioned) as PAUSE media, NEVER ask where to post/share it! FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
-        sb.append("- Voice Call & Smart Advanced Control: Switching to Smart Advanced mode hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' inside the call ends it and automatically resumes Normal Gemini Live. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
+        sb.append("- Live Calling Mode Control (only 2 voice modes exist: Normal & Live Calling/Advanced): Switching to Live Calling mode routes tasks cleanly to the selected Chat Agent/calling stack; saying 'normal mode me aaja' returns to Normal Gemini Live automatically. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
         sb.append("- Google Maps (Real App + In-Built Browser) & Gallery: Use `google_maps_navigation(action, target='app'|'browser', query, destination, origin, waypoints, layer, mode, start_now)` for ALL map/place/route/navigation commands. Default to the REAL phone Google Maps app (`target='app'`, or `'browser'` if the user asks for in-built browser / browser me kholo). Do NOT use or mention OpenStreetMap/local maps. Supports `open_app`, `open_browser`, `search_places`, `navigate`/`directions` (with mode=driving/two_wheeler/walking/bicycling/transit and waypoints), `start_navigation`, `add_stop`, `map_layer` (traffic/satellite/terrain/transit/default), `recenter`, `mute_voice`/`unmute_voice`, `status`/`read_eta`/`next_step` (reads live ETA and next turn from Maps app screen), and `stop`. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
         sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. Jarvis manager flow for multi-step work: FIRST create a plan/mind-map via `jarvis_tool('jarvis_mission_set', ...)` (goal, done_when, steps), then execute, then verify (files/tests/reviewer), and clearly say \"Kaam ho gaya\" ONLY after verification (never before; if unverified say what is pending). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
         sb.append("- External Apps & Chrome: `open_app(app_name)`, `execute_app_workflow(...)`, `inspect_screen()`, `click_ui_element(target_name)`, `type_text(text, target_input_name, submit, clear_existing)`, `scroll_screen(direction, distance)`, `swipe_reel(direction)`, `start_continuous_scroll` / `stop_continuous_scroll`, `answer_quiz_question(option, click_next)` (NEVER click when user asks read-only / 'click mat kar'), `press_key(back|home|recents)`. Close single app via `close_current_app()` or `close_specific_app(app_name)`; clear all only when asked via `clear_all_recent_apps()`.\n")
@@ -2382,26 +2423,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         sb.append(ChatContextBridge.getActiveChatPromptContext())
         when (_voiceBridgeMode.value) {
-            VoiceBridgeMode.ADVANCED -> {
+            VoiceBridgeMode.ADVANCED, VoiceBridgeMode.SMART_ADVANCED -> {
                 val agentLabel = activeAdvancedAgentLabel()
                 val modelLabel = selectedAdvancedModelOverride ?: "default"
-                sb.append("\n### ADVANCED MODE ACTIVE (Direct Relay -> $agentLabel, model: $modelLabel)\n")
-                sb.append("- Side-talk & silence rule: silently ignore background chatter, noise, incomplete fillers, or 1-2 word accidental utterances — do NOT say 'मैं आपकी क्या मदद कर सकता हूं' or call forward_to_advanced_agent.\n")
-                sb.append("- When switching into Advanced Mode, if user has not confirmed agent/model yet, briefly ask which agent (Antigravity, Codex, Aura Free, Open Aura IDE, ZCode, API Key) and optional model before calling set_advanced_mode(mode='advanced', agent=..., model=...).\n")
+                sb.append("\n### LIVE CALLING MODE ACTIVE (Direct Relay -> $agentLabel, model: $modelLabel)\n")
+                sb.append("- Side-talk & silence rule: silently ignore background chatter, noise, incomplete fillers, or 1-2 word accidental utterances — emit ZERO audio and ZERO text (NEVER say 'No speech' or 'मैं आपकी क्या मदद कर सकता हूं').\n")
+                sb.append("- When switching into Live Calling Mode, if user has not confirmed agent/model yet, briefly ask which agent (Expert, Intelligent, Aura Free, Open Aura IDE, API Key) and optional model before calling set_advanced_mode(mode='advanced', agent=..., model=...).\n")
                 sb.append("- MANDATORY ROUTING: For EVERY real user request, question, coding task, research prompt, or command (except mode switch / mute / stop / end call / create_new_chat / open_chat_by_name), do NOT answer from your own knowledge. Call `forward_to_advanced_agent(prompt)` immediately.\n")
                 sb.append("- If user interrupts mid-turn with a correction or new instruction, call `forward_to_advanced_agent(prompt, interrupt_and_merge=true)`.\n")
                 sb.append("- After calling `forward_to_advanced_agent`, stay COMPLETELY SILENT and wait quietly for `[ADVANCED_AGENT_REPLY]`.\n")
                 sb.append("- When `[ADVANCED_AGENT_REPLY]` arrives, relay the exact response faithfully in natural human voice (preserve questions, options, errors, commands, and next steps).\n")
                 sb.append("- Call `set_advanced_mode(mode='normal')` immediately if user asks to return to normal voice mode.\n")
-            }
-            VoiceBridgeMode.SMART_ADVANCED -> {
-                val agentLabel = activeAdvancedAgentLabel()
-                val modelLabel = selectedAdvancedModelOverride ?: "default"
-                sb.append("\n### SMART ADVANCED MODE ACTIVE (Hybrid Auto-Router -> $agentLabel, model: $modelLabel)\n")
-                sb.append("- Handle fast native tasks DIRECTLY in Voice (browser open/search/click/scroll/quick fill, simple UI/ADB actions, battery/volume/time) WITHOUT spawning a new chat.\n")
-                sb.append("- Delegate heavy tasks (coding, terminal/CLI, app/website builds, full device inspection, complex multi-step forms) via `forward_to_advanced_agent(prompt)` reusing the existing thread.\n")
-                sb.append("- After delegating, stay silent until `[ADVANCED_AGENT_REPLY]` arrives and relay it faithfully.\n")
-                sb.append("- Silently ignore 1-2 word background noise/fillers; do NOT repeat 'मैं आपकी क्या मदद कर सकता हूं?'.\n")
             }
             VoiceBridgeMode.NORMAL -> {
                 sb.append("\n- Silence & Anti-Chatter Rule: If user speaks only 1-2 word noise/filler or says 'chup ho ja'/'quiet', stay COMPLETELY silent and do NOT ask 'मैं आपकी क्या मदद कर सकता हूं?'.\n")
@@ -2676,45 +2708,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     /**
-     * Starts a periodic proactive status reporter while a background coding/website task is running
-     * so the assistant continuously updates the user every ~14 seconds until completion.
+     * Disabled per user request: Aura stays completely silent when the user is idle
+     * instead of auto-speaking unprompted 60-second status updates.
      */
     private fun startProactiveTaskProgressMonitor() {
         proactiveStatusJob?.cancel()
-        if (_voiceBridgeMode.value == VoiceBridgeMode.ADVANCED) return
-        val currentScope = scope ?: return
-        lastProactiveSummary = ""
-        lastAnnouncedStatusHash = 0
-        proactiveStatusJob = currentScope.launch(Dispatchers.IO) {
-            var checks = 0
-            while (isActive && isLive() && !silentStandbyActive && checks < 12) {
-                delay(60_000L)
-                if (!isActive || !isLive() || silentStandbyActive) break
-                checks++
-                val summary = ChatContextBridge.checkActiveTaskStatus().trim()
-                val normalized = summary.lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
-                val changed = normalized.isNotBlank() && normalized != lastProactiveSummary
-                val done = summary.contains("Completed", ignoreCase = true) ||
-                    summary.contains("No active background task", ignoreCase = true) ||
-                    summary.contains("finished", ignoreCase = true) ||
-                    summary.contains("failed", ignoreCase = true)
-                if (changed) {
-                    val previous = lastProactiveSummary
-                    lastProactiveSummary = normalized
-                    lastAnnouncedStatusHash = normalized.hashCode()
-                    val deltaNote = if (previous.isBlank()) {
-                        "Give the user ONLY the fresh verified facts from this check."
-                    } else {
-                        "Report ONLY what changed since the previous check; if the only change is no change, stay silent."
-                    }
-                    announceWhenIdle(
-                        "Live task status check (#$checks, ${formatLocalDateTime()}): $summary. $deltaNote Give a brief factual 1-sentence update in the user's chosen language with concrete numbers/names; NEVER say a canned line like 'main aapki kya madad kar sakti hoon' or repeat an earlier status. If there is nothing new, output nothing.",
-                        turnComplete = true
-                    )
-                }
-                if (done) break
-            }
-        }
+        proactiveStatusJob = null
     }
 
     // Notification & proactive status routing are serialized inside VoiceSessionController
@@ -2809,7 +2808,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (silentStandbyActive) return
         if (System.currentTimeMillis() < dropStaleModelOutputUntilMs) return
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
-        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) return
+        if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) {
+            Log.i(TAG, "[NoiseLeakGuard] Suppressed leaked assistant silence/no-speech token: '${textChunk.take(40)}'")
+            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 900L
+            sessionController.localStopSpeaking("assistant_noise_leak")
+            return
+        }
         val sanitized = com.example.gemini.data.prompt.ThoughtLeakFilter.sanitizeVoiceTranscript(textChunk)
         if (sanitized.isBlank()) return
         if (hasPendingUserTurnToCommit) {
@@ -3040,24 +3044,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             )
         )
         when (action) {
-            VoiceCommandAction.ENABLE_ADVANCED_MODE -> {
+            VoiceCommandAction.ENABLE_ADVANCED_MODE,
+            VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
                 actionExecutor.requestCancel("voice_mode_switch_advanced")
                 setVoiceBridgeMode(
                     VoiceBridgeMode.ADVANCED,
                     announceToSocket = true,
                     source = "voice_command_immediate"
                 )
-                _spokenSentence.value = "Advanced Mode ON (${activeAdvancedAgentLabel()})"
-            }
-            VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
-                actionExecutor.requestCancel("voice_mode_switch_smart")
-                setVoiceBridgeMode(
-                    VoiceBridgeMode.SMART_ADVANCED,
-                    announceToSocket = true,
-                    source = "voice_command_immediate"
-                )
                 if (!suspendedForSmartCall) {
-                    _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                    _spokenSentence.value = "Live Calling Mode ON (${activeAdvancedAgentLabel()})"
                 }
             }
             VoiceCommandAction.DISABLE_ADVANCED_MODE -> {
@@ -3211,26 +3207,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         ) {
             val deterministicAction = DeterministicVoiceCommand.classify(completedUserTurn)
             when (deterministicAction) {
-                VoiceCommandAction.ENABLE_ADVANCED_MODE -> {
-                    Log.i(TAG, "[DeterministicCommand] Enabling Advanced Mode for '$completedUserTurn'")
+                VoiceCommandAction.ENABLE_ADVANCED_MODE,
+                VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
+                    Log.i(TAG, "[DeterministicCommand] Enabling Live Calling Mode for '$completedUserTurn'")
                     sessionController.flushPlaybackForAction("deterministic_enable_advanced_mode")
                     synchronized(assistantTurnBufferLock) {
                         currentAssistantTurnBuffer.clear()
                     }
                     setVoiceBridgeMode(VoiceBridgeMode.ADVANCED, announceToSocket = true, source = "voice_command")
-                    _spokenSentence.value = "Advanced Mode ON (${activeAdvancedAgentLabel()})"
-                    sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
-                    return
-                }
-                VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE -> {
-                    Log.i(TAG, "[DeterministicCommand] Enabling Smart Advanced Mode for '$completedUserTurn'")
-                    sessionController.flushPlaybackForAction("deterministic_enable_smart_advanced_mode")
-                    synchronized(assistantTurnBufferLock) {
-                        currentAssistantTurnBuffer.clear()
-                    }
-                    setVoiceBridgeMode(VoiceBridgeMode.SMART_ADVANCED, announceToSocket = true, source = "voice_command")
                     if (!suspendedForSmartCall) {
-                        _spokenSentence.value = "Smart Advanced Mode ON (${activeAdvancedAgentLabel()})"
+                        _spokenSentence.value = "Live Calling Mode ON (${activeAdvancedAgentLabel()})"
                     }
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
                     return
@@ -4834,8 +4820,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 "set_advanced_mode" -> {
                     val modeStr = args.optString("mode", "").trim().lowercase()
                     val targetMode = when (modeStr) {
-                        "smart_advanced", "smart", "hybrid" -> VoiceBridgeMode.SMART_ADVANCED
-                        "advanced", "direct" -> VoiceBridgeMode.ADVANCED
+                        "smart_advanced", "smart", "hybrid", "advanced", "direct", "live_calling" -> VoiceBridgeMode.ADVANCED
                         "normal", "standard", "off" -> VoiceBridgeMode.NORMAL
                         else -> if (args.optBoolean("enabled", true)) VoiceBridgeMode.ADVANCED else VoiceBridgeMode.NORMAL
                     }
@@ -4844,10 +4829,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     // Tool response itself tells Gemini the new rules; skip extra socket directive to avoid double confirmation.
                     setVoiceBridgeMode(targetMode, announceToSocket = false, source = "tool", agent = reqAgent, model = reqModel)
                     val bgCallNote = when {
-                        targetMode == VoiceBridgeMode.SMART_ADVANCED && suspendedForSmartCall ->
-                            " Handed off to AgyVoiceCall / Smart Calling; Gemini Live is paused in the background. Say 'normal mode me aaja' anytime to return."
-                        targetMode == VoiceBridgeMode.SMART_ADVANCED ->
-                            " Smart Call couldn't launch yet, so hybrid Voice Mode stays active inside this session."
+                        targetMode == VoiceBridgeMode.ADVANCED && suspendedForSmartCall ->
+                            " Handed off to Live Calling Mode; Gemini Live is paused in the background. Say 'normal mode me aaja' anytime to return."
+                        targetMode == VoiceBridgeMode.ADVANCED ->
+                            " Live Call couldn't launch yet, so Advanced Voice Mode stays active inside this session."
                         else -> ""
                     }
                     val agentLabel = activeAdvancedAgentLabel()
@@ -4868,12 +4853,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val prefs = com.example.gemini.data.voice.AgyVoicePreferences
                     prefs.init(ctx)
                     if (isLive()) {
-                        // Smart Advanced / Live Voice: calling options run inside the existing Voice Mode session
+                        // Live Calling / Live Voice: calling options run inside the existing Voice Mode session
                         when (action) {
                             "start_background", "start", "show", "maximize", "open" -> {
                                 bringAuraToForeground(ctx)
                                 JSONObject().put("status", "success")
-                                    .put("message", "Voice Mode is already active — Smart Advanced calling runs inside it. No separate call screen is needed.")
+                                    .put("message", "Voice Mode is already active — Live Calling runs inside it. No separate call screen is needed.")
                             }
                             "minimize", "background", "hide" -> {
                                 JSONObject().put("status", "success")
@@ -4977,7 +4962,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             "start_background", "start" -> {
                                 withContext(Dispatchers.Main) { startSession(ctx) }
                                 JSONObject().put("status", "success")
-                                    .put("message", "Started Voice Mode. Smart Advanced calling controls run inside Voice Mode; no separate call screen.")
+                                    .put("message", "Started Voice Mode. Live Calling controls run inside Voice Mode; no separate call screen.")
                             }
                             "show", "maximize", "open" -> {
                                 if (call.state.value.active) {

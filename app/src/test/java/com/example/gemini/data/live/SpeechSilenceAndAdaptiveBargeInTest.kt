@@ -190,8 +190,44 @@ class SpeechSilenceAndAdaptiveBargeInTest {
     }
 
     @Test
-    fun `legacyVoiceCallEnabled defaults to false as reversible backend kill-switch`() {
-        assertFalse(com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.default)
+    fun `legacyVoiceCallEnabled defaults to true so Live Calling Mode works out of the box`() {
+        assertTrue(com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.default)
+    }
+
+    @Test
+    fun `HindiAsrNormalizer detects bare no speech and audio leak chunks`() {
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("No speech."))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("no speech"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("nospeech"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("No audio."))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("blank audio"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("Speech not detected"))
+        assertTrue(HindiAsrNormalizer.isAssistantNoiseLeakChunk("nothing to say"))
+        assertFalse(HindiAsrNormalizer.isAssistantNoiseLeakChunk("Ji Akash, main sun raha hoon."))
+        assertFalse(HindiAsrNormalizer.isAssistantNoiseLeakChunk("YouTube khol diya hai."))
+    }
+
+    @Test
+    fun `isPaymentOrBankingPackage flags UPI and banking apps without touching normal apps`() {
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.google.android.apps.nbu.paisa.user"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.phonepe.app"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("net.one97.paytm"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.snapwork.hdfc"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.whatsapp"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.google.android.youtube"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.android.chrome"))
+    }
+
+    @Test
+    fun `DeterministicVoiceCommand maps Live Calling Mode phrase cleanly`() {
+        assertEquals(
+            VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE,
+            DeterministicVoiceCommand.classify("switch to live calling mode")
+        )
+        assertEquals(
+            VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE,
+            DeterministicVoiceCommand.classify("live calling mode")
+        )
     }
 
     @Test

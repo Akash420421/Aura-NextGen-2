@@ -2076,8 +2076,20 @@ fun ChatScreen(
                 } else null
             )
         }
+        val homeDark = com.example.gemini.theme.isAppInDarkTheme()
         MaterialTheme(
-            colorScheme = if (isAuraHome) androidx.compose.material3.lightColorScheme(
+            colorScheme = if (isAuraHome && homeDark) androidx.compose.material3.darkColorScheme(
+                primary = com.example.gemini.theme.AppColors.onBackground,
+                onPrimary = com.example.gemini.theme.AppColors.background,
+                secondary = Color(0xFF60A5FA),
+                background = com.example.gemini.theme.AppColors.background,
+                onBackground = com.example.gemini.theme.AppColors.onBackground,
+                surface = com.example.gemini.theme.AppColors.background,
+                onSurface = com.example.gemini.theme.AppColors.onBackground,
+                surfaceVariant = com.example.gemini.theme.AppColors.fill,
+                onSurfaceVariant = com.example.gemini.theme.AppColors.textSecondary,
+                outline = com.example.gemini.theme.AppColors.border
+            ) else if (isAuraHome) androidx.compose.material3.lightColorScheme(
                 primary = Color(0xFF151B2A),
                 onPrimary = Color.White,
                 secondary = Color(0xFF3478D4),
@@ -2622,7 +2634,12 @@ fun ChatScreen(
                                             statusColors = agentEntries.associate { it.agent to it.color }
                                         )
                                     }
-                                    com.example.gemini.ui.components.ServerStoppedPromptCard()
+                                    com.example.gemini.ui.components.ServerStoppedPromptCard(
+                                        actionLabel = if (!isLocalToolsInstalled) "Install" else null,
+                                        onAction = if (!isLocalToolsInstalled) {
+                                            { overlay.showLocalToolsInstallDialog = true }
+                                        } else null
+                                    )
                                 }
                             }
                         } else if (isAgyChat && isServerInitializing && visibleMessages.isEmpty()) {
@@ -2731,16 +2748,22 @@ fun ChatScreen(
                                     com.example.gemini.ui.agents.AgentSetupPrompt(
                                         agent = com.example.gemini.domain.model.AgentKind.OPENCODE,
                                         title = when (openCodeState) {
-                                            com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING -> "Starting OpenCode…"
-                                            com.example.gemini.data.agent.opencode.OpenCodeState.NOT_INSTALLED -> "OpenCode is not installed"
-                                            else -> "OpenCode is unavailable"
+                                            com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING -> "Starting Aura Free…"
+                                            com.example.gemini.data.agent.opencode.OpenCodeState.NOT_INSTALLED -> "Aura Free is not installed"
+                                            else -> "Aura Free is unavailable"
                                         },
                                         message = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING)
                                             "Waiting for the server to come up. This takes a few seconds after the app opens."
                                         else openCodeEntry?.detail ?: openCodeState.label,
                                         statusColor = openCodeEntry?.color,
-                                        actionLabel = openCodeEntry?.action?.label,
-                                        onAction = { openCodeEntry?.action?.onClick?.invoke() },
+                                        actionLabel = when {
+                                            !isLocalToolsInstalled -> "Install"
+                                            else -> openCodeEntry?.action?.label ?: "Install"
+                                        },
+                                        onAction = {
+                                            if (!isLocalToolsInstalled) overlay.showLocalToolsInstallDialog = true
+                                            else openCodeEntry?.action?.onClick?.invoke()
+                                        },
                                         secondaryLabel = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING) null else "Server logs",
                                         onSecondary = { overlay.showLocalServerOutputDialog = true }
                                     )
@@ -2748,17 +2771,23 @@ fun ChatScreen(
                                     com.example.gemini.ui.agents.AgentSetupPrompt(
                                         agent = com.example.gemini.domain.model.AgentKind.CODEX,
                                         title = when (codexState) {
-                                            com.example.gemini.data.agent.codex.CodexState.CHECKING -> "Starting Codex…"
-                                            com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Codex is not installed"
-                                            com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT -> "Sign in to Codex"
-                                            else -> "Codex is unavailable"
+                                            com.example.gemini.data.agent.codex.CodexState.CHECKING -> "Starting Intelligent…"
+                                            com.example.gemini.data.agent.codex.CodexState.NOT_INSTALLED -> "Intelligent is not installed"
+                                            com.example.gemini.data.agent.codex.CodexState.SIGNED_OUT -> "Sign in to Intelligent"
+                                            else -> "Intelligent is unavailable"
                                         },
                                         message = if (codexState == com.example.gemini.data.agent.codex.CodexState.CHECKING)
                                             "Waiting for the server to come up. This takes a few seconds after the app opens."
                                         else codexEntry?.detail ?: codexState.label,
                                         statusColor = codexEntry?.color,
-                                        actionLabel = codexEntry?.action?.label,
-                                        onAction = { codexEntry?.action?.onClick?.invoke() },
+                                        actionLabel = when {
+                                            !isLocalToolsInstalled -> "Install"
+                                            else -> codexEntry?.action?.label ?: "Install"
+                                        },
+                                        onAction = {
+                                            if (!isLocalToolsInstalled) overlay.showLocalToolsInstallDialog = true
+                                            else codexEntry?.action?.onClick?.invoke()
+                                        },
                                         secondaryLabel = if (codexState == com.example.gemini.data.agent.codex.CodexState.CHECKING) null else "Server logs",
                                         onSecondary = { overlay.showLocalServerOutputDialog = true }
                                     )

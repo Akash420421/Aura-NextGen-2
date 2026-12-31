@@ -112,9 +112,9 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000))
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 16.dp),
@@ -146,10 +146,10 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 Switch(
                     checked = voiceMasterOn,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFF111111),
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                        checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                        uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                        uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                         uncheckedBorderColor = Color.Transparent
                     ),
                     onCheckedChange = { turnOn ->
@@ -181,14 +181,14 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                 text = "Speech & Dictation",
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF1A1C1F),
+                color = com.example.gemini.theme.AppColors.onBackground,
                 modifier = Modifier.padding(start = 8.dp)
             )
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = Color.White,
-                shadowElevation = 2.5.dp,
-                border = BorderStroke(0.6.dp, Color(0x12000000)),
+                color = com.example.gemini.theme.AppColors.card,
+                shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+                border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -219,10 +219,10 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         Switch(
                             checked = shakeToWake,
                             colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = Color(0xFF111111),
-                                uncheckedThumbColor = Color.White,
-                                uncheckedTrackColor = Color(0xFFE4E4E7),
+                                checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                                checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                                uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                                uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                                 uncheckedBorderColor = Color.Transparent
                             ),
                             onCheckedChange = { on ->
@@ -234,7 +234,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                             }
                         )
                     }
-                    HorizontalDivider(color = Color(0xFFF0F0EE), thickness = 0.7.dp)
+                    HorizontalDivider(color = com.example.gemini.theme.AppColors.border, thickness = 0.7.dp)
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.searchableSetting(
@@ -273,10 +273,10 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                             Switch(
                                 checked = handsFree && hotword == "phrase",
                                 colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = Color(0xFF111111),
-                                    uncheckedThumbColor = Color.White,
-                                    uncheckedTrackColor = Color(0xFFE4E4E7),
+                                    checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                                    checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                                    uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                                    uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                                     uncheckedBorderColor = Color.Transparent
                                 ),
                                 onCheckedChange = { turnOn ->
@@ -1148,7 +1148,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val callSpeaker by agyPrefs.speaker.collectAsState()
 
                     Text(
-                        "Calling runs inside Voice Mode (no separate call screen or bubble). Smart Advanced, AEC, headset routing, captions and call preferences share this same live session.",
+                        "Calling runs inside Voice Mode (no separate call screen or bubble). Only 2 modes exist: Normal and Live Calling. AEC, headset routing, captions and call preferences share this same live session.",
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
@@ -1850,12 +1850,12 @@ private fun JCard(bg: Color, border: BorderStroke, title: String, content: @Comp
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 2.5.dp,
-        border = BorderStroke(0.6.dp, Color(0x12000000))
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+        border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (title.isNotBlank()) Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1C1F))
+            if (title.isNotBlank()) Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground)
             content()
         }
     }
@@ -1865,8 +1865,8 @@ private fun JCard(bg: Color, border: BorderStroke, title: String, content: @Comp
 private fun JSwitch(title: String, subtitle: String?, checked: Boolean, enabledSwitch: Boolean = true, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF111111))
-            if (subtitle != null) Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFF71717A))
+            Text(title, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, color = com.example.gemini.theme.AppColors.onBackground)
+            if (subtitle != null) Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = com.example.gemini.theme.AppColors.textSecondary)
         }
         Spacer(Modifier.width(10.dp))
         Switch(
@@ -1874,10 +1874,10 @@ private fun JSwitch(title: String, subtitle: String?, checked: Boolean, enabledS
             onCheckedChange = onChange,
             enabled = enabledSwitch,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = Color.White,
-                checkedTrackColor = Color(0xFF111111),
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFFE4E4E7),
+                checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                 uncheckedBorderColor = Color.Transparent
             )
         )
@@ -1892,14 +1892,14 @@ private fun JChips(options: List<Pair<String, String>>, selected: String, onSele
             Surface(
                 onClick = { onSelect(value) },
                 shape = RoundedCornerShape(12.dp),
-                color = if (isSel) Color(0xFF111111) else Color(0xFFF4F4F2),
-                border = BorderStroke(0.6.dp, if (isSel) Color(0xFF111111) else Color(0x14000000))
+                color = if (isSel) com.example.gemini.theme.AppColors.onBackground else com.example.gemini.theme.AppColors.fill,
+                border = BorderStroke(0.8.dp, if (isSel) com.example.gemini.theme.AppColors.onBackground else com.example.gemini.theme.AppColors.border)
             ) {
                 Text(
                     label,
                     fontSize = 12.sp,
                     fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
-                    color = if (isSel) Color.White else Color(0xFF1A1C1F),
+                    color = if (isSel) com.example.gemini.theme.AppColors.background else com.example.gemini.theme.AppColors.onBackground,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                 )
             }
@@ -1916,10 +1916,10 @@ private fun JField(label: String, value: String, secret: Boolean = false, onChan
         singleLine = true,
         shape = RoundedCornerShape(14.dp),
         colors = OutlinedTextFieldDefaults.colors(
-            focusedBorderColor = Color(0xFF111111),
-            unfocusedBorderColor = Color(0xFFE4E4E7),
-            focusedLabelColor = Color(0xFF111111),
-            cursorColor = Color(0xFF111111)
+            focusedBorderColor = com.example.gemini.theme.AppColors.onBackground,
+            unfocusedBorderColor = com.example.gemini.theme.AppColors.border,
+            focusedLabelColor = com.example.gemini.theme.AppColors.onBackground,
+            cursorColor = com.example.gemini.theme.AppColors.onBackground
         ),
         modifier = Modifier.fillMaxWidth(),
         visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None

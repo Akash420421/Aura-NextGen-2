@@ -179,12 +179,12 @@ fun ProjectPickerDialog(
                         val isSelected = !cloudSelected && (activeProject == null || activeProject.path.isBlank())
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.08f) else Color.White,
+                            color = if (isSelected) Color(0xFF2F6FED).copy(alpha = if (com.example.gemini.theme.isAppInDarkTheme()) 0.18f else 0.08f) else com.example.gemini.theme.AppColors.card,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.5f) else Color(0x12000000)
+                                if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.5f) else com.example.gemini.theme.AppColors.border
                             ),
-                            shadowElevation = if (isSelected) 0.dp else 1.dp,
+                            shadowElevation = if (isSelected || com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 1.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
@@ -201,7 +201,7 @@ fun ProjectPickerDialog(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.15f) else Color(0xFFF2F1F5)),
+                                        .background(if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.18f) else com.example.gemini.theme.AppColors.fill),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
@@ -276,12 +276,12 @@ fun ProjectPickerDialog(
 
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.08f) else Color.White,
+                            color = if (isSelected) Color(0xFF2F6FED).copy(alpha = if (com.example.gemini.theme.isAppInDarkTheme()) 0.18f else 0.08f) else com.example.gemini.theme.AppColors.card,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.5f) else Color(0x12000000)
+                                if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.5f) else com.example.gemini.theme.AppColors.border
                             ),
-                            shadowElevation = if (isSelected) 0.dp else 1.dp,
+                            shadowElevation = if (isSelected || com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 1.dp,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
@@ -298,7 +298,7 @@ fun ProjectPickerDialog(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.15f) else Color(0xFFF2F1F5)),
+                                        .background(if (isSelected) Color(0xFF2F6FED).copy(alpha = 0.18f) else com.example.gemini.theme.AppColors.fill),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(

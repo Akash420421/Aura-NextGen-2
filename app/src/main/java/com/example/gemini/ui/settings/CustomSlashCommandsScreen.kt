@@ -44,31 +44,31 @@ fun CustomSlashCommandsScreen() {
             OutlinedButton(
                 onClick = { CustomSlashCommands.restoreDefaults() },
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(0.8.dp, Color(0xFFD9D9D6))
-            ) { Text("Restore defaults", color = Color(0xFF111111)) }
+                border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
+            ) { Text("Restore defaults", color = com.example.gemini.theme.AppColors.onBackground) }
         }
-        if (CustomSlashCommands.commands.isEmpty()) Text("No custom commands yet.", fontSize = 13.sp, color = Color(0xFF6B7280))
+        if (CustomSlashCommands.commands.isEmpty()) Text("No custom commands yet.", fontSize = 13.sp, color = com.example.gemini.theme.AppColors.textSecondary)
         CustomSlashCommands.commands.forEach { command ->
             Surface(
                 shape = RoundedCornerShape(18.dp),
-                color = Color.White,
-                shadowElevation = 2.dp,
-                border = BorderStroke(0.6.dp, Color(0x12000000)),
+                color = com.example.gemini.theme.AppColors.card,
+                shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.dp,
+                border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("/${command.name}", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF111111), fontFamily = FontFamily.Monospace)
-                        if (CustomSlashCommands.isDefault(command.name)) Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFF2F2F0)) {
-                            Text("Built-in", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = Color(0xFF3A3D42), modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                        Text("/${command.name}", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, color = com.example.gemini.theme.AppColors.onBackground, fontFamily = FontFamily.Monospace)
+                        if (CustomSlashCommands.isDefault(command.name)) Surface(shape = RoundedCornerShape(6.dp), color = com.example.gemini.theme.AppColors.fill) {
+                            Text("Built-in", fontSize = 10.5.sp, fontWeight = FontWeight.Medium, color = com.example.gemini.theme.AppColors.textSecondary, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
                         }
                     }
-                    if (command.description.isNotBlank()) Text(command.description, fontSize = 12.5.sp, color = Color(0xFF3A3D42))
-                    if (command.pluginId.isNotBlank()) Text("Plugin: ${command.pluginId}${if (command.skill.isNotBlank()) " · ${command.skill}" else ""}", fontSize = 11.5.sp, color = Color(0xFF8A8E96))
-                    if (command.expansion.isNotBlank()) Text(command.expansion, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = Color(0xFF6B7280))
-                    HorizontalDivider(thickness = 0.5.dp, color = Color(0xFFECECE9), modifier = Modifier.padding(top = 4.dp))
+                    if (command.description.isNotBlank()) Text(command.description, fontSize = 12.5.sp, color = com.example.gemini.theme.AppColors.onBackground.copy(alpha = 0.85f))
+                    if (command.pluginId.isNotBlank()) Text("Plugin: ${command.pluginId}${if (command.skill.isNotBlank()) " · ${command.skill}" else ""}", fontSize = 11.5.sp, color = com.example.gemini.theme.AppColors.textSecondary)
+                    if (command.expansion.isNotBlank()) Text(command.expansion, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, color = com.example.gemini.theme.AppColors.textSecondary)
+                    HorizontalDivider(thickness = 0.6.dp, color = com.example.gemini.theme.AppColors.border, modifier = Modifier.padding(top = 4.dp))
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { editing = command }) { Text("Edit", color = Color(0xFF111111), fontWeight = FontWeight.Medium) }
+                        TextButton(onClick = { editing = command }) { Text("Edit", color = com.example.gemini.theme.AppColors.onBackground, fontWeight = FontWeight.Medium) }
                         TextButton(onClick = { deleting = command }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
                     }
                 }

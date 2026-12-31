@@ -423,7 +423,7 @@ private fun GalleryCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f)
-                    .background(Color(0xFFE5E5EA)),
+                    .background(com.example.gemini.theme.AppColors.fill),
                 contentAlignment = Alignment.Center
             ) {
                 AsyncImage(

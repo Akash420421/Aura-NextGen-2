@@ -92,9 +92,9 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
         }
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000))
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
         ) {
             Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
@@ -102,24 +102,24 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
-                    Text(subtitle, fontSize = 12.sp, color = Color(0xFF71717A))
+                    Text(title, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground)
+                    Text(subtitle, fontSize = 12.sp, color = com.example.gemini.theme.AppColors.textSecondary)
                 }
             }
         }
 
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color(0xFFF6F6F4),
-            border = BorderStroke(0.6.dp, Color(0x12000000))
+            color = com.example.gemini.theme.AppColors.fill,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
         ) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Outlined.WarningAmber, null, tint = Color(0xFF111111), modifier = Modifier.size(19.dp))
+                Icon(Icons.Outlined.WarningAmber, null, tint = com.example.gemini.theme.AppColors.onBackground, modifier = Modifier.size(19.dp))
                 Spacer(Modifier.width(10.dp))
                 Text(
                     "Grants screen read, tap, type, and app control to connected AI agents.",
                     fontSize = 12.sp,
-                    color = Color(0xFF52525B)
+                    color = com.example.gemini.theme.AppColors.textSecondary
                 )
             }
         }

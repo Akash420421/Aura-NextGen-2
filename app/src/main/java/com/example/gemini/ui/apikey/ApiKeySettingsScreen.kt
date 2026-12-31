@@ -199,14 +199,14 @@ fun ApiKeySettingsScreen(
             text = "Account",
             fontSize = 13.5.sp,
             fontWeight = FontWeight.Bold,
-            color = Color(0xFF1A1C1F),
+            color = com.example.gemini.theme.AppColors.onBackground,
             modifier = Modifier.padding(start = 8.dp)
         )
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -233,7 +233,10 @@ fun ApiKeySettingsScreen(
                 Button(
                     onClick = { showCatalogSheet = true },
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = AuraIcons.Ink, contentColor = Color.White),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = AuraIcons.Ink,
+                        contentColor = com.example.gemini.theme.AppColors.background
+                    ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -247,7 +250,7 @@ fun ApiKeySettingsScreen(
                         showAddDialog = true
                     },
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(0.9.dp, Color(0xFFD9D9D6)),
+                    border = BorderStroke(0.9.dp, com.example.gemini.theme.AppColors.border),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -261,9 +264,9 @@ fun ApiKeySettingsScreen(
         Surface(
             onClick = onOpenClaudeCode,
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.5.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -715,7 +718,7 @@ private fun ModelsDevCatalogSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = Color.White,
+        containerColor = com.example.gemini.theme.AppColors.card,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
     ) {
         Column(
@@ -735,12 +738,12 @@ private fun ModelsDevCatalogSheet(
                         text = "Provider Catalog (${catalog.size})",
                         fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF171717)
+                        color = com.example.gemini.theme.AppColors.onBackground
                     )
                     Text(
                         text = "Locally cached for offline search",
                         fontSize = 11.5.sp,
-                        color = Color(0xFF6B7280)
+                        color = com.example.gemini.theme.AppColors.textSecondary
                     )
                 }
                 IconButton(onClick = onRefresh, enabled = !refreshing) {
@@ -760,7 +763,7 @@ private fun ModelsDevCatalogSheet(
                 Text(
                     text = error,
                     fontSize = 11.5.sp,
-                    color = Color(0xFFB91C1C),
+                    color = com.example.gemini.theme.AppColors.danger,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -768,22 +771,22 @@ private fun ModelsDevCatalogSheet(
 
             Surface(
                 shape = RoundedCornerShape(12.dp),
-                color = Color(0xFFF5F5F4),
-                border = BorderStroke(1.dp, Color(0xFFE5E7EB)),
+                color = com.example.gemini.theme.AppColors.fill,
+                border = BorderStroke(1.dp, com.example.gemini.theme.AppColors.border),
                 modifier = Modifier.fillMaxWidth().heightIn(min = 42.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Outlined.Search, null, tint = Color(0xFF6B7280), modifier = Modifier.size(17.dp))
+                    Icon(Icons.Outlined.Search, null, tint = com.example.gemini.theme.AppColors.textSecondary, modifier = Modifier.size(17.dp))
                     Spacer(Modifier.width(8.dp))
                     Box(modifier = Modifier.weight(1f).heightIn(min = 42.dp), contentAlignment = Alignment.CenterStart) {
                         if (query.isEmpty()) {
                             Text(
                                 "Search ${catalog.size}+ providers or models",
                                 fontSize = 13.sp,
-                                color = Color(0xFF9CA3AF),
+                                color = com.example.gemini.theme.AppColors.textSecondary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -792,14 +795,14 @@ private fun ModelsDevCatalogSheet(
                             value = query,
                             onValueChange = { query = it },
                             singleLine = true,
-                            textStyle = TextStyle(fontSize = 13.sp, color = Color(0xFF171717)),
+                            textStyle = TextStyle(fontSize = 13.sp, color = com.example.gemini.theme.AppColors.onBackground),
                             cursorBrush = SolidColor(DirectApiAccent),
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }, modifier = Modifier.size(28.dp)) {
-                            Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = Color(0xFF6B7280), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Outlined.Close, contentDescription = "Clear", tint = com.example.gemini.theme.AppColors.textSecondary, modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -818,8 +821,8 @@ private fun ModelsDevCatalogSheet(
                     Surface(
                         onClick = { onSelectEntry(entry) },
                         shape = RoundedCornerShape(14.dp),
-                        color = if (isConfigured) DirectApiAccent.copy(alpha = 0.06f) else Color(0xFFF9FAFB),
-                        border = BorderStroke(1.dp, if (isConfigured) DirectApiAccent.copy(alpha = 0.35f) else Color(0xFFE5E7EB))
+                        color = if (isConfigured) DirectApiAccent.copy(alpha = 0.12f) else com.example.gemini.theme.AppColors.fill,
+                        border = BorderStroke(1.dp, if (isConfigured) DirectApiAccent.copy(alpha = 0.4f) else com.example.gemini.theme.AppColors.border)
                     ) {
                         Row(
                             modifier = Modifier
@@ -834,7 +837,7 @@ private fun ModelsDevCatalogSheet(
                                     text = entry.name,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color(0xFF111827),
+                                    color = com.example.gemini.theme.AppColors.onBackground,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -852,7 +855,7 @@ private fun ModelsDevCatalogSheet(
                                     Text(
                                         text = subtitle,
                                         fontSize = 11.sp,
-                                        color = Color(0xFF6B7280),
+                                        color = com.example.gemini.theme.AppColors.textSecondary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -893,7 +896,9 @@ private fun AddCustomProviderDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = Color.White,
+        containerColor = com.example.gemini.theme.AppColors.card,
+        titleContentColor = com.example.gemini.theme.AppColors.onBackground,
+        textContentColor = com.example.gemini.theme.AppColors.onBackground,
         shape = RoundedCornerShape(22.dp),
         title = { Text("Add custom provider", fontWeight = FontWeight.Bold, fontSize = 17.sp) },
         text = {

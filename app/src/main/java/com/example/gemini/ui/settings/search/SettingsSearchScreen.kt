@@ -215,7 +215,7 @@ fun SettingsSearchPill(onClick: () -> Unit) {
             .fillMaxWidth()
             .heightIn(min = 42.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xFFF3F3F3))
+            .background(com.example.gemini.theme.AppColors.fill)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically

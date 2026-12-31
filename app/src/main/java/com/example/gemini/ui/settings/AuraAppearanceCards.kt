@@ -96,10 +96,10 @@ internal fun AuraBrandHeaderCard(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 2.5.dp,
+        color = cardColor,
+        shadowElevation = if (isDark) 0.dp else 2.5.dp,
         tonalElevation = 0.dp,
-        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        border = BorderStroke(if (isDark) 0.9.dp else 0.6.dp, borderColor),
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -111,9 +111,9 @@ internal fun AuraBrandHeaderCard(
             Box(
                 modifier = Modifier
                     .size(48.dp)
-                    .shadow(elevation = 3.dp, shape = RoundedCornerShape(14.dp), spotColor = shadowSpot)
+                    .shadow(elevation = if (isDark) 0.dp else 3.dp, shape = RoundedCornerShape(14.dp), spotColor = shadowSpot)
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color.White)
+                    .background(com.example.gemini.theme.AppColors.fill)
             ) {
                 AppIconImage(
                     contentDescription = "AuraAI",

@@ -1905,9 +1905,9 @@ private fun AuraPermissionGateDialog(
                 .padding(horizontal = 24.dp)
                 .widthIn(max = 336.dp),
             shape = RoundedCornerShape(22.dp),
-            color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-            shadowElevation = 12.dp
+            color = com.example.gemini.theme.AppColors.card,
+            border = BorderStroke(1.dp, com.example.gemini.theme.AppColors.border),
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 12.dp
         ) {
             Column(
                 modifier = Modifier
@@ -1921,14 +1921,14 @@ private fun AuraPermissionGateDialog(
                     Surface(
                         modifier = Modifier.size(38.dp),
                         shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFEFF6FF),
-                        border = BorderStroke(1.dp, Color(0xFFDBEAFE))
+                        color = com.example.gemini.theme.AppColors.info.copy(alpha = 0.14f),
+                        border = BorderStroke(1.dp, com.example.gemini.theme.AppColors.info.copy(alpha = 0.3f))
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                tint = Color(0xFF2563EB),
+                                tint = com.example.gemini.theme.AppColors.info,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -1939,14 +1939,14 @@ private fun AuraPermissionGateDialog(
                             text = req.title,
                             fontSize = 15.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF0F172A),
+                            color = com.example.gemini.theme.AppColors.onBackground,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = "Aura AI · Permission",
                             fontSize = 11.5.sp,
-                            color = Color(0xFF64748B),
+                            color = com.example.gemini.theme.AppColors.textSecondary,
                             maxLines = 1
                         )
                     }
@@ -1956,10 +1956,10 @@ private fun AuraPermissionGateDialog(
                     text = req.message,
                     fontSize = 13.5.sp,
                     lineHeight = 19.sp,
-                    color = Color(0xFF475569)
+                    color = com.example.gemini.theme.AppColors.textSecondary
                 )
                 Spacer(Modifier.height(14.dp))
-                HorizontalDivider(color = Color(0xFFF1F5F9))
+                HorizontalDivider(color = com.example.gemini.theme.AppColors.border)
                 Spacer(Modifier.height(14.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1969,13 +1969,13 @@ private fun AuraPermissionGateDialog(
                     Surface(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(100.dp),
-                        color = Color(0xFFF1F5F9)
+                        color = com.example.gemini.theme.AppColors.fill
                     ) {
                         Text(
                             text = "Not now",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF475569),
+                            color = com.example.gemini.theme.AppColors.onBackground,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp)

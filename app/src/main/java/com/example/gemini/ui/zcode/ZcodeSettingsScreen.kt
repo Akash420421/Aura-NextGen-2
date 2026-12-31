@@ -71,7 +71,7 @@ fun ZcodeSettingsGroup(
     } else "Not signed in"
 
     com.example.gemini.ui.settings.SettingsCategorizedList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         categories = listOf(
             com.example.gemini.ui.settings.SettingsCategoryGroup(
                 title = "Account",

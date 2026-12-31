@@ -150,10 +150,10 @@ import kotlin.math.sin
 
 private fun rgb(v: Int) = Color(0xFF000000.toInt() or v)
 private val CallRed = Color(0xFFDC2626)
-private val Ink = Color(0xFF111111)
-private val MutedInk = Color(0xFF71717A)
-private val SoftSurface = Color(0xFFF4F4F2)
-private val HairlineBorder = BorderStroke(0.6.dp, Color(0x14000000))
+private val Ink: Color get() = com.example.gemini.theme.AppColors.onBackground
+private val MutedInk: Color get() = com.example.gemini.theme.AppColors.textSecondary
+private val SoftSurface: Color get() = com.example.gemini.theme.AppColors.fill
+private val HairlineBorder: BorderStroke get() = BorderStroke(0.6.dp, com.example.gemini.theme.AppColors.border)
 
 /** "01:23" (or "1:02:03") since the voice agent picked up; null before that. */
 @Composable
@@ -240,10 +240,19 @@ private fun CallContent(
         wasLive = st.phase == Phase.LIVE || wasLive
     }
 
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA), Color(0xFFF4F4F2))))
+            .background(
+                if (isDark) Brush.verticalGradient(
+                    listOf(
+                        com.example.gemini.theme.AppColors.background,
+                        com.example.gemini.theme.AppColors.card,
+                        com.example.gemini.theme.AppColors.background
+                    )
+                ) else Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA), Color(0xFFF4F4F2)))
+            )
     ) {
         Column(
             Modifier.fillMaxSize().systemBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)
@@ -254,8 +263,8 @@ private fun CallContent(
                 Surface(
                     onClick = dismiss,
                     shape = CircleShape,
-                    color = Color.White,
-                    shadowElevation = 2.5.dp,
+                    color = com.example.gemini.theme.AppColors.card,
+                    shadowElevation = if (isDark) 0.dp else 2.5.dp,
                     border = HairlineBorder,
                     modifier = Modifier.size(40.dp)
                 ) {
@@ -437,7 +446,7 @@ private fun CallContent(
                             Surface(
                                 onClick = { VoiceCallApiActionBridge.cancelPendingAction() },
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFF3F4F6),
+                                color = SoftSurface,
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
@@ -451,7 +460,7 @@ private fun CallContent(
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Box(Modifier.padding(vertical = 10.dp), contentAlignment = Alignment.Center) {
-                                    Text("Confirm", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                    Text("Confirm", color = com.example.gemini.theme.AppColors.background, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                                 }
                             }
                         }
@@ -503,7 +512,7 @@ private fun RoundControl(
             enabled = enabled,
             shape = CircleShape,
             color = if (active) Ink else SoftSurface,
-            border = BorderStroke(0.6.dp, if (active) Ink else Color(0x14000000)),
+            border = BorderStroke(0.6.dp, if (active) Ink else com.example.gemini.theme.AppColors.border),
             modifier = Modifier.size(48.dp).semantics {
                 if (toggledOn != null) {
                     role = Role.Switch
@@ -512,7 +521,7 @@ private fun RoundControl(
             }
         ) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, a11yLabel, tint = if (active) Color.White else Ink, modifier = Modifier.size(21.dp))
+                Icon(icon, a11yLabel, tint = if (active) com.example.gemini.theme.AppColors.background else Ink, modifier = Modifier.size(21.dp))
             }
         }
         Spacer(Modifier.height(5.dp))
@@ -553,7 +562,7 @@ private fun AudioOutputControl(st: AgyVoiceCall.State) {
         DropdownMenu(
             expanded = showOutputs && st.inCall,
             onDismissRequest = { showOutputs = false },
-            containerColor = Color.White,
+            containerColor = com.example.gemini.theme.AppColors.card,
             border = HairlineBorder
         ) {
             st.audioOutputs.forEach { option ->
@@ -828,8 +837,8 @@ private fun Captions(st: AgyVoiceCall.State, voice: AgyVoice, modifier: Modifier
 private fun FailureCard(st: AgyVoiceCall.State, onRetry: () -> Unit, onUpdate: () -> Unit, onDetails: () -> Unit, onClose: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(22.dp),
-        color = Color.White,
-        shadowElevation = 4.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 4.dp,
         border = HairlineBorder,
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -841,11 +850,11 @@ private fun FailureCard(st: AgyVoiceCall.State, onRetry: () -> Unit, onUpdate: (
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (st.problem == AgyVoiceCall.Problem.UPDATE_AGY) {
                     Surface(onClick = onUpdate, shape = RoundedCornerShape(50), color = Ink) {
-                        Text("Update agy", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
+                        Text("Update agy", color = com.example.gemini.theme.AppColors.background, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
                     }
                 } else {
                     Surface(onClick = onRetry, shape = RoundedCornerShape(50), color = Ink) {
-                        Text("Try again", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
+                        Text("Try again", color = com.example.gemini.theme.AppColors.background, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp))
                     }
                 }
                 Surface(onClick = onDetails, shape = RoundedCornerShape(50), color = SoftSurface) {
@@ -873,12 +882,12 @@ private fun VoicePanel(callVoice: String, callLanguage: String, inCall: Boolean,
     DisposableEffect(Unit) { onDispose { com.example.gemini.data.voice.AgyVoicePreview.stop() } }
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = Color.White,
-        shadowElevation = 10.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 10.dp,
         modifier = Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }
     ) {
         Column(Modifier.systemBarsPadding().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp, vertical = 14.dp)) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE4E4E7)))
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(com.example.gemini.theme.AppColors.border))
             Spacer(Modifier.height(14.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Voice", color = Ink, fontWeight = FontWeight.Bold, fontSize = 16.5.sp, modifier = Modifier.weight(1f).semantics { heading() })
@@ -914,12 +923,12 @@ private fun VoicePanel(callVoice: String, callLanguage: String, inCall: Boolean,
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (inUse) {
-                                Icon(Icons.Rounded.Check, "In use", tint = if (on) Color.White else Ink, modifier = Modifier.size(13.dp))
+                                Icon(Icons.Rounded.Check, "In use", tint = if (on) com.example.gemini.theme.AppColors.background else Ink, modifier = Modifier.size(13.dp))
                                 Spacer(Modifier.width(4.dp))
                             }
                             Text(
                                 AgyVoicePreferences.languageLabel(tag) + if (english != null && english != AgyVoicePreferences.languageLabel(tag)) " · $english" else "",
-                                color = if (on) Color.White else Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
+                                color = if (on) com.example.gemini.theme.AppColors.background else Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1
                             )
                         }
                     }
@@ -939,7 +948,7 @@ private fun VoicePanel(callVoice: String, callLanguage: String, inCall: Boolean,
                     ) {
                         Text(
                             (if (sp % 1.0 == 0.0) sp.toInt().toString() else sp.toString()) + "×",
-                            color = if (on) Color.White else Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
+                            color = if (on) com.example.gemini.theme.AppColors.background else Ink, fontSize = 12.5.sp, fontWeight = FontWeight.Medium,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 8.dp)
                         )
                     }
@@ -974,7 +983,7 @@ private fun VoicePanel(callVoice: String, callLanguage: String, inCall: Boolean,
                                 inCall -> "Switch to $target"
                                 else -> "Use $target"
                             },
-                            color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
+                            color = com.example.gemini.theme.AppColors.background, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, maxLines = 1,
                             modifier = Modifier.padding(vertical = 11.dp)
                         )
                     }
@@ -994,8 +1003,8 @@ private fun CallLogPanel(log: List<String>, onClose: () -> Unit) {
     LaunchedEffect(log.size) { if (log.isNotEmpty()) list.scrollToItem(log.lastIndex) }
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = Color.White,
-        shadowElevation = 10.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 10.dp,
         modifier = Modifier.fillMaxWidth().pointerInput(Unit) { detectTapGestures {} }
     ) {
         Column(Modifier.systemBarsPadding().padding(horizontal = 20.dp, vertical = 14.dp)) {
@@ -1013,14 +1022,14 @@ private fun CallLogPanel(log: List<String>, onClose: () -> Unit) {
             LazyColumn(state = list, modifier = Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
                 items(log) { line ->
                     Text(
-                        line, color = Color(0xFF3A3D42), fontSize = 11.5.sp, lineHeight = 16.sp,
+                        line, color = com.example.gemini.theme.AppColors.onBackground.copy(alpha = 0.85f), fontSize = 11.5.sp, lineHeight = 16.sp,
                         fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace
                     )
                 }
             }
             Spacer(Modifier.height(12.dp))
             Surface(onClick = onClose, shape = RoundedCornerShape(50), color = Ink, modifier = Modifier.fillMaxWidth()) {
-                Text("Done", color = Color.White, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 11.dp))
+                Text("Done", color = com.example.gemini.theme.AppColors.background, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center, modifier = Modifier.padding(vertical = 11.dp))
             }
         }
     }
@@ -1055,14 +1064,15 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
             draft = ""
         }
     }
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     Surface(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        color = Color.White,
-        shadowElevation = 10.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (isDark) 0.dp else 10.dp,
         modifier = Modifier.fillMaxWidth().imePadding().pointerInput(Unit) { detectTapGestures {} }
     ) {
         Column(Modifier.systemBarsPadding().padding(horizontal = 18.dp, vertical = 14.dp)) {
-            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(Color(0xFFE4E4E7)))
+            Box(Modifier.align(Alignment.CenterHorizontally).size(width = 36.dp, height = 4.dp).clip(RoundedCornerShape(2.dp)).background(com.example.gemini.theme.AppColors.border))
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Rounded.Bolt, null, tint = Ink, modifier = Modifier.size(18.dp))
@@ -1120,12 +1130,12 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                         }
                         val cardBg = when (entry.role) {
                             VoiceCallApiActionBridge.EntryRole.USER_TEXT -> Ink
-                            VoiceCallApiActionBridge.EntryRole.CALL_PLAN -> Color(0xFFF1F5F9)
-                            VoiceCallApiActionBridge.EntryRole.TOOL -> Color(0xFFFAFAFA)
-                            VoiceCallApiActionBridge.EntryRole.SYSTEM -> Color(0xFFFFFBEB)
+                            VoiceCallApiActionBridge.EntryRole.CALL_PLAN -> if (isDark) Color(0xFF1A2230) else Color(0xFFF1F5F9)
+                            VoiceCallApiActionBridge.EntryRole.TOOL -> com.example.gemini.theme.AppColors.fill
+                            VoiceCallApiActionBridge.EntryRole.SYSTEM -> if (isDark) Color(0xFF2B2310) else Color(0xFFFFFBEB)
                             VoiceCallApiActionBridge.EntryRole.EXECUTOR -> SoftSurface
                         }
-                        val textColor = if (entry.role == VoiceCallApiActionBridge.EntryRole.USER_TEXT) Color.White else Ink
+                        val textColor = if (entry.role == VoiceCallApiActionBridge.EntryRole.USER_TEXT) com.example.gemini.theme.AppColors.background else Ink
                         Column(
                             Modifier.fillMaxWidth(),
                             horizontalAlignment = if (isOutgoing) Alignment.End else Alignment.Start
@@ -1166,14 +1176,14 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
             if (pendingConfirm != null && !st.busy) {
                 Surface(
                     shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFFFBEB),
+                    color = if (isDark) Color(0xFF2B2310) else Color(0xFFFFFBEB),
                     border = BorderStroke(1.dp, Color(0xFFF59E0B)),
                     modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
                 ) {
                     Column(Modifier.padding(12.dp)) {
                         Text(
                             "Confirmation chahiye",
-                            color = Color(0xFF92400E),
+                            color = if (isDark) Color(0xFFFCD34D) else Color(0xFF92400E),
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -1208,7 +1218,7 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                             Surface(
                                 onClick = { VoiceCallApiActionBridge.cancelPendingAction() },
                                 shape = RoundedCornerShape(50),
-                                color = Color.White,
+                                color = SoftSurface,
                                 border = HairlineBorder
                             ) {
                                 Text(
@@ -1268,11 +1278,11 @@ private fun ApiActionChatPanel(st: VoiceCallApiActionBridge.State, onClose: () -
                         onClick = sendDraft,
                         enabled = canSend,
                         shape = CircleShape,
-                        color = if (canSend) Ink else Color(0xFFD4D4D8),
+                        color = if (canSend) Ink else com.example.gemini.theme.AppColors.fill,
                         modifier = Modifier.size(44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, "Send command", tint = Color.White, modifier = Modifier.size(19.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Send, "Send command", tint = if (canSend) com.example.gemini.theme.AppColors.background else MutedInk, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
@@ -1296,8 +1306,8 @@ fun AgyVoiceCallPill(agentWorking: Boolean, modifier: Modifier = Modifier) {
     Surface(
         onClick = { AgyVoiceCall.setMinimized(false) },
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 5.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 5.dp,
         border = HairlineBorder,
         modifier = modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp)
     ) {

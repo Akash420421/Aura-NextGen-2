@@ -19,9 +19,9 @@ fun SettingsResetNoticeDialog(onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(dismissOnClickOutside = false),
-        containerColor = Color.White,
-        titleContentColor = Color(0xFF171B28),
-        textContentColor = Color(0xFF4B5563),
+        containerColor = com.example.gemini.theme.AppColors.card,
+        titleContentColor = com.example.gemini.theme.AppColors.onBackground,
+        textContentColor = com.example.gemini.theme.AppColors.textSecondary,
         title = { Text("Settings were reset", fontWeight = FontWeight.Bold) },
         text = {
             Text(
@@ -33,8 +33,8 @@ fun SettingsResetNoticeDialog(onDismiss: () -> Unit) {
             Button(
                 onClick = onDismiss,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF151B2A),
-                    contentColor = Color.White
+                    containerColor = com.example.gemini.theme.AppColors.onBackground,
+                    contentColor = com.example.gemini.theme.AppColors.background
                 )
             ) {
                 Text("OK", fontWeight = FontWeight.SemiBold)

@@ -63,9 +63,10 @@ fun FloatingVideoPlayerOverlay(
     var offsetX by remember { mutableStateOf(screenWidthPx - with(density) { 68.dp.toPx() }) }
     var offsetY by remember { mutableStateOf(screenHeightPx - with(density) { 184.dp.toPx() }) }
 
-    val bgColor = Color.White
-    val borderColor = Color(0x16000000)
-    val contentColor = Color(0xFF111111)
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val bgColor = com.example.gemini.theme.AppColors.card
+    val borderColor = com.example.gemini.theme.AppColors.border
+    val contentColor = com.example.gemini.theme.AppColors.onBackground
 
     Box(
         modifier = modifier
@@ -249,7 +250,7 @@ fun FloatingVideoPlayerOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.SkipPrevious,
                                     contentDescription = "Previous",
-                                    tint = Color(0xFF111111),
+                                    tint = contentColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
@@ -260,8 +261,8 @@ fun FloatingVideoPlayerOverlay(
                                     YouTubeMediaSessionManager.seekTo(newPos)
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.8.dp, Color(0xFFE4E4E7)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF111111)),
+                                border = BorderStroke(0.8.dp, borderColor),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {
@@ -277,15 +278,15 @@ fun FloatingVideoPlayerOverlay(
                                     }
                                 },
                                 colors = IconButtonDefaults.filledIconButtonColors(
-                                    containerColor = Color(0xFF111111),
-                                    contentColor = Color.White
+                                    containerColor = contentColor,
+                                    contentColor = com.example.gemini.theme.AppColors.background
                                 ),
                                 modifier = Modifier.size(36.dp)
                             ) {
                                 Icon(
                                     imageVector = if (activeState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                     contentDescription = if (activeState.isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
+                                    tint = com.example.gemini.theme.AppColors.background,
                                     modifier = Modifier.size(19.dp)
                                 )
                             }
@@ -296,8 +297,8 @@ fun FloatingVideoPlayerOverlay(
                                     YouTubeMediaSessionManager.seekTo(newPos)
                                 },
                                 shape = RoundedCornerShape(10.dp),
-                                border = BorderStroke(0.8.dp, Color(0xFFE4E4E7)),
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFF111111)),
+                                border = BorderStroke(0.8.dp, borderColor),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = contentColor),
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {
@@ -311,7 +312,7 @@ fun FloatingVideoPlayerOverlay(
                                 Icon(
                                     imageVector = Icons.Rounded.SkipNext,
                                     contentDescription = "Next",
-                                    tint = Color(0xFF111111),
+                                    tint = contentColor,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }

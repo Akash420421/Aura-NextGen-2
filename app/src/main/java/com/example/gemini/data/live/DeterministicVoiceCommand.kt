@@ -174,6 +174,11 @@ object DeterministicVoiceCommand {
     )
 
     private val EXACT_ENABLE_SMART_ADVANCED = setOf(
+        "live calling",
+        "live calling mode",
+        "live call mode",
+        "switch live calling mode",
+        "switch to live calling mode",
         "smart advanced",
         "smart advanced mode",
         "switch smart advanced mode",

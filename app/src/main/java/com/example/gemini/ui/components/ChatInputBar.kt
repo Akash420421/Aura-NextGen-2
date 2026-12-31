@@ -1160,7 +1160,7 @@ fun ChatInputBar(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(if (auraHomeStyle) 32.dp else 24.dp),
-                color = if (auraHomeStyle) Color.White else com.example.gemini.theme.AppColors.card,
+                color = if (auraHomeStyle && !isDark) Color.White else com.example.gemini.theme.AppColors.card,
                 border = BorderStroke(
                     1.dp,
                     if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
@@ -1920,8 +1920,8 @@ fun ChatInputBar(
                             }
                         } else {
                             // Claude-style Microphone Voice Recorder Button
-                            val voiceBgColor = if (auraHomeStyle) Color(0xFF151B2A) else com.example.gemini.theme.AppColors.onBackground
-                            val voiceIconColor = if (auraHomeStyle) Color.White else com.example.gemini.theme.AppColors.background
+                            val voiceBgColor = if (auraHomeStyle && !isDark) Color(0xFF151B2A) else com.example.gemini.theme.AppColors.onBackground
+                            val voiceIconColor = if (auraHomeStyle && !isDark) Color.White else com.example.gemini.theme.AppColors.background
 
                             Surface(
                                 onClick = {

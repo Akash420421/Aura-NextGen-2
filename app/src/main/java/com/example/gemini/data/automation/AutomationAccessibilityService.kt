@@ -236,6 +236,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                 .apply()
         }
         AuraPermissionGate.onAccessibilityServiceConnected(applicationContext)
+        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceRestored() }
         runCatching { AndroidAutomation.hasDuplicateEntries(this) }
     }
 
@@ -261,6 +262,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     eventPkg?.let {
                         foregroundPackage = it
                         _activePackage.value = it
+                        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onForegroundPackageChanged(it) }
                     }
                     event.className?.toString()?.let { foregroundClass = it }
                 }
@@ -344,6 +346,7 @@ class AutomationAccessibilityService : AccessibilityService() {
         unbindGraceRunnable = null
         instance = this
         cancelWatchdogNotification(this)
+        runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceRestored() }
         Log.i(TAG, "AutomationAccessibilityService rebound cleanly.")
     }
 

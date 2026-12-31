@@ -122,10 +122,19 @@ private fun PickerContent(
 
     val deep by animateColorAsState(rgbColor(current.deep), tween(450), label = "deep")
 
-    val ink = Color(0xFF111111)
-    val mutedInk = Color(0xFF71717A)
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
+    val ink = com.example.gemini.theme.AppColors.onBackground
+    val mutedInk = com.example.gemini.theme.AppColors.textSecondary
     Box(
-        Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA), Color(0xFFF4F4F2))))
+        Modifier.fillMaxSize().background(
+            if (isDark) Brush.verticalGradient(
+                listOf(
+                    com.example.gemini.theme.AppColors.background,
+                    com.example.gemini.theme.AppColors.card,
+                    com.example.gemini.theme.AppColors.background
+                )
+            ) else Brush.verticalGradient(listOf(Color.White, Color(0xFFFAFAFA), Color(0xFFF4F4F2)))
+        )
     ) {
         Column(Modifier.fillMaxSize().systemBarsPadding().padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

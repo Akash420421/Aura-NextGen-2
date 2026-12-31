@@ -100,7 +100,7 @@ fun DshSettingsGroup(backend: DshChatBackend, cardBg: Color, onOpen: (DshSetting
     val c = config
     val keys = c?.let { cfg -> cfg.providers.count { cfg.hasKey(it.id) } + cfg.custom_providers.size } ?: 0
     com.example.gemini.ui.settings.SettingsCategorizedList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         categories = listOf(
             com.example.gemini.ui.settings.SettingsCategoryGroup(
                 title = "Account",

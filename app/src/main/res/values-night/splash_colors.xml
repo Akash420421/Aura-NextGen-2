@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Cold-start splash surface matching Aura AI OLED pure-black dark surface (#000000) -->
+    <color name="splash_bg">#FF000000</color>
+    <bool name="splash_light_bars">false</bool>
+</resources>

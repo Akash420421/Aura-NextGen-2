@@ -631,9 +631,9 @@ fun SettingsDialog(
                         Surface(
                             onClick = { goBack() },
                             shape = CircleShape,
-                            color = Color.White,
-                            shadowElevation = 2.dp,
-                            border = BorderStroke(0.6.dp, Color(0x12000000)),
+                            color = com.example.gemini.theme.AppColors.card,
+                            shadowElevation = if (isDark) 0.dp else 2.dp,
+                            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
                             modifier = Modifier.padding(start = 8.dp).size(38.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -665,9 +665,9 @@ fun SettingsDialog(
                     Surface(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(50),
-                        color = Color.White,
-                        shadowElevation = 2.dp,
-                        border = BorderStroke(0.6.dp, Color(0x12000000)),
+                        color = com.example.gemini.theme.AppColors.card,
+                        shadowElevation = if (isDark) 0.dp else 2.dp,
+                        border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
                         modifier = Modifier.padding(end = 8.dp).height(36.dp)
                     ) {
                         Box(
@@ -986,7 +986,7 @@ fun SettingsDialog(
                             cliBackends = cliBackends
                         )
                         SettingsRowList(
-                            cardBg = Color.White,
+                            cardBg = com.example.gemini.theme.AppColors.card,
                             groups = listOf(
                                 agentRows.map { row ->
                                     SettingsRowItem(
@@ -1333,7 +1333,7 @@ private fun MainSettingsMenu(
 
     SettingsCategorizedList(
         scrollState = scrollState,
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         headerContent = {
             AuraBrandHeaderCard(onClick = { onNavigate(SettingsSection.ABOUT) })
         },
@@ -1547,9 +1547,9 @@ private fun AntigravitySettingsMenu(
         // Monochrome Expert header card (logo + signed-in email + plan/status)
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
-            shadowElevation = 2.dp,
-            border = BorderStroke(0.6.dp, Color(0x12000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
@@ -1566,12 +1566,12 @@ private fun AntigravitySettingsMenu(
                         text = "Expert",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1A1C1F)
+                        color = com.example.gemini.theme.AppColors.onBackground
                     )
                     Text(
                         text = accountLabel + (cli?.version?.takeIf { it.isNotBlank() }?.let { " · v$it" } ?: ""),
                         fontSize = 12.sp,
-                        color = if (agyAuth.isLoggedIn) Color(0xFF5F6368) else c.warning,
+                        color = if (agyAuth.isLoggedIn) com.example.gemini.theme.AppColors.textSecondary else c.warning,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1583,11 +1583,11 @@ private fun AntigravitySettingsMenu(
                 text = "Account",
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF1A1C1F),
+                color = com.example.gemini.theme.AppColors.onBackground,
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
             )
             SettingsRowGroup(
-                cardBg = Color.White,
+                cardBg = com.example.gemini.theme.AppColors.card,
                 items = listOf(
                     SettingsRowItem(AuraIcons.Refresh, AuraIcons.Ink, "CLI & updates", cliValue, cliColor) { onNavigate(SettingsSection.AGY_CLI) },
                     SettingsRowItem(AuraIcons.User, AuraIcons.Ink, "Google account", accountLabel, accountColor) { onNavigate(SettingsSection.AGY_ACCOUNT) },
@@ -1601,11 +1601,11 @@ private fun AntigravitySettingsMenu(
                 text = "Workspace & tools",
                 fontSize = 13.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF1A1C1F),
+                color = com.example.gemini.theme.AppColors.onBackground,
                 modifier = Modifier.fillMaxWidth().padding(start = 8.dp)
             )
             SettingsRowGroup(
-                cardBg = Color.White,
+                cardBg = com.example.gemini.theme.AppColors.card,
                 items = listOf(
                     SettingsRowItem(AuraIcons.Cloud, AuraIcons.Ink, "Cloud agents", if (cloudOn) "On" else "Off", if (cloudOn) QuotaGreen else null) { onNavigate(SettingsSection.AGY_CLOUD) },
                     SettingsRowItem(AuraIcons.Tune, AuraIcons.Ink, SettingsSection.SKILLS_PLUGINS.title,
@@ -1639,7 +1639,7 @@ private fun TermuxSupportMenu(
         else -> null to null
     }
     SettingsRowList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         groups = listOf(
             listOf(
                 SettingsRowItem(Icons.Outlined.Api, AuraIcons.Ink, SettingsSection.TERMUX_API.title,
@@ -2143,7 +2143,7 @@ private fun AppearanceSubScreen(
         AppearanceGroupLabel("Navigation")
 
         // Jump-to-bottom button: single compact row opening its customization dialog
-        JumpButtonSettingRow(cardBg = Color.White, cardBorder = BorderStroke(0.6.dp, Color(0x12000000)))
+        JumpButtonSettingRow(cardBg = com.example.gemini.theme.AppColors.card, cardBorder = cardBorder)
     }
 }
 
@@ -2172,9 +2172,9 @@ private fun JumpButtonSettingRow(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 2.5.dp,
-        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        color = cardBg,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+        border = cardBorder,
         modifier = Modifier
             .searchableSetting(
                 SettingsSection.APPEARANCE,
@@ -2199,7 +2199,7 @@ private fun JumpButtonSettingRow(
                 Icon(
                     imageVector = Icons.Default.ArrowDownward,
                     contentDescription = null,
-                    tint = Color(0xFF111111),
+                    tint = com.example.gemini.theme.AppColors.onBackground,
                     modifier = Modifier.size(22.dp)
                 )
             }
@@ -2209,13 +2209,13 @@ private fun JumpButtonSettingRow(
                     text = "Jump-to-bottom button",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color(0xFF111111)
+                    color = com.example.gemini.theme.AppColors.onBackground
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = summary,
                     fontSize = 12.sp,
-                    color = Color(0xFF71717A),
+                    color = com.example.gemini.theme.AppColors.textSecondary,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -2223,7 +2223,7 @@ private fun JumpButtonSettingRow(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                 contentDescription = null,
-                tint = Color(0xFF9E9E9E),
+                tint = com.example.gemini.theme.AppColors.textSecondary,
                 modifier = Modifier.size(20.dp)
             )
         }

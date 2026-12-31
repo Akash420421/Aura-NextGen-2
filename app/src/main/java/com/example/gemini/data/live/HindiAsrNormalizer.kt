@@ -270,7 +270,7 @@ object HindiAsrNormalizer {
     }
 
     private val BARE_SILENCE_LEAK_REGEX = Regex(
-        """(?iu)^(?:silent|silence|stay\s+silent|no\s+speech\s+detected)(?:[\s.,!?;:]+(?:silent|silence))*[\s.,!?;:]*$"""
+        """(?iu)^(?:silent|silence|stay\s+silent|no[\s_-]*speech(?:[\s_-]*(?:detected|recognized|found))?|nospeech|no[\s_-]*audio|blank[\s_-]*audio|speech[\s_-]*not[\s_-]*detected|nothing\s+to\s+say)(?:[\s.,!?;:]+(?:silent|silence|no[\s_-]*speech))*[\s.,!?;:]*$"""
     )
 
     fun isAssistantNoiseLeakChunk(text: String): Boolean {

@@ -69,10 +69,16 @@ object ThemeManager {
         customThemes = runCatching { parseList(p.getString("custom", null)) }.getOrDefault(emptyList())
         lightId = p.getString("light_id", BuiltInThemes.LIGHT_DEFAULT) ?: BuiltInThemes.LIGHT_DEFAULT
         darkId = p.getString("dark_id", BuiltInThemes.DARK_DEFAULT) ?: BuiltInThemes.DARK_DEFAULT
-        modeState = "LIGHT"
-        pureBlackDark = false
-        isDark = false
-        p.edit().putString("theme_mode", "LIGHT").putString("last_dark", "0").apply()
+        val savedMode = p.getString("theme_mode", "SYSTEM")
+            ?.trim()?.uppercase()?.let { if (it == "DARK" || it == "LIGHT" || it == "SYSTEM") it else "SYSTEM" }
+            ?: "SYSTEM"
+        modeState = savedMode
+        pureBlackDark = p.getBoolean("pure_black_dark", true)
+        isDark = when (savedMode) {
+            "DARK" -> true
+            "LIGHT" -> false
+            else -> systemIsDarkNow()
+        }
         cachedColors = null
         // Theme changes are rendered instantly by Compose; do not call UiModeManager here
         // (setApplicationNightMode triggers an Activity recreation and freezes the switch).
@@ -125,32 +131,52 @@ object ThemeManager {
     }
 
     /**
-     * OLED pure-black surfaces: every surface role resolves to true #000000 so no mixed
-     * grey/white panels remain anywhere in dark pure-black mode.
+     * OLED pure-black surfaces: deep #000000 base with layered dark cards/borders
+     * so every sheet, pill, dialog, and text element stays crisp and distinct.
      */
     fun pureBlackScheme(scheme: ColorScheme): ColorScheme = scheme.copy(
         background = Color.Black,
+        onBackground = Color(0xFFF4F4F6),
         surface = Color.Black,
+        onSurface = Color(0xFFF4F4F6),
+        onSurfaceVariant = Color(0xFFA1A1AA),
         surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = Color.Black,
-        surfaceContainer = Color.Black,
-        surfaceContainerHigh = Color.Black,
-        surfaceContainerHighest = Color.Black,
-        surfaceVariant = Color(0xFF101012),
-        surfaceTint = Color.Black
+        surfaceContainerLow = Color(0xFF0A0A0D),
+        surfaceContainer = Color(0xFF111114),
+        surfaceContainerHigh = Color(0xFF18181C),
+        surfaceContainerHighest = Color(0xFF202026),
+        surfaceVariant = Color(0xFF16161A),
+        outline = Color(0xFF32323A),
+        outlineVariant = Color(0xFF222228),
+        surfaceTint = Color.Transparent
     )
 
     private fun pureBlackMap(map: Map<String, Long>): Map<String, Long> {
         val out = map.toMutableMap()
-        listOf(
-            "card", "background", "surface", "surface_container", "surface_container_low",
-            "surface_container_lowest", "surface_container_high", "surface_container_highest"
-        ).forEach { out[it] = 0xFF000000L }
-        out["surface_variant"] = 0xFF101012L
-        out["fill"] = 0xFF121214L
-        out["user_bubble"] = 0xFF121214L
-        out["thinking_bg"] = 0xFF0E0E10L
-        out["border"] = 0xFF1F1F22L
+        out["background"] = 0xFF000000L
+        out["surface"] = 0xFF000000L
+        out["surface_container_lowest"] = 0xFF000000L
+        out["surface_container_low"] = 0xFF0A0A0DL
+        out["card"] = 0xFF111114L
+        out["surface_container"] = 0xFF111114L
+        out["surface_container_high"] = 0xFF18181CL
+        out["surface_container_highest"] = 0xFF202026L
+        out["surface_variant"] = 0xFF16161AL
+        out["on_background"] = 0xFFF4F4F6L
+        out["on_surface"] = 0xFFF4F4F6L
+        out["on_surface_variant"] = 0xFFA1A1AAL
+        out["text_secondary"] = 0xFFA1A1AAL
+        out["fill"] = 0xFF18181CL
+        out["user_bubble"] = 0xFF1A1A20L
+        out["thinking_bg"] = 0xFF0E0E12L
+        out["border"] = 0xFF23232AL
+        out["outline"] = 0xFF32323AL
+        out["outline_variant"] = 0xFF222228L
+        out["code_bg"] = 0xFF0B0B0EL
+        out["editor_bg"] = 0xFF0B0B0EL
+        out["editor_panel"] = 0xFF121216L
+        out["editor_border"] = 0xFF23232AL
+        out["terminal_bg"] = 0xFF000000L
         return out
     }
 

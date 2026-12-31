@@ -183,14 +183,14 @@ fun ContactsScreen(
                                     modifier = Modifier
                                         .size(40.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0xFFF2F2F0)),
+                                        .background(com.example.gemini.theme.AppColors.fill),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = contact.name.take(1).uppercase(),
                                         fontSize = 16.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF111111)
+                                        color = com.example.gemini.theme.AppColors.onBackground
                                     )
                                 }
 
@@ -206,18 +206,18 @@ fun ContactsScreen(
                                             text = contact.name,
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF111111)
+                                            color = com.example.gemini.theme.AppColors.onBackground
                                         )
                                         if (contact.autoReplyEnabled) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = Color(0xFFF2F2F0)
+                                                color = com.example.gemini.theme.AppColors.fill
                                             ) {
                                                 Text(
                                                     text = "Auto-Reply",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF111111),
+                                                    color = com.example.gemini.theme.AppColors.onBackground,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -226,7 +226,7 @@ fun ContactsScreen(
                                     Text(
                                         text = contact.number,
                                         fontSize = 13.sp,
-                                        color = Color(0xFF71717A)
+                                        color = com.example.gemini.theme.AppColors.textSecondary
                                     )
 
                                     Spacer(modifier = Modifier.height(5.dp))
@@ -237,7 +237,7 @@ fun ContactsScreen(
                                         if (contact.isWhatsApp) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = Color(0xFFF2F2F0),
+                                                color = com.example.gemini.theme.AppColors.fill,
                                                 modifier = Modifier.clickable {
                                                     val res = WhatsAppMessenger.openChat(context, contact.number)
                                                     if (res is WhatsAppMessenger.SendResult.Error) {
@@ -249,7 +249,7 @@ fun ContactsScreen(
                                                     text = "WA",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF111111),
+                                                    color = com.example.gemini.theme.AppColors.onBackground,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -257,7 +257,7 @@ fun ContactsScreen(
                                         if (contact.isTelegram) {
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = Color(0xFFF2F2F0),
+                                                color = com.example.gemini.theme.AppColors.fill,
                                                 modifier = Modifier.clickable {
                                                     val res = TelegramMessenger.openChat(context, contact.number)
                                                     if (res is TelegramMessenger.OpenResult.Error) {
@@ -269,7 +269,7 @@ fun ContactsScreen(
                                                     text = "TG",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = Color(0xFF111111),
+                                                    color = com.example.gemini.theme.AppColors.onBackground,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -277,13 +277,13 @@ fun ContactsScreen(
                                         contact.aliases.forEach { alias ->
                                             Surface(
                                                 shape = RoundedCornerShape(6.dp),
-                                                color = Color(0xFFF4F4F2)
+                                                color = com.example.gemini.theme.AppColors.fill
                                             ) {
                                                 Text(
                                                     text = alias,
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Medium,
-                                                    color = Color(0xFF3A3D42),
+                                                    color = com.example.gemini.theme.AppColors.textSecondary,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -385,9 +385,9 @@ private fun ContactEditDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
-            color = Color.White,
-            shadowElevation = 6.dp,
-            border = BorderStroke(0.6.dp, Color(0x14000000)),
+            color = com.example.gemini.theme.AppColors.card,
+            shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 6.dp,
+            border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -400,14 +400,14 @@ private fun ContactEditDialog(
                     text = if (initial == null) "Add Contact" else "Edit Contact",
                     fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF111111)
+                    color = com.example.gemini.theme.AppColors.onBackground
                 )
 
                 val fieldColors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Color(0xFF111111),
-                    unfocusedBorderColor = Color(0xFFE4E4E7),
-                    focusedLabelColor = Color(0xFF111111),
-                    cursorColor = Color(0xFF111111)
+                    focusedBorderColor = com.example.gemini.theme.AppColors.onBackground,
+                    unfocusedBorderColor = com.example.gemini.theme.AppColors.border,
+                    focusedLabelColor = com.example.gemini.theme.AppColors.onBackground,
+                    cursorColor = com.example.gemini.theme.AppColors.onBackground
                 )
 
                 OutlinedTextField(
@@ -450,18 +450,18 @@ private fun ContactEditDialog(
                     Checkbox(
                         checked = isWhatsApp,
                         onCheckedChange = { isWhatsApp = it },
-                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                        colors = CheckboxDefaults.colors(checkedColor = com.example.gemini.theme.AppColors.onBackground)
                     )
-                    Text("WhatsApp", fontSize = 13.sp, color = Color(0xFF111111))
+                    Text("WhatsApp", fontSize = 13.sp, color = com.example.gemini.theme.AppColors.onBackground)
 
                     Spacer(modifier = Modifier.width(12.dp))
 
                     Checkbox(
                         checked = isPhone,
                         onCheckedChange = { isPhone = it },
-                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                        colors = CheckboxDefaults.colors(checkedColor = com.example.gemini.theme.AppColors.onBackground)
                     )
-                    Text("Direct call", fontSize = 13.sp, color = Color(0xFF111111))
+                    Text("Direct call", fontSize = 13.sp, color = com.example.gemini.theme.AppColors.onBackground)
                 }
 
                 Row(
@@ -471,9 +471,9 @@ private fun ContactEditDialog(
                     Checkbox(
                         checked = isTelegram,
                         onCheckedChange = { isTelegram = it },
-                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                        colors = CheckboxDefaults.colors(checkedColor = com.example.gemini.theme.AppColors.onBackground)
                     )
-                    Text("Telegram direct link", fontSize = 13.sp, color = Color(0xFF111111))
+                    Text("Telegram direct link", fontSize = 13.sp, color = com.example.gemini.theme.AppColors.onBackground)
                 }
 
                 Row(
@@ -484,9 +484,9 @@ private fun ContactEditDialog(
                         checked = autoReplyEnabled,
                         onCheckedChange = { autoReplyEnabled = it },
                         enabled = isWhatsApp,
-                        colors = CheckboxDefaults.colors(checkedColor = Color(0xFF111111))
+                        colors = CheckboxDefaults.colors(checkedColor = com.example.gemini.theme.AppColors.onBackground)
                     )
-                    Text("Direct WhatsApp auto-reply", fontSize = 13.sp, color = Color(0xFF111111))
+                    Text("Direct WhatsApp auto-reply", fontSize = 13.sp, color = com.example.gemini.theme.AppColors.onBackground)
                 }
 
                 Row(

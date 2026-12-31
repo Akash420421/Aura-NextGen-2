@@ -388,9 +388,9 @@ private fun AuthCard(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        border = BorderStroke(0.6.dp, Color(0x12000000)),
-        shadowElevation = 2.5.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border),
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -401,7 +401,7 @@ private fun AuthCard(
                 Icon(
                     icon,
                     contentDescription = null,
-                    tint = Color(0xFF111111),
+                    tint = com.example.gemini.theme.AppColors.onBackground,
                     modifier = Modifier.size(22.dp)
                 )
 

@@ -136,13 +136,13 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
                     keywords = "vscode computer desktop remote ssh"
                 ).toggleRowSemantics(enabled, onToggleEnabled)
             ) {
-                Icon(Icons.Outlined.Computer, null, tint = Color(0xFF111111), modifier = Modifier.size(22.dp))
+                Icon(Icons.Outlined.Computer, null, tint = com.example.gemini.theme.AppColors.onBackground, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("PC Pairing", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Color(0xFF111111))
+                    Text("PC Pairing", fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = com.example.gemini.theme.AppColors.onBackground)
                     Text(
                         "Use your PC's agents and chats on this phone.",
-                        fontSize = 12.sp, lineHeight = 16.sp, color = Color(0xFF71717A)
+                        fontSize = 12.sp, lineHeight = 16.sp, color = com.example.gemini.theme.AppColors.textSecondary
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -150,10 +150,10 @@ fun ConnectPcScreen(cardBg: Color, cardBorder: BorderStroke) {
                     checked = enabled,
                     onCheckedChange = onToggleEnabled,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = Color.White,
-                        checkedTrackColor = Color(0xFF111111),
-                        uncheckedThumbColor = Color.White,
-                        uncheckedTrackColor = Color(0xFFE4E4E7),
+                        checkedThumbColor = com.example.gemini.theme.AppColors.background,
+                        checkedTrackColor = com.example.gemini.theme.AppColors.onBackground,
+                        uncheckedThumbColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFFD4D4D8) else Color.White,
+                        uncheckedTrackColor = if (com.example.gemini.theme.isAppInDarkTheme()) Color(0xFF27272A) else Color(0xFFE4E4E7),
                         uncheckedBorderColor = Color.Transparent
                     ),
                     modifier = Modifier.mergedIntoRow()

@@ -452,7 +452,7 @@ fun UserMessageBubble(
                 .widthIn(max = screenWidth * 0.80f)
                 .bringIntoViewRequester(bubbleBringIntoView)
                 .clip(RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 20.dp, bottomEnd = 6.dp))
-                .background(Color(0xFFEDECF0))
+                .background(if (com.example.gemini.theme.isAppInDarkTheme()) com.example.gemini.theme.AppColors.fill else Color(0xFFEDECF0))
                 .semantics {
                     heading()
                     customActions = buildList {

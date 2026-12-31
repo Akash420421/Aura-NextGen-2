@@ -98,16 +98,17 @@ fun SettingsRowList(
     }
 }
 
-/** Rows in one soft 3D elevated white card, split by whisper-thin dividers after the icon. */
+/** Rows in one soft 3D elevated card (OLED-layered in dark mode), split by whisper-thin dividers after the icon. */
 @Composable
 fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
+    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val shape = RoundedCornerShape(20.dp)
     Surface(
         shape = shape,
-        color = Color.White,
-        shadowElevation = 2.5.dp,
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (isDark) 0.dp else 2.5.dp,
         tonalElevation = 0.dp,
-        border = BorderStroke(0.6.dp, Color(0x12000000)),
+        border = BorderStroke(if (isDark) 0.8.dp else 0.6.dp, com.example.gemini.theme.AppColors.border),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.fillMaxWidth()) {
@@ -116,8 +117,8 @@ fun SettingsRowGroup(items: List<SettingsRowItem>, cardBg: Color) {
                 if (i < items.lastIndex) {
                     HorizontalDivider(
                         modifier = Modifier.padding(start = 58.dp, end = 16.dp),
-                        thickness = 0.5.dp,
-                        color = Color(0xFFECECE9)
+                        thickness = 0.6.dp,
+                        color = com.example.gemini.theme.AppColors.border
                     )
                 }
             }
@@ -147,7 +148,7 @@ private fun SettingsRow(item: SettingsRowItem) {
         }
         Spacer(Modifier.width(16.dp))
         Text(
-            item.title, fontSize = 15.sp, fontWeight = FontWeight.Normal, color = Color(0xFF3A3D42),
+            item.title, fontSize = 15.sp, fontWeight = FontWeight.Normal, color = com.example.gemini.theme.AppColors.onBackground,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f)
         )
         if (!item.value.isNullOrBlank()) {

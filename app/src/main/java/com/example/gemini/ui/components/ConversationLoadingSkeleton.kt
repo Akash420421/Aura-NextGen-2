@@ -50,13 +50,13 @@ fun EngineWarmingUpView(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(Color(0xFFF2F2F0)),
+                .background(com.example.gemini.theme.AppColors.fill),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Outlined.SmartToy,
                 contentDescription = null,
-                tint = Color(0xFF111111),
+                tint = com.example.gemini.theme.AppColors.onBackground,
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -635,7 +635,9 @@ fun NewChatCheckingAuthPromptCard(
  */
 @Composable
 fun ServerStoppedPromptCard(
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
 ) {
     Column(
         modifier = modifier
@@ -672,12 +674,22 @@ fun ServerStoppedPromptCard(
         Spacer(modifier = Modifier.height(8.dp))
 
         Text(
-            text = "The local AI engine is currently stopped. Tap the status dot in the top header to start, restart, or stop the server and inspect live logs.",
+            text = if (actionLabel != null && onAction != null)
+                "Expert, Aura Free, and Intelligent need local tools installed. Tap $actionLabel below to set them up."
+            else
+                "The local AI engine is currently stopped. Tap the status dot in the top header to start, restart, or stop the server and inspect live logs.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
             textAlign = TextAlign.Center,
             lineHeight = 20.sp
         )
+
+        if (actionLabel != null && onAction != null) {
+            Spacer(modifier = Modifier.height(18.dp))
+            androidx.compose.material3.Button(onClick = onAction) {
+                Text(text = actionLabel)
+            }
+        }
     }
 }
 

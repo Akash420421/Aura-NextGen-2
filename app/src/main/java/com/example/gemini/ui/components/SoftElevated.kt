@@ -33,9 +33,9 @@ import androidx.compose.ui.unit.dp
 fun SoftElevatedBox(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(18.dp),
-    backgroundColor: Color = Color.White,
-    elevation: Dp = 3.dp,
-    border: BorderStroke? = BorderStroke(1.dp, Color(0x10000000)),
+    backgroundColor: Color = com.example.gemini.theme.AppColors.card,
+    elevation: Dp = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 3.dp,
+    border: BorderStroke? = BorderStroke(1.dp, com.example.gemini.theme.AppColors.border),
     onClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {

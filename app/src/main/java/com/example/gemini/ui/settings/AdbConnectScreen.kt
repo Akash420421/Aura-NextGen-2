@@ -65,17 +65,17 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
     val modes = DeviceAccess.Mode.entries
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        shadowElevation = 2.5.dp,
-        border = BorderStroke(0.6.dp, Color(0x12000000))
+        color = com.example.gemini.theme.AppColors.card,
+        shadowElevation = if (com.example.gemini.theme.isAppInDarkTheme()) 0.dp else 2.5.dp,
+        border = BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border)
     ) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("Connection mode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color(0xFF111111))
+            Text("Connection mode", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = com.example.gemini.theme.AppColors.onBackground)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(14.dp))
-                    .background(Color(0xFFF3F3F1))
+                    .background(com.example.gemini.theme.AppColors.fill)
                     .padding(3.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -84,8 +84,9 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
                     Surface(
                         onClick = { DeviceAccess.setMode(m) },
                         shape = RoundedCornerShape(11.dp),
-                        color = if (selected) Color.White else Color.Transparent,
-                        shadowElevation = if (selected) 1.5.dp else 0.dp,
+                        color = if (selected) com.example.gemini.theme.AppColors.card else Color.Transparent,
+                        shadowElevation = if (selected && !com.example.gemini.theme.isAppInDarkTheme()) 1.5.dp else 0.dp,
+                        border = if (selected && com.example.gemini.theme.isAppInDarkTheme()) BorderStroke(0.8.dp, com.example.gemini.theme.AppColors.border) else null,
                         modifier = Modifier.weight(1f)
                     ) {
                         Box(
@@ -96,7 +97,7 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
                                 m.label,
                                 fontSize = 13.sp,
                                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) Color(0xFF111111) else Color(0xFF71717A)
+                                color = if (selected) com.example.gemini.theme.AppColors.onBackground else com.example.gemini.theme.AppColors.textSecondary
                             )
                         }
                     }
@@ -109,7 +110,7 @@ private fun ModePicker(mode: DeviceAccess.Mode, cardBg: Color, cardBorder: Borde
                     DeviceAccess.Mode.ROOT -> "Via su (rooted phones only)."
                 },
                 fontSize = 12.sp,
-                color = Color(0xFF71717A)
+                color = com.example.gemini.theme.AppColors.textSecondary
             )
         }
     }

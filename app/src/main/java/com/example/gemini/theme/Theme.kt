@@ -37,9 +37,13 @@ fun isAppInDarkTheme(): Boolean = LocalIsDarkTheme.current
 @Composable
 fun isSystemInDarkThemeRobust(): Boolean = isSystemInDarkTheme()
 
-/** One resolver for the Activity chrome and settings previews, matching [GeminiTheme]. Locked to pure white light mode. */
+/** One resolver for the Activity chrome and settings previews, matching [GeminiTheme]. */
 @Composable
-fun resolveAppDarkTheme(): Boolean = false
+fun resolveAppDarkTheme(): Boolean = when (ThemeManager.modeState) {
+    "DARK" -> true
+    "LIGHT" -> false
+    else -> isSystemInDarkThemeRobust()
+}
 
 private fun typographyWithFamily(base: M3Typography, family: FontFamily): M3Typography = base.copy(
     displayLarge = base.displayLarge.copy(fontFamily = family),
@@ -65,10 +69,14 @@ fun GeminiTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val effectiveDark = false
+    val effectiveDark = when (ThemeManager.modeState) {
+        "DARK" -> true
+        "LIGHT" -> false
+        else -> darkTheme
+    }
 
     val accentHex = AuraVisualPrefs.accentHex()
-    val pureBlack = false
+    val pureBlack = effectiveDark && ThemeManager.pureBlackDark
     val glassEnabled = false
     val glassBlur = 0
     val baseScheme = remember(

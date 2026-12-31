@@ -97,7 +97,7 @@ fun CodexSettingsGroup(backend: CodexChatBackend, cardBg: Color, onOpen: (CodexS
         com.example.gemini.ui.settings.SettingsRowItem(icon, com.example.gemini.ui.icons.AuraIcons.Ink, page.title, value, valueColor) { onOpen(page) }
     val ready = state == CodexState.READY
     com.example.gemini.ui.settings.SettingsCategorizedList(
-        cardBg = Color.White,
+        cardBg = com.example.gemini.theme.AppColors.card,
         categories = listOf(
             com.example.gemini.ui.settings.SettingsCategoryGroup(
                 title = "Account",
