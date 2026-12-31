@@ -90,7 +90,6 @@ class AudioPlayer(
      */
     fun setPreferredDevice(device: AudioDeviceInfo?) {
         preferredDevice = device
-        if (device == null) return
         synchronized(trackLock) {
             runCatching {
                 audioTrack?.takeIf { it.state == AudioTrack.STATE_INITIALIZED }?.setPreferredDevice(device)

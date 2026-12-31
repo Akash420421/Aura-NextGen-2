@@ -1343,31 +1343,109 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             return tool("set_brightness", args, "Brightness set.")
         }
 
-        // Camera: selfie / photo / video recording
+        // Camera: full voice control (selfie/photo, video, stop, switch lens, filters, flash, zoom, exposure, timer)
         val selfie = lower.contains("selfie") || lower.contains("front camera") || lower.contains("agla camera")
+        val backLensHint = lower.contains("back camera") || lower.contains("rear camera") || lower.contains("pichhla camera") || lower.contains("peeche wala camera")
+        val detectedFilter = when {
+            lower.contains("black and white") || lower.contains("black & white") || Regex("""\b(b\s*&\s*w|bw|mono|monochrome|kala\s*safed|kale\s*safed)\b""").containsMatchIn(lower) -> "bw"
+            lower.contains("sepia") -> "sepia"
+            lower.contains("vintage") || lower.contains("retro") || lower.contains("purana filter") || lower.contains("purani photo") -> "vintage"
+            lower.contains("warm filter") || lower.contains("garam tone") || Regex("""\bwarm\b""").containsMatchIn(lower) && lower.contains("filter") -> "warm"
+            lower.contains("cool filter") || lower.contains("thanda tone") || Regex("""\bcool\b""").containsMatchIn(lower) && lower.contains("filter") -> "cool"
+            lower.contains("vivid") || lower.contains("vibrant") -> "vivid"
+            lower.contains("dramatic") -> "dramatic"
+            lower.contains("negative") -> "negative"
+            lower.contains("solarize") -> "solarize"
+            lower.contains("posterize") -> "posterize"
+            lower.contains("aqua filter") || Regex("""\baqua\b""").containsMatchIn(lower) && (lower.contains("filter") || lower.contains("camera") || lower.contains("photo")) -> "aqua"
+            Regex("""\b(filter\s+(?:hata|off|remove|band|clear|reset)|no\s+filter|normal\s+filter|without\s+filter)\b""").containsMatchIn(lower) -> "none"
+            else -> null
+        }
+        val cameraFlash = when {
+            (lower.contains("camera") || lower.contains("photo") || lower.contains("selfie") || lower.contains("video")) &&
+                Regex("""\bflash\s+(?:on|chalu|lagao)\b|\bwith\s+flash\b|\bflash\s+ke\s+saath\b""").containsMatchIn(lower) -> "on"
+            (lower.contains("camera") || lower.contains("photo") || lower.contains("selfie") || lower.contains("video")) &&
+                Regex("""\bflash\s+(?:off|band|hata)\b|\bwithout\s+flash\b|\bbina\s+flash\b""").containsMatchIn(lower) -> "off"
+            (lower.contains("camera") || lower.contains("photo") || lower.contains("selfie") || lower.contains("video")) &&
+                Regex("""\bflash\s+auto\b|\bauto\s+flash\b""").containsMatchIn(lower) -> "auto"
+            else -> null
+        }
+        val zoomExplicit = Regex("""(\d+(?:\.\d+)?)\s*x\s*zoom|\bzoom\s*(?:to\s*)?(\d+(?:\.\d+)?)\s*x?""").find(lower)?.let {
+            (it.groupValues[1].ifBlank { it.groupValues[2] }).toFloatOrNull()
+        }
+        val zoomAdjust = when {
+            lower.contains("zoom reset") || lower.contains("normal zoom") -> 1.0f
+            lower.contains("zoom in") || lower.contains("zoom badha") -> 2.0f
+            lower.contains("zoom out") || lower.contains("zoom kam") -> 1.0f
+            else -> null
+        }
+        val cameraZoom = zoomExplicit ?: zoomAdjust
+        val cameraExposure = when {
+            (lower.contains("exposure") || lower.contains("camera") || lower.contains("photo")) -> when {
+                Regex("""exposure\s*([+-]?\d+)""").find(lower) != null ->
+                    Regex("""exposure\s*([+-]?\d+)""").find(lower)?.groupValues?.get(1)?.toIntOrNull()
+                lower.contains("bright photo") || lower.contains("exposure badha") || lower.contains("exposure zyada") -> 1
+                lower.contains("dark photo") || lower.contains("exposure kam") || lower.contains("exposure ghata") -> -1
+                lower.contains("exposure reset") || lower.contains("exposure normal") -> 0
+                else -> null
+            }
+            else -> null
+        }
+        val cameraTimer = Regex("""(\d+)\s*(?:sec|second|seconds)\s*(?:timer|baad|delay|ka\s+timer)|timer\s*(?:of\s*|lagao\s*)?(\d+)\s*(?:sec|second|seconds)?""").find(lower)?.let {
+            (it.groupValues[1].ifBlank { it.groupValues[2] }).toIntOrNull()
+        }?.coerceIn(0, 10)
+        val hasCameraSetting = detectedFilter != null || cameraFlash != null || cameraZoom != null || cameraExposure != null || cameraTimer != null
+        val switchCameraLens = (lower.contains("camera") || lower.contains("lens")) &&
+            Regex("""\b(switch|change|flip|badlo|ghumao|ghuma|palto)\b""").containsMatchIn(lower)
         val video = lower.contains("video record") || lower.contains("record video") || lower.contains("video bana") ||
             lower.contains("video shoot") || lower.contains("recording start") || lower.contains("recording band") ||
             lower.contains("recording stop") || lower.contains("video lo") || lower.contains("video lena")
         val photo = lower.contains("photo") || lower.contains("picture") || lower.contains("pic") ||
             lower.contains("tasveer") || lower.contains("snapshot") || lower.contains("camera se")
-        val cameraVerb = Regex("""\b(lo|lijiye|le|kheecho|kheencho|khich|click|kholo|khol|open|start|band|stop|banao|bana|record|capture|shoot)\b""").containsMatchIn(lower)
-        if ((selfie || video || photo) && (lower.contains("camera") || selfie || video || cameraVerb)) {
+        val cameraVerb = Regex("""\b(lo|lijiye|le|kheecho|kheencho|khich|click|kholo|khol|open|start|band|stop|banao|bana|record|capture|shoot|lagao|laga|set)\b""").containsMatchIn(lower)
+        val captureVerb = Regex("""\b(lo|lijiye|le|kheecho|kheencho|khich|click|capture|snapshot|banao|bana|bhejo|shoot)\b""").containsMatchIn(lower)
+        if (switchCameraLens && !video && !photo) {
+            return tool("camera_control", JSONObject().apply {
+                put("action", "switch_lens")
+                if (selfie) put("lens", "front") else if (backLensHint) put("lens", "back")
+            }, "Camera lens switch kar diya.")
+        }
+        if ((selfie || video || photo || hasCameraSetting) && (lower.contains("camera") || selfie || video || hasCameraSetting || cameraVerb)) {
             if (video) {
                 val stopRec = Regex("""\b(stop|band|khatam|finish|end)\b""").containsMatchIn(lower)
                 val action = if (stopRec) "stop_recording" else "record_video"
                 return tool("camera_control", JSONObject().apply {
                     put("action", action)
-                    put("lens", if (selfie) "front" else "back")
+                    if (selfie) put("lens", "front") else if (backLensHint) put("lens", "back")
+                    detectedFilter?.let { put("filter", it) }
+                    cameraFlash?.let { put("flash", it) }
+                    cameraZoom?.let { put("zoom", it.toDouble()) }
+                    cameraExposure?.let { put("exposure", it) }
+                    cameraTimer?.let { put("timer_seconds", it) }
                 }, if (stopRec) "Video recording stop kar diya." else "Video recording start kar di.")
             }
-            if (photo || selfie) {
-                // If explicitly asked to open camera app without capturing, open camera front/back
-                val openOnly = Regex("""\b(kholo|khol|open)\b""").containsMatchIn(lower) &&
-                    !Regex("""\b(lo|lijiye|le|kheecho|kheencho|click|capture|snapshot|banao|bhejo)\b""").containsMatchIn(lower)
+            if ((photo || selfie) && (captureVerb || cameraTimer != null || !lower.contains("khol"))) {
+                val openOnly = Regex("""\b(kholo|khol|open)\b""").containsMatchIn(lower) && !captureVerb && cameraTimer == null && !hasCameraSetting
                 return tool("camera_control", JSONObject().apply {
                     put("action", if (openOnly) "open" else "take_photo")
-                    put("lens", if (selfie) "front" else "back")
+                    if (selfie) put("lens", "front") else if (backLensHint) put("lens", "back")
+                    detectedFilter?.let { put("filter", it) }
+                    cameraFlash?.let { put("flash", it) }
+                    cameraZoom?.let { put("zoom", it.toDouble()) }
+                    cameraExposure?.let { put("exposure", it) }
+                    cameraTimer?.let { put("timer_seconds", it) }
                 }, if (openOnly) "Camera khol diya." else "Photo le li.")
+            }
+            if (hasCameraSetting && (lower.contains("camera") || detectedFilter != null || cameraZoom != null || cameraFlash != null || cameraExposure != null)) {
+                return tool("camera_control", JSONObject().apply {
+                    put("action", if (cameraTimer != null) "take_photo" else "configure")
+                    if (selfie) put("lens", "front") else if (backLensHint) put("lens", "back")
+                    detectedFilter?.let { put("filter", it) }
+                    cameraFlash?.let { put("flash", it) }
+                    cameraZoom?.let { put("zoom", it.toDouble()) }
+                    cameraExposure?.let { put("exposure", it) }
+                    cameraTimer?.let { put("timer_seconds", it) }
+                }, "Camera setting update kar di.")
             }
         }
         if (lower.contains("camera") &&
@@ -1376,7 +1454,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         ) {
             return tool("camera_control", JSONObject().apply {
                 put("action", "open")
-                put("lens", if (selfie) "front" else "back")
+                if (selfie) put("lens", "front") else if (backLensHint) put("lens", "back")
             }, "Camera khol diya.")
         }
 
@@ -2322,7 +2400,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Live Public APIs & Web Research: `live_data_lookup(category, query)` for weather/AQI, currency FX, crypto, dictionary, Wikipedia, arXiv, Indian IFSC/Mutual Fund NAV/PIN code, OSV CVEs, npm, Iconify SVG icons, earthquakes, recipes, nutrition, holidays, space news, radio, jokes; `builtin_chrome_search(query)` for instant live web/today-trend answers; `delegate_research_to_chat(query, use_last30days=false)` for deep research or 'chat me search karo' (use_last30days=true ONLY for 30-day queries); `create_new_chat()`, `open_chat_by_name(chat_name)`, `list_recent_chats()`, `open_chat_by_id(chat_id)`, `open_live_chat()`, `open_previous_voice_chat()`, `navigate_app_screen(screen_name)`, `send_message_to_chat(message, target)`, `answer_chat_question(answer, action)`. Check progress via `check_task_status()`, modify running task via `send_task_update(instruction)`, app telemetry via `inspect_app_state()`.\n")
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
-        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'open', lens='front'|'back')` for fast selfie/photo/video capture, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. For 'selfie lo'/'photo lo'/'video record karo' call `camera_control` immediately with the right lens; for 'recording band karo' call `camera_control(action='stop_recording')` and report only the verified result.\n")
+        sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'switch_lens'|'configure'|'status'|'open'|'open_video', lens='front'|'back', filter='none'|'bw'|'sepia'|'vintage'|'warm'|'cool'|'vivid'|'dramatic'|'negative'|'solarize'|'posterize'|'aqua', flash='off'|'on'|'auto'|'torch', zoom=1.0..8.0, exposure=-2..2, timer_seconds=0..10)` for full direct camera control (filters work on all phones via hardware + software ColorMatrix; video safely falls back to silent if Voice mic holds MIC), `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. UNPROMPTED PERSONAL DATA BAN: NEVER call `read_call_logs`, `read_sms_messages`, `read_notifications`, `manage_calendar`, or `get_device_status` unless the user EXPLICITLY asked for them in the current utterance — stay completely silent on TV/news/movies/background speech! For camera requests ('selfie lo', 'black and white photo lo', 'filter lagao', 'zoom 2x', 'flash on', '3 second timer', 'camera switch karo', 'video record karo', 'recording band karo'), call `camera_control` immediately and report only the verified result.\n")
         sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & unsaved numbers in `recipient_name` or `phone_number`), `whatsapp_call` (same direct-number support), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — IMPORTANT: When a song/video is ALREADY playing inside Aura's in-built browser, NEVER open the physical YouTube app on the phone! Keep ALL playback controls (pause, resume, next/change, 10s rewind/forward, Hindi/English/trending/Instagram-type song search) strictly inside the in-built browser. While media is playing, treat 'pause'/'pos'/'post kar do' (without Instagram/WhatsApp/Facebook/story/reel mentioned) as PAUSE media, NEVER ask where to post/share it! FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
         sb.append("- Live Calling Mode Control (only 2 voice modes exist: Normal & Live Calling/Advanced): Switching to Live Calling mode routes tasks cleanly to the selected Chat Agent/calling stack; saying 'normal mode me aaja' returns to Normal Gemini Live automatically. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
         sb.append("- Google Maps (Real App + In-Built Browser) & Gallery: Use `google_maps_navigation(action, target='app'|'browser', query, destination, origin, waypoints, layer, mode, start_now)` for ALL map/place/route/navigation commands. Default to the REAL phone Google Maps app (`target='app'`, or `'browser'` if the user asks for in-built browser / browser me kholo). Do NOT use or mention OpenStreetMap/local maps. Supports `open_app`, `open_browser`, `search_places`, `navigate`/`directions` (with mode=driving/two_wheeler/walking/bicycling/transit and waypoints), `start_navigation`, `add_stop`, `map_layer` (traffic/satellite/terrain/transit/default), `recenter`, `mute_voice`/`unmute_voice`, `status`/`read_eta`/`next_step` (reads live ETA and next turn from Maps app screen), and `stop`. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
@@ -7036,8 +7114,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "camera_control" -> {
                     val action = args.optString("action", "take_photo").trim()
-                    val lens = args.optString("lens", "back").ifBlank { "back" }.trim()
-                    CameraController.control(context, action, lens)
+                    val lens = args.optString("lens", "").trim()
+                    val filter = if (args.has("filter") && !args.isNull("filter")) args.optString("filter", "") else null
+                    val flash = if (args.has("flash") && !args.isNull("flash")) args.optString("flash", "") else null
+                    val zoom = if (args.has("zoom") && !args.isNull("zoom")) args.optDouble("zoom", Double.NaN).takeIf { !it.isNaN() }?.toFloat() else null
+                    val exposure = if (args.has("exposure") && !args.isNull("exposure")) args.optInt("exposure", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE } else null
+                    val timerSeconds = if (args.has("timer_seconds") && !args.isNull("timer_seconds")) args.optInt("timer_seconds", 0) else 0
+                    CameraController.control(
+                        context = context,
+                        actionRaw = action,
+                        lensRaw = lens,
+                        filterRaw = filter,
+                        flashRaw = flash,
+                        zoomRaw = zoom,
+                        exposureRaw = exposure,
+                        timerSecondsRaw = timerSeconds
+                    )
                 }
 
                 "set_flashlight" -> {

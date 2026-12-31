@@ -10,8 +10,8 @@ import kotlin.math.sqrt
 
 /**
  * Pure-Kotlin 20ms frame acoustic pre-filter that:
- * 1) Preserves quiet/whisper-soft human speech down to [VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB] (-62 dB)
- *    with safe soft AGC gain when [softBoostEnabled] is true.
+ * 1) Preserves near-field soft human speech down to [VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB] (-49 dB)
+ *    with safe soft AGC gain when [softBoostEnabled] is true, while rejecting distant TV/room voices.
  * 2) Suppresses non-conversational acoustic bursts: coughing, throat-clearing, desk knocks,
  *    high-frequency hiss, and clipped/harsh non-speech screaming or shouting.
  */
@@ -92,7 +92,7 @@ class NonSpeechAcousticFilter {
         val zcr = zeroCrossings.toFloat() / sampleCount.toFloat()
         val clipRatio = clippedCount.toFloat() / sampleCount.toFloat()
 
-        // Low-level / dead silence check against soft speech floor (-62 dB)
+        // Low-level / dead silence / distant TV rejection against near-field speech floor (-49 dB)
         if (rmsDb < VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) {
             ambientFloorRms = ambientFloorRms * 0.96f + rms * 0.04f
             consecutiveTransientFrames = 0
@@ -154,9 +154,9 @@ class NonSpeechAcousticFilter {
 
         consecutiveTransientFrames = 0
 
-        // Voiced speech-like frames (clear harmonic formants above the soft floor) must NOT be
+        // Voiced speech-like frames (clear harmonic formants above the near-field floor) must NOT be
         // swallowed by the ambient floor even when an earlier noise burst raised the floor.
-        val voicedSpeechLike = harmonicVoicingRatio >= 0.42f && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB
+        val voicedSpeechLike = harmonicVoicingRatio >= 0.48f && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB
 
         // Stationary unvoiced / low-voicing ambient noise adapts the floor cleanly (up & down)
         // on EVERY frame (including speech turns), so steady TV/room/fan hum raises the floor and
@@ -177,9 +177,9 @@ class NonSpeechAcousticFilter {
             )
         }
 
-        // Only genuine voiced speech gets the quiet-speech boost; steady low-voicing background
-        // (TV/music/room hum) stays unamplified so VAD never picks it up.
-        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.42f) {
+        // Only genuine near-field voiced speech gets the quiet-speech boost; steady low-voicing or
+        // distant background (TV/music/room hum) stays unamplified so VAD never picks it up.
+        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.50f && rmsDb >= -48.0f) {
             applySafeSoftSpeechBoost(pcm16k, rms, peakAbs)
         } else {
             pcm16k

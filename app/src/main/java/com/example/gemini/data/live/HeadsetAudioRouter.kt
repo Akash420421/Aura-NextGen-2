@@ -110,6 +110,60 @@ class HeadsetAudioRouter(
     companion object {
         private const val TAG = "HeadsetAudioRouter"
 
+        internal const val DEVICE_BUILTIN_SPEAKER = 2
+        internal const val DEVICE_WIRED_HEADSET = 3
+        internal const val DEVICE_WIRED_HEADPHONES = 4
+        internal const val DEVICE_BLUETOOTH_SCO = 7
+        internal const val DEVICE_BLUETOOTH_A2DP = 8
+        internal const val DEVICE_USB_DEVICE = 11
+        internal const val DEVICE_BUILTIN_MIC = 15
+        internal const val DEVICE_USB_HEADSET = 22
+        internal const val DEVICE_HEARING_AID = 23
+        internal const val DEVICE_BLE_HEADSET = 26
+        internal const val DEVICE_BLE_SPEAKER = 27
+
+        /**
+         * Pure-Kotlin output priority helper (JVM testable).
+         * In MODE_NORMAL + USAGE_MEDIA, Aura never starts SCO; selecting TYPE_BLUETOOTH_SCO
+         * when SCO is inactive routes audio into a dead silent pipe on AirPods/BT earbuds.
+         */
+        internal fun outputPriority(type: Int, scoActive: Boolean): Int? = when (type) {
+            DEVICE_BLUETOOTH_A2DP -> 10
+            DEVICE_BLE_HEADSET -> 12
+            DEVICE_BLE_SPEAKER -> 13
+            DEVICE_HEARING_AID -> 14
+            DEVICE_BLUETOOTH_SCO -> if (scoActive) 15 else null
+            DEVICE_WIRED_HEADSET -> 20
+            DEVICE_WIRED_HEADPHONES -> 22
+            DEVICE_USB_HEADSET -> 24
+            DEVICE_USB_DEVICE -> 26
+            DEVICE_BUILTIN_SPEAKER -> 90
+            else -> null
+        }
+
+        /**
+         * Pure-Kotlin input priority helper (JVM testable).
+         * Excludes unstarted TYPE_BLUETOOTH_SCO so AudioRecord falls back to wired/USB/BLE
+         * headset or crisp built-in mic instead of hanging silently.
+         */
+        internal fun inputPriority(type: Int, scoActive: Boolean): Int? = when (type) {
+            DEVICE_WIRED_HEADSET -> 10
+            DEVICE_USB_HEADSET -> 12
+            DEVICE_USB_DEVICE -> 14
+            DEVICE_BLE_HEADSET -> 16
+            DEVICE_BLUETOOTH_SCO -> if (scoActive) 18 else null
+            DEVICE_BUILTIN_MIC -> 90
+            else -> null
+        }
+
+        internal fun selectPreferredOutputType(types: List<Int>, scoActive: Boolean): Int? =
+            types.mapNotNull { t -> outputPriority(t, scoActive)?.let { t to it } }
+                .minByOrNull { it.second }?.first
+
+        internal fun selectPreferredInputType(types: List<Int>, scoActive: Boolean): Int? =
+            types.mapNotNull { t -> inputPriority(t, scoActive)?.let { t to it } }
+                .minByOrNull { it.second }?.first
+
         /** Human-readable summary of currently connected output/input devices for status replies. */
         fun describeBestRouteSummary(context: Context): String {
             val am = context.applicationContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
@@ -356,33 +410,11 @@ class HeadsetAudioRouter(
         }
     }
 
-    private fun outputPriority(type: Int): Int? = when (type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 10
-        AudioDeviceInfo.TYPE_BLE_HEADSET -> 12
-        AudioDeviceInfo.TYPE_HEARING_AID -> 14
-        AudioDeviceInfo.TYPE_BLUETOOTH_A2DP -> 16
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 20
-        AudioDeviceInfo.TYPE_WIRED_HEADPHONES -> 22
-        AudioDeviceInfo.TYPE_USB_HEADSET -> 24
-        AudioDeviceInfo.TYPE_USB_DEVICE -> 26
-        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER -> 90
-        else -> null
-    }
-
-    private fun inputPriority(type: Int): Int? = when (type) {
-        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> 10
-        AudioDeviceInfo.TYPE_BLE_HEADSET -> 12
-        AudioDeviceInfo.TYPE_WIRED_HEADSET -> 20
-        AudioDeviceInfo.TYPE_USB_HEADSET -> 24
-        AudioDeviceInfo.TYPE_USB_DEVICE -> 26
-        AudioDeviceInfo.TYPE_BUILTIN_MIC -> 90
-        else -> null
-    }
-
     private fun isBluetoothDeviceType(type: Int): Boolean = when (type) {
         AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
         AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
         AudioDeviceInfo.TYPE_BLE_HEADSET,
+        DEVICE_BLE_SPEAKER,
         AudioDeviceInfo.TYPE_HEARING_AID -> true
         else -> false
     }
@@ -402,13 +434,19 @@ class HeadsetAudioRouter(
             val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             val inputDevices = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
                 .getOrDefault(emptyArray())
+            val scoActive = runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)
 
             val headsetOutputs = outputDevices.filter { isHeadsetType(it.type) }
-            val bestHeadsetOutput = headsetOutputs.minByOrNull { outputPriority(it.type) ?: 100 }
+            val bestHeadsetOutput = headsetOutputs
+                .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                .minByOrNull { it.second }?.first
             val bestOutput = bestHeadsetOutput
                 ?: outputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                    .minByOrNull { outputPriority(it.type) ?: 100 }
-                ?: outputDevices.minByOrNull { outputPriority(it.type) ?: 100 }
+                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
+                ?: outputDevices
+                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
 
             var hasBtHeadset = false
             var hasWiredHeadset = false
@@ -444,10 +482,15 @@ class HeadsetAudioRouter(
             } else {
                 emptyList()
             }
-            val bestInput = compatibleInputs.minByOrNull { inputPriority(it.type) ?: 100 }
+            val bestInput = compatibleInputs
+                .mapNotNull { dev -> inputPriority(dev.type, scoActive)?.let { dev to it } }
+                .minByOrNull { it.second }?.first
                 ?: inputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
-                    .minByOrNull { inputPriority(it.type) ?: 100 }
-                ?: inputDevices.minByOrNull { inputPriority(it.type) ?: 100 }
+                    .mapNotNull { dev -> inputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
+                ?: inputDevices
+                    .mapNotNull { dev -> inputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
 
             preferredOutputDevice = bestOutput
             preferredInputDevice = bestInput

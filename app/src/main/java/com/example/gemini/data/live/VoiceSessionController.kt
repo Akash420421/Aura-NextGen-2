@@ -595,8 +595,8 @@ class VoiceSessionController(
 
     private fun applyPreferredAudioDevices() {
         val router = headsetRouter ?: return
-        router.getPreferredOutputDevice()?.let { audioPlayer?.setPreferredDevice(it) }
-        router.getPreferredInputDevice()?.let { audioRecorder?.setPreferredDevice(it) }
+        audioPlayer?.setPreferredDevice(router.getPreferredOutputDevice())
+        audioRecorder?.setPreferredDevice(router.getPreferredInputDevice())
     }
 
     private fun handleSocketConnecting() {

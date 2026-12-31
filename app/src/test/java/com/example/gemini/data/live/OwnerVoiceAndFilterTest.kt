@@ -117,11 +117,16 @@ class OwnerVoiceAndFilterTest {
     fun `acoustic filter captures very soft speech with gain boost while dropping cough and scream clipping`() {
         val filter = NonSpeechAcousticFilter()
 
-        // ~ -58 dB soft close-mic harmonic speech must pass and receive non-clipping soft boost
-        val softFrame = softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 3)
+        // ~ -60 dB distant TV/background speech must be rejected below the -49dB near-field floor
+        val distantTvFrame = softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 3)
+        val distantTvRes = filter.analyzeFrame(distantTvFrame, softBoostEnabled = true)
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT, distantTvRes.verdict)
+
+        // ~ -44 dB near-field soft close-mic harmonic speech must pass and receive non-clipping soft boost
+        val softFrame = softHarmonicSpeechFrame(amp = 0.014f, frameIdx = 3)
         val softRes = filter.analyzeFrame(softFrame, softBoostEnabled = true)
         assertEquals(NonSpeechAcousticFilter.FrameVerdict.SPEECH_CANDIDATE, softRes.verdict)
-        assertTrue("Soft speech rmsDb should pass above -62dB floor (was ${softRes.rmsDb})", softRes.rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB)
+        assertTrue("Soft speech rmsDb should pass above -49dB floor (was ${softRes.rmsDb})", softRes.rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB)
         // Boosted buffer should have higher RMS than raw softFrame
         val rawRms = softRes.rms
         var boostedSumSq = 0.0
@@ -193,11 +198,11 @@ class OwnerVoiceAndFilterTest {
         }
         assertEquals(0, ws.chunks.size)
 
-        // 2. Non-owner soft speech (~500ms) -> rejected after 320ms early check, zero bytes streamed
+        // 2. Non-owner near-field speech (~500ms, ~ -43dB) -> rejected after 320ms early check, zero bytes streamed
         currentIsOwner = false
         repeat(25) { idx ->
             now += 20L
-            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.004f, frameIdx = idx), 0.3f, AudioFrequencyData()))
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.016f, frameIdx = idx), 0.3f, AudioFrequencyData()))
         }
         assertEquals("Stranger voice must never stream to Gemini", 0, ws.chunks.size)
         assertTrue(controller.wasLastTurnRejectedBySpeakerGate())
@@ -208,11 +213,11 @@ class OwnerVoiceAndFilterTest {
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
 
-        // 3. Soft owner speech (~440ms, amp=0.0024 -> ~ -55dB): verifies owner cleanly, grants 20s lease, flushes audio, NEVER calls manual activityStart/End
+        // 3. Near-field soft owner speech (~440ms, amp=0.014 -> ~ -44dB): verifies owner cleanly, flushes audio, NEVER calls manual activityStart/End
         currentIsOwner = true
         repeat(22) { idx ->
             now += 20L
-            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0024f, frameIdx = idx), 0.25f, AudioFrequencyData()))
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.014f, frameIdx = idx), 0.25f, AudioFrequencyData()))
         }
         assertFalse(controller.wasLastTurnRejectedBySpeakerGate())
         assertTrue("Verified soft owner speech should stream frames", ws.chunks.isNotEmpty())
@@ -228,7 +233,7 @@ class OwnerVoiceAndFilterTest {
         currentIsOwner = false
         repeat(42) { idx ->
             now += 20L
-            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.0024f, frameIdx = 80 + idx), 0.25f, AudioFrequencyData()))
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(softHarmonicSpeechFrame(amp = 0.016f, frameIdx = 80 + idx), 0.25f, AudioFrequencyData()))
         }
         assertEquals("Per-utterance verification must reject non-owner on next utterance", chunksBeforeSecondUtterance, ws.chunks.size)
         assertTrue(controller.wasLastTurnRejectedBySpeakerGate())

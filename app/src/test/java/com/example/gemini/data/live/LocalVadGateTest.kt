@@ -165,10 +165,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 7 frames = 140ms (>= 120ms NORMAL hold, < 180ms STRONG hold)
+        // 11 frames = 220ms (>= 200ms NORMAL hold, < 260ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(7) { idx ->
+        repeat(11) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true
@@ -189,13 +189,13 @@ class LocalVadGateTest {
             sensitivityLevel = 0.72f
         }
         val started = mutableListOf<VadGateEvent.SpeechStarted>()
-        // 3 speech frames -> 1 brief dip -> 4 speech frames (Hello / two-syllable word)
-        repeat(3) { idx ->
+        // 6 speech frames -> 1 brief dip -> 5 speech frames (220ms >= 200ms MIN_SPEECH_MS_TO_START_TURN)
+        repeat(6) { idx ->
             started.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         started.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
-        repeat(4) { idx ->
-            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 4 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        repeat(5) { idx ->
+            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 7 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         assertEquals(1, started.size)
     }

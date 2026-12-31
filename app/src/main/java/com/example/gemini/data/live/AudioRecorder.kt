@@ -147,7 +147,6 @@ class AudioRecorder(
     /** Routes capture to headset/BT mic or built-in mic and keeps it across auto-recovery. */
     fun setPreferredDevice(device: AudioDeviceInfo?) {
         preferredDevice = device
-        if (device == null) return
         val rec = audioRecord ?: return
         runCatching {
             if (rec.state == AudioRecord.STATE_INITIALIZED) rec.setPreferredDevice(device)

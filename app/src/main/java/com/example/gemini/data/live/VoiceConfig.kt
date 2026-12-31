@@ -51,9 +51,9 @@ object VoiceConfig {
     const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
 
     // --- Local VAD & Ambient Noise Gating ---
-    const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.60f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
-    const val MIN_SPEECH_MS_TO_START_TURN = 120L
+    const val MIN_SPEECH_MS_TO_START_TURN = 200L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
     // Sustained speech needed before interrupting; adaptive loudspeaker path uses 220ms
@@ -72,7 +72,7 @@ object VoiceConfig {
     const val ASSISTANT_ECHO_GUARD_PROB_BONUS = 0.12f
     const val ASSISTANT_ECHO_GUARD_MARGIN_DB = 3.0f
     const val END_OF_SPEECH_SILENCE_MS = 500L
-    const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 4.5f
+    const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 7.0f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
     const val MAX_NOISE_FLOOR_DB = -22.0f
@@ -92,8 +92,8 @@ object VoiceConfig {
     // Last-resort closure so persistent misclassified noise can never hold a turn open until
     // the 25s state watchdog fires and drops the utterance.
     const val MAX_ACTIVE_TURN_DURATION_MS = 12_000L
-    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -55.0f
-    const val SOFT_SPEECH_ABS_FLOOR_DB = -62.0f
+    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -49.0f
+    const val SOFT_SPEECH_ABS_FLOOR_DB = -49.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
     const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L
 
@@ -115,8 +115,8 @@ object VoiceConfig {
     const val LIVE_REPLY_DISCARD_MS = 1800L
 
     // --- Continuous Streaming Fast Pickup / Close ---
-    const val CONTINUOUS_ONSET_FRAMES_NORMAL = 3
-    const val CONTINUOUS_ONSET_FRAMES_STRONG = 5
+    const val CONTINUOUS_ONSET_FRAMES_NORMAL = 6
+    const val CONTINUOUS_ONSET_FRAMES_STRONG = 9
     const val CONTINUOUS_SILENCE_CLOSE_FRAMES = 25 // 500ms at 20ms/frame
 
     // --- Optional Speaker Verification Gate (Per-Utterance Reset) ---

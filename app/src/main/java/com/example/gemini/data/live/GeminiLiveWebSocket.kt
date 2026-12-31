@@ -73,6 +73,7 @@ class GeminiLiveWebSocket(
     private val isConnectingSocket = AtomicBoolean(false)
     private val wsQueueDropThresholdBytes = 1_500_000L
     @Volatile private var setupCompatTier: Int = 0
+    @Volatile private var modelFallbackAttempted: Boolean = false
     @Volatile private var consecutiveReconnects: Int = 0
     private val hasCompletedInitialSetup = AtomicBoolean(false)
     @Volatile private var pendingVoiceSwitchDirective: String? = null
@@ -125,6 +126,7 @@ class GeminiLiveWebSocket(
         reconnectJob = null
         hasCompletedInitialSetup.set(false)
         setupCompatTier = 0
+        modelFallbackAttempted = false
         consecutiveReconnects = 0
         isConnectingSocket.set(false)
         isManuallyStopped.set(false)
@@ -227,26 +229,36 @@ class GeminiLiveWebSocket(
                         return
                     }
 
-                    if (code == 1008) {
+                    if (code == 1007 || code == 1008) {
                         val isModelError = reason.contains("BidiGenerateContent", ignoreCase = true) ||
                                            reason.contains("not found", ignoreCase = true) ||
                                            reason.contains("not supported", ignoreCase = true)
-                        if (isModelError && activeModel != GeminiConstants.MODEL_3_8_LIVE) {
-                            Log.w(TAG, "Model $activeModel rejected ($reason). Falling back to ${GeminiConstants.MODEL_3_8_LIVE}")
-                            activeModel = GeminiConstants.MODEL_3_8_LIVE
-                            listener.onConnectionStateChanged("RECONNECTING...")
-                            scheduleReconnect()
-                            return
+                        if (isModelError && !modelFallbackAttempted) {
+                            val fallbackModel = if (activeModel != GeminiConstants.MODEL_3_8_LIVE) {
+                                GeminiConstants.MODEL_3_8_LIVE
+                            } else {
+                                GeminiConstants.MODEL_3_1_FLASH
+                            }
+                            if (fallbackModel != activeModel) {
+                                modelFallbackAttempted = true
+                                Log.w(TAG, "Model $activeModel rejected ($code: $reason). Falling back to $fallbackModel")
+                                VoiceDiagnostics.logVoice('W', "ws_model_fallback code=$code from=$activeModel to=$fallbackModel reason=${reason.take(120)}")
+                                activeModel = fallbackModel
+                                listener.onConnectionStateChanged(reconnectStatusLabel(code))
+                                scheduleReconnect()
+                                return
+                            }
                         }
                         if (setupCompatTier < 3 && !isApiKeyError) {
                             setupCompatTier++
-                            Log.w(TAG, "Setup closed with 1008 ($reason); degrading to setupCompatTier=$setupCompatTier and reconnecting.")
-                            listener.onConnectionStateChanged("RECONNECTING...")
+                            Log.w(TAG, "Closed with $code ($reason); degrading to setupCompatTier=$setupCompatTier and reconnecting.")
+                            VoiceDiagnostics.logVoice('W', "ws_tier_degrade code=$code nextTier=$setupCompatTier reason=${reason.take(120)}")
+                            listener.onConnectionStateChanged(reconnectStatusLabel(code))
                             scheduleReconnect()
                             return
                         }
                         if (!isManuallyStopped.get()) {
-                            Log.w(TAG, "Gemini setup 1008 ($reason); retrying connection...")
+                            Log.w(TAG, "Gemini setup $code ($reason); retrying connection...")
                             listener.onConnectionStateChanged(reconnectStatusLabel(code))
                             scheduleReconnect()
                         } else {
@@ -378,7 +390,7 @@ class GeminiLiveWebSocket(
                         }
                     })
                 })
-                if (tier <= 1) {
+                if (tier == 0) {
                     put("context_window_compression", JSONObject().apply {
                         put("trigger_tokens", 65536)
                         put("sliding_window", JSONObject().apply {
@@ -1102,24 +1114,52 @@ class GeminiLiveWebSocket(
                 })
             })
 
-            // 12b. camera_control (fast direct photo/selfie & video recording)
+            // 12b. camera_control (full voice Camera2 control: photo/selfie, filters, flash, zoom, exposure, timer, video)
             put(JSONObject().apply {
                 put("name", "camera_control")
-                put("description", "Fast direct camera control using Camera2/MediaRecorder (no manual shutter needed). For 'selfie lo', 'photo lo', 'photo kheencho' use action='take_photo' with lens='front'/'back'; for 'video record karo' use action='record_video'; for 'recording band karo' use action='stop_recording'. action='open' only opens the camera app. Reports verified saved path/result.")
+                put("description", "Full direct camera control using Camera2/MediaRecorder with persisted lens, filter, flash, zoom, exposure, and timer (works even without manual shutter tap). Supports take_photo, record_video (mic-busy safe), stop_recording, switch_lens, configure (set filter/flash/zoom/exposure for next shot), status, open, and open_video. Filters work on all devices via hardware Camera2 + software ColorMatrix fallback. Reports verified saved path and applied settings.")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("action", JSONObject().apply {
                             put("type", "STRING")
                             put("enum", JSONArray().apply {
-                                put("take_photo"); put("record_video"); put("stop_recording"); put("open")
+                                put("take_photo"); put("record_video"); put("stop_recording")
+                                put("switch_lens"); put("configure"); put("status")
+                                put("open"); put("open_video")
                             })
-                            put("description", "take_photo = capture photo/selfie now; record_video = start recording; stop_recording = stop and save; open = open camera app.")
+                            put("description", "take_photo = capture photo/selfie now; record_video = start recording; stop_recording = stop and save; switch_lens = flip front/back; configure = save filter/flash/zoom/exposure settings; status = inspect active camera settings; open/open_video = open system camera app.")
                         })
                         put("lens", JSONObject().apply {
                             put("type", "STRING")
                             put("enum", JSONArray().apply { put("front"); put("back") })
-                            put("description", "front for selfie, back for regular photo/video (default back).")
+                            put("description", "front for selfie, back for regular photo/video.")
+                        })
+                        put("filter", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply {
+                                put("none"); put("bw"); put("sepia"); put("vintage")
+                                put("warm"); put("cool"); put("vivid"); put("dramatic")
+                                put("negative"); put("solarize"); put("posterize"); put("aqua")
+                            })
+                            put("description", "Color filter applied to photo (use 'none' to clear filter).")
+                        })
+                        put("flash", JSONObject().apply {
+                            put("type", "STRING")
+                            put("enum", JSONArray().apply { put("off"); put("on"); put("auto"); put("torch") })
+                            put("description", "Flash/torch mode for camera capture or video.")
+                        })
+                        put("zoom", JSONObject().apply {
+                            put("type", "NUMBER")
+                            put("description", "Digital zoom ratio between 1.0 and 8.0.")
+                        })
+                        put("exposure", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Exposure compensation EV step from -2 (darker) to +2 (brighter).")
+                        })
+                        put("timer_seconds", JSONObject().apply {
+                            put("type", "INTEGER")
+                            put("description", "Countdown timer delay in seconds (0 to 10) before photo or video capture.")
                         })
                     })
                     put("required", JSONArray().put("action"))
@@ -3570,7 +3610,7 @@ class GeminiLiveWebSocket(
     private fun reconnectStatusLabel(closeCode: Int): String {
         val nextAttempt = consecutiveReconnects + 1
         return if (nextAttempt >= 2 && closeCode != 0 && closeCode != 1000) {
-            "RECONNECTING ($closeCode #$nextAttempt)..."
+            "RECONNECTING ($closeCode)..."
         } else {
             "RECONNECTING..."
         }
