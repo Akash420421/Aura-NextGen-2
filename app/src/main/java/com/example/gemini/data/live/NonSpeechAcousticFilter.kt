@@ -133,9 +133,10 @@ class NonSpeechAcousticFilter {
             )
         }
 
-        // 2. Unvoiced cough / throat-clear / knock burst check
+        // 2. Unvoiced cough / throat-clear / knock / broadband hiss burst check
         val isBroadbandUnvoicedNoise =
-            (zcr > 0.34f && harmonicVoicingRatio < 0.38f) ||
+            (zcr > 0.42f) ||
+                (zcr > 0.34f && harmonicVoicingRatio < 0.38f) ||
                 (highNoiseEnergy > (lowEnergy + midEnergy) * 1.45 && harmonicVoicingRatio < 0.40f) ||
                 (peakAbs > 0.45f && harmonicVoicingRatio < 0.24f && zcr > 0.22f)
 

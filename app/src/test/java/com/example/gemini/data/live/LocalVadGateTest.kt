@@ -279,7 +279,8 @@ class LocalVadGateTest {
         val gate = LocalVadGate(fakeEngine, clockMs = { 1000L })
         val events = mutableListOf<VadGateEvent>()
         var lastDecision: VadFrameDecision? = null
-        val framesToReachMaxTurn = (VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS / VoiceConfig.FRAME_DURATION_MS).toInt() + 6
+        val onsetFrames = (VoiceConfig.MIN_SPEECH_MS_TO_START_TURN / VoiceConfig.FRAME_DURATION_MS).toInt()
+        val framesToReachMaxTurn = (VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS / VoiceConfig.FRAME_DURATION_MS).toInt() + onsetFrames
         repeat(framesToReachMaxTurn) { idx ->
             lastDecision = gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = idx), isAssistantSpeaking = false)
             events.addAll(lastDecision!!.events)
