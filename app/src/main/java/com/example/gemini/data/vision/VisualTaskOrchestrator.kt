@@ -2885,9 +2885,33 @@ class VisualTaskOrchestrator(
         }
         val queryLower = effectiveTarget.lowercase(Locale.ROOT).trim()
         val queryTokens = queryLower.split(Regex("\\s+")).filter { it.length >= 2 }
+        val isDirectPhoneTarget = effectiveTarget.trim().let { raw ->
+            val d = raw.filter { it.isDigit() }
+            d.length in 7..15 && raw.all { it.isDigit() || it in "+-() ." }
+        }
+        val directPhoneDigits = if (isDirectPhoneTarget) {
+            com.example.gemini.data.automation.AuraContactsManager
+                .normalizePhoneDigitsForDeepLink(effectiveTarget)
+                .takeIf { it.isNotBlank() }
+        } else null
+        val phoneSearchDigits = directPhoneDigits?.let {
+            if (it.length == 12 && it.startsWith("91")) it.substring(2) else it
+        }
+        val searchText = phoneSearchDigits ?: effectiveTarget
+        fun labelMatchesPhone(label: String, targetDigits: String): Boolean {
+            val digits = label.filter { it.isDigit() }
+            return digits.length >= 7 && (digits.contains(targetDigits) || targetDigits.contains(digits))
+        }
+        fun labelMatchesTarget(label: String): Boolean {
+            if (phoneSearchDigits != null) return labelMatchesPhone(label, phoneSearchDigits)
+            val lbl = label.lowercase(Locale.ROOT)
+            return lbl.equals(queryLower, ignoreCase = true) ||
+                lbl.contains(queryLower) ||
+                (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
+        }
         val allowSelfTarget = WhatsAppChatVerifier.isSelfReference(recipientName) ||
             WhatsAppChatVerifier.isSelfReference(effectiveTarget)
-        val expectedPhoneDigits = if (!isPronoun && !allowSelfTarget) {
+        val expectedPhoneDigits = directPhoneDigits ?: if (!isPronoun && !allowSelfTarget) {
             runCatching {
                 val matches = com.example.gemini.data.automation.ContactCaller.findMatches(context, effectiveTarget)
                 if (matches.size == 1) {
@@ -2910,15 +2934,17 @@ class VisualTaskOrchestrator(
         val currentChatMatches = initiallyInComposer && (!activeHeaderIsSelf || allowSelfTarget) && (
             isPronoun ||
                 preferOpenThread ||
-                (!activeOpenTitle.isNullOrBlank() && queryTokens.isNotEmpty() &&
-                    queryTokens.all { activeOpenTitle.lowercase(Locale.ROOT).contains(it) }) ||
+                (!activeOpenTitle.isNullOrBlank() && (
+                    if (phoneSearchDigits != null) {
+                        labelMatchesPhone(activeOpenTitle, phoneSearchDigits)
+                    } else {
+                        queryTokens.isNotEmpty() && queryTokens.all { activeOpenTitle.lowercase(Locale.ROOT).contains(it) }
+                    }
+                )) ||
                 initialElems.any { el ->
                     el.bounds.top in 40..280 &&
                         !el.isEditable &&
-                        el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                            lbl.equals(queryLower, ignoreCase = true) ||
-                                (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
-                        }
+                        labelMatchesTarget(el.primaryLabel)
                 }
             )
 
@@ -2940,11 +2966,7 @@ class VisualTaskOrchestrator(
                     (el.viewId.contains("conversations_row_contact_name", true) ||
                         el.viewId.contains("contactpicker_row_name", true) ||
                         (!el.viewId.contains("last_message", true) && !el.viewId.contains("single_msg", true))) &&
-                    el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                        lbl.isNotBlank() && (lbl.equals(queryLower, true) ||
-                            lbl.contains(queryLower) ||
-                            (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) }))
-                    }
+                    el.primaryLabel.isNotBlank() && labelMatchesTarget(el.primaryLabel)
             }
 
             if (!initiallyInComposer && visibleMatchRow != null) {
@@ -2989,11 +3011,7 @@ class VisualTaskOrchestrator(
                         (allowSelfTarget || !WhatsAppChatVerifier.isSelfChatRowLabel(el.primaryLabel)) &&
                         (el.viewId.contains("conversations_row_contact_name", true) ||
                             el.viewId.contains("contactpicker_row_name", true)) &&
-                        el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                            lbl.equals(queryLower, true) ||
-                                lbl.contains(queryLower) ||
-                                (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
-                        }
+                        labelMatchesTarget(el.primaryLabel)
                 }
                 if (visibleMatchRow != null) {
                     val screenW = realDisplayMetrics(service).widthPixels.toFloat().coerceAtLeast(1f)
@@ -3057,9 +3075,9 @@ class VisualTaskOrchestrator(
                         )
                     }
 
-                    // Step 2: Inject ONLY target name into verified Search field & verify typed query
+                    // Step 2: Inject ONLY target name (or normalized digits for an unsaved phone number) into verified Search field
                     var searchTypeRes = handleType(
-                        text = effectiveTarget,
+                        text = searchText,
                         targetInputName = "Search",
                         submit = false,
                         clearExisting = true
@@ -3067,7 +3085,7 @@ class VisualTaskOrchestrator(
                     if (!searchTypeRes.success) {
                         delay(250L)
                         searchTypeRes = handleType(
-                            text = effectiveTarget,
+                            text = searchText,
                             targetInputName = "Ask Meta AI or Search",
                             submit = false,
                             clearExisting = true
@@ -3124,15 +3142,11 @@ class VisualTaskOrchestrator(
                         candidateRow = strictNamedRows.firstOrNull {
                             it.primaryLabel.equals(effectiveTarget, ignoreCase = true)
                         } ?: strictNamedRows.firstOrNull { el ->
-                            el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                                lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
-                            }
+                            labelMatchesTarget(el.primaryLabel)
                         } ?: nonAvatarCandidates.firstOrNull { el ->
                             !el.viewId.contains("last_message", ignoreCase = true) &&
                             !el.viewId.contains("single_msg", ignoreCase = true) &&
-                            el.primaryLabel.lowercase(Locale.ROOT).let { lbl ->
-                                lbl.contains(queryLower) || (queryTokens.isNotEmpty() && queryTokens.all { lbl.contains(it) })
-                            }
+                            labelMatchesTarget(el.primaryLabel)
                         }
                         if (candidateRow != null) break
                     }

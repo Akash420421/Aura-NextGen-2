@@ -151,18 +151,65 @@ class BargeInPolicy(
 ) {
     private val bufferedBargeInFrames = mutableListOf<ByteArray>()
     private var pendingStartedAtMs: Long = 0L
+    private var pendingEffectiveMs: Long = 0L
+    private var pendingDipFrames: Int = 0
+    private val bargeEvidence = SpeechEvidence()
+    private var echoCouplingRatio: Double = VoiceConfig.ECHO_COUPLING_INITIAL
 
     fun reset() {
         bufferedBargeInFrames.clear()
         pendingStartedAtMs = 0L
+        pendingEffectiveMs = 0L
+        pendingDipFrames = 0
+        bargeEvidence.clear()
+    }
+
+    fun resetEchoModel() {
+        echoCouplingRatio = VoiceConfig.ECHO_COUPLING_INITIAL
+        bargeEvidence.clear()
+    }
+
+    fun currentEchoCouplingRatio(): Double = echoCouplingRatio
+
+    private fun learnEchoCoupling(micRms: Double, speakerRms: Double) {
+        if (speakerRms > 900.0 && micRms < speakerRms * 0.60) {
+            val observed = (micRms / speakerRms).coerceIn(VoiceConfig.ECHO_COUPLING_MIN, VoiceConfig.ECHO_COUPLING_MAX)
+            echoCouplingRatio = echoCouplingRatio * 0.94 + observed * 0.06
+        }
     }
 
     fun evaluateFrameWhileSpeaking(
         inPendingState: Boolean,
         frame: ByteArray,
         decision: VadFrameDecision,
-        nowMs: Long
+        nowMs: Long,
+        adaptiveEcho: AdaptiveEchoFrame? = null
     ): BargeInAction {
+        val adaptive = adaptiveEcho?.takeIf { !it.externalHeadset && it.speakerRms > 0.0 }
+        val adaptiveVoice = if (adaptive != null) {
+            AdaptiveBargeIn.detectAdaptiveBargeIn(
+                micRms = adaptive.micRms,
+                micZcr = adaptive.micZcr,
+                speakerRms = adaptive.speakerRms,
+                echoCouplingRatio = echoCouplingRatio,
+                externalHeadsetActive = false
+            )
+        } else true
+        if (adaptive != null && !adaptiveVoice) {
+            learnEchoCoupling(adaptive.micRms, adaptive.speakerRms)
+        }
+        val effectiveSpeech = if (adaptive != null) decision.isFrameSpeech && adaptiveVoice else decision.isFrameSpeech
+        val evidenceAccepted = if (adaptive != null && !inPendingState) {
+            bargeEvidence.accept(effectiveSpeech, adaptive.protectedLaunch)
+        } else true
+
+        val speakerLock = speakerGate.isEnabled && speakerGate.isEnrolled
+        val confirmRequiredMs = when {
+            speakerLock -> max(VoiceConfig.BARGE_IN_CONFIRM_SPEAKER_LOCK_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
+            adaptive != null -> VoiceConfig.BARGE_IN_CONFIRM_ADAPTIVE_MS
+            else -> max(VoiceConfig.BARGE_IN_CONFIRM_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
+        }
+
         if (!inPendingState) {
             // Class A: non-speech or tiny transient impulse (< threshold) -> ignore cleanly
             if (!decision.isFrameSpeech && decision.consecutiveSpeechMs == 0L) {
@@ -173,31 +220,42 @@ class BargeInPolicy(
                 return BargeInAction.Ignore
             }
             // Candidate speech detected while assistant talks -> enter Class B pending & gentle duck
-            if (decision.isFrameSpeech && decision.consecutiveSpeechMs >= VoiceConfig.FRAME_DURATION_MS) {
+            if (effectiveSpeech && evidenceAccepted && decision.consecutiveSpeechMs >= VoiceConfig.FRAME_DURATION_MS) {
                 bufferedBargeInFrames.clear()
                 bufferedBargeInFrames.add(frame.copyOf())
                 pendingStartedAtMs = nowMs
+                pendingDipFrames = 0
+                pendingEffectiveMs = if (adaptive != null) {
+                    val evidenceSeedMs = (if (adaptive.protectedLaunch) 10L else 4L) * VoiceConfig.FRAME_DURATION_MS
+                    minOf(evidenceSeedMs, (confirmRequiredMs - VoiceConfig.FRAME_DURATION_MS).coerceAtLeast(VoiceConfig.FRAME_DURATION_MS.toLong()))
+                } else {
+                    0L
+                }
                 return BargeInAction.EnterPendingAndDuck
             }
             return BargeInAction.Ignore
         }
 
         // Currently in SPEAKING_BARGE_IN_PENDING (gently ducked)
-        if (decision.isFrameSpeech) {
+        if (effectiveSpeech) {
             bufferedBargeInFrames.add(frame.copyOf())
+            pendingDipFrames = 0
+            pendingEffectiveMs += VoiceConfig.FRAME_DURATION_MS
+        } else if (adaptive != null) {
+            pendingDipFrames++
+            // Allow at most 1 brief 20ms consonant dip inside pending without discarding progress
+            if (pendingDipFrames > 1) {
+                pendingEffectiveMs = 0L
+            }
         }
 
         val elapsedPendingMs = nowMs - pendingStartedAtMs
-        val sustainedMs = decision.consecutiveSpeechMs
-        val speakerLock = speakerGate.isEnabled && speakerGate.isEnrolled
-        val confirmRequiredMs = if (speakerLock) {
-            max(VoiceConfig.BARGE_IN_CONFIRM_SPEAKER_LOCK_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
-        } else {
-            max(VoiceConfig.BARGE_IN_CONFIRM_MS, VoiceConfig.MIN_SPEECH_MS_TO_BARGE_IN)
-        }
+        // With adaptive echo rejection, only frames that pass the adaptive human-voice detector
+        // count toward confirmation (echo frames must not accumulate).
+        val sustainedMs = if (adaptive != null) pendingEffectiveMs else decision.consecutiveSpeechMs
         val timeoutLimitMs = max(VoiceConfig.BARGE_IN_PENDING_TIMEOUT_MS, confirmRequiredMs + 250L)
 
-        // Class C confirmation threshold reached (240 ms normal / >= 320 ms when x-vector owner lock active)
+        // Class C confirmation threshold reached (240 ms adaptive / 380 ms standard / >= 440 ms owner lock)
         if (sustainedMs >= confirmRequiredMs) {
             val captured = bufferedBargeInFrames.toList()
             val segmentPcm = concatBufferedFrames()
@@ -208,6 +266,9 @@ class BargeInPolicy(
             )
             bufferedBargeInFrames.clear()
             pendingStartedAtMs = 0L
+            pendingEffectiveMs = 0L
+            pendingDipFrames = 0
+            bargeEvidence.clear()
 
             return if (speakerDecision.allowed) {
                 BargeInAction.ConfirmInterrupt(
@@ -227,6 +288,9 @@ class BargeInPolicy(
         if (sustainedMs == 0L || elapsedPendingMs >= timeoutLimitMs) {
             bufferedBargeInFrames.clear()
             pendingStartedAtMs = 0L
+            pendingEffectiveMs = 0L
+            pendingDipFrames = 0
+            bargeEvidence.clear()
             return BargeInAction.RejectPendingAndResume(
                 reason = if (sustainedMs == 0L) "short_sound_stopped_early" else "pending_timeout_${elapsedPendingMs}ms"
             )

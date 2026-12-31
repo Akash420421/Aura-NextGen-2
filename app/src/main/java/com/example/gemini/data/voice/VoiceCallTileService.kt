@@ -23,8 +23,14 @@ class VoiceCallTileService : TileService() {
     @SuppressLint("StartActivityAndCollapseDeprecated")
     override fun onClick() {
         super.onClick()
+        com.example.gemini.data.jarvis.JarvisPreferences.init(this)
         if (AgyVoiceCall.state.value.inCall) {
             AgyVoiceCall.end()
+            showState()
+            return
+        }
+        if (!com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.value) {
+            android.widget.Toast.makeText(this, "Voice Call temporarily paused — use Aura Live Voice", android.widget.Toast.LENGTH_SHORT).show()
             showState()
             return
         }
@@ -43,11 +49,19 @@ class VoiceCallTileService : TileService() {
     }
 
     private fun showState() {
+        com.example.gemini.data.jarvis.JarvisPreferences.init(this)
+        val enabled = com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.value
         val inCall = AgyVoiceCall.state.value.inCall
         qsTile?.apply {
             state = if (inCall) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             label = "Voice call"
-            if (Build.VERSION.SDK_INT >= 29) subtitle = if (inCall) "In call · tap to end" else "Tap to call"
+            if (Build.VERSION.SDK_INT >= 29) {
+                subtitle = when {
+                    inCall -> "In call · tap to end"
+                    !enabled -> "Paused"
+                    else -> "Tap to call"
+                }
+            }
             updateTile()
         }
     }

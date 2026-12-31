@@ -750,6 +750,10 @@ class GeminiLiveWebSocket(
                             put("type", "STRING")
                             put("description", "Name of the contact/chat as spoken by the user (e.g. \"Verma Enterprises\", \"Rahul\", \"+919876543210\", or \"isko\" for currently open chat).")
                         })
+                        put("phone_number", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional raw phone number (with or without +91/spaces) to message directly without saving a contact.")
+                        })
                         put("message", JSONObject().apply {
                             put("type", "STRING")
                             put("description", "The text message content to send (omit or empty if open_only=true).")
@@ -955,13 +959,17 @@ class GeminiLiveWebSocket(
             // 8. whatsapp_call
             put(JSONObject().apply {
                 put("name", "whatsapp_call")
-                put("description", "Initiates a WhatsApp voice call or video call to a contact (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\").")
+                put("description", "Initiates a WhatsApp voice call or video call to a saved contact or an unsaved phone number (e.g. \"WhatsApp call Mom\", \"WhatsApp video call Rahul\", \"WhatsApp call 9876543210\").")
                 put("parameters", JSONObject().apply {
                     put("type", "OBJECT")
                     put("properties", JSONObject().apply {
                         put("recipient_name", JSONObject().apply {
                             put("type", "STRING")
-                            put("description", "Name of the contact to call.")
+                            put("description", "Name of the contact to call, OR a raw phone number like \"9876543210\" / \"+91 98765 43210\" for an unsaved number.")
+                        })
+                        put("phone_number", JSONObject().apply {
+                            put("type", "STRING")
+                            put("description", "Optional raw phone number (with or without +91/spaces) to call directly without saving a contact.")
                         })
                         put("call_type", JSONObject().apply {
                             put("type", "STRING")

@@ -77,6 +77,11 @@ object VoiceCallLauncher {
     /** [VoiceCallLaunchActivity] is in front: starts the call here, or opens the app to start it. */
     fun launch(activity: Activity) {
         val app = activity.applicationContext
+        com.example.gemini.data.jarvis.JarvisPreferences.init(app)
+        if (!com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.value) {
+            Toast.makeText(app, "Voice Call temporarily paused — use Aura Live Voice", Toast.LENGTH_SHORT).show()
+            return
+        }
         AgyVoicePreferences.init(app)
         if (AgyVoiceCall.state.value.active) {
             // a call is on (or its failure is still up): show it

@@ -102,6 +102,7 @@ jobs:
             --tests "com.example.gemini.data.voice.VoiceCallActionPlanTest" \
             --tests "com.example.gemini.data.actions.whatsapp.WhatsAppChatVerifierTest" \
             --tests "com.example.gemini.ui.voice.VisualExplainerAndPocketTest" \
+            --tests "com.example.gemini.data.live.SpeechSilenceAndAdaptiveBargeInTest" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests

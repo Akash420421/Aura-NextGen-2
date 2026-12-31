@@ -188,6 +188,17 @@ object AgyVoiceCall {
             return
         }
         val app = context.applicationContext
+        com.example.gemini.data.jarvis.JarvisPreferences.init(app)
+        if (!com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.value) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    app,
+                    "Voice Call temporarily paused — use Aura Live Voice",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            return
+        }
         AgyVoicePreferences.init(app)
         session?.let { teardown(it) }
         lastStart = title to prepare
@@ -277,6 +288,17 @@ object AgyVoiceCall {
             return
         }
         val app = context.applicationContext
+        com.example.gemini.data.jarvis.JarvisPreferences.init(app)
+        if (!com.example.gemini.data.jarvis.JarvisPreferences.legacyVoiceCallEnabled.value) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    app,
+                    "Voice Call temporarily paused — use Aura Live Voice",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            return
+        }
         AgyVoicePreferences.init(app)
         session?.let { teardown(it) }
         lastStart = null

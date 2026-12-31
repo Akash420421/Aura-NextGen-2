@@ -450,6 +450,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     @Volatile
     private var lastUserUtteranceMs: Long = 0L
     @Volatile
+    private var lastLocalStopAtMs: Long = 0L
+    @Volatile
     private var pendingSnapshotSource: String = ""
     @Volatile
     private var inkEpoch: Long = 0L
@@ -2280,7 +2282,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sb.append("- Website Discovery Handoff: when asked to build a site/app, call `start_new_chat_task(prompt)` prefixed `[WEBSITE DISCOVERY MODE]` and speak one brief confirmation line; if an active Discovery session awaits 'build karo'/'approved', route confirmation to that existing chat without duplicate chats.\n")
         sb.append("- Images & Local Preview: `generate_image(prompt=\"detailed English prompt\", aspect_ratio=\"1:1\"|\"16:9\")`; web preview server via `start_local_preview_server(project_dir, port=3000, open_in_browser=true)` or `open_in_app_browser(\"localhost:3000\")`.\n")
         sb.append("- Device, System & Personal Data (FoneClaw + Phone-MCP): `get_device_status()`, `get_device_health()`, `device_permission_audit()`, `set_volume(action, stream, percentage)`, `set_ringer_mode(mode)`, `set_alarm(...)`, `set_brightness(...)`, `set_flashlight(...)`, `camera_control(action='take_photo'|'record_video'|'stop_recording'|'open', lens='front'|'back')` for fast selfie/photo/video capture, `set_device_setting(setting, enabled, value)`, `system_action(action)`, `read_notifications()`, `manage_notifications(action, query)`, `read_sms_messages(limit, query)`, `read_call_logs(limit, filter)`, `manage_calendar(...)`, `search_device_files(query)`, `open_latest_screenshot()`, `save_voice_contact(name, phone_number, aliases, whatsapp_enabled, direct_call, auto_reply)`, `get_voice_contacts(query)`. For 'selfie lo'/'photo lo'/'video record karo' call `camera_control` immediately with the right lens; for 'recording band karo' call `camera_control(action='stop_recording')` and report only the verified result.\n")
-        sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & numbers), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — IMPORTANT: When a song/video is ALREADY playing inside Aura's in-built browser, NEVER open the physical YouTube app on the phone! Keep ALL playback controls (pause, resume, next/change, 10s rewind/forward, Hindi/English/trending/Instagram-type song search) strictly inside the in-built browser. While media is playing, treat 'pause'/'pos'/'post kar do' (without Instagram/WhatsApp/Facebook/story/reel mentioned) as PAUSE media, NEVER ask where to post/share it! FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
+        sb.append("- Phone, WhatsApp, Telegram & YouTube: `dial_number(phone_number)` / `call_contact(contact_name)` (never type numbers in dialer search); `send_whatsapp_message` (direct `wa.me` / `api.whatsapp.com/send?phone=...` link automatically for saved contacts & unsaved numbers in `recipient_name` or `phone_number`), `whatsapp_call` (same direct-number support), `send_telegram_message` (direct `tg://resolve?phone=...` / `https://t.me/+...` link for saved contacts & numbers), `send_whatsapp_images`, `reply_whatsapp_notification(sender_name, message, action, confirm_suggested_draft)` (also handles latest Instagram/Telegram/SMS DM notifications with RemoteInput!), `delete_last_whatsapp_message(confirm)`, `configure_whatsapp_auto_reply(mode)`; `search_and_play_youtube(query)`, `youtube_action(action, seconds)`, `media_playback_control(action='play'|'pause'|'next'|'previous'|'forward'|'rewind'|'stop'|'skip_ad', seconds)` — IMPORTANT: When a song/video is ALREADY playing inside Aura's in-built browser, NEVER open the physical YouTube app on the phone! Keep ALL playback controls (pause, resume, next/change, 10s rewind/forward, Hindi/English/trending/Instagram-type song search) strictly inside the in-built browser. While media is playing, treat 'pause'/'pos'/'post kar do' (without Instagram/WhatsApp/Facebook/story/reel mentioned) as PAUSE media, NEVER ask where to post/share it! FOR 'gaana change kar', 'dusra gaana laga', 'next/previous song', 'pause/play' EVEN WHEN THE PHONE SCREEN IS OFF/LOCKED, ALWAYS call `media_playback_control(...)` directly (zero ADB/Shizuku/Root). FOR 'ad skip kar', call `browser_media_control(action='skip_ad')` which inspects the DOM first, clicks Skip, and verifies whether the ad ended — ALWAYS speak the exact verified result and NEVER claim an ad was skipped if none was playing!\n")
         sb.append("- Voice Call & Smart Advanced Control: Switching to Smart Advanced mode hands off exclusive mic access to the AgyVoiceCall / Codex calling stack and pauses Gemini Live in the background; saying 'normal mode me aaja' inside the call ends it and automatically resumes Normal Gemini Live. Use `voice_call_control(action=...)` for mute/unmute, Live voice, language, captions, speed preference, speaker/headset routing, ending the session, or opening settings.\n")
         sb.append("- Google Maps (Real App + In-Built Browser) & Gallery: Use `google_maps_navigation(action, target='app'|'browser', query, destination, origin, waypoints, layer, mode, start_now)` for ALL map/place/route/navigation commands. Default to the REAL phone Google Maps app (`target='app'`, or `'browser'` if the user asks for in-built browser / browser me kholo). Do NOT use or mention OpenStreetMap/local maps. Supports `open_app`, `open_browser`, `search_places`, `navigate`/`directions` (with mode=driving/two_wheeler/walking/bicycling/transit and waypoints), `start_navigation`, `add_stop`, `map_layer` (traffic/satellite/terrain/transit/default), `recenter`, `mute_voice`/`unmute_voice`, `status`/`read_eta`/`next_step` (reads live ETA and next turn from Maps app screen), and `stop`. Use `gallery_photos(action='latest'|'search'|'open_gallery', query, screenshots_only, index)` for 'gallery kholo', 'latest photo/screenshot dikhao', or finding a photo by name/album; if media permission is requested, tell the user to allow the popup.\n")
         sb.append("- Inbuilt Send Trigger & Full Assistant Core: After `type_text(..., submit=false)` or when the user says 'send kar do'/'bhej de', NEVER take screenshots to guess Send coordinates — ALWAYS call `trigger_send(expected_text=...)` directly (messaging apps trigger exact Send node first, search/browsers trigger ACTION_IME_ENTER first, and honestly verify input cleared). Saying 'Hey Jarvis' wakes this same Aura Live Voice Mode. For ANY multi-task coding/IDE/GitHub/chat/model/approval/usage/skill/slash/context operation, call `jarvis_tool(tool_name, args_json)` directly (e.g. `jarvis_task_start`, `jarvis_task_list`, `jarvis_task_get`, `jarvis_task_reply`, `jarvis_task_answer`, `jarvis_list_permissions`, `jarvis_resolve_permission`, `jarvis_ide_open_project`, `jarvis_ide_open_file`, `jarvis_ide_search_code`, `jarvis_github_status`, `jarvis_github_clone`, `jarvis_github_create_repo`, `jarvis_get_usage`, `jarvis_list_models`, `jarvis_set_model`, `jarvis_set_effort`, `jarvis_set_thinking`, `jarvis_set_permission_mode`, `jarvis_list_chats`, `jarvis_read_chat`, `jarvis_new_chat`, `jarvis_send_to_chat`, `jarvis_fork_chat`, `jarvis_delete_chat`, `jarvis_get_setting`, `jarvis_set_setting`, `jarvis_skill_list`, `jarvis_slash_save`). Background task events (done/failed/stuck/approval/question) arrive automatically — announce them briefly and ask before risky approvals or deletions. Jarvis manager flow for multi-step work: FIRST create a plan/mind-map via `jarvis_tool('jarvis_mission_set', ...)` (goal, done_when, steps), then execute, then verify (files/tests/reviewer), and clearly say \"Kaam ho gaya\" ONLY after verification (never before; if unverified say what is pending). For cooking/reminder timers use `voice_timer(action='set'|'list'|'cancel', minutes, seconds, label, id, all)`. For AI Teams, missions, role teams, app guide, long-term memory, health check, or switching screens use `aura_workspace_tools(action=...)` or `jarvis_tool`.\n")
@@ -2843,6 +2845,51 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         )
         val normalized = HindiAsrNormalizer.normalize(cleanedRaw, hint)
         if (normalized.isBlank() || HindiAsrNormalizer.isNoiseOrForeignHallucination(normalized, activeLangTag)) return
+
+        // DeepX SpeechSilence parity: while Aura is speaking, a short stop phrase flushes playback
+        // immediately on-device without waiting for Gemini Live round-trip. Duplicate final chunks
+        // are absorbed for a short window and the phrase is not forwarded to the model buffer.
+        val wasAssistantSpeaking = sessionController.isAssistantSpeakingOrPlaying()
+        val stopNowMs = System.currentTimeMillis()
+        val stopCandidate = synchronized(userTurnBufferLock) {
+            ChatContextBridge.mergeVoiceTranscriptChunks(pendingUserTurnBuffer.toString(), normalized)
+        }
+        val lowerForStop = normalized.lowercase(Locale.ROOT)
+        val wantsExplicitStandby = lowerForStop.contains("chup reh") || lowerForStop.contains("chup rahiyo") ||
+            lowerForStop.contains("tujhse nahi bol") || lowerForStop.contains("tujhe nahi kaha") ||
+            lowerForStop.contains("abhi mat bol") || lowerForStop.contains("mat bolo") ||
+            lowerForStop.contains("jab tak tera naam") || lowerForStop.contains("jab tak main na bol")
+        val isStopPhrase = SpeechSilence.matches(normalized) || SpeechSilence.matches(stopCandidate)
+        if (isStopPhrase && !wantsExplicitStandby && !lowerForStop.contains("scroll stop mat") &&
+            (wasAssistantSpeaking || stopNowMs - lastLocalStopAtMs < 1500L)
+        ) {
+            if (wasAssistantSpeaking) {
+                sessionController.localStopSpeaking("speech_silence")
+                if (lowerForStop.contains("ruko") || lowerForStop.contains("stop") ||
+                    lowerForStop.contains("bas karo") || lowerForStop.contains("rok do") ||
+                    lowerForStop.contains("roko") || lowerForStop.contains("band karo") ||
+                    lowerForStop.contains("cancel")
+                ) {
+                    actionExecutor.requestCancel("user_voice_stop")
+                    com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("user_voice_stop")
+                    if (svc != null && svc.isContinuousScrolling) {
+                        svc.stopContinuousScroll("user_voice_stop")
+                    }
+                }
+                synchronized(userTurnBufferLock) {
+                    pendingUserTurnBuffer.setLength(0)
+                    hasPendingUserTurnToCommit = false
+                    lastCommittedUserTurnForFastPath = ""
+                }
+                lastUserUtterance = ""
+                lastUserUtteranceMs = 0L
+                _lastTranscript.value = ""
+                _spokenSentence.value = ""
+                lastLocalStopAtMs = stopNowMs
+                Log.i(TAG, "Local stop-speaking matched; playback flushed instantly.")
+            }
+            return
+        }
 
         if (silentStandbyActive) {
             val now = System.currentTimeMillis()
@@ -5829,6 +5876,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "send_whatsapp_message" -> {
                     val recipient = args.optString("recipient_name", "").trim()
+                        .ifBlank { args.optString("phone_number", "").trim() }
                     val message = args.optString("message", "").trim()
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
                     val argConfirmed = args.optBoolean("confirmed", false)
@@ -6600,6 +6648,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
 
                 "whatsapp_call" -> {
                     val recipient = args.optString("recipient_name", "").trim()
+                        .ifBlank { args.optString("phone_number", "").trim() }
                     val callType = args.optString("call_type", "voice").trim()
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
                     sessionController.flushPlaybackForAction("whatsapp_call")

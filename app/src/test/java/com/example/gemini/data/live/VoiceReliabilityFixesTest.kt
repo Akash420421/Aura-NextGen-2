@@ -166,8 +166,8 @@ class VoiceReliabilityFixesTest {
         assertEquals(0, ws.ends)
         assertEquals(0, ws.chunks.size)
 
-        // Brief 5-frame noise spike (< 320ms) must also emit zero frames
-        repeat(5) { idx ->
+        // Brief 2-frame noise spike (40ms < 60ms MIN_SPEECH_MS_TO_START_TURN) must also emit zero frames
+        repeat(2) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.3f, AudioFrequencyData()))
         }

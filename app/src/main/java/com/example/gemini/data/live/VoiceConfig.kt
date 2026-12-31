@@ -53,12 +53,13 @@ object VoiceConfig {
     // --- Local VAD & Ambient Noise Gating ---
     const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
-    const val MIN_SPEECH_MS_TO_START_TURN = 120L
+    const val MIN_SPEECH_MS_TO_START_TURN = 60L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
-    // Sustained speech needed before interrupting; longer than the old 240/320ms so TV/echo
-    // bursts and accidental "hmm" sounds do not cut Aura off.
+    // Sustained speech needed before interrupting; adaptive loudspeaker path uses DeepX-fast 120ms
+    // (6 frames) after echo-coupling + ZCR + SpeechEvidence gating.
     const val BARGE_IN_CONFIRM_MS = 380L
+    const val BARGE_IN_CONFIRM_ADAPTIVE_MS = 120L
     const val BARGE_IN_CONFIRM_SPEAKER_LOCK_MS = 440L
     // After an interrupt, ignore further barge-in evaluation briefly so the same noise burst
     // or echo cannot re-trigger a second cut-off.
@@ -70,7 +71,7 @@ object VoiceConfig {
     // reject speaker echo / nearby TV bleed reliably.
     const val ASSISTANT_ECHO_GUARD_PROB_BONUS = 0.12f
     const val ASSISTANT_ECHO_GUARD_MARGIN_DB = 3.0f
-    const val END_OF_SPEECH_SILENCE_MS = 750L
+    const val END_OF_SPEECH_SILENCE_MS = 500L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 4.5f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
@@ -98,8 +99,25 @@ object VoiceConfig {
 
     // --- Server Activity Detection Timing ---
     const val SERVER_VAD_PREFIX_PADDING_MS = 300
-    const val SERVER_VAD_SILENCE_DURATION_MS = 700
+    const val SERVER_VAD_SILENCE_DURATION_MS = 550
     const val LOUDSPEAKER_AEDP_MS = 90L
+
+    // --- Adaptive Echo-Aware Barge-In & Launch Guard (DeepX Jarvis parity) ---
+    const val DEFAULT_BARGE_IN_RMS_THRESHOLD = 4800.0
+    const val ADAPTIVE_BARGE_IN_FLOOR_RMS = 1200.0
+    const val ADAPTIVE_ECHO_MARGIN = 2.05
+    const val ADAPTIVE_LOUDSPEAKER_MAX_RMS = 5600.0
+    const val ECHO_COUPLING_INITIAL = 0.18
+    const val ECHO_COUPLING_MIN = 0.06
+    const val ECHO_COUPLING_MAX = 0.55
+    const val LAUNCH_AUDIO_GUARD_MS = 2200L
+    const val LAUNCH_SPEECH_CONFIRM_CLEAR_MS = 450L
+    const val LIVE_REPLY_DISCARD_MS = 1800L
+
+    // --- Continuous Streaming Fast Pickup / Close ---
+    const val CONTINUOUS_ONSET_FRAMES_NORMAL = 3
+    const val CONTINUOUS_ONSET_FRAMES_STRONG = 5
+    const val CONTINUOUS_SILENCE_CLOSE_FRAMES = 25 // 500ms at 20ms/frame
 
     // --- Optional Speaker Verification Gate (Per-Utterance Reset) ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f
