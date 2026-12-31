@@ -104,6 +104,8 @@ jobs:
             --tests "com.example.gemini.ui.voice.VisualExplainerAndPocketTest" \
             --tests "com.example.gemini.data.live.SpeechSilenceAndAdaptiveBargeInTest" \
             --tests "com.example.gemini.ui.home.AuraVoiceGreetingTest" \
+            --tests "com.example.gemini.data.live.CameraControllerAndAudioRouterTest" \
+            --tests "com.example.gemini.data.live.OwnerVoiceAndFilterTest.*acoustic*" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests
