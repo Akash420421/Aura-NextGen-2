@@ -302,7 +302,6 @@ fun AuraVoiceWelcome(
     modifier: Modifier = Modifier
 ) {
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
-    val isDark = com.example.gemini.theme.isAppInDarkTheme()
     val livePhase by com.example.gemini.data.live.AuraLiveVoiceManager.phase.collectAsState()
     val aecUnavailableBanner by com.example.gemini.data.live.AuraLiveVoiceManager.aecUnavailableBanner.collectAsState()
     val voiceBridgeMode by com.example.gemini.data.live.AuraLiveVoiceManager.voiceBridgeMode.collectAsState()
