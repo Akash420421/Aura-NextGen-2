@@ -62,7 +62,7 @@ data class CliAgentPendingRequest(
 )
 
 /**
- * Shared [AgentChatBackend] for Freebuff and Kilo.
+ * Shared [AgentChatBackend] for Freebuff, Kilo, and Goose.
  */
 class CliAgentChatBackend(
     private val application: Application,

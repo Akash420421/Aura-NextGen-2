@@ -404,7 +404,7 @@ fun PickAgentsScreen(
                     Spacer(Modifier.height(topGap))
 
                     Text(
-                        text = stringResource(R.string.pick_agents_eyebrow),
+                        text = "Step 2 of 2 · " + stringResource(R.string.pick_agents_eyebrow),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Normal,
                         fontFamily = FontFamily.SansSerif,
@@ -816,6 +816,7 @@ fun AgentsSettingsPage(
             AgentKind.OPENCODE to "Aura Free",
             AgentKind.FREEBUFF to "Freebuff",
             AgentKind.KILO to "Kilo",
+            AgentKind.GOOSE to "Goose",
             AgentKind.API_KEY to "API key",
             AgentKind.DSH to "API IDE",
             AgentKind.CLAUDE to "Legacy"

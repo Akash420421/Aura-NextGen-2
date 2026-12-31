@@ -398,6 +398,130 @@ func KiloSpec() Spec {
 	}
 }
 
+// GooseSpec configures Goose ACP (`goose`) using the free Codex ChatGPT OAuth login already stored in
+// ~/.codex/auth.json. Tokens/config are synced automatically to ~/.config/goose (no API key needed).
+func GooseSpec() Spec {
+	return Spec{
+		ID:               "goose",
+		DisplayName:      "Goose",
+		AttentionAgent:   attention.Goose,
+		Args:             nil,
+		InitTimeout:      90 * time.Second,
+		SupportsOAuth:    false,
+		AllowAnonymous:   false,
+		PreferFreeModels: true,
+		DefaultFreeModel: gooseDefaultModel,
+		ProviderPresets: []ProviderPreset{
+			{
+				ID:           gooseProviderCodex,
+				Name:         "ChatGPT / Codex Login (Free)",
+				DefaultModel: gooseDefaultModel,
+				Models:       []string{gooseDefaultModel, "gpt-6-luna"},
+				NeedsKey:     false,
+				FreeNote:     "No API key needed — reuses your Codex ChatGPT sign-in (sign in once in Settings → Agents → Codex).",
+			},
+		},
+		LoginHint:   "Goose reuses your Codex ChatGPT login automatically (free, no API key). If not signed in yet, open Codex in Settings → Agents and sign in once.",
+		InstallHint: "Goose ACP binary not found (~/.local/bin/goose).",
+		DefaultModes: []ModeInfo{
+			{ID: "auto", Name: "Auto", Description: "Run tools automatically"},
+			{ID: "approve", Name: "Approve", Description: "Ask before running tools"},
+			{ID: "smart_approve", Name: "Smart Approve", Description: "Ask for risky actions only"},
+			{ID: "chat", Name: "Chat", Description: "Chat without running tools"},
+		},
+		DefaultModels: []ModelInfo{
+			{ID: gooseDefaultModel, DisplayName: "GPT-5.6-Luna (ChatGPT Codex)", Description: "Uses Codex ChatGPT login (free)", Free: true},
+			{ID: "gpt-6-luna", DisplayName: "GPT-6-Luna (ChatGPT Codex)", Description: "Uses Codex ChatGPT login (free)", Free: true},
+		},
+		DefaultBins: func(homeDir, prefix string) []string {
+			out := []string{filepath.Join(homeDir, ".local", "bin", "goose")}
+			if prefix != "" {
+				out = append(out, filepath.Join(prefix, "bin", "goose"))
+			}
+			return out
+		},
+		ExtraEnv: func(homeDir, prefix string) []string {
+			env := []string{"GOOSE_DISABLE_KEYRING=1"}
+			if homeDir != "" {
+				env = append(env,
+					"XDG_CONFIG_HOME="+filepath.Join(homeDir, ".config"),
+					"XDG_DATA_HOME="+filepath.Join(homeDir, ".local", "share"),
+				)
+			}
+			if homeDir == "" || gooseDisabled(homeDir) {
+				return env
+			}
+			model := resolveGooseModel(homeDir, "")
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			_, _ = syncGooseCodexAuth(ctx, homeDir, model, false)
+			cancel()
+			env = append(env, "GOOSE_PROVIDER="+gooseProviderCodex, "GOOSE_MODEL="+model)
+			return env
+		},
+		CheckAuth: func(homeDir string) AuthState {
+			return gooseCodexReadOnlyStatus(homeDir)
+		},
+		StartLogin: func(ctx context.Context, m *Manager, req LoginRequest) AuthState {
+			prov := strings.ToLower(strings.TrimSpace(req.Provider))
+			if prov != "" && prov != gooseProviderCodex && prov != "chatgpt" && prov != "codex" {
+				return AuthState{Success: false, Status: "error", Error: "Goose only uses the free Codex ChatGPT login. Sign in to Codex in Settings → Agents → Codex."}
+			}
+			model := strings.TrimSpace(req.Model)
+			if model == "" {
+				model = resolveGooseModel(m.HomeDir, "")
+			}
+			_ = os.Remove(filepath.Join(gooseDir(m.HomeDir), gooseDisabledFile))
+			st, err := syncGooseCodexAuth(ctx, m.HomeDir, model, false)
+			if err != nil {
+				if st.Error == "" {
+					st.Error = err.Error()
+				}
+				st.Success = false
+				st.SignedIn = false
+				if st.Status == "" {
+					st.Status = "error"
+				}
+				return st
+			}
+			m.Stop()
+			return st
+		},
+		Logout: func(ctx context.Context, m *Manager) error {
+			return clearGooseCodexAuth(m.HomeDir)
+		},
+		ReadConfigModel: func(homeDir string) (string, string) {
+			raw, err := os.ReadFile(filepath.Join(gooseDir(homeDir), "config.yaml"))
+			if err == nil {
+				content := string(raw)
+				prov := readTopLevelYAMLKey(content, "GOOSE_PROVIDER")
+				model := readTopLevelYAMLKey(content, "GOOSE_MODEL")
+				if prov == gooseProviderCodex && model != "" {
+					return prov, model
+				}
+			}
+			if !gooseDisabled(homeDir) {
+				if _, _, err := loadCodexAuth(homeDir); err == nil {
+					return gooseProviderCodex, resolveGooseModel(homeDir, "")
+				}
+			}
+			return "", ""
+		},
+		WriteModel: func(homeDir, modelID string) error {
+			if gooseDisabled(homeDir) {
+				return nil
+			}
+			modelID = strings.TrimSpace(modelID)
+			if modelID == "" {
+				return nil
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			_, err := syncGooseCodexAuth(ctx, homeDir, modelID, false)
+			return err
+		},
+	}
+}
+
 func cleanChildEnv(extra []string, stripKeys ...string) []string {
 	drop := map[string]bool{}
 	for _, k := range stripKeys {

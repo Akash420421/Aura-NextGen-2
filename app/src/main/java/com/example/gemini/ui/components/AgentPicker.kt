@@ -53,6 +53,9 @@ val FreebuffAccent = Color(0xFF16A34A)
 /** Kilo's color across the app. */
 val KiloAccent = Color(0xFFF59E0B)
 
+/** Goose's color across the app. */
+val GooseAccent = Color(0xFF0EA5E9)
+
 
 fun AgentKind.label(): String = when (this) {
     AgentKind.AGY -> "Expert"
@@ -64,6 +67,7 @@ fun AgentKind.label(): String = when (this) {
     AgentKind.API_KEY -> "API key"
     AgentKind.FREEBUFF -> "Freebuff"
     AgentKind.KILO -> "Kilo"
+    AgentKind.GOOSE -> "Goose"
 }
 
 fun AgentKind.accent(): Color = when (this) {
@@ -76,6 +80,7 @@ fun AgentKind.accent(): Color = when (this) {
     AgentKind.API_KEY -> DirectApiAccent
     AgentKind.FREEBUFF -> FreebuffAccent
     AgentKind.KILO -> KiloAccent
+    AgentKind.GOOSE -> GooseAccent
 }
 
 /**

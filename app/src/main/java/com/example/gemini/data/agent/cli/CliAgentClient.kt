@@ -200,7 +200,7 @@ sealed class CliAgentSocketEvent {
 }
 
 /**
- * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `kilo`).
+ * Shared HTTP + WebSocket client for all normalized CLI agents (`freebuff`, `kilo`, `goose`).
  */
 class CliAgentClient(
     val agentId: String,
@@ -441,6 +441,7 @@ class CliAgentClient(
         fun bridgeIdOf(kind: AgentKind): String = when (kind) {
             AgentKind.FREEBUFF -> "freebuff"
             AgentKind.KILO -> "kilo"
+            AgentKind.GOOSE -> "goose"
             else -> kind.name.lowercase()
         }
     }

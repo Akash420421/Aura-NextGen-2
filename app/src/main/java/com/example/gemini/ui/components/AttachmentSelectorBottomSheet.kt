@@ -562,5 +562,6 @@ private fun agentTierIcon(kind: com.example.gemini.domain.model.AgentKind): Imag
     com.example.gemini.domain.model.AgentKind.ZCODE -> AuraIcons.Bolt
     com.example.gemini.domain.model.AgentKind.FREEBUFF -> AuraIcons.Bolt
     com.example.gemini.domain.model.AgentKind.KILO -> AuraIcons.Code
+    com.example.gemini.domain.model.AgentKind.GOOSE -> AuraIcons.Commands
     com.example.gemini.domain.model.AgentKind.API_KEY -> AuraIcons.Key
 }

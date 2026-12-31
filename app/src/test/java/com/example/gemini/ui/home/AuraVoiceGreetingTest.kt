@@ -31,4 +31,40 @@ class AuraVoiceGreetingTest {
         assertEquals("Sir", resolveVoiceDisplayName(null))
         assertEquals("Sir", resolveVoiceDisplayName("   "))
     }
+
+    @Test
+    fun `resolveVoiceToolStatus formats Chrome and browser actions into compact labels`() {
+        assertEquals("Searching web…", resolveVoiceToolStatus("builtin_chrome_search"))
+        assertEquals("Opening Chrome…", resolveVoiceToolStatus("search_in_chrome"))
+        assertEquals("Opening browser…", resolveVoiceToolStatus("open_in_app_browser"))
+        assertEquals("Using browser…", resolveVoiceToolStatus("browser_click"))
+        assertEquals("Browser task…", resolveVoiceToolStatus("delegate_browser_task_to_chat"))
+        assertEquals("2/4 · Opening Chrome…", resolveVoiceToolStatus("search_in_chrome", stepIndex = 1, totalSteps = 4))
+        assertEquals("Working…", resolveVoiceToolStatus("some_very_long_internal_snake_case_tool_name"))
+    }
+
+    @Test
+    fun `computeVoiceActionBarWidths clamps pill strictly within middle slot`() {
+        // vivo V2534 (357dp): 357 - 32 padding - 16 gaps - 136 side slots = 173dp
+        val phone = computeVoiceActionBarWidths(middleAvailableWidthDp = 173f)
+        assertEquals(68f, phone.sideSlotWidthDp, 0.01f)
+        assertEquals(173f, phone.pillMaxWidthDp, 0.01f)
+        assertEquals(112f, phone.pillMinWidthDp, 0.01f)
+        assertEquals(121f, phone.pillMaxTextWidthDp, 0.01f)
+
+        val tablet = computeVoiceActionBarWidths(middleAvailableWidthDp = 360f)
+        assertEquals(220f, tablet.pillMaxWidthDp, 0.01f)
+        assertEquals(112f, tablet.pillMinWidthDp, 0.01f)
+        assertEquals(168f, tablet.pillMaxTextWidthDp, 0.01f)
+
+        val narrow = computeVoiceActionBarWidths(middleAvailableWidthDp = 90f)
+        assertEquals(90f, narrow.pillMaxWidthDp, 0.01f)
+        assertEquals(90f, narrow.pillMinWidthDp, 0.01f)
+        assertEquals(38f, narrow.pillMaxTextWidthDp, 0.01f)
+
+        val zero = computeVoiceActionBarWidths(middleAvailableWidthDp = 0f)
+        assertEquals(0f, zero.pillMaxWidthDp, 0.01f)
+        assertEquals(0f, zero.pillMinWidthDp, 0.01f)
+        assertEquals(24f, zero.pillMaxTextWidthDp, 0.01f)
+    }
 }

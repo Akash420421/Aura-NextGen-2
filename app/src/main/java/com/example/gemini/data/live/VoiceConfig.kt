@@ -56,10 +56,10 @@ object VoiceConfig {
     const val MIN_SPEECH_MS_TO_START_TURN = 120L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
-    // Sustained speech needed before interrupting; adaptive loudspeaker path uses DeepX-fast 120ms
-    // (6 frames) after echo-coupling + ZCR + SpeechEvidence gating.
+    // Sustained speech needed before interrupting; adaptive loudspeaker path uses 220ms
+    // (11 frames total, 7 past entry) to eliminate self-stutter on loud phone speakers.
     const val BARGE_IN_CONFIRM_MS = 380L
-    const val BARGE_IN_CONFIRM_ADAPTIVE_MS = 120L
+    const val BARGE_IN_CONFIRM_ADAPTIVE_MS = 220L
     const val BARGE_IN_CONFIRM_SPEAKER_LOCK_MS = 440L
     // After an interrupt, ignore further barge-in evaluation briefly so the same noise burst
     // or echo cannot re-trigger a second cut-off.
@@ -104,10 +104,10 @@ object VoiceConfig {
 
     // --- Adaptive Echo-Aware Barge-In & Launch Guard (DeepX Jarvis parity) ---
     const val DEFAULT_BARGE_IN_RMS_THRESHOLD = 4800.0
-    const val ADAPTIVE_BARGE_IN_FLOOR_RMS = 1200.0
-    const val ADAPTIVE_ECHO_MARGIN = 2.05
+    const val ADAPTIVE_BARGE_IN_FLOOR_RMS = 1400.0
+    const val ADAPTIVE_ECHO_MARGIN = 2.45
     const val ADAPTIVE_LOUDSPEAKER_MAX_RMS = 5600.0
-    const val ECHO_COUPLING_INITIAL = 0.18
+    const val ECHO_COUPLING_INITIAL = 0.26
     const val ECHO_COUPLING_MIN = 0.06
     const val ECHO_COUPLING_MAX = 0.55
     const val LAUNCH_AUDIO_GUARD_MS = 2200L

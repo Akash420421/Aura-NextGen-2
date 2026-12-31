@@ -95,6 +95,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.PI
@@ -294,6 +295,75 @@ private fun AutoFitVoiceLineText(
 }
 
 @Composable
+private fun AutoFitVoicePillText(
+    text: String,
+    color: Color,
+    maxTextWidth: Dp,
+    maxFontSizeSp: Float,
+    minFontSizeSp: Float,
+    fontWeight: FontWeight = FontWeight.SemiBold,
+    modifier: Modifier = Modifier
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val baseStyle = LocalTextStyle.current
+    val density = LocalDensity.current
+    val availableWidthPx = with(density) { maxTextWidth.roundToPx() }.coerceAtLeast(1)
+
+    val fittedSizeSp = remember(
+        text,
+        availableWidthPx,
+        maxFontSizeSp,
+        minFontSizeSp,
+        fontWeight,
+        baseStyle.fontFamily,
+        density.density,
+        density.fontScale
+    ) {
+        var low = minFontSizeSp
+        var high = maxFontSizeSp
+
+        fun fits(sizeSp: Float): Boolean {
+            val result = textMeasurer.measure(
+                text = text,
+                style = baseStyle.copy(
+                    fontSize = sizeSp.sp,
+                    fontWeight = fontWeight
+                ),
+                maxLines = 1,
+                softWrap = false
+            )
+            return result.size.width <= availableWidthPx && !result.hasVisualOverflow
+        }
+
+        if (fits(high)) {
+            high
+        } else if (!fits(low)) {
+            low
+        } else {
+            repeat(10) {
+                val mid = (low + high) / 2f
+                if (fits(mid)) low = mid else high = mid
+            }
+            low
+        }
+    }
+
+    Text(
+        text = text,
+        style = baseStyle.copy(
+            color = color,
+            fontSize = fittedSizeSp.sp,
+            lineHeight = (fittedSizeSp * 1.15f).sp,
+            fontWeight = fontWeight
+        ),
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier.widthIn(max = maxTextWidth)
+    )
+}
+
+@Composable
 fun AuraVoiceWelcome(
     userName: String? = null,
     isPaused: Boolean = false,
@@ -486,13 +556,13 @@ fun AuraVoiceActions(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp)
+            .padding(horizontal = 16.dp)
             .padding(top = 0.dp, bottom = 16.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.Top
     ) {
         Box(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.width(68.dp),
             contentAlignment = Alignment.Center
         ) {
             VoiceSideAction(
@@ -503,15 +573,26 @@ fun AuraVoiceActions(
             )
         }
 
-        // Offset center pill down slightly so side circular actions sit naturally elevated (~14dp higher)
-        Box(modifier = Modifier.padding(top = 14.dp)) {
+        // Offset center pill down slightly so side circular actions sit naturally elevated (~14dp higher).
+        // Constrain it strictly to the remaining weighted slot so long statuses never squeeze side buttons.
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .padding(top = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val budgets = computeVoiceActionBarWidths(middleAvailableWidthDp = maxWidth.value)
+            val maxPillWidth = budgets.pillMaxWidthDp.dp
+            val minPillWidth = budgets.pillMinWidthDp.dp
+            val maxLabelWidth = budgets.pillMaxTextWidthDp.dp
+
             Surface(
                 shape = centerButtonShape,
                 color = if (isDark) MaterialTheme.colorScheme.surfaceContainer else Color.White,
                 border = if (isDark) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
                 shadowElevation = if (isDark) 0.dp else 3.dp,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 156.dp, minHeight = 56.dp)
+                    .widthIn(min = minPillWidth, max = maxPillWidth)
                     .height(56.dp)
                     .clip(centerButtonShape)
                     .pointerInput(Unit) {
@@ -522,7 +603,7 @@ fun AuraVoiceActions(
                     }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 22.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -530,25 +611,23 @@ fun AuraVoiceActions(
                         imageVector = iconVector,
                         contentDescription = statusLabel,
                         tint = accentColor,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
-                    Text(
+                    Spacer(Modifier.width(6.dp))
+                    AutoFitVoicePillText(
                         text = statusLabel,
                         color = accentColor,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.widthIn(max = 190.dp)
+                        maxTextWidth = maxLabelWidth,
+                        maxFontSizeSp = 15f,
+                        minFontSizeSp = 11.5f,
+                        fontWeight = FontWeight.SemiBold
                     )
                 }
             }
         }
 
         Box(
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.width(68.dp),
             contentAlignment = Alignment.Center
         ) {
             VoiceSideAction(
@@ -684,7 +763,7 @@ private fun VoiceSideAction(
     val isDark = com.example.gemini.theme.isAppInDarkTheme()
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.wrapContentWidth()
+        modifier = Modifier.fillMaxWidth()
     ) {
         Surface(
             onClick = onClick,
@@ -710,7 +789,10 @@ private fun VoiceSideAction(
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
-            textAlign = TextAlign.Center
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth()
         )
     }
 }

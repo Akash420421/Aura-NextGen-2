@@ -174,10 +174,10 @@ class SpeechSilenceAndAdaptiveBargeInTest {
         }
         assertTrue(enteredPending)
 
-        // Include 1 brief consonant dip inside pending; should still confirm at adaptive threshold (120ms)
+        // Include 1 brief consonant dip inside pending; should still confirm at adaptive threshold (220ms)
         var confirmed: BargeInAction.ConfirmInterrupt? = null
         val dipEcho = speechEcho.copy(micRms = 200.0)
-        repeat(6) { idx ->
+        repeat(9) { idx ->
             now += 20L
             val dec = vad.processFrame(frame, isAssistantSpeaking = true)
             val act = policy.evaluateFrameWhileSpeaking(true, frame, dec, now, if (idx == 0) dipEcho else speechEcho)
@@ -227,6 +227,10 @@ class SpeechSilenceAndAdaptiveBargeInTest {
         assertEquals(
             VoiceCommandAction.ENABLE_SMART_ADVANCED_MODE,
             DeterministicVoiceCommand.classify("live calling mode")
+        )
+        assertEquals(
+            VoiceCommandAction.ENABLE_ADVANCED_MODE,
+            DeterministicVoiceCommand.classify("switch to advanced voice mode")
         )
     }
 

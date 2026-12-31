@@ -30,6 +30,7 @@ const (
 	ZCode    = "zcode"
 	Freebuff = "freebuff"
 	Kilo     = "kilo"
+	Goose    = "goose"
 )
 
 // Chat states.

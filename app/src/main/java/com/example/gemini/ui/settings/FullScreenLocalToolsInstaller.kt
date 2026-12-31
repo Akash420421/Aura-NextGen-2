@@ -316,7 +316,7 @@ fun FullScreenLocalToolsInstaller(
             ) {
                 // Header block
                 Text(
-                    text = stringResource(R.string.setup_eyebrow),
+                    text = "Step 1 of 2 · " + stringResource(R.string.setup_eyebrow),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Normal,
                     color = palette.textSecondary

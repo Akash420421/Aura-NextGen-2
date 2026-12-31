@@ -612,6 +612,7 @@ object JarvisController {
         AgentKind.ZCODE -> "ZCode"
         AgentKind.FREEBUFF -> "Freebuff"
         AgentKind.KILO -> "Kilo"
+        AgentKind.GOOSE -> "Goose"
         AgentKind.API_KEY -> "API Key"
         null -> "the agent"
     }
@@ -1624,7 +1625,7 @@ object JarvisController {
                 AgentKind.CODEX -> sendCodex(prompt)
                 AgentKind.DSH -> sendDsh(prompt)
                 AgentKind.ZCODE -> sendZcode(prompt)
-                AgentKind.FREEBUFF, AgentKind.KILO -> error("${agent.name} is not supported in Jarvis yet")
+                AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> error("${agent.name} is not supported in Jarvis yet")
                 AgentKind.API_KEY -> sendDirectApi(prompt)
             }
         } catch (e: Exception) {
@@ -1940,7 +1941,7 @@ object JarvisController {
                 JarvisTasks.zcodeBackendOf(id) != null -> JarvisTasks.zcodeBackendOf(id)!!.selectModel(modelId)
                 else -> vm.zcodeBackend.switchModelOf(id, modelId).getOrThrow()
             }
-            AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(kind)?.selectModel(modelId)
+            AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(kind)?.selectModel(modelId)
             AgentKind.API_KEY -> when {
                 id == JarvisPreferences.currentChatId.value && JarvisPreferences.currentChatAgent.value == AgentKind.API_KEY.name -> jarvisDirectApi.selectModel(modelId)
                 vm.currentConversation.value?.id == id -> vm.directApiBackend.selectModel(modelId)
@@ -1981,7 +1982,7 @@ object JarvisController {
         AgentKind.OPENCODE -> Result.failure(IllegalArgumentException(
             "OpenCode chats have no effort setting in the app. Pick the model with model / jarvis_set_model."))
         AgentKind.API_KEY -> Result.failure(IllegalArgumentException("API Key chats have no separate effort setting."))
-        AgentKind.FREEBUFF, AgentKind.KILO -> Result.failure(IllegalArgumentException("This agent has no separate effort setting."))
+        AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> Result.failure(IllegalArgumentException("This agent has no separate effort setting."))
     }
 
     suspend fun setChatEffort(id: String, kind: AgentKind, level: String?): String? {
@@ -2041,7 +2042,7 @@ object JarvisController {
                 if (chosen !in levels) return "This chat's model supports these levels: ${levels.joinToString()}."
                 b.selectThoughtLevel(chosen)
             }
-            AgentKind.FREEBUFF, AgentKind.KILO -> return "This agent has no separate effort setting."
+            AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> return "This agent has no separate effort setting."
             AgentKind.AGY, AgentKind.OPENCODE, AgentKind.API_KEY -> return effortLevelsFor(kind, null).exceptionOrNull()?.message
         }
         return null
@@ -2068,7 +2069,7 @@ object JarvisController {
             AgentKind.CODEX -> vm.codexBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.DSH -> vm.dshBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
             AgentKind.ZCODE -> vm.zcodeBackend.interrupt(id).fold({ "Stopped." }, { "Could not stop: ${it.message}" })
-            AgentKind.FREEBUFF, AgentKind.KILO -> {
+            AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> {
                 vm.cliBackendOf(kind)?.stopStreaming()
                 "Stopped."
             }
@@ -2098,7 +2099,7 @@ object JarvisController {
                 AgentKind.CODEX -> vm.codexBackend.loadMessages(id)
                 AgentKind.DSH -> vm.dshBackend.loadMessages(id)
                 AgentKind.ZCODE -> vm.zcodeBackend.loadMessages(id)
-                AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(agent)?.loadMessages(id).orEmpty()
+                AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)?.loadMessages(id).orEmpty()
                 AgentKind.API_KEY -> vm.directApiBackend.loadMessages(id)
                 AgentKind.AGY -> {
                     val steps = hub.getCascadeTrajectorySteps(id).getOrNull().orEmpty()

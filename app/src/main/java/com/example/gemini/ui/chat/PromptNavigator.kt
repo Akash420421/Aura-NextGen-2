@@ -184,7 +184,7 @@ private fun olderPromptsNotLoaded(): Boolean {
         AgentKind.CODEX -> vm.codexBackend.hasOlderHistory(conv.id)
         AgentKind.DSH -> vm.dshBackend.hasOlderHistory(conv.id)
         AgentKind.ZCODE -> vm.zcodeBackend.hasOlderHistory(conv.id)
-        AgentKind.FREEBUFF, AgentKind.KILO -> false
+        AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> false
         AgentKind.OPENCODE -> vm.openCodeBackend.hasOlderHistory(conv.id)
         else -> false
     }

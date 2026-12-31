@@ -515,8 +515,13 @@ private fun CliAgentAuthSection(backend: CliAgentChatBackend) {
 
     val presets = status?.provider_presets.orEmpty()
     if (presets.isNotEmpty()) {
+        val isGoose = backend.kind == com.example.gemini.domain.model.AgentKind.GOOSE
         HorizontalDivider(Modifier.padding(vertical = 4.dp))
-        Text("Connect Free Provider / API Key", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        Text(
+            if (isGoose) "ChatGPT / Codex Login (Free)" else "Connect Free Provider / API Key",
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold
+        )
         var selectedPreset by remember(presets) { mutableStateOf(presets.first()) }
         var modelText by remember(selectedPreset) { mutableStateOf(selectedPreset.default_model) }
         var baseUrlText by remember(selectedPreset) { mutableStateOf(selectedPreset.base_url) }
@@ -582,7 +587,7 @@ private fun CliAgentAuthSection(backend: CliAgentChatBackend) {
             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.White),
             modifier = Modifier.fillMaxWidth()
         ) {
-            Text("Save & Connect")
+            Text(if (isGoose) "Save Model & Sync Codex Login" else "Save & Connect")
         }
     }
 }

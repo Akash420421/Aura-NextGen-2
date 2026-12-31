@@ -2674,6 +2674,7 @@ fun ChatScreen(
                                             com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
                                             com.example.gemini.domain.model.AgentKind.FREEBUFF -> "Freebuff"
                                             com.example.gemini.domain.model.AgentKind.KILO -> "Kilo"
+                                            com.example.gemini.domain.model.AgentKind.GOOSE -> "Goose"
                                             com.example.gemini.domain.model.AgentKind.API_KEY -> "API key"
                                             com.example.gemini.domain.model.AgentKind.CLAUDE -> "Claude"
                                         }
@@ -2695,7 +2696,35 @@ fun ChatScreen(
                                     onPromptSelected = { prompt ->
                                         inputState.setTextAndPlaceCursorAtEnd(prompt)
                                     },
-                                    agentHeader = null
+                                    agentHeader = if (!isLocalToolsInstalled && directApiConfigured.isEmpty()) {
+                                        {
+                                            Surface(
+                                                onClick = { overlay.showGuidedSetupSheet = true },
+                                                shape = RoundedCornerShape(50),
+                                                color = com.example.gemini.theme.AppColors.card,
+                                                border = BorderStroke(0.9.dp, com.example.gemini.theme.AppColors.border)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(com.example.gemini.theme.AppColors.warning)
+                                                    )
+                                                    Text(
+                                                        text = "Finish setup · Install agents",
+                                                        fontSize = 12.5.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = com.example.gemini.theme.AppColors.onBackground
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else null
                                 )
                             } else {
                                 BoxWithConstraints(
@@ -2764,8 +2793,11 @@ fun ChatScreen(
                                             if (!isLocalToolsInstalled) overlay.showLocalToolsInstallDialog = true
                                             else openCodeEntry?.action?.onClick?.invoke()
                                         },
-                                        secondaryLabel = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING) null else "Server logs",
-                                        onSecondary = { overlay.showLocalServerOutputDialog = true }
+                                        secondaryLabel = if (openCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.CHECKING) null else if (!isLocalToolsInstalled) "Setup guide" else "Server logs",
+                                        onSecondary = {
+                                            if (!isLocalToolsInstalled) overlay.showGuidedSetupSheet = true
+                                            else overlay.showLocalServerOutputDialog = true
+                                        }
                                     )
                                 } else if (isCodexChat && codexState != com.example.gemini.data.agent.codex.CodexState.READY) {
                                     com.example.gemini.ui.agents.AgentSetupPrompt(
@@ -2788,8 +2820,11 @@ fun ChatScreen(
                                             if (!isLocalToolsInstalled) overlay.showLocalToolsInstallDialog = true
                                             else codexEntry?.action?.onClick?.invoke()
                                         },
-                                        secondaryLabel = if (codexState == com.example.gemini.data.agent.codex.CodexState.CHECKING) null else "Server logs",
-                                        onSecondary = { overlay.showLocalServerOutputDialog = true }
+                                        secondaryLabel = if (codexState == com.example.gemini.data.agent.codex.CodexState.CHECKING) null else if (!isLocalToolsInstalled) "Setup guide" else "Server logs",
+                                        onSecondary = {
+                                            if (!isLocalToolsInstalled) overlay.showGuidedSetupSheet = true
+                                            else overlay.showLocalServerOutputDialog = true
+                                        }
                                     )
                                 } else if (isApiKeyChat && directApiConfigured.isEmpty()) {
                                     com.example.gemini.ui.agents.AgentSetupPrompt(

@@ -46,7 +46,7 @@ object MemberHealth {
             AgentKind.OPENCODE -> vm.openCodeBackend.state.value.let { if (it.isBlocking) return Status(false, "OpenCode: ${it.label}", fixOf(it.label)) }
             AgentKind.DSH -> vm.dshBackend.state.value.let { if (it.isBlocking) return Status(false, "Open Aura IDE: ${it.label}", fixOf(it.label)) }
             AgentKind.ZCODE -> vm.zcodeBackend.chatState.value.let { if (it.isBlocking) return Status(false, "ZCode: ${it.label}", fixOf(it.label)) }
-            AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(agent)?.state?.value?.let { if (it.isBlocking) return Status(false, "${agent.name}: ${it.label}", fixOf(it.label)) }
+            AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)?.state?.value?.let { if (it.isBlocking) return Status(false, "${agent.name}: ${it.label}", fixOf(it.label)) }
             AgentKind.AGY -> if (!vm.systemConnectionState.value.isHubOnline) return Status(false, "Expert is not reachable", Fix.OPEN_TROUBLESHOOT)
             AgentKind.API_KEY -> {}
         }
@@ -77,7 +77,7 @@ object MemberHealth {
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
-        AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
+        AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
         AgentKind.API_KEY -> emptyList()
     }

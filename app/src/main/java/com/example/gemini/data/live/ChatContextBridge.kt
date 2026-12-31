@@ -544,6 +544,7 @@ object ChatContextBridge {
                         com.example.gemini.domain.model.AgentKind.ZCODE -> vm.loadZcodeMessages(conv.id)
                         com.example.gemini.domain.model.AgentKind.FREEBUFF,
                         com.example.gemini.domain.model.AgentKind.KILO,
+                        com.example.gemini.domain.model.AgentKind.GOOSE -> vm.cliBackendOf(conv.agent)?.loadMessages(conv.id).orEmpty()
                         com.example.gemini.domain.model.AgentKind.AGY -> emptyList()
                     }
             }.getOrDefault(emptyList())
@@ -1542,6 +1543,7 @@ object ChatContextBridge {
             "zcode" -> com.example.gemini.domain.model.AgentKind.ZCODE
             "freebuff" -> com.example.gemini.domain.model.AgentKind.FREEBUFF
             "kilo" -> com.example.gemini.domain.model.AgentKind.KILO
+            "goose" -> com.example.gemini.domain.model.AgentKind.GOOSE
             "dsh", "openauraide" -> com.example.gemini.domain.model.AgentKind.DSH
             "apikey", "api" -> com.example.gemini.domain.model.AgentKind.API_KEY
             else -> com.example.gemini.domain.model.AgentKind.entries.firstOrNull {
@@ -1579,6 +1581,7 @@ object ChatContextBridge {
         com.example.gemini.domain.model.AgentKind.ZCODE -> "ZCode"
         com.example.gemini.domain.model.AgentKind.FREEBUFF -> "Freebuff"
         com.example.gemini.domain.model.AgentKind.KILO -> "Kilo"
+        com.example.gemini.domain.model.AgentKind.GOOSE -> "Goose"
         com.example.gemini.domain.model.AgentKind.DSH -> "DSH"
         com.example.gemini.domain.model.AgentKind.API_KEY -> "API Key"
     }

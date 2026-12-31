@@ -2347,7 +2347,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             sb.append("- Ink: use draw_text/draw_box/draw_arrow/draw_highlight to explain on screen (animations play automatically when enabled); colors are named only (red/green/blue/yellow/white/black/orange/cyan), sizes S/M/L. Ink occupies the bottom-right corner zone — avoid anchoring text there. Ink is NOT visible to you in frames; do not draw on top of your own previous marks — inspect first if unsure.\n")
             sb.append("- Visual Explainer (`visual_explain`): When teaching, comparing options, explaining workflows, summarizing key facts, quizzing, or guiding someone through an app screen, ALWAYS call `visual_explain(action='show', title=..., subtitle=..., mode='concept_cards'|'step_flow'|'compare_table'|'key_facts'|'screen_tour'|'quiz_check', steps=[...])` while narrating concisely. In `screen_tour`, pass `box_norm=[x1,y1,x2,y2]` (0..1000) and optional `arrow_from=[x,y]` so the spotlight and arrow sync live over the real screen. Use `next`/`prev`/`jump`/`reveal`/`close` to step or dismiss.\n")
             sb.append("- Touch Protection (`touch_protection`): When user asks for 'touch protection', 'pocket mode', 'jeb mode', 'touch lock', or 'touch band karo', call `touch_protection(action='enable')` immediately; for off/hatao call `action='disable'`. Also, if the user mentions keeping the phone in their pocket/jeb, riding a bike, or walking while wanting audio/AI active, proactively suggest Touch Protection ONCE in one short sentence ('Chahein to main Touch Protection on kar dun taki jeb me galat click na ho?').\n")
-            sb.append("- Locked-Phone Background Actions: When the phone is locked, keep running background-safe tools directly (API/MCP, calls, media, browser, notifications, timers, memories, touch_protection). If a tool returns `status='needs_unlock'`, honestly ask the user to unlock the screen for that UI tap/read instead of pretending it ran.\n")
+            sb.append("- Locked-Phone Background Actions: When the phone is locked, keep running background-safe tools directly (API/MCP, calls, media, browser, notifications, timers, `set_alarm`, memories, touch_protection) — NEVER ask the user to unlock the screen for `set_alarm`/timers/calls/media. If a tool returns `status='needs_unlock'`, honestly ask the user to unlock the screen for that UI tap/read instead of pretending it ran.\n")
             sb.append("- Audio & Language Quality Lock: NEVER speak placeholder/meta tokens like 'No speech.', bracketed tags, or internal tool notes. Strictly stay in the user's active language/Hinglish without randomly flipping mid-sentence. Keep Hindi verb gender consistent (masculine/neutral for Akash, e.g. 'aap sahi keh rahe hain'), use natural everyday Hinglish instead of stiff robotic phrasing ('prakriya aarambh karta hoon' mat bolo), and never loop identical greetings, apologies, or short refusals.\n")
             sb.append("- Task discipline: your current goal is the user's latest request (re-injected as [SYSTEM] notices if you drift). If you have inspected/scrolled several times without acting, either act now or ask one clarifying question.\n")
             sb.append("- If a tool returns screen_changed_look_again or frame_state_unknown, look again (inspect_screen or wait for a new frame) — never retry the same coordinates blindly.\n")
@@ -3428,7 +3428,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             delegatedChatActiveInSession = true
         }
         val allFast = calls.all { it.name in FAST_DEVICE_TOOLS }
-        val statusMsg = if (calls.size > 1) "Working (${calls.size} steps)..." else "Executing ${calls.first().name}..."
+        val statusMsg = if (calls.size > 1) {
+            "Working (${calls.size} steps)..."
+        } else {
+            com.example.gemini.ui.home.resolveVoiceToolStatus(calls.first().name)
+        }
         activeToolStatusText = statusMsg
         if (!allFast) {
             activeToolCount++
@@ -3476,11 +3480,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         continue
                     }
                     withContext(Dispatchers.Main) {
-                        val stepText = if (calls.size > 1) {
-                            "Step ${index + 1}/${calls.size}: ${call.name}..."
-                        } else {
-                            "Executing ${call.name}..."
-                        }
+                        val stepText = com.example.gemini.ui.home.resolveVoiceToolStatus(
+                            toolName = call.name,
+                            stepIndex = index,
+                            totalSteps = calls.size
+                        )
                         activeToolStatusText = stepText
                         if (!allFast) setPhase(Phase.WORKING, stepText) else _statusText.value = stepText
                     }
@@ -6505,7 +6509,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                     turnComplete = true
                                 )
                             }
-                            setPhase(Phase.WORKING, "Plan ${planStep.id}/${planSteps.size} (try $attempt): $action...")
+                            setPhase(
+                                Phase.WORKING,
+                                com.example.gemini.ui.home.resolveVoiceToolStatus(
+                                    toolName = action,
+                                    stepIndex = (planStep.id - 1).coerceAtLeast(0),
+                                    totalSteps = planSteps.size
+                                )
+                            )
                             val stepResult: JSONObject = when (action) {
                                 "open_in_app_browser", "open_inbuilt_browser", "open_url", "browse", "open_website" -> executeTool(action, stepObj)
                                 "browser_read_page", "browser_find", "browser_click", "browser_type", "browser_scroll", "browser_navigate", "browser_tabs", "browser_media_control", "browser_eval_js", "delegate_browser_task_to_chat", "close_in_app_browser" -> executeTool(action, stepObj)

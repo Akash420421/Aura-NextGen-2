@@ -171,6 +171,7 @@ class ChatScreenOverlayState(
     var showTerminalInspector by mutableStateOf(false)
     var showLocalServerOutputDialog by mutableStateOf(false)
     var showLocalToolsInstallDialog by mutableStateOf(false)
+    var showGuidedSetupSheet by mutableStateOf(false)
     var showNetworkInspectorDialog by mutableStateOf(false)
     var showChatTelemetryDialog by mutableStateOf(false)
     var showRawPayloadDialog by mutableStateOf<String?>(null)
@@ -1341,6 +1342,39 @@ private fun ToolsAndAttachmentsOverlay(
             authPreferences = viewModel.authPreferences,
             onOpenTerminal = ctx.onNavigateToTerminal,
             onDismiss = { overlay.showLocalToolsInstallDialog = false }
+        )
+    }
+
+    // Guided New-User Setup Checklist Sheet
+    if (overlay.showGuidedSetupSheet) {
+        val setupOpenCodeState by viewModel.openCodeBackend.state.collectAsState()
+        val setupCodexState by viewModel.codexBackend.chatState.collectAsState()
+        val setupGooseState by viewModel.gooseBackend.state.collectAsState()
+        val setupApiKeyIds by viewModel.directApiBackend.prefs.configuredProviderIds.collectAsState()
+        val setupAgyAuth by viewModel.agyAuthInfo.collectAsState()
+        val setupVoiceKey by com.example.gemini.data.jarvis.JarvisPreferences.liveApiKey.state.collectAsState()
+        com.example.gemini.ui.settings.GuidedSetupSheet(
+            isLocalToolsInstalled = isLocalToolsInstalled,
+            apiKeyConfigured = setupApiKeyIds.isNotEmpty(),
+            expertReady = isLocalToolsInstalled && setupAgyAuth.isLoggedIn,
+            intelligentReady = setupCodexState == com.example.gemini.data.agent.codex.CodexState.READY,
+            auraFreeReady = setupOpenCodeState == com.example.gemini.data.agent.opencode.OpenCodeState.READY,
+            gooseReady = setupGooseState == com.example.gemini.data.agent.cli.CliAgentState.READY,
+            voiceKeySet = setupVoiceKey.isNotBlank(),
+            onInstallCoreTools = { overlay.showLocalToolsInstallDialog = true },
+            onOpenApiKeySettings = {
+                overlay.openApiKeySettings = true
+                overlay.showSettingsDialog = true
+            },
+            onOpenAgentsSettings = {
+                overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.AGENTS
+                overlay.showSettingsDialog = true
+            },
+            onOpenVoiceSettings = {
+                overlay.requestedSettingsSection = com.example.gemini.ui.settings.SettingsSection.JARVIS
+                overlay.showSettingsDialog = true
+            },
+            onDismiss = { overlay.showGuidedSetupSheet = false }
         )
     }
 

@@ -902,6 +902,7 @@ object JarvisMcp {
         "zcode" -> AgentKind.ZCODE
         "freebuff" -> AgentKind.FREEBUFF
         "kilo" -> AgentKind.KILO
+        "goose" -> AgentKind.GOOSE
         "api_key", "apikey", "api" -> AgentKind.API_KEY
         else -> vm.newChatAgent.value.takeIf { it in vm.enabledAgents.value } ?: vm.enabledAgents.value.firstOrNull() ?: AgentKind.CLAUDE
     }
@@ -926,7 +927,7 @@ object JarvisMcp {
         return if (owner != caller) "That chat is a task of ${JarvisManagers.nameOf(owner)}: only that Jarvis chat directs it." else null
     }
 
-    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.FREEBUFF -> "Freebuff"; AgentKind.KILO -> "Kilo"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
+    private fun agentName(agent: AgentKind) = when (agent) { AgentKind.CLAUDE -> "Claude Code"; AgentKind.OPENCODE -> "OpenCode"; AgentKind.CODEX -> "Codex"; AgentKind.DSH -> "Open Aura IDE"; AgentKind.ZCODE -> "ZCode"; AgentKind.FREEBUFF -> "Freebuff"; AgentKind.KILO -> "Kilo"; AgentKind.GOOSE -> "Goose"; AgentKind.API_KEY -> "API Key"; AgentKind.AGY -> "Antigravity" }
 
     /** True for short greetings or conversational pings that must NOT receive the heavy sub-agent repo-scan brief. */
     private fun isSimpleGreetingOrPing(text: String): Boolean {
@@ -1485,7 +1486,7 @@ object JarvisMcp {
         AgentKind.CODEX -> vm.codexBackend.availableModels.value
         AgentKind.DSH -> vm.dshBackend.availableModels.value
         AgentKind.ZCODE -> vm.zcodeBackend.availableModels.value
-        AgentKind.FREEBUFF, AgentKind.KILO -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
+        AgentKind.FREEBUFF, AgentKind.KILO, AgentKind.GOOSE -> vm.cliBackendOf(agent)?.availableModels?.value.orEmpty()
         AgentKind.API_KEY -> vm.directApiBackend.availableModels.value
         AgentKind.AGY -> vm.agyBackend.enabledModels.value
     }
@@ -1639,7 +1640,7 @@ object JarvisMcp {
             bool("floating_bubble", "Floating chat bubble over other apps", false, { vm.isFloatingBubbleEnabled.value }, { vm.setFloatingBubbleEnabled(it) }),
             bool("vibrate_when_chat_done", "A light buzz when a chat finishes", false, { ChatCompletionMonitor.vibrate.value }, { ChatCompletionMonitor.setVibrate(it) }),
             Setting("new_chat_agent", "Agent of new chats", "claude|agy|opencode|codex|dsh|zcode|api_key", false, get = { vm.newChatAgent.value.name.lowercase() }, set = { v ->
-                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "freebuff" -> AgentKind.FREEBUFF; "kilo" -> AgentKind.KILO; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
+                val a = when (v.trim().lowercase()) { "claude" -> AgentKind.CLAUDE; "agy", "antigravity" -> AgentKind.AGY; "opencode" -> AgentKind.OPENCODE; "codex" -> AgentKind.CODEX; "dsh" -> AgentKind.DSH; "zcode" -> AgentKind.ZCODE; "freebuff" -> AgentKind.FREEBUFF; "kilo" -> AgentKind.KILO; "goose" -> AgentKind.GOOSE; "api_key", "apikey" -> AgentKind.API_KEY; else -> null }
                 when {
                     a == null -> "Use claude, agy, opencode, codex, dsh, zcode or api_key."
                     a !in vm.enabledAgents.value -> "That agent is turned off (Settings → Agents)."

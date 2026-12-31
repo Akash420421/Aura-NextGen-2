@@ -172,7 +172,7 @@ class BargeInPolicy(
     fun currentEchoCouplingRatio(): Double = echoCouplingRatio
 
     private fun learnEchoCoupling(micRms: Double, speakerRms: Double) {
-        if (speakerRms > 900.0 && micRms < speakerRms * 0.60) {
+        if (speakerRms > 900.0 && micRms < speakerRms * 0.85) {
             val observed = (micRms / speakerRms).coerceIn(VoiceConfig.ECHO_COUPLING_MIN, VoiceConfig.ECHO_COUPLING_MAX)
             echoCouplingRatio = echoCouplingRatio * 0.94 + observed * 0.06
         }

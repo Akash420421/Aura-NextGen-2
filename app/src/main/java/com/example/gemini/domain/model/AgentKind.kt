@@ -14,13 +14,14 @@ enum class AgentKind(
     ZCODE("Open Aura IDE", "Fast local & multi-provider coding IDE", isLegacy = true),
     API_KEY("API Key", "Direct OpenAI, Anthropic, Grok & Gemini keys"),
     FREEBUFF("Freebuff", "Free coding TUI models (0 credits)"),
-    KILO("Kilo", "Kilo ACP agent & free providers");
+    KILO("Kilo", "Kilo ACP agent & free providers"),
+    GOOSE("Goose", "Goose ACP agent (free providers)");
 
     val isCliAgent: Boolean
-        get() = this == FREEBUFF || this == KILO
+        get() = this == FREEBUFF || this == KILO || this == GOOSE
 
     companion object {
-        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, FREEBUFF, KILO, DSH, API_KEY)
+        private val PREFERRED_SWITCHER_ORDER = listOf(AGY, CODEX, OPENCODE, FREEBUFF, KILO, GOOSE, DSH, API_KEY)
 
         /** Parses a persisted agent name, returning null for blank or removed agent names. */
         fun fromStoredName(raw: String?): AgentKind? {
