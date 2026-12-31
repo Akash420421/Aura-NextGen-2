@@ -165,10 +165,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 5 frames = 100ms (>= 60ms NORMAL hold, < 120ms STRONG hold)
+        // 7 frames = 140ms (>= 120ms NORMAL hold, < 180ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(5) { idx ->
+        repeat(7) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true

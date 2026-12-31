@@ -53,7 +53,7 @@ object VoiceConfig {
     // --- Local VAD & Ambient Noise Gating ---
     const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
-    const val MIN_SPEECH_MS_TO_START_TURN = 60L
+    const val MIN_SPEECH_MS_TO_START_TURN = 120L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
     // Sustained speech needed before interrupting; adaptive loudspeaker path uses DeepX-fast 120ms
