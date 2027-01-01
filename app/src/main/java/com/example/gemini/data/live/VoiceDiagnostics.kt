@@ -81,6 +81,10 @@ object VoiceDiagnostics {
     }
 
     fun recordGateDecision(decision: SpeakerDecision) {
+        VoiceSessionLog.record(
+            "Speaker",
+            "allowed=${decision.allowed} reason=${decision.reason} sim=${decision.similarity} dist=${decision.distance} thr=${decision.threshold}"
+        )
         if (!JarvisPreferences.voiceDebugMetrics.value) return
         val (p50, p95) = synchronized(metricsLock) {
             decision.distance?.takeIf { it.isFinite() }?.let { dist ->
@@ -241,11 +245,13 @@ object VoiceDiagnostics {
     }
 
     fun logVoice(level: Char, message: String) {
+        VoiceSessionLog.record("V", message)
         if (!debugEnabled) return
         logSink(level, TAG_VOICE, message)
     }
 
     fun logAction(level: Char, message: String) {
+        VoiceSessionLog.record("A", message)
         if (!debugEnabled) return
         logSink(level, TAG_ACTION, message)
     }

@@ -87,7 +87,9 @@ class WebRtcStyleVadEngine : LocalVadEngine {
 
         val rms = sqrt(sumSq / sampleCount).toFloat()
         val rmsNorm = rms / 32768f
-        if (rmsNorm < 0.0008f) return 0.01f // < -62 dBFS silence
+        // Below ~ -70 dBFS is true digital/electronic silence. Earbud/Bluetooth near-field speech
+        // can sit around -63 dBFS, so keep spectral/pitch analysis alive down to that level.
+        if (rmsNorm < 0.0003f) return 0.01f
 
         val crestFactor = peakAbs / max(rms, 1f)
         val zcr = zeroCrossings.toFloat() / max(sampleCount - 1, 1)
@@ -209,7 +211,7 @@ data class VadFrameDecision(
  * - Noise filter strength presets (Normal / Strong)
  * - 300ms circular pre-roll buffer (no clipped first syllables)
  * - Minimum speech hold (250ms idle start / 400ms barge-in)
- * - End-of-speech hangover (900ms silence -> SpeechEnded)
+ * - Configurable end-of-speech hangover (default 800ms silence -> SpeechEnded)
  * Zero ambient/idle audio leaves the device until SpeechStarted triggers.
  */
 class LocalVadGate(
@@ -222,8 +224,25 @@ class LocalVadGate(
     @Volatile
     var sensitivityLevel: Float = 0.72f
 
+    /** Configurable end-of-turn silence (spec: ~800ms). Clamped to 500..1600ms. */
+    @Volatile
+    var endOfSpeechSilenceMs: Long = VoiceConfig.END_OF_SPEECH_SILENCE_MS
+        set(value) {
+            field = value.coerceIn(
+                VoiceConfig.MIN_END_OF_SPEECH_SILENCE_MS,
+                VoiceConfig.MAX_END_OF_SPEECH_SILENCE_MS
+            )
+        }
+
     var noiseFloorDb: Float = VoiceConfig.INITIAL_NOISE_FLOOR_DB
         private set
+
+    // Earbud/Bluetooth-mic path uses its own noise floor so lowering it for quiet near-field speech
+    // never loosens the phone-mic far-field rejection path.
+    private var headsetNoiseFloorDb: Float = VoiceConfig.HEADSET_INITIAL_NOISE_FLOOR_DB
+
+    fun effectiveNoiseFloorDb(headsetMic: Boolean): Float =
+        if (headsetMic) headsetNoiseFloorDb else noiseFloorDb
 
     private val preRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
     private val onsetFrames = mutableListOf<ByteArray>()
@@ -245,6 +264,8 @@ class LocalVadGate(
 
     fun reset() {
         engine.reset()
+        noiseFloorDb = VoiceConfig.INITIAL_NOISE_FLOOR_DB
+        headsetNoiseFloorDb = VoiceConfig.HEADSET_INITIAL_NOISE_FLOOR_DB
         preRollRing.clear()
         onsetFrames.clear()
         utteranceStream.clear()
@@ -273,7 +294,8 @@ class LocalVadGate(
         length: Int = pcm16kFrame.size,
         isAssistantSpeaking: Boolean,
         stateLabel: String = if (isAssistantSpeaking) "SPEAKING" else "LISTENING",
-        extraStrictEcho: Boolean = false
+        extraStrictEcho: Boolean = false,
+        headsetMic: Boolean = false
     ): VadFrameDecision {
         val frameCopy = if (length == pcm16kFrame.size) pcm16kFrame.copyOf() else pcm16kFrame.copyOf(length)
         val rmsDb = computeRmsDb(frameCopy)
@@ -294,8 +316,19 @@ class LocalVadGate(
                 .coerceIn(0.42f, 0.90f)
         }
 
-        val requiredMarginDb = VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB + strength.rmsMarginBonusDb + echoMarginBonus
-        val energyThresholdDb = max(VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB, noiseFloorDb + requiredMarginDb)
+        val baseMarginDb = if (headsetMic) {
+            VoiceConfig.HEADSET_RMS_MARGIN_OVER_NOISE_FLOOR_DB
+        } else {
+            VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB
+        }
+        val requiredMarginDb = baseMarginDb + strength.rmsMarginBonusDb + echoMarginBonus
+        val minAbsoluteSpeechDb = if (headsetMic) {
+            VoiceConfig.HEADSET_MIN_ABSOLUTE_SPEECH_RMS_DB
+        } else {
+            VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB
+        }
+        val activeNoiseFloorDb = effectiveNoiseFloorDb(headsetMic)
+        val energyThresholdDb = max(minAbsoluteSpeechDb, activeNoiseFloorDb + requiredMarginDb)
         val isFrameSpeech = prob >= probThreshold && rmsDb >= energyThresholdDb
 
         val events = mutableListOf<VadGateEvent>()
@@ -304,7 +337,7 @@ class LocalVadGate(
         // speech. Previously that froze the floor forever, so noise never crossed the energy
         // threshold and an active turn had no 750ms silence tail to emit SpeechEnded.
         if (!isAssistantSpeaking) {
-            updateNoiseFloor(rmsDb, prob, isFrameSpeech)
+            updateNoiseFloor(rmsDb, prob, isFrameSpeech, headsetMic)
         }
 
         if (isAssistantSpeaking) {
@@ -354,6 +387,7 @@ class LocalVadGate(
                         utteranceStream.addAll(preRollCopy)
                         utteranceStream.addAll(onsetCopy)
 
+                        VoiceSessionLog.record("VAD", "speech_start ms=$speechActiveDurationMs prob=$prob rms=${(utteranceRmsSumDb / max(utteranceFrameCount, 1)).toFloat()}")
                         events.add(
                             VadGateEvent.SpeechStarted(
                                 preRollFrames = preRollCopy,
@@ -395,11 +429,12 @@ class LocalVadGate(
                     silenceTailMs += VoiceConfig.FRAME_DURATION_MS
                 }
                 activeTurnDurationMs += VoiceConfig.FRAME_DURATION_MS
-                if (silenceTailMs >= VoiceConfig.END_OF_SPEECH_SILENCE_MS ||
+                if (silenceTailMs >= endOfSpeechSilenceMs ||
                     activeTurnDurationMs >= VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS
                 ) {
                     val combinedPcm = flattenFrames(utteranceStream)
                     val avgDb = (utteranceRmsSumDb / max(utteranceFrameCount, 1)).toFloat()
+                    VoiceSessionLog.record("VAD", "speech_end ms=$totalUtteranceSpeechMs silenceMs=$silenceTailMs rms=$avgDb")
                     events.add(
                         VadGateEvent.SpeechEnded(
                             totalSpeechMs = totalUtteranceSpeechMs,
@@ -423,7 +458,7 @@ class LocalVadGate(
             state = stateLabel,
             vadProb = prob,
             rmsDb = rmsDb,
-            noiseFloorDb = noiseFloorDb,
+            noiseFloorDb = activeNoiseFloorDb,
             isSpeech = isFrameSpeech,
             nowMs = clockMs()
         )
@@ -431,7 +466,7 @@ class LocalVadGate(
         return VadFrameDecision(
             vadProb = prob,
             rmsDb = rmsDb,
-            noiseFloorDb = noiseFloorDb,
+            noiseFloorDb = activeNoiseFloorDb,
             isFrameSpeech = isFrameSpeech,
             inActiveSpeechTurn = inActiveTurn,
             consecutiveSpeechMs = if (isAssistantSpeaking) speakingCandidateMs else speechActiveDurationMs,
@@ -496,10 +531,12 @@ class LocalVadGate(
         preRollRing.addLast(frame)
     }
 
-    private fun updateNoiseFloor(sampleDb: Float, vadProb: Float, isFrameSpeech: Boolean) {
+    private fun updateNoiseFloor(sampleDb: Float, vadProb: Float, isFrameSpeech: Boolean, headsetMic: Boolean) {
         val boundedSample = sampleDb.coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
-        if (boundedSample < noiseFloorDb) {
-            val dropDb = noiseFloorDb - boundedSample
+        val currentFloor = if (headsetMic) headsetNoiseFloorDb else noiseFloorDb
+        val updated: Float
+        if (boundedSample < currentFloor) {
+            val dropDb = currentFloor - boundedSample
             if (dropDb >= VoiceConfig.NOISE_FLOOR_QUIET_DROP_DB) {
                 quietBelowFloorMs += VoiceConfig.FRAME_DURATION_MS
             } else {
@@ -512,7 +549,7 @@ class LocalVadGate(
             } else {
                 VoiceConfig.NOISE_FLOOR_DOWN_ALPHA
             }
-            noiseFloorDb = (noiseFloorDb * (1f - alpha) + boundedSample * alpha)
+            updated = (currentFloor * (1f - alpha) + boundedSample * alpha)
                 .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
         } else {
             quietBelowFloorMs = 0L
@@ -524,8 +561,13 @@ class LocalVadGate(
                     VoiceConfig.NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA
                 else -> VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA
             }
-            noiseFloorDb = (noiseFloorDb * (1f - alpha) + boundedSample * alpha)
+            updated = (currentFloor * (1f - alpha) + boundedSample * alpha)
                 .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
+        }
+        if (headsetMic) {
+            headsetNoiseFloorDb = updated
+        } else {
+            noiseFloorDb = updated
         }
     }
 

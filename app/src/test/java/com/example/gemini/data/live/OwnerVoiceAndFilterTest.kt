@@ -149,6 +149,91 @@ class OwnerVoiceAndFilterTest {
     }
 
     @Test
+    fun `headset near-field soft speech passes acoustic filter and boosts while phone path still rejects it`() {
+        // ~ -60 dBFS raw frame: far below the phone near-field floor (-49 dB), so the phone path
+        // must keep rejecting it (protects against TV/background voices).
+        val softFrame = softHarmonicSpeechFrame(amp = 0.0022f, frameIdx = 4)
+        val phoneRes = NonSpeechAcousticFilter().analyzeFrame(
+            softFrame,
+            softBoostEnabled = true,
+            headsetMic = false
+        )
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT, phoneRes.verdict)
+
+        val headsetRes = NonSpeechAcousticFilter().analyzeFrame(
+            softFrame,
+            softBoostEnabled = true,
+            headsetMic = true
+        )
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SPEECH_CANDIDATE, headsetRes.verdict)
+        assertTrue(
+            "Headset soft frame should be below -55dB raw (was ${headsetRes.rmsDb})",
+            headsetRes.rmsDb < -55f
+        )
+        var boostedSumSq = 0.0
+        for (i in 0 until headsetRes.processedPcm.size / 2) {
+            val lo = headsetRes.processedPcm[i * 2].toInt() and 0xFF
+            val hi = headsetRes.processedPcm[i * 2 + 1].toInt()
+            val s = ((hi shl 8) or lo).toShort() / 32768f
+            boostedSumSq += s * s
+        }
+        val boostedRms = sqrt(boostedSumSq / (headsetRes.processedPcm.size / 2)).toFloat()
+        assertTrue(
+            "Expected headset soft boost to raise RMS ($boostedRms > ${headsetRes.rms})",
+            boostedRms > headsetRes.rms
+        )
+
+        // Truly inaudible/electronic-noise level below the headset floor is still rejected
+        val tooQuiet = softHarmonicSpeechFrame(amp = 0.0011f, frameIdx = 4)
+        val tooQuietRes = NonSpeechAcousticFilter().analyzeFrame(
+            tooQuiet,
+            softBoostEnabled = true,
+            headsetMic = true
+        )
+        assertEquals(NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT, tooQuietRes.verdict)
+    }
+
+    @Test
+    fun `headset mic soft speech passes speaker gate while phone path keeps distance rejection`() {
+        val owner = OwnerVoiceManager.normalizeVector(FloatArray(128) { if (it == 0) 1f else 0f })
+        val gate = DefaultSpeakerGate(
+            extractor = object : SpeakerEmbeddingExtractor {
+                override fun extractEmbedding(pcm16k: ByteArray): FloatArray = owner
+            },
+            enabledProvider = { true },
+            profileLoader = { owner },
+            samplesLoader = { listOf(owner) },
+            thresholdProvider = { OwnerVoiceManager.DEFAULT_THRESHOLD },
+            softSpeechBoostProvider = { true },
+            strictModeProvider = { true }
+        )
+        val seg = ByteArray(VoiceConfig.FRAME_BYTES * 20) // 400ms segment
+
+        val headsetDecision = gate.allow(seg, rmsDb = -60f, noiseFloorDb = -64f, headsetMic = true)
+        assertTrue(
+            "Headset soft speech above its own floor should pass (reason=${headsetDecision.reason})",
+            headsetDecision.allowed
+        )
+        val phoneDecision = gate.allow(seg, rmsDb = -60f, noiseFloorDb = -64f, headsetMic = false)
+        assertFalse(
+            "Phone path must keep rejecting low-SNR distant voice (reason=${phoneDecision.reason})",
+            phoneDecision.allowed
+        )
+    }
+
+    @Test
+    fun `lightweight voiceprint extractor accepts quiet near-field frames below old threshold`() {
+        val frames = 20
+        val pcm = ByteArray(frames * VoiceConfig.FRAME_BYTES)
+        for (f in 0 until frames) {
+            val frame = softHarmonicSpeechFrame(amp = 0.004f, frameIdx = f)
+            System.arraycopy(frame, 0, pcm, f * VoiceConfig.FRAME_BYTES, frame.size)
+        }
+        val emb = LightweightVoiceprintExtractor().extractEmbedding(pcm)
+        assertNotNull("Quiet near-field speech should still yield a voiceprint", emb)
+    }
+
+    @Test
     fun `continuous mode streams soft speech without manual lock, blocks coughs, and enforces 20s owner lease`() {
         VoiceDiagnostics.debugEnabled = false
         val ownerEmb = FloatArray(128) { if (it == 0) 1f else 0f }
@@ -224,8 +309,8 @@ class OwnerVoiceAndFilterTest {
         assertEquals("Continuous server-VAD mode must not call manual activityStart", 0, ws.starts)
         assertEquals("Continuous server-VAD mode must not call manual activityEnd", 0, ws.ends)
 
-        // 4. After silence gap closes utterance, non-owner speaking immediately must re-verify and be rejected
-        repeat(40) {
+        // 4. After silence gap closes utterance (45 frames = 900ms >= 800ms configurable end), non-owner speaking immediately must re-verify and be rejected
+        repeat(45) {
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
@@ -396,9 +481,9 @@ class OwnerVoiceAndFilterTest {
                 strictModeProvider = { true }
             )
             val seg = ByteArray(VoiceConfig.FRAME_BYTES * 20) { 10 }
-            assertTrue(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f).allowed)
+            assertTrue(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false).allowed)
             probeVec = stranger
-            assertFalse(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f).allowed)
+            assertFalse(gate.allow(seg, rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false).allowed)
 
             val snap = VoiceDiagnostics.snapshot.value
             assertEquals(2, snap.gateAttempts)

@@ -44,8 +44,14 @@ class NonSpeechAcousticFilter {
 
     fun analyzeFrame(
         pcm16k: ByteArray,
-        softBoostEnabled: Boolean = true
+        softBoostEnabled: Boolean = true,
+        headsetMic: Boolean = false
     ): FrameAnalysis {
+        val speechFloorDb = if (headsetMic) {
+            VoiceConfig.HEADSET_SOFT_SPEECH_ABS_FLOOR_DB
+        } else {
+            VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB
+        }
         val sampleCount = pcm16k.size / 2
         if (sampleCount < 16) {
             return FrameAnalysis(
@@ -92,8 +98,9 @@ class NonSpeechAcousticFilter {
         val zcr = zeroCrossings.toFloat() / sampleCount.toFloat()
         val clipRatio = clippedCount.toFloat() / sampleCount.toFloat()
 
-        // Low-level / dead silence / distant TV rejection against near-field speech floor (-49 dB)
-        if (rmsDb < VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) {
+        // Low-level / dead silence / distant TV rejection against near-field speech floor
+        // (phone mic -49 dB; earbud/Bluetooth mic -64 dB because it is physically near the mouth)
+        if (rmsDb < speechFloorDb) {
             ambientFloorRms = ambientFloorRms * 0.96f + rms * 0.04f
             consecutiveTransientFrames = 0
             return FrameAnalysis(
@@ -157,7 +164,7 @@ class NonSpeechAcousticFilter {
 
         // Voiced speech-like frames (clear harmonic formants above the near-field floor) must NOT be
         // swallowed by the ambient floor even when an earlier noise burst raised the floor.
-        val voicedSpeechLike = harmonicVoicingRatio >= 0.48f && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB
+        val voicedSpeechLike = harmonicVoicingRatio >= 0.48f && rmsDb >= speechFloorDb
 
         // Stationary unvoiced / low-voicing ambient noise adapts the floor cleanly (up & down)
         // on EVERY frame (including speech turns), so steady TV/room/fan hum raises the floor and
@@ -180,8 +187,13 @@ class NonSpeechAcousticFilter {
 
         // Only genuine near-field voiced speech gets the quiet-speech boost; steady low-voicing or
         // distant background (TV/music/room hum) stays unamplified so VAD never picks it up.
-        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.50f && rmsDb >= -48.0f) {
-            applySafeSoftSpeechBoost(pcm16k, rms, peakAbs)
+        val boostTriggerDb = if (headsetMic) {
+            VoiceConfig.HEADSET_SOFT_SPEECH_TRIGGER_DB
+        } else {
+            -48.0f
+        }
+        val outputPcm = if (softBoostEnabled && harmonicVoicingRatio >= 0.50f && rmsDb >= boostTriggerDb) {
+            applySafeSoftSpeechBoost(pcm16k, rms, peakAbs, headsetMic = headsetMic)
         } else {
             pcm16k
         }
@@ -197,12 +209,21 @@ class NonSpeechAcousticFilter {
     }
 
     /**
-     * Safely boosts quiet/soft close speech (up to ~2.4x without clipping) while leaving normal/loud
-     * speech untouched.
+     * Safely boosts quiet/soft close speech without clipping while leaving normal/loud speech
+     * untouched. Phone mic keeps the conservative 1.8x cap; earbud/Bluetooth mic (near-field)
+     * uses a stronger 3.2x cap and lower RMS gate so whisper-quiet speech reaches the model.
      */
-    fun applySafeSoftSpeechBoost(pcm16k: ByteArray, rms: Float, peakAbs: Float): ByteArray {
-        if (rms < 0.0008f || rms >= 0.048f) return pcm16k
-        val desiredGain = (0.060f / rms).coerceIn(1.0f, 1.8f)
+    fun applySafeSoftSpeechBoost(
+        pcm16k: ByteArray,
+        rms: Float,
+        peakAbs: Float,
+        headsetMic: Boolean = false
+    ): ByteArray {
+        val minRms = if (headsetMic) VoiceConfig.HEADSET_SOFT_BOOST_MIN_RMS else 0.0008f
+        val targetRms = if (headsetMic) VoiceConfig.HEADSET_SOFT_BOOST_TARGET_RMS else 0.060f
+        val maxGain = if (headsetMic) VoiceConfig.HEADSET_SOFT_BOOST_MAX_GAIN else 1.8f
+        if (rms < minRms || rms >= 0.048f) return pcm16k
+        val desiredGain = (targetRms / rms).coerceIn(1.0f, maxGain)
         val safePeakGain = if (peakAbs > 1e-4f) (0.85f / peakAbs).coerceAtMost(desiredGain) else desiredGain
         val gain = max(1.0f, min(desiredGain, safePeakGain))
         if (gain <= 1.05f) return pcm16k

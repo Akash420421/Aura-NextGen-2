@@ -2,6 +2,7 @@ package com.example.gemini.data.jarvis
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.gemini.data.live.VoiceConfig
 import com.example.gemini.domain.model.AgentKind
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -159,8 +160,8 @@ object JarvisPreferences {
     val silenceMs = pref("silence_ms", 1500)
     /** "push" (button only) or "phrase" (say the wake phrase while hands-free is on). */
     val hotword = pref("hotword", "push")
-    /** One or more wake phrases, separated by commas ("hey jarvis, ok jarvis"). */
-    val wakePhrase = pref("wake_phrase", "hey jarvis")
+    /** One or more wake phrases, separated by commas ("Jago Jarvis, ok jarvis"). */
+    val wakePhrase = pref("wake_phrase", "Jago Jarvis")
     /** "phrase" (the whole phrase must be heard) or "name" (the name alone, e.g. "Jarvis, …", wakes it). */
     val wakeMatch = pref("wake_match", "phrase")
     /** Old on/off switch of follow-up listening; replaced by [listenAfter], kept so old settings still load. */
@@ -290,14 +291,21 @@ object JarvisPreferences {
     /** Boosts soft / whisper-quiet close-mic speech while keeping non-speech noise suppressed. */
     val softSpeechBoostEnabled = pref("soft_speech_boost_enabled", true)
     /** Uses offline Vosk SpeechService + SpeakerModel for wake phrase standby when enabled. */
-    val voskWakeWordEnabled = pref("vosk_wake_word_enabled", false)
+    val voskWakeWordEnabled = pref("vosk_wake_word_enabled", true)
+    /** Configurable end-of-turn silence duration for live VAD (500..1600ms, default 800ms). */
+    val voiceSilenceDurationMs = pref("voice_silence_duration_ms", 800)
+    /** Current focused conversation target/rule (empty = answer everyone). */
+    val voiceFocusTarget = pref("voice_focus_target", "")
+    val voiceFocusRule = pref("voice_focus_rule", "")
+    /** Optional backend endpoint that issues short-lived Gemini Live ephemeral tokens (never embed key in APK). */
+    val liveTokenEndpoint = pref("live_token_endpoint", "")
     /** Strict owner voice gate flag (default OFF to avoid false owner rejections on soft/short utterances). */
     val voiceStrictOwnerGate = pref("voice_strict_owner_gate_v2", false)
     /** Enables gate/barge-in/notification/latency counters in VoiceDiagnostics. */
     val voiceDebugMetrics = pref("voice_debug_metrics", false)
 
     const val KEY_VOICE_DEFAULTS_MIGRATION_VERSION = "voice_defaults_migration_version"
-    const val VOICE_DEFAULTS_MIGRATION_VERSION = 2
+    const val VOICE_DEFAULTS_MIGRATION_VERSION = 3
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
@@ -425,7 +433,18 @@ object JarvisPreferences {
         micSensitivityLevel.set(0.72f)
         noiseFilterStrength.set("normal")
         softSpeechBoostEnabled.set(true)
-        voskWakeWordEnabled.set(false)
+        voskWakeWordEnabled.set(true)
+        if (wakePhrase.value.isBlank() || wakePhrase.value.equals("hey jarvis", ignoreCase = true) ||
+            wakePhrase.value.equals("hey aura", ignoreCase = true)
+        ) {
+            wakePhrase.set("Jago Jarvis")
+        }
+        voiceSilenceDurationMs.set(
+            voiceSilenceDurationMs.value.coerceIn(
+                VoiceConfig.MIN_END_OF_SPEECH_SILENCE_MS.toInt(),
+                VoiceConfig.MAX_END_OF_SPEECH_SILENCE_MS.toInt()
+            )
+        )
         offerResumeAfterInterrupt.set(false)
         showVoiceDebugOverlay.set(false)
         voiceDebugMetrics.set(false)

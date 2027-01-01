@@ -276,7 +276,12 @@ class VoiceReliabilityFixesTest {
             JarvisPreferences.resetForTest()
             JarvisPreferences.initForTest(prefs)
 
-            assertEquals(2, prefs.getInt(JarvisPreferences.KEY_VOICE_DEFAULTS_MIGRATION_VERSION, 0))
+            assertEquals(
+                JarvisPreferences.VOICE_DEFAULTS_MIGRATION_VERSION,
+                prefs.getInt(JarvisPreferences.KEY_VOICE_DEFAULTS_MIGRATION_VERSION, 0)
+            )
+            assertEquals("Jago Jarvis", JarvisPreferences.wakePhrase.value)
+            assertEquals(800, JarvisPreferences.voiceSilenceDurationMs.value)
             assertFalse(JarvisPreferences.respondOnlyToMyVoice.value)
             assertFalse(JarvisPreferences.voiceStrictOwnerGate.value)
             assertFalse(JarvisPreferences.permanentMaleVoice.value)

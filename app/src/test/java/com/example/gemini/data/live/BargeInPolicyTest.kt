@@ -102,8 +102,12 @@ class BargeInPolicyTest {
         val rejectingGate = object : SpeakerGate {
             override val isEnabled = true
             override val isEnrolled = true
-            override fun allow(pcm16kSegment: ByteArray, rmsDb: Float, noiseFloorDb: Float) =
-                SpeakerDecision(allowed = false, similarity = 0.21f, reason = "other_speaker")
+            override fun allow(
+                pcm16kSegment: ByteArray,
+                rmsDb: Float,
+                noiseFloorDb: Float,
+                headsetMic: Boolean
+            ) = SpeakerDecision(allowed = false, similarity = 0.21f, reason = "other_speaker")
             override fun enrollSample(pcm16kSegment: ByteArray) = true
             override fun clearEnrollment() {}
         }

@@ -69,7 +69,11 @@ object JarvisVoice {
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
 
-    private class Utterance(val text: String, val done: CompletableDeferred<Unit>)
+    private class Utterance(
+        val text: String,
+        val done: CompletableDeferred<Unit>,
+        val bypassLiveRelay: Boolean = false
+    )
 
     private val queue = Channel<Utterance>(Channel.UNLIMITED)
     private var consumer: Job? = null
@@ -99,7 +103,7 @@ object JarvisVoice {
                 try {
                     _speaking.value = true
                     startPulse()
-                    val job = launch { playOne(u.text) }
+                    val job = launch { playOne(u.text, bypassLiveRelay = u.bypassLiveRelay) }
                     current = job
                     job.join()
                 } catch (e: Exception) {
@@ -126,6 +130,20 @@ object JarvisVoice {
         val done = CompletableDeferred<Unit>()
         pending.incrementAndGet()
         queue.trySend(Utterance(clean, done))
+        if (wait) done.await()
+    }
+
+    /**
+     * Speaks a local warning even when Live Voice Mode is active: bypasses the Gemini Live relay so
+     * the message is not hidden/suppressed by standby mode. Used for the payment-app inactivity warning.
+     */
+    suspend fun speakLocalAlert(text: String, wait: Boolean = false) {
+        val clean = clean(text)
+        if (clean.isBlank()) return
+        _lastSpoken.value = clean
+        val done = CompletableDeferred<Unit>()
+        pending.incrementAndGet()
+        queue.trySend(Utterance(clean, done, bypassLiveRelay = true))
         if (wait) done.await()
     }
 
@@ -173,10 +191,10 @@ object JarvisVoice {
 
     // ------------------------------------------------------------------ playback
 
-    private suspend fun playOne(text: String) {
+    private suspend fun playOne(text: String, bypassLiveRelay: Boolean = false) {
         // When Gemini Live Voice Mode is active, route speech directly into its human voice
         // instead of acquiring competing audio focus or falling back to robotic device TTS.
-        if (com.example.gemini.data.live.AuraLiveVoiceManager.relaySpeechIfLive(text)) {
+        if (!bypassLiveRelay && com.example.gemini.data.live.AuraLiveVoiceManager.relaySpeechIfLive(text)) {
             _lastError.value = null
             return
         }

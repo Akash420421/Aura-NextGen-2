@@ -25,7 +25,12 @@ data class SpeakerDecision(
 interface SpeakerGate {
     val isEnabled: Boolean
     val isEnrolled: Boolean
-    fun allow(pcm16kSegment: ByteArray, rmsDb: Float, noiseFloorDb: Float): SpeakerDecision
+    fun allow(
+        pcm16kSegment: ByteArray,
+        rmsDb: Float,
+        noiseFloorDb: Float,
+        headsetMic: Boolean = false
+    ): SpeakerDecision
     fun enrollSample(pcm16kSegment: ByteArray): Boolean
     fun clearEnrollment()
 }
@@ -68,6 +73,11 @@ class LightweightVoiceprintExtractor : SpeakerEmbeddingExtractor {
         var activeFrames = 0
         val samples = FloatArray(frameSize)
 
+        // Adaptive activity threshold: normal phone speech uses ~0.015, while earbud/Bluetooth
+        // near-field soft speech (even after safe boost) can sit lower. Scale threshold to the
+        // loudest frame so quiet speech still yields enough frames for a voiceprint.
+        val frameRms = FloatArray(frames)
+        var maxRms = 0f
         for (f in 0 until frames) {
             val byteStart = f * frameSize * 2
             var sumSq = 0.0
@@ -75,11 +85,22 @@ class LightweightVoiceprintExtractor : SpeakerEmbeddingExtractor {
                 val lo = pcm16k[byteStart + n * 2].toInt() and 0xFF
                 val hi = pcm16k[byteStart + n * 2 + 1].toInt()
                 val s = ((hi shl 8) or lo) / 32768f
-                samples[n] = s
                 sumSq += s * s
             }
-            val rms = sqrt(sumSq / frameSize)
-            if (rms < 0.015) continue // skip silence inside segment
+            val rms = sqrt(sumSq / frameSize).toFloat()
+            frameRms[f] = rms
+            if (rms > maxRms) maxRms = rms
+        }
+        val activeThreshold = minOf(0.015f, maxOf(0.0008f, maxRms * 0.15f))
+
+        for (f in 0 until frames) {
+            val byteStart = f * frameSize * 2
+            for (n in 0 until frameSize) {
+                val lo = pcm16k[byteStart + n * 2].toInt() and 0xFF
+                val hi = pcm16k[byteStart + n * 2 + 1].toInt()
+                samples[n] = ((hi shl 8) or lo) / 32768f
+            }
+            if (frameRms[f] < activeThreshold) continue // skip silence inside segment
             activeFrames++
 
             for (b in FORMANT_BANDS_HZ.indices) {
@@ -204,7 +225,12 @@ class DefaultSpeakerGate(
         profileSaver(null)
     }
 
-    override fun allow(pcm16kSegment: ByteArray, rmsDb: Float, noiseFloorDb: Float): SpeakerDecision {
+    override fun allow(
+        pcm16kSegment: ByteArray,
+        rmsDb: Float,
+        noiseFloorDb: Float,
+        headsetMic: Boolean
+    ): SpeakerDecision {
         if (!isEnabled) {
             return SpeakerDecision(allowed = true, similarity = null, reason = "speaker_gate_off")
         }
@@ -230,10 +256,22 @@ class DefaultSpeakerGate(
                 return@run SpeakerDecision(allowed = false, similarity = null, reason = "short_segment_deny")
             }
 
-            // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes
-            val minSnrDb = if (softSpeechBoostProvider() && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB) 2.2f else 4.5f
+            // Gentle soft-speech SNR allowance when Soft Speech Boost is active so quiet close speech passes.
+            // Earbud/Bluetooth mic is physically near-field: allow very quiet near-mic speech while still
+            // requiring it to stand above that mic's own noise floor.
+            val minSnrDb = when {
+                headsetMic && softSpeechBoostProvider() -> 1.0f
+                headsetMic -> 2.0f
+                softSpeechBoostProvider() && rmsDb >= VoiceConfig.SOFT_SPEECH_ABS_FLOOR_DB -> 2.2f
+                else -> 4.5f
+            }
+            val lowRmsCutoffDb = if (headsetMic) {
+                VoiceConfig.HEADSET_GATE_LOW_RMS_CUTOFF_DB
+            } else {
+                -52.0f
+            }
             val snrDb = rmsDb - noiseFloorDb
-            if (snrDb < minSnrDb && rmsDb < -52.0f) {
+            if (snrDb < minSnrDb && rmsDb < lowRmsCutoffDb) {
                 return@run SpeakerDecision(allowed = false, similarity = 0f, reason = "low_snr_distant_voice")
             }
 

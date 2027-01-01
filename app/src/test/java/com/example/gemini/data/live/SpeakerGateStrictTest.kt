@@ -50,12 +50,12 @@ class SpeakerGateStrictTest {
             samplesLoader = { listOf(owner128) },
             strictModeProvider = { true }
         )
-        val nullDecision = strictNullGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
+        val nullDecision = strictNullGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false)
         assertFalse(nullDecision.allowed)
         assertEquals("embedding_unavailable_deny", nullDecision.reason)
 
         // Short segment in strict mode denies
-        val shortDecision = strictNullGate.allow(pcmDuration(180L), rmsDb = -20f, noiseFloorDb = -55f)
+        val shortDecision = strictNullGate.allow(pcmDuration(180L), rmsDb = -20f, noiseFloorDb = -55f, headsetMic = false)
         assertFalse(shortDecision.allowed)
         assertEquals("short_segment_deny", shortDecision.reason)
 
@@ -71,7 +71,7 @@ class SpeakerGateStrictTest {
             samplesLoader = { listOf(owner128) },
             strictModeProvider = { true }
         )
-        val mismatchDecision = strictMismatchGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
+        val mismatchDecision = strictMismatchGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false)
         assertFalse(mismatchDecision.allowed)
         assertEquals("dim_mismatch_deny_needs_reenroll", mismatchDecision.reason)
 
@@ -83,7 +83,7 @@ class SpeakerGateStrictTest {
             samplesLoader = { emptyList() },
             strictModeProvider = { true }
         )
-        val notEnrolledDecision = notEnrolledGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
+        val notEnrolledDecision = notEnrolledGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false)
         assertFalse(notEnrolledDecision.allowed)
         assertEquals("not_enrolled_deny", notEnrolledDecision.reason)
 
@@ -95,7 +95,7 @@ class SpeakerGateStrictTest {
             samplesLoader = { listOf(owner128) },
             strictModeProvider = { false }
         )
-        val nonStrictDecision = nonStrictGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f)
+        val nonStrictDecision = nonStrictGate.allow(pcmDuration(400L), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false)
         assertTrue(nonStrictDecision.allowed)
         assertEquals("embedding_unavailable_fallback", nonStrictDecision.reason)
 
@@ -112,8 +112,8 @@ class SpeakerGateStrictTest {
             samplesLoader = { listOf(owner128) },
             strictModeProvider = { false }
         )
-        assertFalse(ownerMatchingGate.allow(pcmDuration(260L), rmsDb = -25f, noiseFloorDb = -55f).allowed)
-        assertTrue(ownerMatchingGate.allow(pcmDuration(VoiceConfig.OWNER_EARLY_VERIFY_MS), rmsDb = -25f, noiseFloorDb = -55f).allowed)
+        assertFalse(ownerMatchingGate.allow(pcmDuration(260L), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false).allowed)
+        assertTrue(ownerMatchingGate.allow(pcmDuration(VoiceConfig.OWNER_EARLY_VERIFY_MS), rmsDb = -25f, noiseFloorDb = -55f, headsetMic = false).allowed)
     }
 
     @Test

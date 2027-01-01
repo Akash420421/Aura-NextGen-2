@@ -131,10 +131,18 @@ class VoiceSessionController(
         data class ReassertAudio(val reason: String) : VoiceEvent()
         /** Real cellular/SIM phone call started or ended: pause mic/playback cleanly and auto-resume. */
         data class PhoneCallStateChanged(val inPhoneCall: Boolean) : VoiceEvent()
+        /** Model asked to skip this turn; if interrupted=true, finish the interrupted answer. */
+        data class IgnoreInput(val reason: String, val interrupted: Boolean) : VoiceEvent()
+        /** User said "aage bolo"/"continue": resume the interrupted answer from same point, else treat as normal transcript. */
+        data class ResumeInterrupted(val normalizedText: String, val rawText: String) : VoiceEvent()
     }
 
     private val _state = MutableStateFlow(VoiceState.IDLE)
     val state: StateFlow<VoiceState> = _state.asStateFlow()
+
+    private val sessionStateMachine = SessionStateMachine(clockMs = clockMs)
+    /** Canonical 6-state source of truth shared with UI, notification and audio engine. */
+    val sessionState: StateFlow<VoiceSessionState> = sessionStateMachine.state
 
     private val _isMuted = MutableStateFlow(false)
     val isMuted: StateFlow<Boolean> = _isMuted.asStateFlow()
@@ -287,6 +295,7 @@ class VoiceSessionController(
             val (sensitivity, strength) = vadSettingsProvider()
             localVadGate.sensitivityLevel = sensitivity
             localVadGate.noiseFilterStrength = strength
+            localVadGate.endOfSpeechSilenceMs = JarvisPreferences.voiceSilenceDurationMs.value
         }
     }
 
@@ -344,6 +353,10 @@ class VoiceSessionController(
         this.uiCallbacks = callbacks
         currentState = initialState
         _state.value = initialState
+        sessionStateMachine.reset()
+        if (initialState != VoiceState.IDLE) {
+            sessionStateMachine.transitionTo(VoiceSessionState.LISTENING, "test_session_start", force = true)
+        }
     }
 
     internal fun driveEventForTest(event: VoiceEvent) {
@@ -397,16 +410,7 @@ class VoiceSessionController(
             is VoiceEvent.AudioFocusChanged -> handleAudioFocusChanged(event.focusState)
             is VoiceEvent.AudioRouteChanged -> {
                 lastRouteInfo = event.routeInfo
-                val sourceChanged = applyPreferredAudioDevices()
-                // Reopen capture with VOICE_COMMUNICATION when switching to/from a Bluetooth headset mic
-                // so AirPods/earbuds mic actually captures instead of the phone mic.
-                if (sourceChanged && audioRecorder?.isCaptureRunning() == true) {
-                    actorScope?.let { scope ->
-                        audioRecorder?.stop()
-                        audioRecorder?.start(scope)
-                        applyPreferredAudioDevices()
-                    }
-                }
+                applyPreferredAudioDevices()
                 // AEC is needed on loudspeaker to prevent self-echo, but can be relaxed on a headset.
                 audioRecorder?.setEchoCancellationRequired(event.routeInfo.isHeadsetConnected != true)
                 evaluateAecBanner()
@@ -464,6 +468,8 @@ class VoiceSessionController(
                 }
             }
             is VoiceEvent.PhoneCallStateChanged -> handlePhoneCallStateChanged(event.inPhoneCall)
+            is VoiceEvent.IgnoreInput -> handleIgnoreInput(event.reason, event.interrupted)
+            is VoiceEvent.ResumeInterrupted -> handleResumeInterrupted(event.normalizedText, event.rawText)
         }
     }
 
@@ -602,16 +608,10 @@ class VoiceSessionController(
         uiCallbacks = null
     }
 
-    /** Applies routed output/input devices; returns true if the capture source preference changed. */
-    private fun applyPreferredAudioDevices(): Boolean {
-        val router = headsetRouter ?: return false
+    private fun applyPreferredAudioDevices() {
+        val router = headsetRouter ?: return
         audioPlayer?.setPreferredDevice(router.getPreferredOutputDevice())
-        val inputDevice = router.getPreferredInputDevice()
-        val btCommCapture = router.isBluetoothCommunicationCaptureActive() ||
-            (inputDevice?.type?.let { HeadsetAudioRouter.isBluetoothCommunicationType(it) } == true)
-        val sourceChanged = audioRecorder?.setPreferCommunicationCapture(btCommCapture) == true
-        audioRecorder?.setPreferredDevice(inputDevice)
-        return sourceChanged
+        audioRecorder?.setPreferredDevice(router.getPreferredInputDevice())
     }
 
     private fun handleSocketConnecting() {
@@ -849,9 +849,13 @@ class VoiceSessionController(
             VoiceDiagnostics.updateNotificationQueueSize(0)
             uiCallbacks?.onAmplitudeChanged(0f)
             uiCallbacks?.onFocusPausedChanged(false)
+            // Stop capture completely (releases AudioRecord) so no audio is captured or uploaded
+            // while SLEEPING and so the wake-word engine can own the microphone.
+            runCatching { audioRecorder?.stop() }
             if (currentState != VoiceState.LISTENING && currentState != VoiceState.IDLE) {
                 transitionTo(VoiceState.LISTENING, "silent_standby_on")
             } else {
+                syncCanonicalSessionState(currentState, "silent_standby_on")
                 notifyUi()
             }
         } else {
@@ -866,6 +870,7 @@ class VoiceSessionController(
             if (currentState != VoiceState.LISTENING) {
                 transitionTo(VoiceState.LISTENING, "silent_standby_off")
             } else {
+                syncCanonicalSessionState(currentState, "silent_standby_off")
                 notifyUi()
             }
             scheduleNotificationPump()
@@ -948,8 +953,10 @@ class VoiceSessionController(
         sessionContext = null
     }
 
+    private fun isHeadsetRoute(): Boolean = lastRouteInfo?.isHeadsetConnected == true
+
     private fun handleMicFrame(event: VoiceEvent.MicFrameCaptured) {
-        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting) return
+        if (!sessionActive || mutedByUser || pausedByFocusLoss || isConnecting || silentStandby || pausedByPhoneCall) return
         if (currentState == VoiceState.IDLE) return
         // Transport not ready: never open local speech turns on frames that cannot be sent
         // (that used to leave the UI stuck in "Hearing you..." / "Processing...").
@@ -964,7 +971,12 @@ class VoiceSessionController(
 
         val softBoost = softSpeechBoostProvider()
         val manualControl = (transport?.isManualActivityControl() == true)
-        val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost)
+        val isHeadset = isHeadsetRoute()
+        val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(
+            event.pcm16k,
+            softBoostEnabled = softBoost,
+            headsetMic = isHeadset
+        )
         val isCough = acoustic?.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT
 
         // Only stream barge-in audio AFTER local speech confirmation AND owner verification.
@@ -974,7 +986,6 @@ class VoiceSessionController(
         // Echo guard for LOCAL barge-in evaluation: only cover onset burst (90ms) after playback starts
         // so sustained mid-turn human speech on loudspeaker is never blocked continuously.
         val nowMs = clockMs()
-        val isHeadset = lastRouteInfo?.isHeadsetConnected == true
         val speakerRms = if (assistantTalking && !manualControl && !isHeadset) {
             (lastPlaybackAmplitude * 32768.0).coerceAtMost(VoiceConfig.ADAPTIVE_LOUDSPEAKER_MAX_RMS)
         } else 0.0
@@ -991,7 +1002,8 @@ class VoiceSessionController(
             length = (acoustic?.processedPcm ?: event.pcm16k).size,
             isAssistantSpeaking = assistantTalking,
             stateLabel = currentState.name,
-            extraStrictEcho = assistantTalking && !isHeadset
+            extraStrictEcho = assistantTalking && !isHeadset,
+            headsetMic = isHeadset
         )
 
         if (assistantTalking) {
@@ -1075,10 +1087,15 @@ class VoiceSessionController(
                 ws = ws,
                 rawFrame = event.pcm16k,
                 amplitude = event.amplitude,
-                acoustic = acoustic ?: acousticFilter.analyzeFrame(event.pcm16k, softBoostEnabled = softBoost),
+                acoustic = acoustic ?: acousticFilter.analyzeFrame(
+                    event.pcm16k,
+                    softBoostEnabled = softBoost,
+                    headsetMic = isHeadset
+                ),
                 vadDecision = vadDecision,
                 speakerLockActive = speakerLockActive,
-                effectiveRmsDb = vadDecision.rmsDb
+                effectiveRmsDb = vadDecision.rmsDb,
+                headsetMic = isHeadset
             )
             return
         }
@@ -1137,7 +1154,8 @@ class VoiceSessionController(
                             val spDecision = speakerGate.allow(
                                 pcm16kSegment = vadEvent.capturedPcm,
                                 rmsDb = vadEvent.avgRmsDb,
-                                noiseFloorDb = localVadGate.noiseFloorDb
+                                noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                                headsetMic = isHeadsetRoute()
                             )
                             val preRollCopy = pendingSpeakerPreRoll
                             val bufferedCopy = pendingSpeakerFrames.toList()
@@ -1492,6 +1510,46 @@ class VoiceSessionController(
         VoiceDiagnostics.updateNotificationQueueSize(notificationQueue.size)
     }
 
+    private fun handleResumeInterrupted(normalizedText: String, rawText: String) {
+        if (!sessionActive || silentStandby) return
+        if (pendingSpeechTracker.hasUnspokenRemainder()) {
+            val rem = pendingSpeechTracker.consumeRemainder()
+            if (!rem.isNullOrBlank()) {
+                Log.i(TAG, "aage_bolo -> resuming interrupted answer from same point")
+                VoiceDiagnostics.logActionEvent("resume_interrupted", "resume", "remainder=${rem.length}")
+                transitionTo(VoiceState.PROCESSING, "resume_interrupted_aage_bolo")
+                transport?.sendExactDirective(
+                    "[RESUME_INTERRUPTED_SPEECH] User said continue/aage bolo. Continue naturally from exactly where you stopped: $rem",
+                    turnComplete = true
+                )
+                return
+            }
+        }
+        handleUserTranscript(normalizedText, rawText)
+    }
+
+    private fun handleIgnoreInput(reason: String, interrupted: Boolean) {
+        if (!sessionActive) return
+        if (interrupted) {
+            val rem = if (pendingSpeechTracker.hasUnspokenRemainder()) {
+                pendingSpeechTracker.consumeRemainder().orEmpty()
+            } else ""
+            Log.i(TAG, "ignore_input interrupted=true reason=$reason -> resume interrupted answer (remainder=${rem.length})")
+            VoiceDiagnostics.logActionEvent("ignore_input", "resume_interrupted", "reason=$reason remainder=${rem.length}")
+            transitionTo(VoiceState.PROCESSING, "ignore_input_resume")
+            val directive = if (rem.isNotBlank()) {
+                "[IGNORE_INPUT] reason=$reason. Ignore that background turn completely and continue finishing your interrupted answer naturally from here: $rem"
+            } else {
+                "[IGNORE_INPUT] reason=$reason. Ignore that background turn completely and finish your interrupted answer from where you stopped."
+            }
+            transport?.sendExactDirective(directive, turnComplete = true)
+            return
+        }
+        Log.i(TAG, "ignore_input reason=$reason interrupted=false -> dropping turn silently")
+        VoiceDiagnostics.logActionEvent("ignore_input", "drop", "reason=$reason interrupted=false")
+        handleCancelTurn("ignore_input_$reason")
+    }
+
     private fun handleEnqueueNotification(task: VoiceNotificationSpeechTask) {
         if (!sessionActive) return
         val now = clockMs()
@@ -1605,7 +1663,8 @@ class VoiceSessionController(
         acoustic: NonSpeechAcousticFilter.FrameAnalysis,
         vadDecision: VadFrameDecision,
         speakerLockActive: Boolean,
-        effectiveRmsDb: Float = acoustic.rmsDb
+        effectiveRmsDb: Float = acoustic.rmsDb,
+        headsetMic: Boolean = false
     ) {
         if (continuousPreRollRing.size >= VoiceConfig.PRE_ROLL_FRAMES) {
             continuousPreRollRing.removeFirst()
@@ -1613,9 +1672,14 @@ class VoiceSessionController(
         // If the spectral VAD confirms speech but the acoustic prefilter was overly
         // conservative (raised ambient floor), keep the frame as speech-like instead of
         // dropping the utterance silently.
+        val minAcceptedRmsDb = if (headsetMic) {
+            VoiceConfig.HEADSET_MIN_ABSOLUTE_SPEECH_RMS_DB
+        } else {
+            VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB
+        }
         val vadSpeechLike = acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT &&
             vadDecision.isFrameSpeech &&
-            vadDecision.rmsDb >= VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB
+            vadDecision.rmsDb >= minAcceptedRmsDb
         val effectivePcm = if (acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT) {
             rawFrame
         } else {
@@ -1664,7 +1728,8 @@ class VoiceSessionController(
                     val dec = speakerGate.allow(
                         pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
                         rmsDb = avgDb,
-                        noiseFloorDb = localVadGate.noiseFloorDb
+                        noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                        headsetMic = isHeadsetRoute()
                     )
                     if (dec.allowed) {
                         acceptContinuousOwnerTurn(ws, clockMs(), amplitude = 0.2f)
@@ -1751,7 +1816,8 @@ class VoiceSessionController(
             val dec = speakerGate.allow(
                 pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
                 rmsDb = avgDb,
-                noiseFloorDb = localVadGate.noiseFloorDb
+                noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                headsetMic = isHeadsetRoute()
             )
             if (dec.allowed) {
                 acceptContinuousOwnerTurn(ws, now, amplitude)
@@ -1769,7 +1835,8 @@ class VoiceSessionController(
             val dec = speakerGate.allow(
                 pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
                 rmsDb = avgDb,
-                noiseFloorDb = localVadGate.noiseFloorDb
+                noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                headsetMic = isHeadsetRoute()
             )
             if (dec.allowed) {
                 acceptContinuousOwnerTurn(ws, now, amplitude)
@@ -1791,7 +1858,8 @@ class VoiceSessionController(
             val dec = speakerGate.allow(
                 pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
                 rmsDb = avgDb,
-                noiseFloorDb = localVadGate.noiseFloorDb
+                noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                headsetMic = isHeadsetRoute()
             )
             if (dec.allowed) {
                 speakerPreStreamState = SpeakerPreStreamState.ALLOWED
@@ -1838,7 +1906,8 @@ class VoiceSessionController(
             val dec = speakerGate.allow(
                 pcm16kSegment = concatByteChunks(pendingSpeakerFrames),
                 rmsDb = avgDb,
-                noiseFloorDb = localVadGate.noiseFloorDb
+                noiseFloorDb = localVadGate.effectiveNoiseFloorDb(isHeadsetRoute()),
+                headsetMic = isHeadsetRoute()
             )
             if (dec.allowed) {
                 speakerPreStreamState = SpeakerPreStreamState.ALLOWED
@@ -1959,6 +2028,7 @@ class VoiceSessionController(
         if (prev != nextState) {
             VoiceDiagnostics.logStateChange(prev.name, nextState.name, reason)
         }
+        syncCanonicalSessionState(nextState, reason)
 
         watchdogJob?.cancel()
         watchdogJob = when (nextState) {
@@ -1996,6 +2066,45 @@ class VoiceSessionController(
         }
 
         notifyUi()
+    }
+
+    private fun syncCanonicalSessionState(legacy: VoiceState, reason: String) {
+        when {
+            !sessionActive -> sessionStateMachine.stop(reason)
+            legacy == VoiceState.IDLE -> sessionStateMachine.stop(reason)
+            isConnecting && legacy == VoiceState.LISTENING -> sessionStateMachine.beginReconnect(reason)
+            silentStandby -> sessionStateMachine.sleep(reason)
+            legacy == VoiceState.IDLE_READY ||
+                legacy == VoiceState.LISTENING ||
+                legacy == VoiceState.USER_SPEAKING -> {
+                if (sessionStateMachine.current == VoiceSessionState.RECONNECTING) {
+                    sessionStateMachine.completeReconnect(reason)
+                    val restored = sessionStateMachine.current
+                    if (restored == VoiceSessionState.THINKING || restored == VoiceSessionState.SPEAKING) {
+                        // Playback/thinking was flushed on disconnect; controller is listening again.
+                        sessionStateMachine.transitionTo(VoiceSessionState.LISTENING, reason, force = true)
+                    }
+                } else if (sessionStateMachine.current == VoiceSessionState.SLEEPING) {
+                    sessionStateMachine.wake(reason)
+                } else {
+                    sessionStateMachine.startListening(reason)
+                }
+            }
+            legacy == VoiceState.PROCESSING -> {
+                val cur = sessionStateMachine.current
+                if (cur != VoiceSessionState.OFF && cur != VoiceSessionState.SLEEPING) {
+                    sessionStateMachine.transitionTo(VoiceSessionState.THINKING, reason, force = true)
+                }
+            }
+            legacy == VoiceState.SPEAKING ||
+                legacy == VoiceState.SPEAKING_BARGE_IN_PENDING ||
+                legacy == VoiceState.NOTIFICATION_READOUT -> {
+                val cur = sessionStateMachine.current
+                if (cur != VoiceSessionState.OFF && cur != VoiceSessionState.SLEEPING) {
+                    sessionStateMachine.transitionTo(VoiceSessionState.SPEAKING, reason, force = true)
+                }
+            }
+        }
     }
 
     private fun launchWatchdog(timeoutMs: Long, expectedState: VoiceState, generation: Long): Job? =

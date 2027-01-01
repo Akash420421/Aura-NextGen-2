@@ -63,12 +63,12 @@ class PhaseBVoiceAndGuardTest {
 
         val seg400ms = pcmDuration(400L)
         returnOwner = false
-        val reject = gate.allow(seg400ms, rmsDb = -20f, noiseFloorDb = -55f)
+        val reject = gate.allow(seg400ms, rmsDb = -20f, noiseFloorDb = -55f, headsetMic = false)
         assertFalse("400ms stranger speech must be rejected by voiceprint", reject.allowed)
         assertEquals("speaker_mismatch", reject.reason)
 
         returnOwner = true
-        val allow = gate.allow(seg400ms, rmsDb = -20f, noiseFloorDb = -55f)
+        val allow = gate.allow(seg400ms, rmsDb = -20f, noiseFloorDb = -55f, headsetMic = false)
         assertTrue(allow.allowed)
         assertEquals("speaker_matched", allow.reason)
     }

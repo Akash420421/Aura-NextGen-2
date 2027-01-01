@@ -110,7 +110,7 @@ internal object SettingsSearchData {
         // Keep renamed / relocated settings searchable by both old and new names
         listOf(
             SettingsIndexEntry("alias:speech_dictation", SettingsSection.JARVIS, null, "Speech & Dictation", "Shake to wake & wake word trigger", "speech dictation wake word shake voice", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
-            SettingsIndexEntry("alias:wake_word", SettingsSection.JARVIS, null, "Wake Word Trigger", "Hands-free custom phrase like Hey Aura", "wake phrase hey aura trigger voice hands-free", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
+            SettingsIndexEntry("alias:wake_word", SettingsSection.JARVIS, null, "Wake Word Trigger", "Hands-free custom phrase like Jago Jarvis", "wake phrase jago jarvis trigger voice hands-free", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
             SettingsIndexEntry("alias:shake_wake", SettingsSection.JARVIS, null, "Shake to Wake Aura Voice", "Two deliberate shakes wake Aura Voice", "shake wake gesture dictation", null, Kind.ITEM, path(SettingsSection.JARVIS, null)),
             SettingsIndexEntry("alias:vibrate_done", SettingsSection.NOTIFICATIONS, null, "Vibrate when a chat finishes", "Haptic buzz when a reply completes", "vibrate haptic notification alert", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),
             SettingsIndexEntry("alias:chat_alerts", SettingsSection.NOTIFICATIONS, null, "Chat notifications & alerts", "Background reply and approval notifications", "alerts push sound notifications", null, Kind.ITEM, path(SettingsSection.NOTIFICATIONS, null)),

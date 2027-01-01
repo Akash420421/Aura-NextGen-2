@@ -104,7 +104,8 @@ class HeadsetAudioRouter(
     data class AudioRouteInfo(
         val routeType: AudioRouteType,
         val isHeadsetConnected: Boolean,
-        val deviceName: String = ""
+        val deviceName: String = "",
+        val usingPhoneMicFallback: Boolean = false
     )
 
     companion object {
@@ -124,16 +125,15 @@ class HeadsetAudioRouter(
 
         /**
          * Pure-Kotlin output priority helper (JVM testable).
-         * When the Bluetooth communication route (SCO/BLE) is active, classic Bluetooth A2DP is
-         * suspended by the platform, so SCO must be selected for output too (otherwise audio goes
-         * into a suspended/dead A2DP pipe). When SCO is inactive, SCO is skipped entirely.
+         * In MODE_NORMAL + USAGE_MEDIA, Aura never starts SCO; selecting TYPE_BLUETOOTH_SCO
+         * when SCO is inactive routes audio into a dead silent pipe on AirPods/BT earbuds.
          */
         internal fun outputPriority(type: Int, scoActive: Boolean): Int? = when (type) {
-            DEVICE_BLUETOOTH_SCO -> if (scoActive) 4 else null
-            DEVICE_BLE_HEADSET -> if (scoActive) 6 else 12
-            DEVICE_BLE_SPEAKER -> if (scoActive) 7 else 13
-            DEVICE_HEARING_AID -> if (scoActive) 8 else 14
             DEVICE_BLUETOOTH_A2DP -> 10
+            DEVICE_BLE_HEADSET -> 12
+            DEVICE_BLE_SPEAKER -> 13
+            DEVICE_HEARING_AID -> 14
+            DEVICE_BLUETOOTH_SCO -> if (scoActive) 15 else null
             DEVICE_WIRED_HEADSET -> 20
             DEVICE_WIRED_HEADPHONES -> 22
             DEVICE_USB_HEADSET -> 24
@@ -145,40 +145,17 @@ class HeadsetAudioRouter(
         /**
          * Pure-Kotlin input priority helper (JVM testable).
          * Excludes unstarted TYPE_BLUETOOTH_SCO so AudioRecord falls back to wired/USB/BLE
-         * headset or crisp built-in mic instead of hanging silently. When the Bluetooth
-         * communication route is active (SCO/BLE), the headset mic is preferred over everything.
+         * headset or crisp built-in mic instead of hanging silently.
          */
         internal fun inputPriority(type: Int, scoActive: Boolean): Int? = when (type) {
-            DEVICE_BLUETOOTH_SCO -> if (scoActive) 4 else null
-            DEVICE_BLE_HEADSET -> if (scoActive) 6 else 16
-            DEVICE_BLE_SPEAKER -> if (scoActive) 7 else 17
-            DEVICE_HEARING_AID -> if (scoActive) 8 else 18
             DEVICE_WIRED_HEADSET -> 10
             DEVICE_USB_HEADSET -> 12
             DEVICE_USB_DEVICE -> 14
+            DEVICE_BLE_HEADSET -> 16
+            DEVICE_BLUETOOTH_SCO -> if (scoActive) 18 else null
             DEVICE_BUILTIN_MIC -> 90
             else -> null
         }
-
-        /** Device types that can carry a Bluetooth two-way voice/communication route. */
-        internal fun isBluetoothCommunicationType(type: Int): Boolean = when (type) {
-            AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
-            DEVICE_BLE_HEADSET,
-            DEVICE_BLE_SPEAKER,
-            DEVICE_HEARING_AID -> true
-            else -> false
-        }
-
-        /** Whether the router should activate the Bluetooth communication route for the active session. */
-        internal fun shouldActivateBluetoothCommRoute(
-            hasBtHeadset: Boolean,
-            hasWiredHeadset: Boolean,
-            inPhoneCall: Boolean
-        ): Boolean = hasBtHeadset && !hasWiredHeadset && !inPhoneCall
-
-        /** Whether Bluetooth communication audio (SCO or BLE) is currently active on the device. */
-        internal fun isBluetoothCommRouteActive(scoOn: Boolean, commDeviceType: Int?): Boolean =
-            scoOn || (commDeviceType != null && isBluetoothCommunicationType(commDeviceType))
 
         internal fun selectPreferredOutputType(types: List<Int>, scoActive: Boolean): Int? =
             types.mapNotNull { t -> outputPriority(t, scoActive)?.let { t to it } }
@@ -240,14 +217,16 @@ class HeadsetAudioRouter(
     @Volatile
     private var lastCommunicationDeviceId: Int = -1
     @Volatile
-    private var lastScoActivationAttemptAtMs: Long = 0L
-    @Volatile
-    private var btScoRequested: Boolean = false
-    @Volatile
-    private var cachedBluetoothCommCaptureActive: Boolean = false
+    private var activeCommunicationDevice: AudioDeviceInfo? = null
     @Volatile
     private var lastInPhoneCall: Boolean = false
     private var modeChangedListener: Any? = null
+    @Volatile
+    private var isSessionActive: Boolean = false
+    @Volatile
+    private var savedModeBeforeSession: Int? = null
+    @Volatile
+    private var bluetoothScoStartedBySession: Boolean = false
 
     private fun isRealPhoneCallActive(): Boolean {
         val mode = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
@@ -259,9 +238,6 @@ class HeadsetAudioRouter(
 
     /** Actual routable input selected for mic capture (headset mic when present, else built-in mic). */
     fun getPreferredInputDevice(): AudioDeviceInfo? = preferredInputDevice
-
-    /** True when the active route is a Bluetooth two-way communication route (SCO/BLE). */
-    fun isBluetoothCommunicationCaptureActive(): Boolean = cachedBluetoothCommCaptureActive
 
     private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         when (focusChange) {
@@ -300,10 +276,6 @@ class HeadsetAudioRouter(
                     )
                     if (state == AudioManager.SCO_AUDIO_STATE_DISCONNECTED) {
                         Log.i(TAG, "Bluetooth SCO disconnected.")
-                        // Allow the next routing pass to re-activate the Bluetooth communication route
-                        // if the earbuds are still connected (throttled inside activateBluetoothCommunication).
-                        lastCommunicationDeviceId = -1
-                        btScoRequested = false
                         routeToOptimalAudio()
                     }
                 }
@@ -331,7 +303,14 @@ class HeadsetAudioRouter(
 
     fun start(): Boolean {
         return try {
-            focusPolicy.onSessionStart()
+            isSessionActive = true
+            if (savedModeBeforeSession == null) {
+                savedModeBeforeSession = runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL)
+            }
+            // Spec: voice conversation runs in MODE_IN_COMMUNICATION for AEC/NS/AGC call audio.
+            if (!isRealPhoneCallActive()) {
+                runCatching { audioManager.mode = AudioManager.MODE_IN_COMMUNICATION }
+            }
 
             if (!isRegistered) {
                 val filter = IntentFilter().apply {
@@ -381,17 +360,13 @@ class HeadsetAudioRouter(
 
     fun beginAssistantPlayback() {
         runCatching {
+            if (isSessionActive) ensureCommunicationModeAndDevice()
             routeToOptimalAudio()
-            if (requestTransientFocusDuringPlayback) {
-                focusPolicy.beginAssistantPlayback()
-            }
         }
     }
 
     fun endAssistantPlayback() {
-        if (requestTransientFocusDuringPlayback) {
-            runCatching { focusPolicy.endAssistantPlayback() }
-        }
+        // Keep MODE_IN_COMMUNICATION while the call session is alive; restored on release().
     }
 
     @Suppress("DEPRECATION")
@@ -465,79 +440,77 @@ class HeadsetAudioRouter(
 
     private fun isHeadsetType(type: Int): Boolean = isBluetoothDeviceType(type) || isWiredDeviceType(type)
 
+    /** Devices that can carry two-way call audio as an Android communication device. */
+    private fun isCommunicationHeadsetType(type: Int): Boolean = when (type) {
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO,
+        AudioDeviceInfo.TYPE_BLE_HEADSET,
+        AudioDeviceInfo.TYPE_WIRED_HEADSET,
+        AudioDeviceInfo.TYPE_USB_HEADSET,
+        AudioDeviceInfo.TYPE_USB_DEVICE,
+        AudioDeviceInfo.TYPE_HEARING_AID -> true
+        else -> false
+    }
+
     /**
-     * Activates the Bluetooth two-way communication route so earbuds (AirPods etc.) capture
-     * voice directly from the headset mic instead of the phone mic.
-     * - API 31+: setCommunicationDevice(BT comm device) — only SCO/BLE/hearing aid types,
-     *   never A2DP (which fails / causes silent routing).
-     * - API <31: startBluetoothSco().
+     * Spec call-mode commit: MODE_IN_COMMUNICATION + Android 12+ setCommunicationDevice()
+     * (Bluetooth/BLE/wired headset mic preferred, built-in speaker otherwise) or pre-12
+     * startBluetoothSco() for Bluetooth headset mic. Always restored in release().
      */
     @Suppress("DEPRECATION")
-    private fun activateBluetoothCommunication(
-        outputDevices: Array<AudioDeviceInfo>,
-        inputDevices: Array<AudioDeviceInfo>
-    ): Boolean {
-        if (isRealPhoneCallActive()) return false
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val available = runCatching { audioManager.availableCommunicationDevices }
-                    .getOrDefault(emptyList())
-                val chosen = available.firstOrNull { isBluetoothCommunicationType(it.type) }
-                    ?: inputDevices.firstOrNull { isBluetoothCommunicationType(it.type) }
-                    ?: outputDevices.firstOrNull { isBluetoothCommunicationType(it.type) }
-                if (chosen == null) return false
-                val currentComm = runCatching { audioManager.communicationDevice }.getOrNull()
-                if (currentComm != null && currentComm.id == chosen.id && isBluetoothCommunicationType(currentComm.type)) {
-                    lastCommunicationDeviceId = chosen.id
-                    return true
-                }
-                val now = System.currentTimeMillis()
-                if (now - lastScoActivationAttemptAtMs < 1200L) return false
-                lastScoActivationAttemptAtMs = now
+    private fun ensureCommunicationModeAndDevice() {
+        if (!isSessionActive || isRealPhoneCallActive()) return
+        if (audioManager.mode != AudioManager.MODE_IN_COMMUNICATION) {
+            runCatching { audioManager.mode = AudioManager.MODE_IN_COMMUNICATION }
+        }
+        val outputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS) }
+            .getOrDefault(emptyArray())
+        val inputs = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
+            .getOrDefault(emptyArray())
+        val hasBtHeadset = outputs.any { isBluetoothDeviceType(it.type) } ||
+            inputs.any { isBluetoothDeviceType(it.type) }
+        val hasHeadset = hasBtHeadset || outputs.any { isWiredDeviceType(it.type) }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val commDevices: List<AudioDeviceInfo> = runCatching {
+                audioManager.availableCommunicationDevices.toList()
+            }.getOrDefault(emptyList())
+            val chosen: AudioDeviceInfo? = if (hasHeadset) {
+                commDevices.filter { isCommunicationHeadsetType(it.type) }
+                    .mapNotNull { dev -> inputPriority(dev.type, scoActive = true)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
+            } else {
+                commDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            }
+            if (chosen != null && chosen.id != lastCommunicationDeviceId) {
                 val ok = runCatching { audioManager.setCommunicationDevice(chosen) }.getOrDefault(false)
                 if (ok) {
                     lastCommunicationDeviceId = chosen.id
-                    Log.i(TAG, "Activated Bluetooth communication device type=${chosen.type} name=${chosen.productName}")
+                    activeCommunicationDevice = chosen
+                    VoiceDiagnostics.logVoice('I', "comm_device_set type=${chosen.type} name=${chosen.productName}")
                 } else {
-                    Log.w(TAG, "setCommunicationDevice failed for type=${chosen.type} name=${chosen.productName}")
+                    activeCommunicationDevice = null
+                    VoiceDiagnostics.logVoice('W', "comm_device_set_failed type=${chosen.type}")
                 }
-                ok
+            } else if (chosen != null) {
+                activeCommunicationDevice = chosen
+            } else if (chosen == null && lastCommunicationDeviceId != -1) {
+                runCatching { audioManager.clearCommunicationDevice() }
+                lastCommunicationDeviceId = -1
+                activeCommunicationDevice = null
             } else {
-                if (runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)) {
-                    btScoRequested = true
-                    return true
-                }
-                val now = System.currentTimeMillis()
-                if (now - lastScoActivationAttemptAtMs < 1500L) return false
-                lastScoActivationAttemptAtMs = now
-                val ok = runCatching { audioManager.startBluetoothSco(); true }.getOrDefault(false)
-                btScoRequested = ok
-                Log.i(TAG, "startBluetoothSco requested=$ok")
-                ok
+                activeCommunicationDevice = null
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "activateBluetoothCommunication failed: ${e.message}")
-            false
-        }
-    }
-
-    @Suppress("DEPRECATION")
-    private fun deactivateBluetoothCommunication() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                val comm = runCatching { audioManager.communicationDevice }.getOrNull()
-                if (lastCommunicationDeviceId != -1 || (comm != null && isBluetoothCommunicationType(comm.type))) {
-                    runCatching { audioManager.clearCommunicationDevice() }
-                }
-            } else if (btScoRequested || runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)) {
-                runCatching { audioManager.stopBluetoothSco() }
+        } else if (hasBtHeadset) {
+            activeCommunicationDevice = null
+            if (!runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)) {
+                runCatching { audioManager.startBluetoothSco() }
+                bluetoothScoStartedBySession = true
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "deactivateBluetoothCommunication failed: ${e.message}")
-        } finally {
-            lastCommunicationDeviceId = -1
-            lastScoActivationAttemptAtMs = 0L
-            btScoRequested = false
+            runCatching { audioManager.isBluetoothScoOn = true }
+        } else if (bluetoothScoStartedBySession) {
+            runCatching { audioManager.stopBluetoothSco() }
+            runCatching { audioManager.isBluetoothScoOn = false }
+            bluetoothScoStartedBySession = false
         }
     }
 
@@ -547,7 +520,19 @@ class HeadsetAudioRouter(
             val outputDevices = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
             val inputDevices = runCatching { audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS) }
                 .getOrDefault(emptyArray())
+            val scoActive = runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false)
+
             val headsetOutputs = outputDevices.filter { isHeadsetType(it.type) }
+            val bestHeadsetOutput = headsetOutputs
+                .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                .minByOrNull { it.second }?.first
+            val bestOutput = bestHeadsetOutput
+                ?: outputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
+                ?: outputDevices
+                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
+                    .minByOrNull { it.second }?.first
 
             var hasBtHeadset = false
             var hasWiredHeadset = false
@@ -567,43 +552,6 @@ class HeadsetAudioRouter(
                 hasWiredHeadset = runCatching { audioManager.isWiredHeadsetOn }.getOrDefault(false)
             }
 
-            // AirPods/BT earbuds: activate the two-way Bluetooth communication route (SCO on API<31,
-            // setCommunicationDevice on API 31+) so the earbuds mic captures directly instead of the
-            // phone mic. Never touch call audio during a real phone call, and prefer wired headsets.
-            val shouldBtRoute = shouldActivateBluetoothCommRoute(hasBtHeadset, hasWiredHeadset, isRealPhoneCallActive())
-            if (shouldBtRoute) {
-                activateBluetoothCommunication(outputDevices, inputDevices)
-            } else if (!isRealPhoneCallActive() &&
-                (lastCommunicationDeviceId != -1 || btScoRequested) &&
-                (hasWiredHeadset || !hasBtHeadset)
-            ) {
-                deactivateBluetoothCommunication()
-            }
-
-            val commDevice = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                runCatching { audioManager.communicationDevice }.getOrNull()
-            } else {
-                null
-            }
-            val commDeviceType = commDevice?.type
-            val scoActive = isBluetoothCommRouteActive(
-                scoOn = runCatching { audioManager.isBluetoothScoOn }.getOrDefault(false),
-                commDeviceType = commDeviceType
-            )
-            val btCommCaptureActive = hasBtHeadset && scoActive
-            cachedBluetoothCommCaptureActive = btCommCaptureActive
-
-            val bestHeadsetOutput = headsetOutputs
-                .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
-                .minByOrNull { it.second }?.first
-            var bestOutput: AudioDeviceInfo? = bestHeadsetOutput
-                ?: outputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
-                    .minByOrNull { it.second }?.first
-                ?: outputDevices
-                    .mapNotNull { dev -> outputPriority(dev.type, scoActive)?.let { dev to it } }
-                    .minByOrNull { it.second }?.first
-
             val headsetConnected = hasBtHeadset || hasWiredHeadset
             val wantBluetoothInput = hasBtHeadset && !hasWiredHeadset ||
                 (hasBtHeadset && bestOutput?.type?.let { isBluetoothDeviceType(it) } == true)
@@ -620,7 +568,7 @@ class HeadsetAudioRouter(
             } else {
                 emptyList()
             }
-            var bestInput: AudioDeviceInfo? = compatibleInputs
+            val bestInput = compatibleInputs
                 .mapNotNull { dev -> inputPriority(dev.type, scoActive)?.let { dev to it } }
                 .minByOrNull { it.second }?.first
                 ?: inputDevices.filter { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC }
@@ -630,26 +578,10 @@ class HeadsetAudioRouter(
                     .mapNotNull { dev -> inputPriority(dev.type, scoActive)?.let { dev to it } }
                     .minByOrNull { it.second }?.first
 
-            if (btCommCaptureActive) {
-                // Use the actual active Bluetooth communication device. If Android does not list a
-                // matching SCO/BLE device in getDevices(), leave the preferred device null so the
-                // platform communication route (not A2DP/built-in mic) handles routing.
-                val commOut = commDevice?.takeIf { isBluetoothCommunicationType(it.type) }
-                bestOutput = commOut ?: headsetOutputs
-                    .filter { isBluetoothCommunicationType(it.type) }
-                    .mapNotNull { dev -> outputPriority(dev.type, true)?.let { dev to it } }
-                    .minByOrNull { it.second }?.first
-                bestInput = compatibleInputs
-                    .filter { isBluetoothCommunicationType(it.type) }
-                    .mapNotNull { dev -> inputPriority(dev.type, true)?.let { dev to it } }
-                    .minByOrNull { it.second }?.first
-            }
-
-            preferredOutputDevice = bestOutput
-            preferredInputDevice = bestInput
-
             cachedIsHeadsetConnected = headsetConnected
             if (isRealPhoneCallActive()) {
+                preferredOutputDevice = bestOutput
+                preferredInputDevice = bestInput
                 if (!lastInPhoneCall) {
                     lastInPhoneCall = true
                     onPhoneCallStateChanged?.invoke(true)
@@ -659,18 +591,25 @@ class HeadsetAudioRouter(
                 lastInPhoneCall = false
                 onPhoneCallStateChanged?.invoke(false)
             }
-            if (audioManager.mode == AudioManager.MODE_IN_COMMUNICATION) {
-                audioManager.mode = AudioManager.MODE_NORMAL
+            ensureCommunicationModeAndDevice()
+
+            // On Android 12+ honor the exact communication device selected for the call session
+            // for both AudioTrack and AudioRecord so earbud mic + earbud playback stay aligned.
+            val commDevice = activeCommunicationDevice
+            val commHeadset = commDevice?.takeIf { isCommunicationHeadsetType(it.type) }
+            preferredOutputDevice = commHeadset ?: bestOutput
+            preferredInputDevice = commHeadset ?: bestInput
+
+            val usingPhoneMicFallback = headsetConnected &&
+                preferredInputDevice?.type == AudioDeviceInfo.TYPE_BUILTIN_MIC
+            if (usingPhoneMicFallback) {
+                VoiceDiagnostics.logVoice('I', "headset_connected_phone_mic_fallback route=$bestOutput")
             }
 
-            // Only a valid Bluetooth communication device (SCO/BLE/hearing aid) is ever passed to
-            // setCommunicationDevice(); A2DP is never used. AudioManager stays in MODE_NORMAL and
-            // AudioRecord/AudioTrack also receive explicit preferred devices.
-
             val newInfo = when {
-                hasBtHeadset -> AudioRouteInfo(AudioRouteType.BLUETOOTH, true, btName.ifBlank { "Bluetooth" })
-                hasWiredHeadset -> AudioRouteInfo(AudioRouteType.WIRED, true, wiredName.ifBlank { "Wired Headset" })
-                else -> AudioRouteInfo(AudioRouteType.SPEAKER, false, "Loudspeaker")
+                hasBtHeadset -> AudioRouteInfo(AudioRouteType.BLUETOOTH, true, btName.ifBlank { "Bluetooth" }, usingPhoneMicFallback)
+                hasWiredHeadset -> AudioRouteInfo(AudioRouteType.WIRED, true, wiredName.ifBlank { "Wired Headset" }, usingPhoneMicFallback)
+                else -> AudioRouteInfo(AudioRouteType.SPEAKER, false, "Loudspeaker", usingPhoneMicFallback)
             }
 
             val routeChanged = newInfo != cachedRouteInfo
@@ -702,10 +641,29 @@ class HeadsetAudioRouter(
                 }
                 isRegistered = false
             }
-            deactivateBluetoothCommunication()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && lastCommunicationDeviceId != -1) {
+                try { audioManager.clearCommunicationDevice() } catch (_: Exception) {}
+            }
+            if (bluetoothScoStartedBySession) {
+                runCatching { audioManager.stopBluetoothSco() }
+                runCatching { audioManager.isBluetoothScoOn = false }
+                bluetoothScoStartedBySession = false
+            }
+            // Restore the exact audio mode that existed before the voice session so media apps
+            // (Reels/YouTube) keep playing untouched after the session ends.
+            val targetMode = savedModeBeforeSession?.takeIf { it != AudioManager.MODE_IN_COMMUNICATION }
+                ?: AudioManager.MODE_NORMAL
+            runCatching {
+                if (audioManager.mode != AudioManager.MODE_IN_CALL && audioManager.mode != AudioManager.MODE_RINGTONE) {
+                    audioManager.mode = targetMode
+                }
+            }
+            savedModeBeforeSession = null
+            isSessionActive = false
             preferredOutputDevice = null
             preferredInputDevice = null
-            focusPolicy.onSessionStop()
+            activeCommunicationDevice = null
+            lastCommunicationDeviceId = -1
         } catch (e: Exception) {
             Log.e(TAG, "Error releasing HeadsetAudioRouter: ${e.message}")
         }

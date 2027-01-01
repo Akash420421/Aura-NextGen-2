@@ -71,11 +71,12 @@ class AudioRecorder(
     @Volatile
     private var preferredDevice: AudioDeviceInfo? = null
     @Volatile
-    private var activeCaptureSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION
+    private var activeCaptureSource: Int = MediaRecorder.AudioSource.VOICE_COMMUNICATION
     @Volatile
     private var echoCancellationRequired: Boolean = true
+    /** Platform NS/AGC stay ON for the far-field phone mic and OFF for near-field earbud mics. */
     @Volatile
-    private var preferCommunicationCapture: Boolean = false
+    private var platformNsAgcEnabled: Boolean = true
 
     private fun sourceName(source: Int): String = when (source) {
         MediaRecorder.AudioSource.VOICE_RECOGNITION -> "VOICE_RECOGNITION"
@@ -86,14 +87,15 @@ class AudioRecorder(
     }
 
     /**
-     * Opens an initialized AudioRecord. Prefers raw-ish VOICE_RECOGNITION (least platform
-     * speech-killing processing) and falls back to VOICE_COMMUNICATION/MIC if unavailable.
+     * Opens an initialized AudioRecord. Spec requires 16kHz mono PCM16 capture with
+     * VOICE_COMMUNICATION (platform AEC/NS/AGC for call-mode echo control), falling back
+     * to VOICE_RECOGNITION/MIC only if the device refuses the call source.
      */
     private fun openInitializedRecord(bufferSize: Int, preferredSource: Int? = null): AudioRecord? {
         val candidates = buildList {
             if (preferredSource != null) add(preferredSource)
-            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             add(MediaRecorder.AudioSource.VOICE_COMMUNICATION)
+            add(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             add(MediaRecorder.AudioSource.MIC)
         }.distinct()
         for (source in candidates) {
@@ -112,8 +114,9 @@ class AudioRecorder(
             }
             if (record.state == AudioRecord.STATE_INITIALIZED) {
                 activeCaptureSource = source
-                if (source != MediaRecorder.AudioSource.VOICE_RECOGNITION) {
+                if (source != MediaRecorder.AudioSource.VOICE_COMMUNICATION) {
                     Log.w(TAG, "Capture source fallback -> ${sourceName(source)}")
+                    VoiceDiagnostics.logVoice('I', "audio_capture_source fallback=${sourceName(source)}")
                 }
                 return record
             }
@@ -121,6 +124,11 @@ class AudioRecorder(
             runCatching { record.release() }
         }
         return null
+    }
+
+    /** Near-field earbud mics disable platform NS/AGC so soft speech is not crushed. */
+    fun setPlatformNsAgcEnabled(enabled: Boolean) {
+        platformNsAgcEnabled = enabled
     }
 
     /** Enables/disables platform AEC (should be on for loudspeaker, optional for headset). */
@@ -145,18 +153,6 @@ class AudioRecorder(
     }
 
     fun isYieldedForExternalMic(): Boolean = yieldedToExternalMic.get()
-
-    /**
-     * Bluetooth SCO/BLE-headset capture works reliably only with VOICE_COMMUNICATION on most
-     * Android devices; built-in mic uses VOICE_RECOGNITION. Returns true if the preference changed.
-     */
-    fun setPreferCommunicationCapture(prefer: Boolean): Boolean {
-        val changed = preferCommunicationCapture != prefer
-        preferCommunicationCapture = prefer
-        return changed
-    }
-
-    fun isCaptureRunning(): Boolean = isRecording.get()
 
     /** Routes capture to headset/BT mic or built-in mic and keeps it across auto-recovery. */
     fun setPreferredDevice(device: AudioDeviceInfo?) {
@@ -225,12 +221,7 @@ class AudioRecorder(
         val bufferSize = maxOf(minBufferSize * 4, 32000)
 
         return try {
-            val preferredSource = if (preferCommunicationCapture) {
-                MediaRecorder.AudioSource.VOICE_COMMUNICATION
-            } else {
-                null
-            }
-            val record = openInitializedRecord(bufferSize, preferredSource)
+            val record = openInitializedRecord(bufferSize)
             if (record == null) {
                 Log.e(TAG, "AudioRecord initialization failed for all capture sources")
                 return false
@@ -377,20 +368,54 @@ class AudioRecorder(
         releaseEffects()
 
         val aecAvail = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
-        // Platform NS/AGC can crush soft speech and add pumping artefacts, so keep them OFF.
-        // AEC is only enabled when needed (loudspeaker / no headset) to suppress self-echo.
         val aecOn = attachAecOnly(sessionId)
         val nsAvail = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)
         val agcAvail = runCatching { AutomaticGainControl.isAvailable() }.getOrDefault(false)
+        // Spec: AEC + NS + AGC on the call/phone-mic path for clear duplex audio. Near-field
+        // headset mics turn NS/AGC off (setPlatformNsAgcEnabled(false)) to preserve soft speech.
+        var nsOn = false
+        var agcOn = false
+        if (platformNsAgcEnabled) {
+            if (nsAvail) {
+                runCatching {
+                    val ns = NoiseSuppressor.create(sessionId)
+                    if (ns != null) {
+                        ns.enabled = true
+                        val controlled = runCatching { ns.hasControl() }.getOrDefault(false)
+                        if (controlled && ns.enabled) {
+                            noiseSuppressor = ns
+                            nsOn = true
+                        } else {
+                            runCatching { ns.release() }
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "Failed to attach NoiseSuppressor: ${it.message}") }
+            }
+            if (agcAvail) {
+                runCatching {
+                    val agc = AutomaticGainControl.create(sessionId)
+                    if (agc != null) {
+                        agc.enabled = true
+                        val controlled = runCatching { agc.hasControl() }.getOrDefault(false)
+                        if (controlled && agc.enabled) {
+                            automaticGainControl = agc
+                            agcOn = true
+                        } else {
+                            runCatching { agc.release() }
+                        }
+                    }
+                }.onFailure { Log.w(TAG, "Failed to attach AutomaticGainControl: ${it.message}") }
+            }
+        }
 
         val report = AudioEffectsReport(
             sessionId = sessionId,
             aecAvailable = aecAvail,
             aecEnabled = aecOn,
             nsAvailable = nsAvail,
-            nsEnabled = false,
+            nsEnabled = nsOn,
             agcAvailable = agcAvail,
-            agcEnabled = false
+            agcEnabled = agcOn
         )
         lastEffectsReport.set(report)
         Log.i(TAG, "AudioEffects attached (source=${sourceName(activeCaptureSource)}): ${report.summaryString()}")

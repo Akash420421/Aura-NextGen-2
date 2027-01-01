@@ -8,7 +8,7 @@ import org.junit.Test
 class CameraControllerAndAudioRouterTest {
 
     @Test
-    fun `HeadsetAudioRouter prefers A2DP when SCO inactive and active SCO when comm route is up`() {
+    fun `HeadsetAudioRouter prefers A2DP over unstarted SCO for AirPods playback`() {
         val airPodsOutputs = listOf(
             HeadsetAudioRouter.DEVICE_BUILTIN_SPEAKER,
             HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO,
@@ -18,9 +18,9 @@ class CameraControllerAndAudioRouterTest {
             HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP,
             HeadsetAudioRouter.selectPreferredOutputType(airPodsOutputs, scoActive = false)
         )
-        // When SCO is active, A2DP may be suspended; route playback through SCO too.
+        // Even if SCO is active, A2DP stays preferred for USAGE_MEDIA playback quality.
         assertEquals(
-            HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO,
+            HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP,
             HeadsetAudioRouter.selectPreferredOutputType(airPodsOutputs, scoActive = true)
         )
         // Only-SCO output when SCO is inactive must fall back to null/speaker rather than a dead pipe.
@@ -34,18 +34,6 @@ class CameraControllerAndAudioRouterTest {
             HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO,
             HeadsetAudioRouter.selectPreferredOutputType(
                 listOf(HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO),
-                scoActive = true
-            )
-        )
-        // BLE earbuds (no classic SCO) win over A2DP when the BLE communication route is active.
-        assertEquals(
-            HeadsetAudioRouter.DEVICE_BLE_HEADSET,
-            HeadsetAudioRouter.selectPreferredOutputType(
-                listOf(
-                    HeadsetAudioRouter.DEVICE_BUILTIN_SPEAKER,
-                    HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP,
-                    HeadsetAudioRouter.DEVICE_BLE_HEADSET
-                ),
                 scoActive = true
             )
         )
@@ -76,48 +64,6 @@ class CameraControllerAndAudioRouterTest {
                 scoActive = false
             )
         )
-        // With active Bluetooth comm route, earbuds mic beats built-in/wired-phone fallback.
-        assertEquals(
-            HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO,
-            HeadsetAudioRouter.selectPreferredInputType(
-                listOf(
-                    HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO,
-                    HeadsetAudioRouter.DEVICE_BUILTIN_MIC
-                ),
-                scoActive = true
-            )
-        )
-    }
-
-    @Test
-    fun `HeadsetAudioRouter activates BT comm route except during calls or with wired headset`() {
-        org.junit.Assert.assertTrue(
-            HeadsetAudioRouter.shouldActivateBluetoothCommRoute(
-                hasBtHeadset = true, hasWiredHeadset = false, inPhoneCall = false
-            )
-        )
-        org.junit.Assert.assertFalse(
-            HeadsetAudioRouter.shouldActivateBluetoothCommRoute(
-                hasBtHeadset = true, hasWiredHeadset = true, inPhoneCall = false
-            )
-        )
-        org.junit.Assert.assertFalse(
-            HeadsetAudioRouter.shouldActivateBluetoothCommRoute(
-                hasBtHeadset = true, hasWiredHeadset = false, inPhoneCall = true
-            )
-        )
-        org.junit.Assert.assertFalse(
-            HeadsetAudioRouter.shouldActivateBluetoothCommRoute(
-                hasBtHeadset = false, hasWiredHeadset = true, inPhoneCall = false
-            )
-        )
-        org.junit.Assert.assertTrue(HeadsetAudioRouter.isBluetoothCommunicationType(HeadsetAudioRouter.DEVICE_BLUETOOTH_SCO))
-        org.junit.Assert.assertTrue(HeadsetAudioRouter.isBluetoothCommunicationType(HeadsetAudioRouter.DEVICE_BLE_HEADSET))
-        org.junit.Assert.assertFalse(HeadsetAudioRouter.isBluetoothCommunicationType(HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP))
-        org.junit.Assert.assertTrue(HeadsetAudioRouter.isBluetoothCommRouteActive(scoOn = true, commDeviceType = null))
-        org.junit.Assert.assertTrue(HeadsetAudioRouter.isBluetoothCommRouteActive(scoOn = false, commDeviceType = HeadsetAudioRouter.DEVICE_BLE_HEADSET))
-        org.junit.Assert.assertFalse(HeadsetAudioRouter.isBluetoothCommRouteActive(scoOn = false, commDeviceType = HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP))
-        org.junit.Assert.assertFalse(HeadsetAudioRouter.isBluetoothCommRouteActive(scoOn = false, commDeviceType = null))
     }
 
     @Test

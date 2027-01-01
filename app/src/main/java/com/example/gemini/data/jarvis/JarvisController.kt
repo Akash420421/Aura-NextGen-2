@@ -2229,7 +2229,7 @@ object JarvisController {
     private fun normalize(s: String) = s.lowercase().replace(Regex("[^\\p{L}0-9' ]"), " ").replace(Regex("\\s+"), " ").trim()
 
     private fun wakePhrases(): List<String> =
-        JarvisPreferences.wakePhrase.value.split(',', '|').map { normalize(it) }.filter { it.isNotBlank() }.ifEmpty { listOf("hey aura", "hey jarvis") }
+        JarvisPreferences.wakePhrase.value.split(',', '|').map { normalize(it) }.filter { it.isNotBlank() }.ifEmpty { listOf("jago jarvis", "hey jarvis", "hey aura") }
 
     /** The phrase with the usual mishearings of its name ("hey jervis"). */
     private fun variants(phrase: String): List<String> {
@@ -2292,12 +2292,16 @@ object JarvisController {
             val ok = com.example.gemini.data.live.VoskWakeWordEngine.start(
                 context = app,
                 scope = scope,
-                onWake = { matchedPhrase ->
+                onWake = { matchedPhrase, trailingText ->
                     wakeRunning = false
                     stopWake()
                     scope.launch(kotlinx.coroutines.Dispatchers.Main) {
-                        // Always route "Hey Jarvis" / "Hey Aura" wake words to the real Live Voice Mode.
-                        com.example.gemini.data.live.AuraLiveVoiceManager.wakeFromPhrase(app)
+                        // Route "Jago Jarvis" / "Hey Jarvis" wake words + same-breath trailing question
+                        // to the real Live Voice Mode.
+                        com.example.gemini.data.live.AuraLiveVoiceManager.wakeFromPhrase(
+                            context = app,
+                            trailingText = trailingText
+                        )
                     }
                 },
                 onError = { err ->

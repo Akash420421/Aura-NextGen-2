@@ -228,6 +228,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         suspendedForSmartCall = true
         keepSessionAliveByUser = false
         isPausedByFocusLoss = false
+        pausedByPaymentApp = false
+        paymentResumeJob?.cancel()
+        paymentResumeJob = null
         pendingStartAfterEnrollment = false
         pendingStartAfterAccessibility = false
         notifPermissionPromptedThisAttempt = false
@@ -643,18 +646,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
     }
 
-    /** Wakes the real Aura Live Voice Mode (from "Hey Jarvis" / "Hey Aura" / Quick Settings tile / headset button). */
+    /** Wakes the real Aura Live Voice Mode (from "Jago Jarvis" / "Hey Jarvis" / Quick Settings tile / headset button). */
     fun wakeFromPhrase(context: Context, trailingText: String = "") {
         val app = context.applicationContext
         appContext = app
         val cleanTrailing = trailingText.trim()
-        if (cleanTrailing.isNotEmpty()) pendingInitialUserTurn = cleanTrailing
         if (!isLive()) {
+            if (cleanTrailing.isNotEmpty()) pendingInitialUserTurn = cleanTrailing
             startSession(app)
             return
         }
         if (silentStandbyActive) exitSilentStandby("wake_phrase")
         if (_phase.value == Phase.MUTED) unmute()
+        VoiceSessionLog.record("Wake", "wakeFromPhrase trailingLen=${cleanTrailing.length}")
         if (cleanTrailing.isNotEmpty() && webSocket?.isSessionReady() == true) {
             pendingInitialUserTurn = null
             setTaskAnchor(cleanTrailing)
@@ -698,6 +702,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         strictOwnerGateProvider = { JarvisPreferences.voiceStrictOwnerGate.value }
     )
     val voiceState: StateFlow<VoiceState> = sessionController.state
+    /** Canonical 6-state voice session flow (OFF/SLEEPING/LISTENING/THINKING/SPEAKING/RECONNECTING). */
+    val sessionState: StateFlow<VoiceSessionState> get() = sessionController.sessionState
     val aecUnavailableBanner: StateFlow<Boolean> = sessionController.aecUnavailableBanner
 
     private val screenVerifier = ScreenVerifier(AndroidScreenStateSource { appContext })
@@ -718,8 +724,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             appContext?.let { NotificationTemplateStrings.fromContext(it) } ?: NotificationTemplateStrings()
         },
         onTasksReady = { tasks ->
-            for (t in tasks) {
-                sessionController.dispatch(VoiceSessionController.VoiceEvent.EnqueueNotificationTask(t))
+            if (!isExplicitNotificationRequest()) {
+                Log.i(TAG, "[NotificationGate] Dropped stale/unsolicited notification batch (${tasks.size} task(s))")
+            } else {
+                for (t in tasks) {
+                    sessionController.dispatch(VoiceSessionController.VoiceEvent.EnqueueNotificationTask(t))
+                }
             }
         }
     )
@@ -889,11 +899,63 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val announcementMutex = Mutex()
     @Volatile
     private var silentStandbyActive: Boolean = false
+    @Volatile
+    private var userSleepMode: Boolean = false
+    @Volatile
+    private var sleepWakeStarted: Boolean = false
     private val silentStandbyTranscriptBuf = StringBuilder()
     @Volatile
     private var silentStandbyTranscriptAtMs: Long = 0L
     @Volatile
     private var lastProactiveSummary: String = ""
+
+    private fun currentWakeWord(): String =
+        JarvisPreferences.wakePhrase.value.trim().ifBlank { VoiceAccessPolicy.DEFAULT_WAKE_WORD }
+
+    private fun currentFocus(): VoiceFocus? {
+        val target = JarvisPreferences.voiceFocusTarget.value.trim()
+        if (target.isBlank()) return null
+        return VoiceFocus(target = target, rule = JarvisPreferences.voiceFocusRule.value.trim())
+    }
+
+    private fun applyVoiceFocus(target: String, rule: String, source: String): JSONObject {
+        val cleanTarget = target.trim()
+        val cleanRule = rule.trim()
+        JarvisPreferences.voiceFocusTarget.set(cleanTarget)
+        JarvisPreferences.voiceFocusRule.set(cleanRule)
+        val focus = currentFocus()
+        val directive = VoiceAccessPolicy.buildFocusDirective(focus)
+        if (directive.isNotBlank()) {
+            webSocket?.sendExactDirectiveUpdate(directive, turnComplete = false)
+        }
+        VoiceSessionLog.record("Focus", "set target='$cleanTarget' rule='$cleanRule' source=$source")
+        return JSONObject()
+            .put("status", "success")
+            .put("verified", true)
+            .put("focus_target", focus?.target.orEmpty())
+            .put("focus_rule", focus?.rule.orEmpty())
+            .put("message", if (focus != null) "Focus set to ${focus.target}. Sirf isi target ki baatein sununga." else "Focus clear.")
+    }
+
+    fun setFocusFromSettings(target: String, rule: String) {
+        runCatching { applyVoiceFocus(target, rule, "settings") }
+    }
+
+    fun clearFocusFromSettings() {
+        runCatching { clearVoiceFocus("settings") }
+    }
+
+    private fun clearVoiceFocus(source: String): JSONObject {
+        JarvisPreferences.voiceFocusTarget.set("")
+        JarvisPreferences.voiceFocusRule.set("")
+        webSocket?.sendExactDirectiveUpdate(
+            "[FOCUS_MODE_CLEARED] Focus mode ended. Answer all addressed speech normally.",
+            turnComplete = false
+        )
+        VoiceSessionLog.record("Focus", "cleared source=$source")
+        return JSONObject().put("status", "success").put("verified", true).put("focus_target", "")
+            .put("message", "Focus clear ho gaya. Ab sabko jawab dunga.")
+    }
 
     fun enrollVoiceSample(pcm16kSegment: ByteArray): Boolean = speakerGate.enrollSample(pcm16kSegment)
     fun isVoiceEnrolled(): Boolean = speakerGate.isEnrolled || OwnerVoiceManager.hasEnrolledProfile()
@@ -1650,16 +1712,20 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return null
     }
 
+    private fun standbyStatusText(): String =
+        if (userSleepMode) "Sleeping — say \"${currentWakeWord()}\" to wake"
+        else "Silent — say \"${currentWakeWord()}\" to wake"
+
     private fun defaultPhaseStatus(phase: Phase): String = when (phase) {
         Phase.IDLE -> "Tap to Start"
         Phase.CONNECTING -> "Connecting..."
         Phase.MUTED -> "Muted"
-        Phase.LISTENING -> if (silentStandbyActive) "Silent — say \"Aura\" to wake" else "Listening..."
+        Phase.LISTENING -> if (silentStandbyActive) standbyStatusText() else "Listening..."
         Phase.THINKING -> "Thinking..."
         Phase.WORKING -> activeToolStatusText
         Phase.SPEAKING -> "Speaking..."
         Phase.IDLE_READY -> when {
-            silentStandbyActive -> "Silent — say \"Aura\" to wake"
+            silentStandbyActive -> standbyStatusText()
             isPausedByFocusLoss -> "Mic paused (resuming...)"
             else -> "Speak to ask"
         }
@@ -1690,9 +1756,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         _statusText.value = decorateStatusWithMode(status)
     }
 
-    private fun enterSilentStandby(reason: String) {
+    private fun enterSilentStandby(reason: String, userSleep: Boolean = false) {
         if (!isLive()) return
         silentStandbyActive = true
+        userSleepMode = userSleep
         synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
         silentStandbyTranscriptAtMs = 0L
         actionExecutor.requestCancel("silent_standby_$reason")
@@ -1702,8 +1769,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
         sessionController.flushPlaybackForAction("silent_standby_$reason")
         sessionController.setSilentStandby(true)
+        if (userSleep) {
+            JarvisSoundEffects.playStandbySound()
+            startSleepWakeListener()
+        }
         webSocket?.sendExactDirectiveUpdate(
-            "[STANDBY_PAUSE_MODE] User asked Aura to pause and wait quietly. Do not respond, do not call tools, and ignore background speech until [STANDBY_RESUME_MODE] arrives.",
+            if (userSleep) {
+                "[USER_SLEEP_MODE] User asked Aura to go to sleep (go_to_sleep). Stay completely silent, do not respond, do not call tools. Microphone uplink is paused until the wake word '${currentWakeWord()}' is spoken."
+            } else {
+                "[STANDBY_PAUSE_MODE] User asked Aura to pause and wait quietly. Do not respond, do not call tools, and ignore background speech until [STANDBY_RESUME_MODE] arrives."
+            },
             turnComplete = false
         )
         synchronized(assistantTurnBufferLock) { currentAssistantTurnBuffer.clear() }
@@ -1714,20 +1789,78 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         _spokenSentence.value = ""
         _amplitude.value = 0f
-        setPhase(Phase.LISTENING, "Silent — say \"Aura\" to wake")
+        setPhase(Phase.LISTENING, standbyStatusText())
+        VoiceSessionLog.record("Sleep", "enter reason=$reason userSleep=$userSleep")
+    }
+
+    /** Public entry for tools/transcripts: enter true user SLEEPING mode (wake word required). */
+    fun enterUserSleep(reason: String) {
+        if (!isLive()) return
+        enterSilentStandby(reason, userSleep = true)
+    }
+
+    private fun startSleepWakeListener() {
+        val ctx = appContext ?: return
+        val sc = scope ?: return
+        if (!JarvisPreferences.voskWakeWordEnabled.value) return
+        sc.launch(Dispatchers.Main) {
+            // Give the controller actor a moment to stop AudioRecord before Vosk opens the mic.
+            delay(280L)
+            for (attempt in 0 until 30) {
+                if (!silentStandbyActive || !userSleepMode) return@launch
+                if (sleepWakeStarted) return@launch
+                if (VoskModelManager.model == null) {
+                    runCatching { VoskModelManager.init(ctx, sc) }
+                    delay(300L)
+                    continue
+                }
+                val started = runCatching {
+                    VoskWakeWordEngine.startForSleepWake(
+                        context = ctx,
+                        scope = sc,
+                        onWake = { matchedPhrase, trailingText ->
+                            VoiceSessionLog.record("Wake", "sleep wake phrase='$matchedPhrase'")
+                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                wakeFromPhrase(ctx, trailingText)
+                            }
+                        },
+                        onError = { err ->
+                            Log.w(TAG, "Sleep wake engine error: $err")
+                            VoiceSessionLog.record("Wake", "sleep engine error=$err")
+                        }
+                    )
+                }.getOrDefault(false)
+                if (started) {
+                    sleepWakeStarted = true
+                    return@launch
+                }
+                delay(300L)
+            }
+            Log.w(TAG, "Sleep wake listener could not start (model not ready?)")
+        }
     }
 
     private fun exitSilentStandby(reason: String) {
         if (!silentStandbyActive) return
+        val wasUserSleep = userSleepMode
         silentStandbyActive = false
+        userSleepMode = false
         synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
         silentStandbyTranscriptAtMs = 0L
+        if (sleepWakeStarted) {
+            sleepWakeStarted = false
+            runCatching { VoskWakeWordEngine.pauseForLiveSession() }
+        }
         sessionController.setSilentStandby(false)
+        if (wasUserSleep) {
+            JarvisSoundEffects.playWakeSound()
+        }
         setPhase(Phase.LISTENING, "Listening...")
         webSocket?.sendExactDirectiveUpdate(
             "[STANDBY_RESUME_MODE] Wake/unmute phrase detected ($reason). Resume normal listening and respond to the user now.",
             turnComplete = false
         )
+        VoiceSessionLog.record("Sleep", "exit reason=$reason wasUserSleep=$wasUserSleep")
     }
 
     fun toggleMute() {
@@ -1751,6 +1884,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (isLive() && _phase.value != Phase.MUTED) {
             val wasSilent = silentStandbyActive
             silentStandbyActive = false
+            userSleepMode = false
             sessionController.setSilentStandby(false)
             if (wasSilent) {
                 webSocket?.sendExactDirectiveUpdate(
@@ -1940,6 +2074,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private var pausedByPaymentApp: Boolean = false
     @Volatile
     private var pausedByA11yDrop: Boolean = false
+    private const val PAYMENT_EXIT_DEBOUNCE_MS = 800L
+    internal const val PAYMENT_PAUSE_WARNING = "Jab tak aapka payment ho raha hai, tab tak main inactive rahunga."
+    private val paymentGuardScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private var paymentResumeJob: Job? = null
 
     private val PAYMENT_APP_KEYWORDS = listOf(
         "paisa", "paytm", "phonepe", "nbu.paisa", "tez", "bhim", "cred", "mobikwik",
@@ -1954,20 +2092,90 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         return PAYMENT_APP_KEYWORDS.any { clean.contains(it) }
     }
 
-    /** Silently auto-pauses voice/automation when a payment/banking app opens, and auto-resumes on exit (phone-call behavior). */
+    fun isPausedForPaymentApp(): Boolean = pausedByPaymentApp
+
+    /**
+     * Announces the payment inactivity warning (local TTS, bypasses Gemini Live relay) and enters
+     * full silent standby: cancels automation, hides overlays, flushes playback and drops mic frames
+     * so the payment app works undisturbed.
+     */
+    private fun enterPaymentStandby(pkg: String?) {
+        if (pausedByPaymentApp) return
+        pausedByPaymentApp = true
+        paymentResumeJob?.cancel()
+        paymentResumeJob = null
+        Log.i(TAG, "[PaymentGuard] Payment/banking app foreground ($pkg) -> warning + inactive standby")
+        runCatching { actionExecutor.requestCancel("payment_app") }
+        runCatching { com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("payment_app") }
+        runCatching { AutomationAccessibilityService.instance?.stopContinuousScroll("payment_app") }
+        runCatching { stopMapsNavigationMonitor() }
+        runCatching { GoogleMapsVoiceNavigator.stopNavigation() }
+        runCatching { TouchProtectionOverlay.disable() }
+        runCatching { VisualExplainerOverlay.hideAndClear() }
+        runCatching { com.example.gemini.ui.voice.AuraInkOverlay.clearInk("payment_app") }
+        runCatching { com.example.gemini.ui.voice.AuraInkOverlay.removeOverlay() }
+        runCatching { sessionController.flushPlaybackForAction("payment_app") }
+        sessionController.setSilentStandby(true)
+        webSocket?.sendExactDirectiveUpdate(
+            "[PAYMENT_APP_PAUSE_MODE] User opened a payment/banking app. Do not respond, do not call tools, and stay completely inactive until [PAYMENT_APP_RESUME_MODE] arrives.",
+            turnComplete = false
+        )
+        if (!silentStandbyActive) {
+            val ctx = appContext
+            if (ctx != null) {
+                runCatching { com.example.gemini.data.jarvis.JarvisVoice.init(ctx.applicationContext) }
+                runCatching { com.example.gemini.data.jarvis.JarvisVoice.stop() }
+                paymentGuardScope.launch {
+                    runCatching {
+                        com.example.gemini.data.jarvis.JarvisVoice.speakLocalAlert(
+                            PAYMENT_PAUSE_WARNING,
+                            wait = false
+                        )
+                    }.onFailure {
+                        Log.w(TAG, "[PaymentGuard] Local warning TTS failed: ${it.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    private fun exitPaymentStandby(pkg: String?) {
+        if (!pausedByPaymentApp) return
+        pausedByPaymentApp = false
+        Log.i(TAG, "[PaymentGuard] Exited payment/banking app ($pkg) -> resuming Voice Mode")
+        if (!pausedByA11yDrop && !silentStandbyActive && isLive()) {
+            sessionController.setSilentStandby(false)
+            webSocket?.sendExactDirectiveUpdate(
+                "[PAYMENT_APP_RESUME_MODE] Payment/banking app closed. Payment is done; resume normal listening and respond to the user now.",
+                turnComplete = false
+            )
+        }
+    }
+
+    /**
+     * When a payment/banking app opens: announce that Aura will stay inactive, fully pause, and
+     * auto-resume after leaving the payment app (with an 800ms debounce for inner UPI dialogs).
+     */
     fun onForegroundPackageChanged(pkg: String?) {
         if (!isLive() && !keepSessionAliveByUser) return
         val inPaymentApp = isPaymentOrBankingPackage(pkg)
-        if (inPaymentApp && !pausedByPaymentApp) {
-            pausedByPaymentApp = true
-            Log.i(TAG, "[PaymentGuard] Payment/banking app foreground ($pkg) -> silently pausing Voice Mode")
-            sessionController.setSilentStandby(true)
-        } else if (!inPaymentApp && pausedByPaymentApp) {
-            pausedByPaymentApp = false
-            if (!pausedByA11yDrop && !silentStandbyActive) {
-                Log.i(TAG, "[PaymentGuard] Exited payment/banking app ($pkg) -> silently resuming Voice Mode")
-                sessionController.setSilentStandby(false)
+        if (inPaymentApp) {
+            paymentResumeJob?.cancel()
+            paymentResumeJob = null
+            if (!pausedByPaymentApp) {
+                enterPaymentStandby(pkg)
             }
+            return
+        }
+        if (!pausedByPaymentApp) return
+        paymentResumeJob?.cancel()
+        val exitPkg = pkg
+        paymentResumeJob = paymentGuardScope.launch {
+            delay(PAYMENT_EXIT_DEBOUNCE_MS)
+            if (!pausedByPaymentApp) return@launch
+            val livePkg = runCatching { resolveForegroundPackageSafe() }.getOrDefault("")
+            if (isPaymentOrBankingPackage(livePkg)) return@launch
+            exitPaymentStandby(exitPkg)
         }
     }
 
@@ -1995,6 +2203,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (isLive()) return
         suspendedForSmartCall = false
         dropStaleModelOutputUntilMs = 0L
+        pausedByPaymentApp = false
+        paymentResumeJob?.cancel()
+        paymentResumeJob = null
         smartCallWatcherJob?.cancel()
         smartCallWatcherJob = null
         // Exclusive single-mic guarantee: end any active Voice Call before opening Live Voice mic
@@ -2129,6 +2340,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         AuraMemoryV2.init(context)
         phoneControlManager = PhoneControlManager(context.applicationContext)
+        if (JarvisPreferences.respondOnlyToMyVoice.value && !isVoiceEnrolled()) {
+            VoiceSessionLog.record("Owner", "VAD-only fallback (not enrolled)")
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(app, VoiceAccessPolicy.VAD_ONLY_FALLBACK_HINT, Toast.LENGTH_LONG).show()
+            }
+        }
         _spokenSentence.value = ""
         ChatContextBridge.startVoiceSessionConversation()
 
@@ -2147,6 +2364,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         activeToolCount = 0
 
         silentStandbyActive = false
+        userSleepMode = false
+        sleepWakeStarted = false
         synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
         silentStandbyTranscriptAtMs = 0L
         lastProactiveSummary = ""
@@ -2232,7 +2451,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     }
                     Phase.MUTED -> "Muted"
                     Phase.LISTENING -> when {
-                        silentStandbyActive -> "Silent — say \"Aura\" to wake"
+                        silentStandbyActive -> standbyStatusText()
                         vs == VoiceState.USER_SPEAKING -> "Hearing you..."
                         else -> "Listening..."
                     }
@@ -2240,7 +2459,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     Phase.WORKING -> activeToolStatusText
                     Phase.SPEAKING -> if (vs == VoiceState.NOTIFICATION_READOUT) "Reading notification..." else "Speaking..."
                     Phase.IDLE_READY -> when {
-                        silentStandbyActive -> "Silent — say \"Aura\" to wake"
+                        silentStandbyActive -> standbyStatusText()
                         isPausedByFocusLoss -> "Mic paused (resuming...)"
                         else -> "Speak to ask"
                     }
@@ -2305,6 +2524,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         smartCallWatcherJob = null
         keepSessionAliveByUser = false
         isPausedByFocusLoss = false
+        pausedByPaymentApp = false
+        paymentResumeJob?.cancel()
+        paymentResumeJob = null
         pendingStartAfterEnrollment = false
         notifPermissionPromptedThisAttempt = false
         if (!preservePendingAccessibility) {
@@ -2362,6 +2584,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         scope = null
 
         silentStandbyActive = false
+        userSleepMode = false
+        sleepWakeStarted = false
         synchronized(silentStandbyTranscriptBuf) { silentStandbyTranscriptBuf.setLength(0) }
         silentStandbyTranscriptAtMs = 0L
         lastProactiveSummary = ""
@@ -2427,7 +2651,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             append("[SESSION_RECONNECTED] Connection restored cleanly. ")
             append("Current local time: ").append(formatLocalDateTime()).append(". ")
             if (silentStandbyActive) {
-                append("[STANDBY_PAUSE_MODE] Standby pause is still active: do not respond, do not call tools, and wait until [STANDBY_RESUME_MODE] arrives. ")
+                if (userSleepMode) {
+                    append("[USER_SLEEP_MODE] User sleep mode is still active: stay completely silent, do not respond or call tools until wake word '${currentWakeWord()}' wakes Aura. ")
+                } else {
+                    append("[STANDBY_PAUSE_MODE] Standby pause is still active: do not respond, do not call tools, and wait until [STANDBY_RESUME_MODE] arrives. ")
+                }
+            }
+            currentFocus()?.let { focus ->
+                append(VoiceAccessPolicy.buildFocusDirective(focus)).append(' ')
             }
             if (lastUserUtterance.isNotBlank()) {
                 append("Previous user request (ALREADY HANDLED — context only, NEVER execute or re-open apps for it again): \"")
@@ -2608,6 +2839,18 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (lastCommittedTurnCount > 0) {
             sb.append("\n### Session Continuity\n- Ongoing session (${lastCommittedTurnCount} turns done). Do NOT re-greet the user or repeat 'Hey Akash, bolo'. Answer the next turn directly.\n")
         }
+        sb.append("\n### Voice Sleep / Wake / Focus Controls\n")
+        sb.append("- Wake word: '${currentWakeWord()}'. While SLEEPING no microphone audio is sent to Gemini until the wake word is spoken.\n")
+        sb.append("- If the user says 'chup ho jao', 'abhi mat bolo', 'chup raho', 'go to sleep', call `go_to_sleep()` immediately. Do not speak after calling it.\n")
+        sb.append("- If the user asks to focus only on a specific person/app/topic (e.g. 'sirf Rahul ki baat suno', 'focus on physics'), call `set_focus(target, rule)`. Use `clear_focus()` when they say 'focus clear' / 'sabko jawab do'.\n")
+        sb.append("- While focus is active, if a turn is clearly background/TV/another person not addressed to the focus target, call `ignore_input(reason, interrupted)` without speaking. If it interrupted your answer, set interrupted=true and finish the interrupted answer.\n")
+        currentFocus()?.let { focus ->
+            sb.append("- CURRENT FOCUS: ").append(VoiceAccessPolicy.buildFocusDirective(focus)).append('\n')
+        }
+        if (JarvisPreferences.respondOnlyToMyVoice.value && !isVoiceEnrolled()) {
+            sb.append("- ").append(VoiceAccessPolicy.VAD_ONLY_FALLBACK_HINT).append("\n")
+        }
+        sb.append("\n")
         WhatsAppAutoReplyManager.formatLatestIncomingPromptContext()
             .takeIf { it.isNotBlank() }
             ?.let { sb.append("\n").append(it).append("\n") }
@@ -2738,6 +2981,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         "A real execution error occurred (${ev.errorTitle}): ${ev.errorMessage.take(360)}. Explain the exact blocker honestly and what is needed next to fix it."
                     }
                     is AuraAgentEvent.WhatsAppIncoming -> {
+                        if (!isExplicitNotificationRequest()) {
+                            Log.i(TAG, "[NotificationGate] Suppressed unsolicited WhatsApp readout from '${ev.cleanSenderName}'")
+                            return@collect
+                        }
                         val grp = if (ev.isGroupChat && !ev.groupName.isNullOrBlank()) " in group '${ev.groupName}'" else ""
                         val sensitiveNote = if (ev.isSensitive) " IMPORTANT: Message looks sensitive (OTP/payment/emergency) so NEVER auto-send." else ""
                         val mentionNote = if (ev.mentionedTargets.isNotEmpty()) {
@@ -2762,6 +3009,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         return@collect
                     }
                     is AuraAgentEvent.WhatsAppAutoReplied -> {
+                        if (!isExplicitNotificationRequest()) {
+                            Log.i(TAG, "[NotificationGate] Suppressed unsolicited WhatsApp auto-reply readout to '${ev.senderName}'")
+                            return@collect
+                        }
                         sessionController.dispatch(
                             VoiceSessionController.VoiceEvent.EnqueueNotificationTask(
                                 VoiceNotificationSpeechTask(
@@ -2774,6 +3025,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         return@collect
                     }
                     is AuraAgentEvent.IncomingMessageNotification -> {
+                        if (!isExplicitNotificationRequest()) {
+                            Log.i(TAG, "[NotificationGate] Suppressed unsolicited notification readout: pkg=${ev.packageName} sender=${ev.senderName}")
+                            return@collect
+                        }
                         val notifItem = ev.item ?: NotificationItem(
                             key = ev.notificationKey,
                             packageName = ev.packageName,
@@ -2970,6 +3225,41 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelAudioChunk(pcmData))
     }
 
+    /**
+     * True only when the user explicitly asked to read/listen/check notifications or messages
+     * in the current utterance (and did not decline/ignore them). Used to stop unsolicited
+     * notification/SMS/promo readouts during an active voice conversation; inbox recording is
+     * untouched and explicit "notifications padho / SMS sunao" requests still work.
+     */
+    internal fun isExplicitNotificationRequest(
+        utterance: String = lastUserUtterance,
+        ageMs: Long = if (lastUserUtteranceMs > 0L) {
+            System.currentTimeMillis() - lastUserUtteranceMs
+        } else {
+            Long.MAX_VALUE
+        }
+    ): Boolean {
+        val u = utterance.lowercase(Locale.ROOT).trim()
+        if (u.isBlank() || ageMs > 30_000L) return false
+        if (u.contains("mat padho") || u.contains("mat padh") || u.contains("mat sunao") ||
+            u.contains("mat suna") || u.contains("rehne do") || u.contains("chhodo") ||
+            u.contains("chhod do") || u.contains("ignore") || u.contains("skip") ||
+            u.contains("band karo")
+        ) return false
+        val topic = listOf(
+            "notification", "notifications", "notif", "सूचना", "sms", "एसएमएस",
+            "message", "messages", "msg", "whatsapp", "व्हाट्स", "वॉट्स",
+            "inbox", "missed call", "call log"
+        ).any { u.contains(it) }
+        if (!topic) return false
+        val intent = listOf(
+            "padh", "padho", "padha", "sun", "sunao", "suna", "read", "bata",
+            "batao", "batado", "check", "dekh", "dikha", "kya", "kaun",
+            "kisne", "aaya", "aayi", "aaye", "bheja", "bheji"
+        ).any { u.contains(it) }
+        return intent
+    }
+
     internal fun isForeignLanguageDriftReply(text: String): Boolean {
         val lang = com.example.gemini.data.voice.AgyVoicePreferences.language.value.trim()
         val foreignLocked = lang.startsWith("es", true) || lang.startsWith("pt", true) ||
@@ -2997,7 +3287,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (System.currentTimeMillis() < dropStaleModelOutputUntilMs) return
         if (isForeignLanguageDriftReply(textChunk)) {
             Log.i(TAG, "[LanguageGuard] Suppressed foreign-language drift reply: '${textChunk.take(60)}'")
-            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 1200L
+            // Do NOT arm dropStaleModelOutputUntilMs here: the corrected reply arrives right after
+            // and must never be swallowed into silence.
             sessionController.localStopSpeaking("foreign_language_drift")
             val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
             webSocket?.sendExactDirectiveUpdate(
@@ -3010,8 +3301,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         }
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(textChunk)) {
             Log.i(TAG, "[JunkReplyGuard] Suppressed junk/silence reply: '${textChunk.take(40)}'")
-            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 1200L
-            sessionController.localStopSpeaking("assistant_junk_reply")
+            // Only drop this junk text chunk. Never arm dropStaleModelOutputUntilMs or stop playback
+            // here, otherwise a punctuation/silence chunk could kill the valid audio of the same turn.
             return
         }
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
@@ -3071,6 +3362,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             lowerForStop.contains("abhi mat bol") || lowerForStop.contains("mat bolo") ||
             lowerForStop.contains("jab tak tera naam") || lowerForStop.contains("jab tak main na bol")
         val isStopPhrase = SpeechSilence.matches(normalized) || SpeechSilence.matches(stopCandidate)
+        if (VoiceAccessPolicy.isSleepCommand(normalized) || VoiceAccessPolicy.isSleepCommand(stopCandidate)) {
+            Log.i(TAG, "[SleepBackup] Transcript sleep command detected: '${normalized.take(80)}'")
+            actionExecutor.requestCancel("user_sleep_phrase")
+            com.example.gemini.data.agent.AutonomousTaskLoop.requestStop("user_sleep_phrase")
+            if (svc != null && svc.isContinuousScrolling) {
+                svc.stopContinuousScroll("user_sleep_phrase")
+            }
+            enterUserSleep("transcript_sleep_command")
+            return
+        }
         if (isStopPhrase && !wantsExplicitStandby && !lowerForStop.contains("scroll stop mat") &&
             (wasAssistantSpeaking || stopNowMs - lastLocalStopAtMs < 1500L)
         ) {
@@ -3110,7 +3411,10 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 silentStandbyTranscriptBuf.append(' ').append(normalized)
                 silentStandbyTranscriptBuf.toString().trim()
             }
-            val wake = DeterministicVoiceCommand.isWakePhrase(combined) ||
+            val wakeMatch = VoiceAccessPolicy.detectWakeWord(combined, JarvisPreferences.wakePhrase.value)
+                ?: VoiceAccessPolicy.detectWakeWord(normalized, JarvisPreferences.wakePhrase.value)
+            val wake = wakeMatch != null ||
+                DeterministicVoiceCommand.isWakePhrase(combined) ||
                 DeterministicVoiceCommand.isUnmuteCommand(combined) ||
                 DeterministicVoiceCommand.isWakePhrase(normalized) ||
                 DeterministicVoiceCommand.isUnmuteCommand(normalized)
@@ -3120,9 +3424,42 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
             Log.i(TAG, "Silent standby wake/unmute detected: '${normalized.take(80)}'")
             exitSilentStandby("wake_phrase")
+            val tail = wakeMatch?.trailingText.orEmpty().trim()
+            if (tail.isNotEmpty() && webSocket?.isSessionReady() == true) {
+                pendingInitialUserTurn = null
+                setTaskAnchor(tail)
+                _lastTranscript.value = tail
+                ChatContextBridge.recordVoiceUserTurn(tail)
+                setPhase(Phase.THINKING, "Thinking...")
+                webSocket?.sendUserTextTurn(tail, turnComplete = true)
+            }
+            return
         }
 
-        sessionController.dispatch(VoiceSessionController.VoiceEvent.UserTranscript(normalized, cleanedRaw))
+        // Focus clear phrases from a verified user transcript end focus immediately.
+        if (currentFocus() != null && VoiceAccessPolicy.isFocusClearCommand(normalized)) {
+            clearVoiceFocus("transcript_focus_clear")
+        }
+
+        // Focus mode: ignore turns not addressed to the active target without sending any model turn.
+        val activeFocus = currentFocus()
+        if (activeFocus != null && VoiceAccessPolicy.shouldIgnoreForFocus(normalized, activeFocus)) {
+            Log.i(TAG, "[Focus] Ignoring non-target transcript '${normalized.take(80)}' (focus=${activeFocus.target})")
+            VoiceSessionLog.record("Focus", "ignore transcript='${normalized.take(60)}' target=${activeFocus.target}")
+            sessionController.dispatch(
+                VoiceSessionController.VoiceEvent.IgnoreInput(
+                    reason = "focus_${activeFocus.target}",
+                    interrupted = sessionController.isAssistantSpeakingOrPlaying()
+                )
+            )
+            return
+        }
+
+        if (VoiceAccessPolicy.isResumeCommand(normalized)) {
+            sessionController.dispatch(VoiceSessionController.VoiceEvent.ResumeInterrupted(normalized, cleanedRaw))
+        } else {
+            sessionController.dispatch(VoiceSessionController.VoiceEvent.UserTranscript(normalized, cleanedRaw))
+        }
         if (sessionController.wasLastTurnRejectedBySpeakerGate()) {
             Log.i(TAG, "Skipping user transcript actions: SpeakerGate rejected segment.")
             return
@@ -3155,7 +3492,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             if (svc != null && svc.isContinuousScrolling) {
                 svc.stopContinuousScroll("user_voice_stop")
             }
-            enterSilentStandby("immediate_user_shush")
+            enterUserSleep("immediate_user_shush")
             return
         }
         if (lower.contains("ruko") || lower.contains("stop") || lower.contains("bas karo") ||
@@ -3294,11 +3631,11 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 )
             }
             VoiceCommandAction.STOP_PLAYBACK -> {
-                _spokenSentence.value = "Silent"
-                enterSilentStandby("deterministic_stop_immediate")
+                _spokenSentence.value = "Sleeping"
+                enterUserSleep("deterministic_stop_immediate")
                 appContext?.let { ctx ->
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
-                        Toast.makeText(ctx, "Silent — say \"Aura\" to wake", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(ctx, "Sleeping — say \"${currentWakeWord()}\" to wake", Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -3484,15 +3821,15 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     return
                 }
                 VoiceCommandAction.STOP_PLAYBACK -> {
-                    Log.i(TAG, "[DeterministicCommand] Entering silent standby for '$completedUserTurn'")
+                    Log.i(TAG, "[DeterministicCommand] Entering user sleep for '$completedUserTurn'")
                     synchronized(assistantTurnBufferLock) {
                         currentAssistantTurnBuffer.clear()
                     }
-                    _spokenSentence.value = "Silent"
-                    enterSilentStandby("stop_command")
+                    _spokenSentence.value = "Sleeping"
+                    enterUserSleep("stop_command")
                     appContext?.let { ctx ->
                         android.os.Handler(android.os.Looper.getMainLooper()).post {
-                            Toast.makeText(ctx, "Silent — say \"Aura\" to wake", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(ctx, "Sleeping — say \"${currentWakeWord()}\" to wake", Toast.LENGTH_SHORT).show()
                         }
                     }
                     sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelTurnComplete)
@@ -3709,6 +4046,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         if (!allFast) setPhase(Phase.WORKING, stepText) else _statusText.value = stepText
                     }
                     val result = executeTool(call.name, call.args)
+                    VoiceSessionLog.record("Tool", "name=${call.name} status=${result.optString("status")}")
                     if (call.name in coordToolNames && result.optString("status") == "refused") {
                         val rCode = result.optString("code")
                         if (rCode in hardRefusalCodes && hardBatchRefusal == null) {
@@ -3906,6 +4244,41 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     .put("verified", false)
                     .put("tool", name)
                     .put("message", LockedScreenActionPolicy.lockedRefusalMessage(name))
+            }
+            if (name == "go_to_sleep" || name == "set_focus" || name == "clear_focus" || name == "ignore_input") {
+                return when (name) {
+                    "go_to_sleep" -> {
+                        Log.i(TAG, "[VoiceControl] go_to_sleep tool called")
+                        VoiceSessionLog.record("Tool", "go_to_sleep")
+                        enterUserSleep("tool_go_to_sleep")
+                        JSONObject().put("status", "success").put("verified", true)
+                            .put("message", "SLEEPING mode ON. Voice uplink paused until wake word.")
+                    }
+                    "set_focus" -> {
+                        val target = args.optString("target", "").trim()
+                        VoiceSessionLog.record("Tool", "set_focus target=$target")
+                        if (target.isBlank()) {
+                            JSONObject().put("status", "error").put("verified", false)
+                                .put("message", "target is required")
+                        } else {
+                            applyVoiceFocus(target, args.optString("rule", ""), "tool")
+                        }
+                    }
+                    "clear_focus" -> {
+                        VoiceSessionLog.record("Tool", "clear_focus")
+                        clearVoiceFocus("tool")
+                    }
+                    else -> {
+                        val reason = args.optString("reason", "not_addressed")
+                        val interrupted = args.optBoolean("interrupted", false)
+                        VoiceSessionLog.record("Tool", "ignore_input reason=$reason interrupted=$interrupted")
+                        sessionController.dispatch(
+                            VoiceSessionController.VoiceEvent.IgnoreInput(reason, interrupted)
+                        )
+                        JSONObject().put("status", "success").put("verified", true)
+                            .put("message", if (interrupted) "Ignored input; resuming interrupted answer." else "Input ignored silently.")
+                    }
+                }
             }
             val result = executeVisualExplainerOrPocketTool(name, args, context)
                 ?: executeJiwaPhoneAction(name, args)

@@ -61,6 +61,68 @@ class VoiceJunkAndGuardTest {
     }
 
     @Test
+    fun `unsolicited notification readouts are gated while explicit notification requests pass`() {
+        assertTrue(AuraLiveVoiceManager.isExplicitNotificationRequest("notification padho", 1_000))
+        assertTrue(AuraLiveVoiceManager.isExplicitNotificationRequest("notifications sunao", 2_000))
+        assertTrue(AuraLiveVoiceManager.isExplicitNotificationRequest("SMS check karo", 1_500))
+        assertTrue(AuraLiveVoiceManager.isExplicitNotificationRequest("WhatsApp par kaun sa message aaya", 1_000))
+        assertTrue(AuraLiveVoiceManager.isExplicitNotificationRequest("missed call aaya kya", 1_000))
+
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("yaar abhi kya kar rahe ho", 1_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("haan theek hai", 1_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("Instagram kholo", 1_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("notification mat padho", 1_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("message bhejo", 1_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("notification padho", 45_000))
+        assertFalse(AuraLiveVoiceManager.isExplicitNotificationRequest("", 1_000))
+    }
+
+    @Test
+    fun `payment and banking packages are detected with local pause warning text`() {
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.paytm.paisa"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.phonepe.app"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.google.android.apps.nbu.paisa.user"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("in.org.npci.upi"))
+        assertTrue(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.sbi.SBIFreedomPlus"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.instagram.android"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage("com.whatsapp"))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage(""))
+        assertFalse(AuraLiveVoiceManager.isPaymentOrBankingPackage(null))
+
+        val warning = AuraLiveVoiceManager.PAYMENT_PAUSE_WARNING
+        assertTrue(warning.contains("payment", ignoreCase = true))
+        assertTrue(warning.contains("inactive", ignoreCase = true))
+    }
+
+    @Test
+    fun `junk text chunk is dropped without arming stale audio cutoff`() {
+        // Regression guard for v2.4.78 silence bug: junk output text alone must never arm the
+        // stale-model-output gate that swallowed the next valid reply.
+        val source = java.io.File(
+            "src/main/java/com/example/gemini/data/live/AuraLiveVoiceManager.kt"
+        )
+        if (source.exists()) {
+            val text = source.readText()
+            val junkBlock = text.substringAfter("if (com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(textChunk))")
+                .substringBefore("if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk")
+            assertFalse(
+                "Junk reply guard must not set dropStaleModelOutputUntilMs",
+                junkBlock.contains("dropStaleModelOutputUntilMs = System.currentTimeMillis()")
+            )
+            assertFalse(
+                "Junk reply guard must not stop current playback",
+                junkBlock.contains("localStopSpeaking")
+            )
+            val foreignBlock = text.substringAfter("if (isForeignLanguageDriftReply(textChunk))")
+                .substringBefore("if (com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply")
+            assertFalse(
+                "Foreign drift guard must not set dropStaleModelOutputUntilMs",
+                foreignBlock.contains("dropStaleModelOutputUntilMs = System.currentTimeMillis()")
+            )
+        }
+    }
+
+    @Test
     fun `voice prompt carries junk filter language lock capability and app reopen rules`() {
         val prompt = AuraVoicePromptProfile.compileRealtimePrompt(enforceMalePersona = true)
         assertTrue(prompt.contains("silencio"))

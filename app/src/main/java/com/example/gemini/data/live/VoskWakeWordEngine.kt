@@ -31,7 +31,12 @@ object VoskWakeWordEngine {
     const val MIN_WAKE_WORD_CONFIDENCE = 0.68f
 
     sealed class WakeDecision {
-        data class Triggered(val matchedPhrase: String, val confidence: Float, val speakerSimilarityPct: Int?) : WakeDecision()
+        data class Triggered(
+            val matchedPhrase: String,
+            val confidence: Float,
+            val speakerSimilarityPct: Int?,
+            val trailingText: String = ""
+        ) : WakeDecision()
         data class Ignored(val reason: String) : WakeDecision()
     }
 
@@ -41,7 +46,7 @@ object VoskWakeWordEngine {
     @Volatile
     private var speechService: SpeechService? = null
     @Volatile
-    private var onWakeCallback: ((String) -> Unit)? = null
+    private var onWakeCallback: ((String, String) -> Unit)? = null
     @Volatile
     private var onStatusError: ((String) -> Unit)? = null
     @Volatile
@@ -56,7 +61,7 @@ object VoskWakeWordEngine {
     fun start(
         context: Context,
         scope: CoroutineScope,
-        onWake: (String) -> Unit,
+        onWake: (String, String) -> Unit,
         onError: ((String) -> Unit)? = null
     ): Boolean {
         lastAppContext = context.applicationContext
@@ -65,6 +70,27 @@ object VoskWakeWordEngine {
         onStatusError = onError
         desiredActive = true
         if (pausedForLiveSession) return true
+        return startInternal(context.applicationContext, scope)
+    }
+
+    /**
+     * Starts wake-word listening even while a Live Voice session is active (used for SLEEPING mode).
+     * The live controller stops its own AudioRecorder first so Vosk owns the microphone.
+     */
+    fun startForSleepWake(
+        context: Context,
+        scope: CoroutineScope,
+        onWake: (String, String) -> Unit,
+        onError: ((String) -> Unit)? = null
+    ): Boolean {
+        lastAppContext = context.applicationContext
+        lastScope = scope
+        onWakeCallback = onWake
+        onStatusError = onError
+        desiredActive = true
+        pausedForLiveSession = false
+        restartJob?.cancel()
+        stopServiceOnly()
         return startInternal(context.applicationContext, scope)
     }
 
@@ -109,8 +135,9 @@ object VoskWakeWordEngine {
         }
         return try {
             val phrases = buildWakePhraseList(JarvisPreferences.wakePhrase.value)
-            val grammarJson = buildVoskGrammarJson(phrases)
-            val rec = Recognizer(model, VoiceConfig.MIC_SAMPLE_RATE.toFloat(), grammarJson)
+            // Open-vocabulary recognizer so a same-breath trailing question
+            // ("Jago Jarvis aaj mausam kaisa hai") is captured after the wake phrase.
+            val rec = Recognizer(model, VoiceConfig.MIC_SAMPLE_RATE.toFloat())
             rec.setWords(true)
             VoskModelManager.speakerModel?.let { spkModel ->
                 rec.setSpeakerModel(spkModel)
@@ -181,10 +208,11 @@ object VoskWakeWordEngine {
         )
         when (decision) {
             is WakeDecision.Triggered -> {
-                Log.i(TAG, "Vosk wake triggered: '${decision.matchedPhrase}' (conf=${decision.confidence}, ownerMatch=${decision.speakerSimilarityPct}%)")
+                Log.i(TAG, "Vosk wake triggered: '${decision.matchedPhrase}' trailing='${decision.trailingText.take(60)}' (conf=${decision.confidence}, ownerMatch=${decision.speakerSimilarityPct}%)")
+                VoiceSessionLog.record("Wake", "triggered phrase='${decision.matchedPhrase}' trailing='${decision.trailingText.take(60)}' conf=${decision.confidence} owner=${decision.speakerSimilarityPct}")
                 pausedForLiveSession = true
                 stopServiceOnly()
-                onWakeCallback?.invoke(decision.matchedPhrase)
+                onWakeCallback?.invoke(decision.matchedPhrase, decision.trailingText)
             }
             is WakeDecision.Ignored -> {
                 if (!decision.reason.startsWith("empty") && !decision.reason.startsWith("unk")) {
@@ -214,24 +242,39 @@ object VoskWakeWordEngine {
         if (text.isBlank()) return WakeDecision.Ignored("empty_text")
         if (text == "[unk]" || text.contains("[unk]")) return WakeDecision.Ignored("unk_speech")
 
-        val matched = allowedPhrases.firstOrNull { phrase ->
-            text == phrase || text.contains(phrase)
-        } ?: return WakeDecision.Ignored("phrase_mismatch:$text")
+        val matched = allowedPhrases
+            .sortedByDescending { it.length }
+            .firstOrNull { phrase ->
+                phrase.isNotBlank() && (text == phrase || text.contains(phrase))
+            } ?: return WakeDecision.Ignored("phrase_mismatch:$text")
+        val matchIdx = text.indexOf(matched)
+        val trailing = if (matchIdx >= 0) text.substring(matchIdx + matched.length).trim() else ""
 
-        // Check word-level confidence if Vosk returned the `result` word array
+        // Check word-level confidence over the matched wake phrase only (trailing question words
+        // in open-vocabulary mode must not lower wake confidence).
         var minWordConf = 1.0f
         val resultArr = json.optJSONArray("result")
         if (resultArr != null && resultArr.length() > 0) {
+            val phraseWords = matched.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+            val phraseStart = text.substringBefore(matched).trim()
+                .takeIf { it.isNotEmpty() }
+                ?.split(Regex("\\s+"))
+                ?.count { it.isNotBlank() } ?: 0
+            val endIdx = (phraseStart + phraseWords.size).coerceAtMost(resultArr.length())
             var sum = 0.0
-            for (i in 0 until resultArr.length()) {
+            var count = 0
+            for (i in phraseStart until endIdx) {
                 val item = resultArr.optJSONObject(i) ?: continue
                 val c = item.optDouble("conf", 1.0).toFloat()
                 if (c < minWordConf) minWordConf = c
                 sum += c
+                count++
             }
-            val avgConf = (sum / resultArr.length()).toFloat()
-            if (avgConf < MIN_WAKE_WORD_CONFIDENCE) {
-                return WakeDecision.Ignored("low_confidence:$avgConf")
+            if (count > 0) {
+                val avgConf = (sum / count).toFloat()
+                if (avgConf < MIN_WAKE_WORD_CONFIDENCE) {
+                    return WakeDecision.Ignored("low_confidence:$avgConf")
+                }
             }
         }
 
@@ -251,17 +294,11 @@ object VoskWakeWordEngine {
             }
         }
 
-        return WakeDecision.Triggered(matched, minWordConf, similarityPct)
+        return WakeDecision.Triggered(matched, minWordConf, similarityPct, trailing)
     }
 
     fun buildWakePhraseList(configuredRaw: String): Set<String> {
-        val custom = configuredRaw.split(',', '|')
-            .map { it.lowercase(Locale.ROOT).trim().replace(Regex("\\s+"), " ") }
-            .filter { it.isNotBlank() }
-        return (custom + setOf(
-            "aura", "hey aura", "ok aura", "okay aura", "hello aura", "suno aura",
-            "jarvis", "hey jarvis", "ok jarvis", "okay jarvis", "hi jarvis", "hello jarvis", "suno jarvis"
-        )).toSet()
+        return VoiceAccessPolicy.buildWakePhrases(configuredRaw).toSet()
     }
 
     fun buildVoskGrammarJson(phrases: Set<String>): String {

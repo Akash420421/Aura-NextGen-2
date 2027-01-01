@@ -78,13 +78,18 @@ class GeminiLiveWebSocket(
     private val hasCompletedInitialSetup = AtomicBoolean(false)
     @Volatile private var pendingVoiceSwitchDirective: String? = null
     private val cachedToolDeclarationsJson: String by lazy { buildToolDeclarations().toString() }
+    @Volatile private var sessionResumeHandle: String? = null
+    @Volatile private var goAwayRequested: Boolean = false
     private val sendLock = Any()
     var promptProvider: (() -> String)? = null
     var reconnectContextProvider: (() -> String?)? = null
     @Volatile var onMediaFrameSent: ((forceImmediate: Boolean) -> Unit)? = null
 
     fun isSessionReady(): Boolean = isConnected.get() && isSetupComplete.get()
-    fun isManualActivityControlActive(): Boolean = (setupCompatTier <= 1)
+    // Local owner-privacy gate is authoritative: Gemini automatic server VAD must never
+    // receive audio or decide activity boundaries in any compatibility tier.
+    fun isManualActivityControlActive(): Boolean = true
+    fun getSessionResumeHandle(): String? = sessionResumeHandle
 
     fun switchVoiceAndReconnect(newVoice: String, postSwitchDirective: String? = null) {
         val cleaned = newVoice.trim()
@@ -130,6 +135,8 @@ class GeminiLiveWebSocket(
         consecutiveReconnects = 0
         isConnectingSocket.set(false)
         isManuallyStopped.set(false)
+        sessionResumeHandle = null
+        goAwayRequested = false
         initiateConnection()
     }
 
@@ -178,6 +185,7 @@ class GeminiLiveWebSocket(
                     reconnectJob = null
                     isConnected.set(true)
                     isSetupComplete.set(false)
+                    goAwayRequested = false
                     listener.onConnectionStateChanged("CONFIGURING...")
                     sendSetupMessage(webSocket)
                 }
@@ -230,6 +238,11 @@ class GeminiLiveWebSocket(
                     }
 
                     if (code == 1007 || code == 1008) {
+                        // Setup/protocol rejection: a resumed handle may be expired; force a fresh session.
+                        if (sessionResumeHandle != null) {
+                            VoiceDiagnostics.logVoice('W', "ws_resume_handle_cleared code=$code reason=${reason.take(80)}")
+                            sessionResumeHandle = null
+                        }
                         val isModelError = reason.contains("BidiGenerateContent", ignoreCase = true) ||
                                            reason.contains("not found", ignoreCase = true) ||
                                            reason.contains("not supported", ignoreCase = true)
@@ -341,6 +354,7 @@ class GeminiLiveWebSocket(
             dynamicMode = dynMode,
             noiseFilterStrength = filterStrength
         )
+        val resumeHandle = sessionResumeHandle
         val setup = JSONObject().apply {
             put("setup", JSONObject().apply {
                 put("model", activeModel)
@@ -373,30 +387,24 @@ class GeminiLiveWebSocket(
                 // Keep transcription enabled across all setup compatibility tiers
                 put("input_audio_transcription", JSONObject())
                 put("output_audio_transcription", JSONObject())
-                // Tiers 0/1: explicit manual activity boundaries via LocalVadGate (activityStart / activityEnd).
-                // Tier 2: server automatic VAD with conservative thresholds; Tier 3: minimal compatibility fallback.
+                // Manual activity only on every tier: the local owner/privacy gate decides when
+                // audio starts and ends, and only gate-passed audio ever reaches Gemini.
                 put("realtime_input_config", JSONObject().apply {
                     put("automatic_activity_detection", JSONObject().apply {
-                        if (tier <= 1) {
-                            put("disabled", true)
-                        } else if (tier == 2) {
-                            put("disabled", false)
-                            put("start_of_speech_sensitivity", vadStartSensitivity)
-                            put("end_of_speech_sensitivity", "END_SENSITIVITY_LOW")
-                            put("prefix_padding_ms", VoiceConfig.SERVER_VAD_PREFIX_PADDING_MS)
-                            put("silence_duration_ms", VoiceConfig.SERVER_VAD_SILENCE_DURATION_MS)
-                        } else {
-                            put("disabled", false)
-                        }
+                        put("disabled", true)
                     })
                 })
-                if (tier == 0) {
-                    put("context_window_compression", JSONObject().apply {
-                        put("trigger_tokens", 65536)
-                        put("sliding_window", JSONObject().apply {
-                            put("target_tokens", 16384)
-                        })
+                put("context_window_compression", JSONObject().apply {
+                    put("trigger_tokens", 65536)
+                    put("sliding_window", JSONObject().apply {
+                        put("target_tokens", 16384)
                     })
+                })
+                if (!resumeHandle.isNullOrBlank()) {
+                    put("session_resumption", JSONObject().apply {
+                        put("handle", resumeHandle)
+                    })
+                    VoiceDiagnostics.logVoice('I', "ws_setup_resume_handle len=${resumeHandle.length}")
                 }
                 put("tools", JSONArray().put(JSONObject().apply {
                     put("functionDeclarations", JSONArray(cachedToolDeclarationsJson))
@@ -3205,6 +3213,41 @@ class GeminiLiveWebSocket(
                         })
                     })
                 })
+
+                // Voice control: sleep, focus, ignore_input
+                put(JSONObject().apply {
+                    put("name", "go_to_sleep")
+                    put("description", "Puts Aura voice into SLEEPING mode immediately. Use when the user says 'chup ho jao', 'abhi mat bolo', 'go to sleep', or asks Aura to stay quiet. Aura stops listening/sending audio until the wake word is spoken again.")
+                    put("parameters", JSONObject().apply { put("type", "OBJECT"); put("properties", JSONObject()) })
+                })
+                put(JSONObject().apply {
+                    put("name", "set_focus")
+                    put("description", "Restricts Aura's replies to a specific target (a person, app, or topic). While focus is active only turns addressed to that target are answered; everything else is ignored.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("target", JSONObject().apply { put("type", "STRING"); put("description", "Focus target, e.g. 'Rahul', 'WhatsApp', 'physics homework'.") })
+                            put("rule", JSONObject().apply { put("type", "STRING"); put("description", "Optional rule, e.g. 'only answer Rahul's questions'.") })
+                        })
+                        put("required", JSONArray().put("target"))
+                    })
+                })
+                put(JSONObject().apply {
+                    put("name", "clear_focus")
+                    put("description", "Clears the active focus target so Aura answers everyone again.")
+                    put("parameters", JSONObject().apply { put("type", "OBJECT"); put("properties", JSONObject()) })
+                })
+                put(JSONObject().apply {
+                    put("name", "ignore_input")
+                    put("description", "Marks the current user turn as not addressed to the assistant (background/TV/other person) and skips it. If this turn interrupted the assistant mid-answer, set interrupted=true so Aura finishes the interrupted answer.")
+                    put("parameters", JSONObject().apply {
+                        put("type", "OBJECT")
+                        put("properties", JSONObject().apply {
+                            put("reason", JSONObject().apply { put("type", "STRING"); put("description", "Why the input is ignored.") })
+                            put("interrupted", JSONObject().apply { put("type", "BOOLEAN"); put("description", "True if the ignored turn interrupted Aura while speaking.") })
+                        })
+                    })
+                })
             }
         }
     }
@@ -3233,6 +3276,33 @@ class GeminiLiveWebSocket(
                     listener.onConnectionStateChanged("ERROR • QUOTA EXCEEDED")
                 } else {
                     listener.onError("Gemini Error ($errCode): $errMsg", isFatal = false)
+                }
+                return
+            }
+
+            val resumeUpdate = json.optJSONObject("sessionResumptionUpdate")
+            if (resumeUpdate != null) {
+                val newHandle = resumeUpdate.optString("newHandle", "")
+                val resumable = resumeUpdate.optBoolean("resumable", false)
+                if (resumable && newHandle.isNotBlank()) {
+                    sessionResumeHandle = newHandle
+                    VoiceDiagnostics.logVoice('D', "ws_resume_handle_saved len=${newHandle.length}")
+                } else if (!resumable) {
+                    sessionResumeHandle = null
+                    VoiceDiagnostics.logVoice('D', "ws_resume_handle_marked_not_resumable")
+                }
+            }
+
+            val goAway = json.optJSONObject("goAway")
+            if (goAway != null) {
+                val timeLeft = goAway.optString("timeLeft", "")
+                Log.i(TAG, "Server sent goAway (timeLeft=$timeLeft); reconnecting with resume handle")
+                VoiceDiagnostics.logVoice('W', "ws_go_away timeLeft=$timeLeft")
+                if (!goAwayRequested && !isManuallyStopped.get()) {
+                    goAwayRequested = true
+                    runCatching { webSocket?.close(1000, "Server goAway") }
+                    // If the server does not close promptly, force a reconnect without waiting.
+                    scheduleReconnect()
                 }
                 return
             }
@@ -3357,8 +3427,10 @@ class GeminiLiveWebSocket(
                     }
                     if (outText.isNotEmpty()) {
                         hasOutputTranscriptionText = true
-                        val junkSilence = com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(outText)
-                        if (junkSilence || !com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(outText)) {
+                        val isJunkSilence = com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(outText)
+                        if (!isJunkSilence &&
+                            !com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(outText)
+                        ) {
                             listener.onAssistantTextReceived(outText)
                         }
                     }
@@ -3373,18 +3445,6 @@ class GeminiLiveWebSocket(
                 if (modelTurn != null) {
                     val parts = modelTurn.optJSONArray("parts")
                     if (parts != null) {
-                        var modelTurnIsJunkSilence = false
-                        for (i in 0 until parts.length()) {
-                            val part = parts.getJSONObject(i)
-                            if (part.optBoolean("thought", false)) continue
-                            val t = part.optString("text", "")
-                            if (t.isNotEmpty() && com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(t)) {
-                                modelTurnIsJunkSilence = true
-                                // Notify manager immediately so any junk audio for this turn is cut off/dropped.
-                                listener.onAssistantTextReceived(t)
-                                break
-                            }
-                        }
                         for (i in 0 until parts.length()) {
                             val part = parts.getJSONObject(i)
                             val isThought = part.optBoolean("thought", false)
@@ -3405,7 +3465,7 @@ class GeminiLiveWebSocket(
                             }
 
                             val inlineData = part.optJSONObject("inlineData")
-                            if (inlineData != null && !modelTurnIsJunkSilence) {
+                            if (inlineData != null) {
                                 val base64Data = inlineData.optString("data", "")
                                 if (base64Data.length > 8) {
                                     val pcmBytes = Base64.decode(base64Data, Base64.DEFAULT)
@@ -3662,6 +3722,8 @@ class GeminiLiveWebSocket(
         isConnectingSocket.set(false)
         isConnected.set(false)
         isSetupComplete.set(false)
+        sessionResumeHandle = null
+        goAwayRequested = false
 
         try {
             webSocket?.close(1000, "Client stopped session")

@@ -67,6 +67,51 @@ class LocalVadGateTest {
     }
 
     @Test
+    fun `headset mic accepts boosted very soft speech without polluting phone noise floor`() {
+        VoiceDiagnostics.debugEnabled = false
+        val gate = LocalVadGate(clockMs = { 1000L })
+        val filter = NonSpeechAcousticFilter()
+        val phoneFloorBefore = gate.noiseFloorDb
+        val started = mutableListOf<VadGateEvent.SpeechStarted>()
+
+        // ~ -62 dBFS raw near-field speech (below phone floor -49 dB, above headset floor -64 dB)
+        repeat(18) { idx ->
+            val raw = speechFormantFrame(frameIdx = idx, amp = 0.0018f)
+            val phoneAcoustic = NonSpeechAcousticFilter().analyzeFrame(
+                raw,
+                softBoostEnabled = true,
+                headsetMic = false
+            )
+            assertEquals(
+                NonSpeechAcousticFilter.FrameVerdict.SILENCE_OR_AMBIENT,
+                phoneAcoustic.verdict
+            )
+            val acoustic = filter.analyzeFrame(raw, softBoostEnabled = true, headsetMic = true)
+            assertEquals(
+                NonSpeechAcousticFilter.FrameVerdict.SPEECH_CANDIDATE,
+                acoustic.verdict
+            )
+            val dec = gate.processFrame(
+                acoustic.processedPcm,
+                isAssistantSpeaking = false,
+                headsetMic = true
+            )
+            started.addAll(dec.events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        }
+        assertTrue("Headset soft speech should trigger SpeechStarted", started.isNotEmpty())
+        assertEquals(
+            "Headset frames must not pollute phone noise floor",
+            phoneFloorBefore,
+            gate.noiseFloorDb,
+            0.001f
+        )
+        assertTrue(
+            "Headset noise floor should stay near-field aware",
+            gate.effectiveNoiseFloorDb(headsetMic = true) < -60f
+        )
+    }
+
+    @Test
     fun `silence frames never trigger SpeechStarted`() {
         VoiceDiagnostics.debugEnabled = false
         val gate = LocalVadGate(clockMs = { 1000L })
@@ -123,7 +168,7 @@ class LocalVadGateTest {
     }
 
     @Test
-    fun `1s speech triggers SpeechStarted with 200ms pre-roll and closes after 500ms silence`() {
+    fun `1s speech triggers SpeechStarted with 300ms pre-roll and closes after 800ms silence`() {
         VoiceDiagnostics.debugEnabled = false
         var now = 10_000L
         val gate = LocalVadGate(clockMs = { now })
@@ -140,8 +185,8 @@ class LocalVadGateTest {
             now += VoiceConfig.FRAME_DURATION_MS
             events.addAll(gate.processFrame(speechFormantFrame(frameIdx = f), isAssistantSpeaking = false).events)
         }
-        // Feed 780ms (39 frames >= 500ms) of silence hangover
-        repeat(39) {
+        // Feed 900ms (45 frames >= 800ms configurable silence end) of silence hangover
+        repeat(45) {
             now += VoiceConfig.FRAME_DURATION_MS
             events.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events)
         }
@@ -165,10 +210,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 11 frames = 220ms (>= 200ms NORMAL hold, < 260ms STRONG hold)
+        // 13 frames = 260ms (>= 250ms NORMAL hold, < 310ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(11) { idx ->
+        repeat(13) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true
@@ -189,12 +234,12 @@ class LocalVadGateTest {
             sensitivityLevel = 0.72f
         }
         val started = mutableListOf<VadGateEvent.SpeechStarted>()
-        // 6 speech frames -> 1 brief dip -> 5 speech frames (220ms >= 200ms MIN_SPEECH_MS_TO_START_TURN)
+        // 6 speech frames -> 1 brief dip -> 7 speech frames (260ms >= 250ms MIN_SPEECH_MS_TO_START_TURN)
         repeat(6) { idx ->
             started.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         started.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
-        repeat(5) { idx ->
+        repeat(7) { idx ->
             started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 7 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         assertEquals(1, started.size)
@@ -229,11 +274,11 @@ class LocalVadGateTest {
 
         // Room noise returns (still misclassified by probability, but now above the adapted floor).
         fixedProb = 0.82f
-        repeat(40) { idx ->
+        repeat(60) { idx ->
             events.addAll(gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = 100 + idx), isAssistantSpeaking = false).events)
         }
         assertTrue(
-            "Expected turn to close after 500ms of ambient noise once noise floor adapted",
+            "Expected turn to close after ~800ms of ambient noise once noise floor adapted",
             events.any { it is VadGateEvent.SpeechEnded }
         )
     }

@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
 /**
@@ -113,7 +114,8 @@ class AuraLiveVoiceService : Service() {
         statusJob?.cancel()
         var previousPhase = AuraLiveVoiceManager.phase.value
         statusJob = scope.launch {
-            AuraLiveVoiceManager.phase.collectLatest { phase ->
+            combine(AuraLiveVoiceManager.phase, AuraLiveVoiceManager.sessionState) { p, c -> p to c }
+                .collectLatest { (phase, canonicalState) ->
                 if (VoiceFeatureFlags.voiceCues.value) {
                     if ((previousPhase == AuraLiveVoiceManager.Phase.CONNECTING || previousPhase == AuraLiveVoiceManager.Phase.IDLE) &&
                         (phase == AuraLiveVoiceManager.Phase.IDLE_READY || phase == AuraLiveVoiceManager.Phase.LISTENING)
@@ -137,19 +139,26 @@ class AuraLiveVoiceService : Service() {
                 }
 
                 val liveStatus = AuraLiveVoiceManager.statusText.value
-                val status = when (phase) {
-                    AuraLiveVoiceManager.Phase.CONNECTING -> when {
+                val wakeWord = com.example.gemini.data.jarvis.JarvisPreferences.wakePhrase.value
+                    .ifBlank { com.example.gemini.data.live.VoiceAccessPolicy.DEFAULT_WAKE_WORD }
+                val status = when (canonicalState) {
+                    VoiceSessionState.OFF -> "Idle"
+                    VoiceSessionState.SLEEPING -> if (AuraLiveVoiceManager.isPausedForPaymentApp()) {
+                        "Paused — payment app active"
+                    } else {
+                        "Sleeping — say \"$wakeWord\" to wake"
+                    }
+                    VoiceSessionState.LISTENING ->
+                        if (liveStatus.contains("Speak to ask", ignoreCase = true)) "Voice Mode active"
+                        else liveStatus.ifBlank { "Listening..." }
+                    VoiceSessionState.THINKING ->
+                        if (phase == AuraLiveVoiceManager.Phase.WORKING) "Working..." else "Thinking..."
+                    VoiceSessionState.SPEAKING -> "Speaking..."
+                    VoiceSessionState.RECONNECTING -> when {
                         liveStatus.contains("Reconnect", ignoreCase = true) -> liveStatus
                         liveStatus.contains("COOLDOWN", ignoreCase = true) -> liveStatus
-                        else -> "Connecting to Gemini Live..."
+                        else -> "Reconnecting..."
                     }
-                    AuraLiveVoiceManager.Phase.IDLE_READY -> "Voice Mode active"
-                    AuraLiveVoiceManager.Phase.LISTENING -> "Listening..."
-                    AuraLiveVoiceManager.Phase.THINKING -> "Thinking..."
-                    AuraLiveVoiceManager.Phase.WORKING -> "Working..."
-                    AuraLiveVoiceManager.Phase.SPEAKING -> "Speaking..."
-                    AuraLiveVoiceManager.Phase.MUTED -> "Muted"
-                    AuraLiveVoiceManager.Phase.IDLE -> "Idle"
                 }
 
                 runCatching {

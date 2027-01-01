@@ -240,8 +240,8 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                         modifier = Modifier.searchableSetting(
                             SettingsSection.JARVIS,
                             "Wake Word Trigger",
-                            hint = "Hands-free custom wake phrase like Hey Aura to activate Aura Voice even when locked.",
-                            keywords = "wake word phrase hey aura voice trigger hands-free"
+                            hint = "Hands-free custom wake phrase like Jago Jarvis to activate Aura Voice even when locked.",
+                            keywords = "wake word phrase jago jarvis voice trigger hands-free"
                         )
                     ) {
                         Row(
@@ -259,7 +259,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                                 )
                                 Text(
                                     when {
-                                        handsFree && voskListening -> "Listening · Say “${wakePhrase.ifBlank { "hey aura" }}”"
+                                        handsFree && voskListening -> "Listening · Say “${wakePhrase.ifBlank { "Jago Jarvis" }}”"
                                         handsFree && !voskReady -> "Loading offline model · $voskStatus"
                                         handsFree -> "Hands-free active · Starting listener"
                                         else -> "Say a custom phrase to wake Aura hands-free"
@@ -288,7 +288,7 @@ fun JarvisSettingsScreen(cardBg: Color, cardBorder: BorderStroke, onOpen: (Jarvi
                                             hasMic = true
                                             P.hotword.set("phrase")
                                             P.voskWakeWordEnabled.set(true)
-                                            if (P.wakePhrase.value.isBlank()) P.wakePhrase.set("hey aura")
+                                            if (P.wakePhrase.value.isBlank()) P.wakePhrase.set("Jago Jarvis")
                                             if (!P.voiceAssistant.value) JarvisController.setVoiceAssistant(true)
                                             if (!P.enabled.value) JarvisController.setEnabled(true)
                                             JarvisController.setHandsFree(true)
@@ -644,7 +644,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         JField("Wake phrase(s), comma separated", phrase) { P.wakePhrase.set(it.lowercase()) }
                         val match by P.wakeMatch.state.collectAsState()
                         JChips(listOf("phrase" to "Whole phrase", "name" to "The name alone"), match) { P.wakeMatch.set(it) }
-                        JHint("“Hey Aura, open my project” or “Hey Jarvis” starts right away.")
+                        JHint("“Jago Jarvis, open my project” starts right away; the trailing question is kept.")
                     }
                     val voiceAssistant by P.voiceAssistant.state.collectAsState()
                     val hands by P.handsFree.state.collectAsState()
@@ -1139,6 +1139,82 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JHint("Tip: Say 'female voice mein baat karo' or 'male voice lagao' anytime in Voice Mode to switch live without restarting.")
                     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                     com.example.gemini.ui.components.MicSensitivityControls()
+                }
+
+                JCard(cardBg, cardBorder, "Voice Session · Sleep, Wake, Focus & Owner Voice") {
+                    val silenceMs by P.voiceSilenceDurationMs.state.collectAsState()
+                    val ownerThreshold by P.ownerVoiceThreshold.state.collectAsState()
+                    val focusTarget by P.voiceFocusTarget.state.collectAsState()
+                    val focusRule by P.voiceFocusRule.state.collectAsState()
+                    val liveTokenUrl by P.liveTokenEndpoint.state.collectAsState()
+                    val wakeWord by P.wakePhrase.state.collectAsState()
+                    var logLines by remember { mutableStateOf(com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(12)) }
+                    val sessionLabel by com.example.gemini.data.live.AuraLiveVoiceManager.sessionState.collectAsState()
+                    Text(
+                        "Current state: ${if (sessionLabel == com.example.gemini.data.live.VoiceSessionState.SLEEPING) "Sleeping — say \"${wakeWord.ifBlank { "Jago Jarvis" }}\" to wake" else sessionLabel.notificationText}",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    JField("Wake word", wakeWord) { P.wakePhrase.set(it.lowercase()) }
+                    JSlider(
+                        label = "End-of-speech silence",
+                        value = silenceMs.toFloat(),
+                        range = 500f..1600f,
+                        shown = "${silenceMs} ms"
+                    ) { v ->
+                        P.voiceSilenceDurationMs.set(v.toInt().coerceIn(500, 1600))
+                        com.example.gemini.data.live.AuraLiveVoiceManager.refreshVadSettings()
+                    }
+                    JHInt("Pre-roll 300 ms, ignore speech under 250 ms. Screen-off mic needs battery optimization off (Battery guidance already prompted at start).")
+                    JSlider(
+                        label = "Owner speaker threshold",
+                        value = ownerThreshold,
+                        range = 0.50f..0.90f,
+                        shown = String.format(java.util.Locale.US, "%.2f", ownerThreshold)
+                    ) { v ->
+                        P.ownerVoiceThreshold.set(v.coerceIn(0.50f, 0.90f))
+                    }
+                    val enrolled = com.example.gemini.data.live.AuraLiveVoiceManager.isVoiceEnrolled()
+                    JHInt(
+                        if (enrolled) "Voiceprint enrolled — non-owner speech is rejected before Gemini."
+                        else "Voiceprint not enrolled — VAD-only fallback active. Enroll 3–5 noisy+quiet samples from Voice Mode."
+                    )
+                    JField("Focus target (person/app/topic)", focusTarget) { v ->
+                        P.voiceFocusTarget.set(v)
+                        com.example.gemini.data.live.AuraLiveVoiceManager.setFocusFromSettings(v, P.voiceFocusRule.value)
+                    }
+                    JField("Focus rule (optional)", focusRule) { v ->
+                        P.voiceFocusRule.set(v)
+                        com.example.gemini.data.live.AuraLiveVoiceManager.setFocusFromSettings(P.voiceFocusTarget.value, v)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            com.example.gemini.data.live.AuraLiveVoiceManager.clearFocusFromSettings()
+                        }) { Text("Clear focus", fontSize = 12.sp) }
+                        OutlinedButton(onClick = {
+                            com.example.gemini.data.live.AuraLiveVoiceManager.clearVoiceEnrollment()
+                        }) { Text("Delete voiceprint", fontSize = 12.sp) }
+                    }
+                    JField("Ephemeral token endpoint (optional backend URL)", liveTokenUrl) { P.liveTokenEndpoint.set(it.trim()) }
+                    JHInt("Security: without a token backend the Gemini API key is stored/used on-device. For production, point this to your backend that returns short-lived ephemeral tokens; the key is never hardcoded in the APK.")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            logLines = com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(12)
+                        }) { Text("Refresh voice logs", fontSize = 12.sp) }
+                        OutlinedButton(onClick = {
+                            com.example.gemini.data.live.VoiceSessionLog.clear()
+                            logLines = emptyList()
+                        }) { Text("Clear logs", fontSize = 12.sp) }
+                    }
+                    if (logLines.isEmpty()) {
+                        JHInt("No voice events yet. State/VAD/speaker/tool/reconnect logs show here (no raw audio saved).")
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            logLines.forEach { line ->
+                                Text(line, fontSize = 10.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
+                            }
+                        }
+                    }
                 }
 
                 JCard(cardBg, cardBorder, "Voice Mode Calling & Turn-by-Turn Maps") {
