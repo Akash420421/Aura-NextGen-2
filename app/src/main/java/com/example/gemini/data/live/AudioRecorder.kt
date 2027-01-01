@@ -74,6 +74,8 @@ class AudioRecorder(
     private var activeCaptureSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION
     @Volatile
     private var echoCancellationRequired: Boolean = true
+    @Volatile
+    private var preferCommunicationCapture: Boolean = false
 
     private fun sourceName(source: Int): String = when (source) {
         MediaRecorder.AudioSource.VOICE_RECOGNITION -> "VOICE_RECOGNITION"
@@ -144,6 +146,18 @@ class AudioRecorder(
 
     fun isYieldedForExternalMic(): Boolean = yieldedToExternalMic.get()
 
+    /**
+     * Bluetooth SCO/BLE-headset capture works reliably only with VOICE_COMMUNICATION on most
+     * Android devices; built-in mic uses VOICE_RECOGNITION. Returns true if the preference changed.
+     */
+    fun setPreferCommunicationCapture(prefer: Boolean): Boolean {
+        val changed = preferCommunicationCapture != prefer
+        preferCommunicationCapture = prefer
+        return changed
+    }
+
+    fun isCaptureRunning(): Boolean = isRecording.get()
+
     /** Routes capture to headset/BT mic or built-in mic and keeps it across auto-recovery. */
     fun setPreferredDevice(device: AudioDeviceInfo?) {
         preferredDevice = device
@@ -211,7 +225,12 @@ class AudioRecorder(
         val bufferSize = maxOf(minBufferSize * 4, 32000)
 
         return try {
-            val record = openInitializedRecord(bufferSize)
+            val preferredSource = if (preferCommunicationCapture) {
+                MediaRecorder.AudioSource.VOICE_COMMUNICATION
+            } else {
+                null
+            }
+            val record = openInitializedRecord(bufferSize, preferredSource)
             if (record == null) {
                 Log.e(TAG, "AudioRecord initialization failed for all capture sources")
                 return false

@@ -2461,15 +2461,8 @@ class BrowserSessionManager private constructor() {
           }
           if (btn) {
             var r = btn.getBoundingClientRect();
-            if (r.width > 0 && r.height > 0) { btn.click(); return 'CLICKED_SKIP'; }
-          }
-          var isAd = !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
-          if (isAd) {
-            var v = player.querySelector('video');
-            if (v && isFinite(v.duration) && v.duration > 0) {
-              v.currentTime = Math.max(0, v.duration - 0.1);
-              return 'SEEKED_AD_END';
-            }
+            var disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true';
+            if (r.width > 0 && r.height > 0 && !disabled) { btn.click(); return 'CLICKED_SKIP'; }
           }
           return 'NO_ACTION';
         })()
@@ -2493,25 +2486,40 @@ class BrowserSessionManager private constructor() {
             if (!hadAd) {
                 return "No ad is currently playing in the browser. (Main video is playing normally.)"
             }
-            val act = evaluateJs(tabId, adSkipActionJs).getOrElse { return "Failed while skipping ad: ${it.message}" }
-            if (act == "NO_ACTION") {
-                return "Ad is detected on screen, but no Skip button is ready yet (waiting for countdown)."
-            }
-            kotlinx.coroutines.delay(550L)
-            val after = evaluateJs(tabId, adInspectJs).getOrNull().orEmpty()
-            if (after.startsWith("NO_AD|")) {
-                return "Verified: Ad skipped and main video resumed."
-            }
-            // Back-to-back second ad check
-            val act2 = evaluateJs(tabId, adSkipActionJs).getOrNull().orEmpty()
-            if (act2 != "NO_ACTION") {
-                kotlinx.coroutines.delay(450L)
-                val after2 = evaluateJs(tabId, adInspectJs).getOrNull().orEmpty()
-                if (after2.startsWith("NO_AD|")) {
-                    return "Verified: Ad(s) skipped and main video resumed."
+            // Wait/poll for the real Skip button to become clickable (countdown can take up to ~5s).
+            // NEVER force-seek ad videos: seeking causes YouTube "Something went wrong" errors and
+            // false-positive skip claims.
+            var lastAct = "NO_ACTION"
+            var attemptedClicks = 0
+            for (attempt in 0 until 12) {
+                val act = evaluateJs(tabId, adSkipActionJs).getOrNull().orEmpty()
+                lastAct = act
+                if (act == "CLICKED_SKIP") {
+                    attemptedClicks++
+                    kotlinx.coroutines.delay(550L)
+                    val after = evaluateJs(tabId, adInspectJs).getOrNull().orEmpty()
+                    if (after.startsWith("NO_AD|")) {
+                        return if (attemptedClicks > 1) {
+                            "Verified: Ad(s) skipped and main video resumed."
+                        } else {
+                            "Verified: Ad skipped and main video resumed."
+                        }
+                    }
+                    // If a second ad started or the same ad is still counted down, keep polling.
+                } else if (attempt == 0) {
+                    // First look: ad detected, skip button still in countdown. Poll for it.
+                }
+                kotlinx.coroutines.delay(500L)
+                val state = evaluateJs(tabId, adInspectJs).getOrNull().orEmpty()
+                if (state.startsWith("NO_AD|")) {
+                    return "Verified: Ad skipped and main video resumed."
                 }
             }
-            return "Ad skip was attempted ($act), but an ad is still showing on screen (countdown or second ad)."
+            return if (lastAct == "NO_ACTION") {
+                "Ad is detected on screen, but Skip button is still in countdown (not clickable yet). Wait a few seconds and try again."
+            } else {
+                "Ad skip was clicked, but an ad is still showing on screen after waiting (countdown or second ad). Try again once Skip appears."
+            }
         }
         val js = when (norm) {
             "play" -> "(function(){var v=document.querySelector('video,audio');if(!v)return 'No media element found on page';v.muted=false;var p=v.play();if(p&&p.catch)p.catch(function(){});return 'Playing media at '+Math.round(v.currentTime)+'s';})()"

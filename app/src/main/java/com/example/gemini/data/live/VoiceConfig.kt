@@ -71,7 +71,7 @@ object VoiceConfig {
     // reject speaker echo / nearby TV bleed reliably.
     const val ASSISTANT_ECHO_GUARD_PROB_BONUS = 0.12f
     const val ASSISTANT_ECHO_GUARD_MARGIN_DB = 3.0f
-    const val END_OF_SPEECH_SILENCE_MS = 500L
+    const val END_OF_SPEECH_SILENCE_MS = 650L
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 7.0f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
@@ -91,7 +91,7 @@ object VoiceConfig {
     const val NOISE_FLOOR_QUIET_DROP_DB = 3.0f
     // Last-resort closure so persistent misclassified noise can never hold a turn open until
     // the 25s state watchdog fires and drops the utterance.
-    const val MAX_ACTIVE_TURN_DURATION_MS = 12_000L
+    const val MAX_ACTIVE_TURN_DURATION_MS = 20_000L
     const val MIN_ABSOLUTE_SPEECH_RMS_DB = -49.0f
     const val SOFT_SPEECH_ABS_FLOOR_DB = -49.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
@@ -99,7 +99,7 @@ object VoiceConfig {
 
     // --- Server Activity Detection Timing ---
     const val SERVER_VAD_PREFIX_PADDING_MS = 300
-    const val SERVER_VAD_SILENCE_DURATION_MS = 550
+    const val SERVER_VAD_SILENCE_DURATION_MS = 650
     const val LOUDSPEAKER_AEDP_MS = 90L
 
     // --- Adaptive Echo-Aware Barge-In & Launch Guard (DeepX Jarvis parity) ---
@@ -117,7 +117,7 @@ object VoiceConfig {
     // --- Continuous Streaming Fast Pickup / Close ---
     const val CONTINUOUS_ONSET_FRAMES_NORMAL = 6
     const val CONTINUOUS_ONSET_FRAMES_STRONG = 9
-    const val CONTINUOUS_SILENCE_CLOSE_FRAMES = 25 // 500ms at 20ms/frame
+    const val CONTINUOUS_SILENCE_CLOSE_FRAMES = 33 // 660ms at 20ms/frame
 
     // --- Optional Speaker Verification Gate (Per-Utterance Reset) ---
     const val SPEAKER_SIMILARITY_THRESHOLD = 0.65f

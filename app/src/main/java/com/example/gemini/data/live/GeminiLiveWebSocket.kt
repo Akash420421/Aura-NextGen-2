@@ -3357,7 +3357,8 @@ class GeminiLiveWebSocket(
                     }
                     if (outText.isNotEmpty()) {
                         hasOutputTranscriptionText = true
-                        if (!com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(outText)) {
+                        val junkSilence = com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(outText)
+                        if (junkSilence || !com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(outText)) {
                             listener.onAssistantTextReceived(outText)
                         }
                     }
@@ -3372,12 +3373,26 @@ class GeminiLiveWebSocket(
                 if (modelTurn != null) {
                     val parts = modelTurn.optJSONArray("parts")
                     if (parts != null) {
+                        var modelTurnIsJunkSilence = false
+                        for (i in 0 until parts.length()) {
+                            val part = parts.getJSONObject(i)
+                            if (part.optBoolean("thought", false)) continue
+                            val t = part.optString("text", "")
+                            if (t.isNotEmpty() && com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(t)) {
+                                modelTurnIsJunkSilence = true
+                                // Notify manager immediately so any junk audio for this turn is cut off/dropped.
+                                listener.onAssistantTextReceived(t)
+                                break
+                            }
+                        }
                         for (i in 0 until parts.length()) {
                             val part = parts.getJSONObject(i)
                             val isThought = part.optBoolean("thought", false)
                             if (isThought) continue
 
                             val text = part.optString("text", "")
+                            val isJunkReply = text.isNotEmpty() &&
+                                com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(text)
                             val isThinkingLeak = (text.startsWith("**") && (
                                 text.contains("thinking", ignoreCase = true) ||
                                 text.contains("crafting", ignoreCase = true) ||
@@ -3385,12 +3400,12 @@ class GeminiLiveWebSocket(
                                 text.contains("assessing", ignoreCase = true) ||
                                 text.contains("planning", ignoreCase = true)
                             )) || com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(text)
-                            if (text.isNotEmpty() && !isThinkingLeak && !hasOutputTranscriptionText) {
+                            if (text.isNotEmpty() && !isThinkingLeak && !isJunkReply && !hasOutputTranscriptionText) {
                                 listener.onAssistantTextReceived(text)
                             }
 
                             val inlineData = part.optJSONObject("inlineData")
-                            if (inlineData != null) {
+                            if (inlineData != null && !modelTurnIsJunkSilence) {
                                 val base64Data = inlineData.optString("data", "")
                                 if (base64Data.length > 8) {
                                     val pcmBytes = Base64.decode(base64Data, Base64.DEFAULT)

@@ -102,16 +102,17 @@ object YouTubeController {
         return CURATED_HIT_SONGS[nextIdx]
     }
 
+    private val IN_BUILT_BROWSER_HINT_REGEX = Regex(
+        """(?iu)(?:\b(?:in[-\s]?built|inbuild|inbuilt|browser|background)\b|ब्राउज़र|ब्राउजर|इनबिल्ट|इनबिल्ड|इन-बिल्ट|इनबिल्ट)"""
+    )
+
     fun searchAndPlay(context: Context, query: String, explicitApiKey: String? = null): PlayResult {
-        val isBackground = query.contains("background", ignoreCase = true) ||
-            query.contains("browser", ignoreCase = true) ||
-            query.contains("inbuild", ignoreCase = true) ||
-            query.contains("in-built", ignoreCase = true) ||
-            query.contains("inbuilt", ignoreCase = true)
+        val isBackground = IN_BUILT_BROWSER_HINT_REGEX.containsMatchIn(query)
 
         val cleanedInput = query
-            .replace(Regex("""(?i)\b(in\s+)?(the\s+)?(in[-\s]?built|inbuild|inbuilt)\s*(browser)?\b"""), " ")
-            .replace(Regex("""(?i)\b(background\s*(browser)?|browser\s+mein)\b"""), " ")
+            .replace(Regex("""(?iu)\b(in\s+)?(the\s+)?(in[-\s]?built|inbuild|inbuilt)\s*(browser)?\b"""), " ")
+            .replace(Regex("""(?iu)\b(background\s*(browser)?|browser\s+mein|browser\s+me|browser\s+par)\b"""), " ")
+            .replace(Regex("""(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)?\s*(?:ब्राउज़र|ब्राउजर)(?:\s+में|\s+मे)?|(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)"""), " ")
             .trim()
         val rawCleanQ = cleanQuery(cleanedInput)
 
@@ -201,8 +202,8 @@ object YouTubeController {
             ChatContextBridge.requestViewMode("BROWSER")
             PlayResult(true, title, "Opened \"$title\" in Aura In-Built Browser ($url; playback start not yet verified).")
         } catch (e: Exception) {
-            Log.e(TAG, "In-built browser playback failed, falling back to YouTube intent", e)
-            searchYouTube(context, cleanQ)
+            Log.e(TAG, "In-built browser playback failed", e)
+            PlayResult(false, title, "Could not play in Aura In-Built Browser: ${e.message}")
         }
     }
 

@@ -27,7 +27,19 @@ object ThoughtLeakFilter {
         RegexOption.IGNORE_CASE
     )
     private val BARE_SILENCE_LEAK_REGEX = Regex(
-        """(?i)^[\s.,!?;:\-*`()\[\]{}<>"']*(?:silent|silence|no\s+text|no\s+speech|blank\s+audio|no\s+audio|empty\s+response|nothing\s+to\s+say)(?:[\s.,!?;:/\-]*(?:silent|silence|no\s+text|no\s+speech|blank\s+audio|no\s+audio))*[\s.,!?;:\-*`()\[\]{}<>"']*$"""
+        """(?i)^[\s.,!?;:\-*`()\[\]{}<>"'~_…–—]*((?:silent|silence|silencio|silêncio|silenzio|stille|stumm|ruhig|sin\s+texto|no\s+texto|sem\s+texto|sin\s+voz|no\s+voz|shh+|shush|no\s+text|no\s+speech|blank\s+audio|no\s+audio|empty\s+response|nothing\s+to\s+say)[\s.,!?;:/\-*`()\[\]{}<>"'~_…–—]*)+"""
+    )
+
+    private val INVISIBLE_CONTROL_CHARS_REGEX = Regex(
+        """[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]"""
+    )
+
+    private val BARE_JUNK_ONLY_REGEX = Regex(
+        """^[\s.,!?;:\-–—_~*•·…/\\|<>()\[\]{}"'`^+=→←↔⇒⇐➡⬅➜➔›»«]+$"""
+    )
+
+    private val EDGE_JUNK_REGEX = Regex(
+        """(?:^\s*(?:\.{2,}|-{2,}|_{2,}|…|→|->|=>|<-|<=|—)+\s*)+|(?:\s*(?:\.{2,}|-{2,}|_{2,}|…|→|->|=>|<-|<=|—)+\s*)+$"""
     )
 
     private val META_SENTENCE_REGEXES = listOf(
@@ -41,16 +53,34 @@ object ThoughtLeakFilter {
     )
 
     fun isPureThoughtLeakChunk(chunk: String): Boolean {
-        val trimmed = chunk.trim()
+        val trimmed = chunk.replace(INVISIBLE_CONTROL_CHARS_REGEX, "").trim()
         if (trimmed.isBlank()) return false
         if (BOLD_THINKING_HEADER_REGEX.matches(trimmed)) return true
         if (BARE_SILENCE_LEAK_REGEX.matches(trimmed)) return true
+        if (BARE_JUNK_ONLY_REGEX.matches(trimmed)) return true
         return sanitizeVoiceTranscript(trimmed).isBlank()
+    }
+
+    /** True when a model chunk is only non-speech junk/silence filler ("...", "---", "silencio"). */
+    fun isJunkSilenceReply(chunk: String): Boolean {
+        val cleaned = chunk.replace(INVISIBLE_CONTROL_CHARS_REGEX, "").trim()
+        if (cleaned.isEmpty()) return false
+        val stripped = com.example.gemini.data.live.HindiAsrNormalizer.stripSystemNoiseTags(cleaned)
+            .replace(HTML_SILENT_COMMENT_REGEX, " ")
+            .replace(BRACE_CONTROL_TAG_REGEX, " ")
+            .replace(CLOSED_THOUGHT_TAG_REGEX, " ")
+            .replace(UNCLOSED_THOUGHT_TAG_REGEX, " ")
+            .replace(BOLD_THINKING_HEADER_REGEX, "\n")
+            .trim()
+        if (stripped.isEmpty()) return false
+        return BARE_JUNK_ONLY_REGEX.matches(stripped) || BARE_SILENCE_LEAK_REGEX.matches(stripped)
     }
 
     fun sanitizeVoiceTranscript(raw: String): String {
         if (raw.isBlank()) return ""
-        var text = com.example.gemini.data.live.HindiAsrNormalizer.stripSystemNoiseTags(raw)
+        var text = raw.replace(INVISIBLE_CONTROL_CHARS_REGEX, "")
+        if (text.isBlank()) return ""
+        text = com.example.gemini.data.live.HindiAsrNormalizer.stripSystemNoiseTags(text)
             .replace(HTML_SILENT_COMMENT_REGEX, " ")
             .replace(BRACE_CONTROL_TAG_REGEX, " ")
             .replace(CLOSED_THOUGHT_TAG_REGEX, " ")
@@ -71,10 +101,13 @@ object ThoughtLeakFilter {
         }
 
         text = INLINE_META_LEAK_REGEX.replace(text, " ")
+        text = EDGE_JUNK_REGEX.replace(text, " ")
         val cleaned = text
             .replace(Regex("""[ \t]{2,}"""), " ")
             .replace(Regex("""\n{3,}"""), "\n\n")
             .trim()
-        return if (BARE_SILENCE_LEAK_REGEX.matches(cleaned)) "" else cleaned
+        return if (cleaned.isBlank() || BARE_JUNK_ONLY_REGEX.matches(cleaned) ||
+            BARE_SILENCE_LEAK_REGEX.matches(cleaned)
+        ) "" else cleaned
     }
 }

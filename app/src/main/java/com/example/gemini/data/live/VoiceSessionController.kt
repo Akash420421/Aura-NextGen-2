@@ -397,7 +397,16 @@ class VoiceSessionController(
             is VoiceEvent.AudioFocusChanged -> handleAudioFocusChanged(event.focusState)
             is VoiceEvent.AudioRouteChanged -> {
                 lastRouteInfo = event.routeInfo
-                applyPreferredAudioDevices()
+                val sourceChanged = applyPreferredAudioDevices()
+                // Reopen capture with VOICE_COMMUNICATION when switching to/from a Bluetooth headset mic
+                // so AirPods/earbuds mic actually captures instead of the phone mic.
+                if (sourceChanged && audioRecorder?.isCaptureRunning() == true) {
+                    actorScope?.let { scope ->
+                        audioRecorder?.stop()
+                        audioRecorder?.start(scope)
+                        applyPreferredAudioDevices()
+                    }
+                }
                 // AEC is needed on loudspeaker to prevent self-echo, but can be relaxed on a headset.
                 audioRecorder?.setEchoCancellationRequired(event.routeInfo.isHeadsetConnected != true)
                 evaluateAecBanner()
@@ -593,10 +602,16 @@ class VoiceSessionController(
         uiCallbacks = null
     }
 
-    private fun applyPreferredAudioDevices() {
-        val router = headsetRouter ?: return
+    /** Applies routed output/input devices; returns true if the capture source preference changed. */
+    private fun applyPreferredAudioDevices(): Boolean {
+        val router = headsetRouter ?: return false
         audioPlayer?.setPreferredDevice(router.getPreferredOutputDevice())
-        audioRecorder?.setPreferredDevice(router.getPreferredInputDevice())
+        val inputDevice = router.getPreferredInputDevice()
+        val btCommCapture = router.isBluetoothCommunicationCaptureActive() ||
+            (inputDevice?.type?.let { HeadsetAudioRouter.isBluetoothCommunicationType(it) } == true)
+        val sourceChanged = audioRecorder?.setPreferCommunicationCapture(btCommCapture) == true
+        audioRecorder?.setPreferredDevice(inputDevice)
+        return sourceChanged
     }
 
     private fun handleSocketConnecting() {

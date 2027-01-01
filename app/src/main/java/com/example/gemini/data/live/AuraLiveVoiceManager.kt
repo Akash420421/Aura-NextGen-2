@@ -452,6 +452,93 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val taskAnchorPolicy = TaskAnchorPolicy()
     private val coordGroundingEngine by lazy { com.example.gemini.data.vision.UiGroundingEngine() }
 
+    private val toolCallLoopGuardLock = Any()
+    private val toolCallLoopGuard = mutableMapOf<String, Pair<Long, Int>>()
+    private val openAppSuccessGuard = mutableMapOf<String, Long>()
+
+    private fun canonicalAppKey(name: String): String {
+        val l = name.trim().lowercase(Locale.ROOT)
+        return when {
+            l.contains("instagram") || l.contains("इंस्टाग्राम") || l.contains("इंस्टा") ||
+                l == "insta" || l == "ig" -> "instagram"
+            l.contains("youtube") || l.contains("यूट्यूब") || l == "yt" -> "youtube"
+            l.contains("whatsapp") || l.contains("व्हाट्स") || l.contains("वॉट्स") -> "whatsapp"
+            l.contains("telegram") || l.contains("टेलीग्राम") || l == "tg" -> "telegram"
+            l.contains("facebook") || l.contains("फेसबुक") || l == "fb" -> "facebook"
+            l.contains("chrome") || l.contains("क्रोम") -> "chrome"
+            l.contains("browser") || l.contains("ब्राउज़र") || l.contains("ब्राउजर") -> "browser"
+            else -> l.replace(Regex("[^a-z0-9]"), "")
+        }
+    }
+
+    private fun containsAliasToken(text: String, alias: String): Boolean {
+        if (alias.isBlank()) return false
+        if (alias.any { it.code > 127 }) return text.contains(alias)
+        return Regex(
+            "(?<![a-z0-9])" + Regex.escape(alias.lowercase(Locale.ROOT)) + "(?![a-z0-9])",
+            RegexOption.IGNORE_CASE
+        ).containsMatchIn(text)
+    }
+
+    /** True only when the latest user utterance is a fresh request to open this app. */
+    internal fun isFreshAppOpenRequest(utterance: String, appName: String, ageMs: Long): Boolean {
+        if (utterance.isBlank() || ageMs > 90_000L) return false
+        val u = utterance.lowercase(Locale.ROOT).trim()
+        if (u.isBlank()) return false
+        val key = canonicalAppKey(appName)
+        val aliasTokens = when (key) {
+            "instagram" -> listOf("instagram", "insta", "ig", "इंस्टाग्राम", "इंस्टा")
+            "youtube" -> listOf("youtube", "yt", "video song", "यूट्यूब")
+            "whatsapp" -> listOf("whatsapp", "watsapp", "wa", "व्हाट्सएप", "वॉट्सऐप", "व्हाट्सऐप")
+            "telegram" -> listOf("telegram", "tg", "टेलीग्राम")
+            "facebook" -> listOf("facebook", "fb", "फेसबुक")
+            "chrome" -> listOf("chrome", "क्रोम")
+            "browser" -> listOf("browser", "ब्राउज़र", "ब्राउजर")
+            else -> listOf(key.ifBlank { appName.lowercase(Locale.ROOT) })
+        }
+        val mentionsApp = aliasTokens.any { containsAliasToken(u, it) }
+        val explicitOpen = listOf(
+            "open", "khol", "launch", "chalu", "chala", "start", "dikhao", "on kar",
+            "go to", "jao", "jaao", "खोल", "चालू", "चला", "शुरू", "दिखा", "लॉन्च"
+        ).any { containsAliasToken(u, it) }
+        val wordCount = u.split(Regex("\\s+")).count { it.isNotBlank() }
+        val shortAppOnly = wordCount <= 2
+        val shortExplicitOpen = explicitOpen && wordCount <= 4
+        return (mentionsApp && (explicitOpen || shortAppOnly)) || shortExplicitOpen
+    }
+
+    /** Returns a refusal reason if this tool call is a stale/repeated loop; records the call otherwise. */
+    private fun guardToolCallLoop(name: String, args: JSONObject): String? {
+        val maxPerTurn = when (name) {
+            "open_app" -> 2
+            "click_ui_element", "tap_at", "long_press_at" -> 2
+            else -> return null
+        }
+        val sig = name + ":" + args.toString()
+        val marker = lastUserUtteranceMs
+        val count = synchronized(toolCallLoopGuardLock) {
+            val cur = toolCallLoopGuard[sig]
+            if (cur == null || cur.first != marker) {
+                if (cur != null) {
+                    val it = toolCallLoopGuard.entries.iterator()
+                    while (it.hasNext()) {
+                        if (it.next().value.first != marker) it.remove()
+                    }
+                }
+                toolCallLoopGuard[sig] = marker to 1
+                1
+            } else {
+                val next = cur.second + 1
+                toolCallLoopGuard[sig] = marker to next
+                next
+            }
+        }
+        if (count > maxPerTurn) {
+            return "Repeated identical '$name' call blocked (already attempted $maxPerTurn times for this request; app may have been closed manually). Do not loop; wait for the user."
+        }
+        return null
+    }
+
     private fun setTaskAnchor(text: String) {
         val clean = text.trim()
         lastUserUtterance = clean
@@ -2343,7 +2430,8 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 append("[STANDBY_PAUSE_MODE] Standby pause is still active: do not respond, do not call tools, and wait until [STANDBY_RESUME_MODE] arrives. ")
             }
             if (lastUserUtterance.isNotBlank()) {
-                append("Last user request: \"").append(lastUserUtterance.take(220)).append("\". ")
+                append("Previous user request (ALREADY HANDLED — context only, NEVER execute or re-open apps for it again): \"")
+                    .append(lastUserUtterance.take(220)).append("\". ")
             }
             val recentChat = ChatContextBridge.getActiveChatPromptContext().trim()
             if (recentChat.isNotBlank()) {
@@ -2882,9 +2970,50 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         sessionController.dispatch(VoiceSessionController.VoiceEvent.ModelAudioChunk(pcmData))
     }
 
+    internal fun isForeignLanguageDriftReply(text: String): Boolean {
+        val lang = com.example.gemini.data.voice.AgyVoicePreferences.language.value.trim()
+        val foreignLocked = lang.startsWith("es", true) || lang.startsWith("pt", true) ||
+            lang.startsWith("it", true) || lang.startsWith("fr", true) || lang.startsWith("de", true)
+        if (foreignLocked) return false
+        val u = lastUserUtterance.lowercase(Locale.ROOT)
+        if (u.contains("spanish") || u.contains("español") || u.contains("espanol") ||
+            u.contains("italian") || u.contains("french") || u.contains("german") ||
+            u.contains("portuguese") || u.contains("translate") || u.contains("matlab")
+        ) return false
+        val t = text.trim()
+        if (t.length < 3) return false
+        if (t.contains('¿') || t.contains('¡')) return true
+        val hits = Regex(
+            """(?iu)\b(aquí|aqui\s+estoy|estoy\s+aquí|listo|lista|claro\s+que\s+sí|por\s+supuesto|en\s+qué\s+puedo\s+ayudarte|cómo\s+puedo\s+ayudarte|hola\b|buenos\s+días|buenas\s+tardes|gracias\s+por|eccomi|sono\s+qui|come\s+posso|volentieri|me\s+voici|je\s+suis\s+là|comment\s+puis-je|d'accord|hier\s+bin\s+ich|wie\s+kann\s+ich|silencio|silenzio)\b"""
+        ).findAll(t).count()
+        val startsForeignGreeting = Regex(
+            """(?iu)^\s*(hola|aquí|aqui|claro|listo|por\s+supuesto|certo|eccomi|voici|bonjour|merhaba)\b"""
+        ).containsMatchIn(t)
+        return hits >= 2 || (startsForeignGreeting && hits >= 1)
+    }
+
     override fun onAssistantTextReceived(textChunk: String) {
         if (silentStandbyActive) return
         if (System.currentTimeMillis() < dropStaleModelOutputUntilMs) return
+        if (isForeignLanguageDriftReply(textChunk)) {
+            Log.i(TAG, "[LanguageGuard] Suppressed foreign-language drift reply: '${textChunk.take(60)}'")
+            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 1200L
+            sessionController.localStopSpeaking("foreign_language_drift")
+            val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
+            webSocket?.sendExactDirectiveUpdate(
+                "[LANGUAGE_LOCK_CORRECTION]: ${com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective(langTag)} " +
+                    "Your previous reply drifted into a forbidden foreign language (Spanish/Italian/etc). " +
+                    "Reply NOW in the locked language only, short and natural; for 'Hello' say 'Haan, boliye' or 'Hello! Boliye'.",
+                turnComplete = false
+            )
+            return
+        }
+        if (com.example.gemini.data.prompt.ThoughtLeakFilter.isJunkSilenceReply(textChunk)) {
+            Log.i(TAG, "[JunkReplyGuard] Suppressed junk/silence reply: '${textChunk.take(40)}'")
+            dropStaleModelOutputUntilMs = System.currentTimeMillis() + 1200L
+            sessionController.localStopSpeaking("assistant_junk_reply")
+            return
+        }
         if (com.example.gemini.data.prompt.ThoughtLeakFilter.isPureThoughtLeakChunk(textChunk)) return
         if (HindiAsrNormalizer.isAssistantNoiseLeakChunk(textChunk)) {
             Log.i(TAG, "[NoiseLeakGuard] Suppressed leaked assistant silence/no-speech token: '${textChunk.take(40)}'")
@@ -3554,6 +3683,19 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             put("id", call.id)
                             put("name", call.name)
                             put("response", skipped)
+                        })
+                        continue
+                    }
+                    val loopBlocked = guardToolCallLoop(call.name, call.args)
+                    if (loopBlocked != null) {
+                        Log.i(TAG, "[ToolGate] Blocked repeated ${call.name} call: $loopBlocked")
+                        responsesArray.put(JSONObject().apply {
+                            put("id", call.id)
+                            put("name", call.name)
+                            put("response", JSONObject()
+                                .put("status", "blocked")
+                                .put("verified", false)
+                                .put("message", loopBlocked))
                         })
                         continue
                     }
@@ -5184,6 +5326,24 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     val appName = args.optString("app_name", "").ifBlank { args.optString("name", "") }.trim()
                     val appNumber = if (args.has("app_number")) args.optInt("app_number") else null
                     val lowerApp = appName.lowercase(Locale.ROOT).trim()
+                    val nowMs = System.currentTimeMillis()
+                    val lastTurnAgeMs = if (lastUserUtteranceMs > 0L) nowMs - lastUserUtteranceMs else Long.MAX_VALUE
+                    val appKey = canonicalAppKey(appName)
+                    if (!isFreshAppOpenRequest(lastUserUtterance, appName, lastTurnAgeMs)) {
+                        Log.i(TAG, "[ToolGate] Blocked stale/spontaneous open_app '$appName' (age=${lastTurnAgeMs}ms, utter='${lastUserUtterance.take(60)}')")
+                        return JSONObject().put("status", "blocked")
+                            .put("verified", false)
+                            .put("message", "Blocked: no fresh user request to open '$appName'. Do not reopen apps on your own; wait for the user to ask.")
+                    }
+                    val alreadyOpenedForTurn = synchronized(toolCallLoopGuardLock) {
+                        openAppSuccessGuard[appKey] == lastUserUtteranceMs && lastUserUtteranceMs > 0L
+                    }
+                    if (alreadyOpenedForTurn) {
+                        Log.i(TAG, "[ToolGate] Ignored duplicate open_app '$appName' for same user request")
+                        return JSONObject().put("status", "ignored")
+                            .put("verified", true)
+                            .put("message", "$appName was already opened for this request. Do not call open_app again; continue with the user's task or wait.")
+                    }
 
                     if (AuraBrandAliasNormalizer.isAuraAppAlias(appName) || appName.equals("antigem", true)) {
                         val verified = bringAuraToForegroundAndVerify(context)
@@ -5203,11 +5363,13 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("message", "Opened Aura In-Built Browser on screen. Ready for open_in_app_browser, browser_type, browser_click, and browser_scroll.")
                     } else if (appName.equals("youtube", true) || appName.equals("yt", true)) {
                         val utterL = lastUserUtterance.lowercase(Locale.ROOT)
-                        val stayInBuiltBrowser = ChatContextBridge.isInBuiltBrowserActive() &&
-                            !utterL.contains("youtube app") &&
-                            !utterL.contains("native youtube") &&
-                            !utterL.contains("real app") &&
-                            !utterL.contains("app khol")
+                        val wantsNativeYouTube = utterL.contains("youtube app") ||
+                            utterL.contains("native youtube") ||
+                            utterL.contains("real youtube app") ||
+                            utterL.contains("external youtube") ||
+                            utterL.contains("external app") ||
+                            lastUserUtterance.contains("यूट्यूब ऐप") || lastUserUtterance.contains("यूट्यूब app")
+                        val stayInBuiltBrowser = !wantsNativeYouTube
                         if (stayInBuiltBrowser) {
                             withContext(Dispatchers.Main) {
                                 BrowserSessionManager.instance.openUrl("https://m.youtube.com", newTab = false)
@@ -5261,18 +5423,21 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 val launchedApp = openRes.app
                                 val (fgPkg, screenSummary) = VisualTaskOrchestrator.getInstance()
                                     .waitForAppInForeground(launchedApp.label, timeoutMs = 3500L)
-                                val fgVerified = fgPkg.equals(launchedApp.packageName, ignoreCase = true) ||
-                                    fgPkg.contains(launchedApp.packageName.substringAfterLast('.'), ignoreCase = true) ||
-                                    !fgPkg.equals("unknown", ignoreCase = true) && !isAuraPackage(fgPkg, context.packageName)
+                                val fgVerified = fgPkg.equals(launchedApp.packageName, ignoreCase = true)
+                                if (fgVerified) {
+                                    synchronized(toolCallLoopGuardLock) {
+                                        openAppSuccessGuard[canonicalAppKey(appName)] = lastUserUtteranceMs
+                                    }
+                                }
                                 JSONObject().apply {
-                                    put("status", "success")
+                                    put("status", if (fgVerified) "success" else "error")
                                     put("verified", fgVerified)
                                     put("launched_app", launchedApp.label)
                                     put("package_name", launchedApp.packageName)
                                     put(
                                         "message",
                                         if (fgVerified) "Opened ${launchedApp.label} app and verified foreground ($fgPkg)."
-                                        else "Launched ${launchedApp.label} (${launchedApp.packageName}), but foreground is currently $fgPkg."
+                                        else "FAILED to verify ${launchedApp.label} in foreground (found '$fgPkg', expected '${launchedApp.packageName}'). Do not retry blindly; check foreground or ask the user."
                                     )
                                     put("foreground_app", fgPkg)
                                     put("current_state", screenSummary)
@@ -5823,20 +5988,16 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         sessionController.flushPlaybackForAction("youtube_play")
                         delay(80L)
                         val wasExternalMusicActiveBefore = YouTubeController.isExternalMusicActive(context)
-                        val wantsPhysicalYouTubeApp = lastUserUtterance.lowercase(Locale.ROOT).let {
-                            it.contains("youtube app") || it.contains("app me") || it.contains("app mein") || it.contains("external app")
-                        }
-                        val hasInBuiltYouTubeTab = BrowserSessionManager.instance.tabs.any {
-                            it.url.contains("youtube.com", ignoreCase = true) || it.url.contains("youtu.be", ignoreCase = true)
-                        }
-                        val keepInBuilt = !wantsPhysicalYouTubeApp &&
-                            (ChatContextBridge.isInBuiltBrowserActive() || hasInBuiltYouTubeTab ||
-                                query.contains("browser", ignoreCase = true) || query.contains("in-built", ignoreCase = true))
-                        val routedQuery = if (keepInBuilt && !query.contains("browser", ignoreCase = true)) {
-                            "$query in-built browser"
-                        } else {
-                            query
-                        }
+                        val utterLower = lastUserUtterance.lowercase(Locale.ROOT)
+                        val wantsPhysicalYouTubeApp = utterLower.contains("youtube app") ||
+                            utterLower.contains("external youtube") || utterLower.contains("native youtube") ||
+                            utterLower.contains("real youtube app") || utterLower.contains("youtube app me") ||
+                            utterLower.contains("youtube app mein") || utterLower.contains("external app") ||
+                            lastUserUtterance.contains("यूट्यूब ऐप") || lastUserUtterance.contains("यूट्यूब app")
+                        // Default to Aura In-Built Browser for music/video unless the user explicitly
+                        // asked for the physical YouTube app. This also keeps controls inside the browser.
+                        val keepInBuilt = !wantsPhysicalYouTubeApp
+                        val routedQuery = if (keepInBuilt) "$query in-built browser".trim() else query
                         val playResult = YouTubeController.searchAndPlay(context, routedQuery)
                         val preferInBuiltBrowser = playResult.message.orEmpty().contains("In-Built Browser", ignoreCase = true)
                         var verified = playResult.playbackVerified
@@ -9354,7 +9515,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (clean.isBlank()) return true
         val words = clean.split(Regex("\\s+")).filter { it.isNotBlank() }
         val explicitMediaVerb = Regex(
-            """(?iu)\b(play|player|chalao|chala|chalado|bajao|baja|bajado|laga|lagao|lagado|lgao|sunao|suna|sunado|youtube|yt|song|songs|gaana|gana|gane|music|video|videos|bhajan|rap|reel|shorts?|open|kholo|khol|dikhao|dikha)\b|गाना|गाने|गीत|सॉन्ग|म्यूजिक|म्युजिक|चलाओ|चला\s*दो|बजाओ|बजा\s*दो|लगाओ|लगा\s*दो|सुनाओ|सुना\s*दो|वीडियो|यूट्यूब|खोलो|दिखाओ"""
+            """(?iu)\b(play|player|chalao|chala|chalado|chalane|chalana|chalu|chalau|bajao|baja|bajado|bajana|bajao|laga|lagao|lagado|lgao|sunao|suna|sunado|youtube|yt|song|songs|gaana|gana|gane|music|video|videos|bhajan|rap|reel|shorts?|open|kholo|khol|dikhao|dikha)\b|गाना|गाने|गीत|सॉन्ग|म्यूजिक|म्युजिक|चालू|चलाओ|चलाना|चला\s*दो|बजाना|बजाओ|बजा\s*दो|लगाओ|लगा\s*दो|सुनाओ|सुना\s*दो|वीडियो|यूट्यूब|खोलो|दिखाओ"""
         )
         if (explicitMediaVerb.containsMatchIn(clean)) return true
         // Model often resolves short title-only replies ("Panchayat", "Baghban", "DJ") after asking
