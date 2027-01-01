@@ -340,7 +340,7 @@ class VoiceReliabilityFixesTest {
         assertTrue("Mic must never pause on focus loss", focusPauseCallbacks.none { it })
 
         // Sustained user speech while Reels runs -> must still trigger activity and stream!
-        repeat(12) { idx ->
+        repeat(14) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.45f, AudioFrequencyData()))
         }
