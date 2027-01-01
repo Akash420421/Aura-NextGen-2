@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.gemini.data.jarvis.JarvisPreferences
 import kotlinx.coroutines.CoroutineScope
@@ -295,7 +296,7 @@ class VoiceSessionController(
             val (sensitivity, strength) = vadSettingsProvider()
             localVadGate.sensitivityLevel = sensitivity
             localVadGate.noiseFilterStrength = strength
-            localVadGate.endOfSpeechSilenceMs = JarvisPreferences.voiceSilenceDurationMs.value
+            localVadGate.endOfSpeechSilenceMs = JarvisPreferences.voiceSilenceDurationMs.value.toLong()
         }
     }
 
@@ -1978,6 +1979,7 @@ class VoiceSessionController(
     }
 
     companion object {
+        private const val TAG = "VoiceSessionController"
         const val OWNER_REJECTED_HINT = "Awaaz pehchani nahi gayi — dobara boliye"
         const val NOT_ENROLLED_HINT = "Voice Match setup karein (3 phrases) ya Settings me 'Respond only to my voice' band karein"
     }
@@ -2074,8 +2076,7 @@ class VoiceSessionController(
             legacy == VoiceState.IDLE -> sessionStateMachine.stop(reason)
             isConnecting && legacy == VoiceState.LISTENING -> sessionStateMachine.beginReconnect(reason)
             silentStandby -> sessionStateMachine.sleep(reason)
-            legacy == VoiceState.IDLE_READY ||
-                legacy == VoiceState.LISTENING ||
+            legacy == VoiceState.LISTENING ||
                 legacy == VoiceState.USER_SPEAKING -> {
                 if (sessionStateMachine.current == VoiceSessionState.RECONNECTING) {
                     sessionStateMachine.completeReconnect(reason)

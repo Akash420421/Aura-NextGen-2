@@ -1165,7 +1165,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         P.voiceSilenceDurationMs.set(v.toInt().coerceIn(500, 1600))
                         com.example.gemini.data.live.AuraLiveVoiceManager.refreshVadSettings()
                     }
-                    JHInt("Pre-roll 300 ms, ignore speech under 250 ms. Screen-off mic needs battery optimization off (Battery guidance already prompted at start).")
+                    JHint("Pre-roll 300 ms, ignore speech under 250 ms. Screen-off mic needs battery optimization off (Battery guidance already prompted at start).")
                     JSlider(
                         label = "Owner speaker threshold",
                         value = ownerThreshold,
@@ -1175,7 +1175,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         P.ownerVoiceThreshold.set(v.coerceIn(0.50f, 0.90f))
                     }
                     val enrolled = com.example.gemini.data.live.AuraLiveVoiceManager.isVoiceEnrolled()
-                    JHInt(
+                    JHint(
                         if (enrolled) "Voiceprint enrolled — non-owner speech is rejected before Gemini."
                         else "Voiceprint not enrolled — VAD-only fallback active. Enroll 3–5 noisy+quiet samples from Voice Mode."
                     )
@@ -1196,7 +1196,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         }) { Text("Delete voiceprint", fontSize = 12.sp) }
                     }
                     JField("Ephemeral token endpoint (optional backend URL)", liveTokenUrl) { P.liveTokenEndpoint.set(it.trim()) }
-                    JHInt("Security: without a token backend the Gemini API key is stored/used on-device. For production, point this to your backend that returns short-lived ephemeral tokens; the key is never hardcoded in the APK.")
+                    JHint("Security: without a token backend the Gemini API key is stored/used on-device. For production, point this to your backend that returns short-lived ephemeral tokens; the key is never hardcoded in the APK.")
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = {
                             logLines = com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(12)
@@ -1207,7 +1207,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         }) { Text("Clear logs", fontSize = 12.sp) }
                     }
                     if (logLines.isEmpty()) {
-                        JHInt("No voice events yet. State/VAD/speaker/tool/reconnect logs show here (no raw audio saved).")
+                        JHint("No voice events yet. State/VAD/speaker/tool/reconnect logs show here (no raw audio saved).")
                     } else {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             logLines.forEach { line ->
