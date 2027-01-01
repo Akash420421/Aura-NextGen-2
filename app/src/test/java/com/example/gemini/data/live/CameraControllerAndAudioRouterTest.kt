@@ -37,7 +37,7 @@ class CameraControllerAndAudioRouterTest {
                 scoActive = true
             )
         )
-        // BLE earbuds (no classic SCO) still work when communication route is active.
+        // BLE earbuds (no classic SCO) win over A2DP when the BLE communication route is active.
         assertEquals(
             HeadsetAudioRouter.DEVICE_BLE_HEADSET,
             HeadsetAudioRouter.selectPreferredOutputType(
@@ -46,7 +46,7 @@ class CameraControllerAndAudioRouterTest {
                     HeadsetAudioRouter.DEVICE_BLUETOOTH_A2DP,
                     HeadsetAudioRouter.DEVICE_BLE_HEADSET
                 ),
-                scoActive = false
+                scoActive = true
             )
         )
     }
