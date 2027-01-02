@@ -61,13 +61,10 @@ export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${ARM64_CLANG}"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_AR="${LLVM_AR}"
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="${ARM32_CLANG}"
 export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_AR="${LLVM_AR}"
-
-# Build static libraries for arm64-v8a and armeabi-v7a
-(
-    cd "${BUILD_TMP}"
-    cargo build --release --features c-api --target aarch64-linux-android
-    cargo build --release --features c-api --target armv7-linux-androideabi
-)
+# tinyasr's 32-bit ARM kernels are hand-written NEON asm; the armv7 Android Rust target does
+# not enable NEON in the inline-asm subtarget by default, which makes the integrated assembler
+# reject every vld1/vmla/vst1 instruction ("instruction requires: NEON"). Force it on.
+export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_RUSTFLAGS="-C target-feature=+neon"
 
 build_jni() {
     local abi="$1"
@@ -92,7 +89,36 @@ build_jni() {
     echo "Built ${out_so}"
 }
 
+# arm64-v8a is the primary ABI (all current Aura devices): a failure here is fatal.
+(
+    cd "${BUILD_TMP}"
+    cargo build --release --features c-api --target aarch64-linux-android
+)
 build_jni "arm64-v8a" "aarch64-linux-android" "${ARM64_CLANGXX}"
-build_jni "armeabi-v7a" "armv7-linux-androideabi" "${ARM32_CLANGXX}"
+
+# armeabi-v7a is best-effort: its hand-written NEON asm can be toolchain-sensitive. A failure
+# must not block the whole APK release; 32-bit-only devices simply report TinyASR unavailable
+# because TinyAsrNative guards UnsatisfiedLinkError. arm64 devices are unaffected.
+ARMV7_OK=0
+if (
+    cd "${BUILD_TMP}"
+    cargo build --release --features c-api --target armv7-linux-androideabi
+); then
+    ARMV7_OK=1
+else
+    echo "WARNING: armv7 (armeabi-v7a) TinyASR build failed; shipping arm64-only TinyASR." >&2
+fi
+
+if [[ "${ARMV7_OK}" == "1" ]]; then
+    if build_jni "armeabi-v7a" "armv7-linux-androideabi" "${ARM32_CLANGXX}"; then
+        :
+    else
+        echo "WARNING: armv7 JNI link failed; shipping arm64-only TinyASR." >&2
+        rm -f "${OUT_BASE}/armeabi-v7a/libtinyasr_jni.so"
+    fi
+else
+    rm -f "${OUT_BASE}/armeabi-v7a/libtinyasr_jni.so"
+fi
 
 echo "TinyASR Android JNI libraries ready under ${OUT_BASE}"
+find "${OUT_BASE}" -name 'libtinyasr_jni.so' -print
