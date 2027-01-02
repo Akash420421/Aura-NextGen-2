@@ -77,12 +77,17 @@ build_jni() {
     [[ -f "${lib_a}" ]] || fail "Missing static library: ${lib_a}"
     mkdir -p "${out_dir}"
 
+    # Android has no separate libpthread/libdl (both are part of libc since the minSdk 24
+    # baseline); linking -lpthread fails with "unable to find library -lpthread".
+    # -static-libstdc++ avoids a runtime dependency on libc++_shared.so because this .so is
+    # dropped into jniLibs manually rather than built by externalNativeBuild.
     "${cxx}" \
         -shared -fPIC -O2 -std=c++17 \
+        -static-libstdc++ \
         -I "${INCLUDE_DIR}" \
         "${JNI_CPP}" \
         -Wl,--whole-archive "${lib_a}" -Wl,--no-whole-archive \
-        -llog -lm -ldl -lpthread \
+        -llog -lm \
         -Wl,-z,max-page-size=16384 \
         -o "${out_so}"
 
