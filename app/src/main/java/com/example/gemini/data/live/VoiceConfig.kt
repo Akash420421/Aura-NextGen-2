@@ -52,7 +52,11 @@ object VoiceConfig {
     const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
 
     // --- Local VAD & Ambient Noise Gating ---
-    const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
+    // Entry stays at the proven 0.60 bar so broadband bursts (cough/clatter, DSP prob ~0.1-0.55)
+    // cannot accumulate onset frames into a false turn; the lower exit threshold only sustains a
+    // turn that genuinely voiced speech (prob ~0.9) already opened. The effective entry is still
+    // capped at 0.88 by the low-SNR penalty path, so quiet confident speech is unaffected.
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.60f
     const val SPEECH_PROB_THRESHOLD_IDLE_EXIT = 0.36f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING_EXIT = 0.56f
@@ -93,6 +97,13 @@ object VoiceConfig {
     // (high VAD probability) still opens and sustains a turn even with a raised floor.
     const val VAD_LOW_SNR_PROB_PENALTY_MAX = 0.45f
     const val VAD_LOW_SNR_HYSTERESIS_MIN = 0.03f
+    // Ambient-hold closure: sustained frames that are both low-confidence (prob below the
+    // confident-speech bar) and near the adapted noise floor (SNR < 2 dB) cannot hold a turn
+    // open forever. Per-frame RMS jitter around the floor otherwise keeps flipping the soft
+    // SNR penalty and resetting the 800ms silence tail indefinitely. Confident voiced speech
+    // (prob >= 0.90) never accumulates hold time, so quiet genuine speech is unaffected.
+    const val VAD_AMBIENT_HOLD_SNR_DB = 2.0f
+    const val VAD_AMBIENT_HOLD_CLOSE_MS = 500L
     // Ambient noise can be misclassified as speech by the lightweight DSP VAD. Freeze upward
     // adaptation during genuine/confident speech and brief candidate/active turns; only allow
     // misclassified upward tracking after sustained low-confidence frames (NOISE_FLOOR_MISCLASSIFIED_CONFIRM_MS).

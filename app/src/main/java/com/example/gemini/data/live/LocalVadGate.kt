@@ -260,6 +260,7 @@ class LocalVadGate(
     private var onsetDipFrames = 0
     private var quietBelowFloorMs = 0L
     private var nonConfidentSpeechRunMs = 0L
+    private var ambientHoldMs = 0L
 
     // Separate sustained-speech duration tracker for speaking/barge-in evaluation
     private var speakingCandidateMs = 0L
@@ -282,6 +283,7 @@ class LocalVadGate(
         onsetDipFrames = 0
         quietBelowFloorMs = 0L
         nonConfidentSpeechRunMs = 0L
+        ambientHoldMs = 0L
         speakingCandidateMs = 0L
         speakingCandidateDipFrames = 0
     }
@@ -409,6 +411,7 @@ class LocalVadGate(
                         inActiveTurn = true
                         activeTurnDurationMs = 0L
                         silenceTailMs = 0L
+                        ambientHoldMs = 0L
                         totalUtteranceSpeechMs = speechActiveDurationMs
 
                         val preRollCopy = preRollRing.toList()
@@ -447,6 +450,7 @@ class LocalVadGate(
                     utteranceRmsSumDb = 0.0
                     utteranceFrameCount = 0
                     onsetDipFrames = 0
+                    nonConfidentSpeechRunMs = 0L
                     pushPreRoll(frameCopy)
                 }
             } else {
@@ -462,7 +466,19 @@ class LocalVadGate(
                     silenceTailMs += VoiceConfig.FRAME_DURATION_MS
                 }
                 activeTurnDurationMs += VoiceConfig.FRAME_DURATION_MS
+                // Ambient-hold closure: sustained low-confidence frames hugging the adapted
+                // noise floor are ambient noise misclassified as speech, not a held utterance.
+                // Decay (not reset) on other frames so single jitter spikes cannot reopen the
+                // hold, and confident voiced speech never accumulates it.
+                if (prob < VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_PROB &&
+                    snrDb < VoiceConfig.VAD_AMBIENT_HOLD_SNR_DB
+                ) {
+                    ambientHoldMs += VoiceConfig.FRAME_DURATION_MS
+                } else {
+                    ambientHoldMs = (ambientHoldMs - 2 * VoiceConfig.FRAME_DURATION_MS).coerceAtLeast(0L)
+                }
                 if (silenceTailMs >= endOfSpeechSilenceMs ||
+                    ambientHoldMs >= VoiceConfig.VAD_AMBIENT_HOLD_CLOSE_MS ||
                     activeTurnDurationMs >= VoiceConfig.MAX_ACTIVE_TURN_DURATION_MS
                 ) {
                     val combinedPcm = flattenFrames(utteranceStream)
@@ -481,6 +497,8 @@ class LocalVadGate(
                     totalUtteranceSpeechMs = 0L
                     silenceTailMs = 0L
                     onsetDipFrames = 0
+                    nonConfidentSpeechRunMs = 0L
+                    ambientHoldMs = 0L
                     utteranceRmsSumDb = 0.0
                     utteranceFrameCount = 0
                     utteranceStream.clear()
@@ -554,6 +572,8 @@ class LocalVadGate(
         totalUtteranceSpeechMs = 0L
         silenceTailMs = 0L
         onsetDipFrames = 0
+        nonConfidentSpeechRunMs = 0L
+        ambientHoldMs = 0L
         utteranceStream.clear()
         utteranceRmsSumDb = 0.0
         utteranceFrameCount = 0
@@ -578,7 +598,10 @@ class LocalVadGate(
         val currentFloor = if (headsetMic) headsetNoiseFloorDb else noiseFloorDb
         val updated: Float
         if (boundedSample < currentFloor) {
-            nonConfidentSpeechRunMs = 0L
+            // Do not reset the misclassified-speech run here: once the floor approaches the
+            // ambient level, roughly half the frames land below it and a hard reset would stall
+            // adaptation in a jitter equilibrium. The run only clears on confident speech, on
+            // onset discard, or when a turn closes.
             val dropDb = currentFloor - boundedSample
             if (dropDb >= VoiceConfig.NOISE_FLOOR_QUIET_DROP_DB) {
                 quietBelowFloorMs += VoiceConfig.FRAME_DURATION_MS
@@ -599,7 +622,9 @@ class LocalVadGate(
             val isConfidentSpeech = vadProb >= VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_PROB
             if (isFrameSpeech && !isConfidentSpeech) {
                 nonConfidentSpeechRunMs += VoiceConfig.FRAME_DURATION_MS
-            } else {
+            } else if (isConfidentSpeech) {
+                // Only genuine confident speech clears the run. Non-speech frames leave it
+                // untouched so jitter around the adapted floor cannot stall floor tracking.
                 nonConfidentSpeechRunMs = 0L
             }
             val alpha = when {
