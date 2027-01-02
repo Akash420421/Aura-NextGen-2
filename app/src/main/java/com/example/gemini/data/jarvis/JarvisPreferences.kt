@@ -106,8 +106,12 @@ object JarvisPreferences {
     val offerResumeAfterInterrupt = pref("offer_resume_after_interrupt", false)
     /** Comma-separated package names excluded from notification readout. */
     val excludedNotificationApps = pref("excluded_notification_apps", "")
-    /** Optional Reels accessibility helper: auto-swipe Sponsored / Ad reels. */
-    val autoSkipAdReels = pref("auto_skip_ad_reels", false)
+    /** Optional Instagram/Facebook/Snapchat sponsored reels + Instagram feed/browser auto-skip. */
+    val autoSkipAdReels = pref("auto_skip_ad_reels", true)
+    /** YouTube native app, Chrome YouTube, in-app browser Skip Ad & YouTube Shorts ad auto-skip. */
+    val autoSkipYouTubeAds = pref("auto_skip_youtube_ads", true)
+    /** Optional offline Hindi/Hinglish TinyASR local transcript truth aid (default ON when model ready). */
+    val tinyAsrOfflineEnabled = pref("tiny_asr_offline_enabled", true)
     /** Debug-build only live VAD/state pill visibility toggle (default OFF). */
     val showVoiceDebugOverlay = pref("show_voice_debug_overlay", false)
 
@@ -306,6 +310,8 @@ object JarvisPreferences {
 
     const val KEY_VOICE_DEFAULTS_MIGRATION_VERSION = "voice_defaults_migration_version"
     const val VOICE_DEFAULTS_MIGRATION_VERSION = 3
+    const val KEY_AUTO_SKIP_DEFAULTS_MIGRATION_VERSION = "auto_skip_defaults_migration_version"
+    const val AUTO_SKIP_DEFAULTS_MIGRATION_VERSION = 1
 
     // ---- state kept between launches
     /** Hands-free mode (microphone service) was switched on. */
@@ -343,6 +349,7 @@ object JarvisPreferences {
         sp = p
         all.forEach { it.load(p) }
         applyVoiceDefaultsMigrationIfNeeded(p, context.applicationContext)
+        applyAutoSkipDefaultsMigrationIfNeeded(p)
         _chatIds.value = p.getStringSet("chat_ids", emptySet())?.toSet().orEmpty()
         // Automatic migration & cleanup for active reliable models and valid keys
         if (deepgramApiKey.value.startsWith("AIzaSy") || deepgramApiKey.value.isBlank()) {
@@ -404,6 +411,7 @@ object JarvisPreferences {
         sp = p
         all.forEach { it.load(p) }
         applyVoiceDefaultsMigrationIfNeeded(p, context = null)
+        applyAutoSkipDefaultsMigrationIfNeeded(p)
     }
 
     internal fun resetForTest() {
@@ -448,7 +456,8 @@ object JarvisPreferences {
         offerResumeAfterInterrupt.set(false)
         showVoiceDebugOverlay.set(false)
         voiceDebugMetrics.set(false)
-        autoSkipAdReels.set(false)
+        autoSkipAdReels.set(true)
+        autoSkipYouTubeAds.set(true)
         readPrivateNotifications.set(false)
         excludedNotificationApps.set("")
 
@@ -466,6 +475,20 @@ object JarvisPreferences {
         }
 
         p.edit().putInt(KEY_VOICE_DEFAULTS_MIGRATION_VERSION, VOICE_DEFAULTS_MIGRATION_VERSION).apply()
+        return true
+    }
+
+    /**
+     * One-time migration enabling YouTube & Instagram/Reels auto-skip once for existing installs
+     * where the old removed toggle had left `auto_skip_ad_reels` saved as false. Subsequent user
+     * changes always persist and are never overwritten.
+     */
+    internal fun applyAutoSkipDefaultsMigrationIfNeeded(p: SharedPreferences): Boolean {
+        val currentVersion = p.getInt(KEY_AUTO_SKIP_DEFAULTS_MIGRATION_VERSION, 0)
+        if (currentVersion >= AUTO_SKIP_DEFAULTS_MIGRATION_VERSION) return false
+        autoSkipAdReels.set(true)
+        autoSkipYouTubeAds.set(true)
+        p.edit().putInt(KEY_AUTO_SKIP_DEFAULTS_MIGRATION_VERSION, AUTO_SKIP_DEFAULTS_MIGRATION_VERSION).apply()
         return true
     }
 

@@ -97,6 +97,12 @@
 -keep class net.java.dev.jna.** { *; }
 -dontwarn java.awt.**
 
+# Offline TinyASR native JNI bridge
+-keep class com.example.gemini.data.asr.tinyasr.TinyAsrNative {
+    native <methods>;
+    *;
+}
+
 # Virtual screen helper: Shizuku starts the service by name, app_process the main class
 -keep class com.example.gemini.data.vscreen.VScreenService { <init>(...); }
 -keep class com.example.gemini.data.vscreen.VScreenMain { public static void main(java.lang.String[]); }

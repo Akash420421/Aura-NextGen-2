@@ -9,7 +9,7 @@ import java.util.Locale
  * tool calls and reconnect events). Never stores raw audio or full transcripts.
  */
 object VoiceSessionLog {
-    private const val MAX_LINES = 400
+    private const val MAX_LINES = 4000
     private val lines = ArrayDeque<String>()
     private val fmt = SimpleDateFormat("HH:mm:ss.SSS", Locale.US)
     private val lock = Any()

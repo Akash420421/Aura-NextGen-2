@@ -67,6 +67,7 @@ class AudioRecorder(
     private val lastEffectsReport = AtomicReference<AudioEffectsReport?>(null)
     private val lastFrameReceivedAtMs = AtomicLong(0L)
     private val yieldedToExternalMic = AtomicBoolean(false)
+    private val effectsLock = Any()
     val isMuted = AtomicBoolean(false)
     @Volatile
     private var preferredDevice: AudioDeviceInfo? = null
@@ -128,27 +129,49 @@ class AudioRecorder(
 
     /** Near-field earbud mics disable platform NS/AGC so soft speech is not crushed. */
     fun setPlatformNsAgcEnabled(enabled: Boolean) {
+        if (platformNsAgcEnabled == enabled) return
         platformNsAgcEnabled = enabled
+        synchronized(effectsLock) {
+            val rec = audioRecord
+            if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
+                VoiceDiagnostics.logVoice('I', "audio_effects_pending nsAgcReq=$enabled (recorder not active)")
+                return
+            }
+            val sessionId = rec.audioSessionId
+            releaseNsAgcOnly()
+            val (nsOn, agcOn) = attachNsAgcOnly(sessionId)
+            val report = buildEffectsReport(sessionId, nsOn = nsOn, agcOn = agcOn)
+            lastEffectsReport.set(report)
+            Log.i(TAG, "AudioEffects NS/AGC toggled nsAgcReq=$enabled (source=${sourceName(activeCaptureSource)}): ${report.summaryString()}")
+            VoiceDiagnostics.logVoice('I', "audio_effects_updated source=${sourceName(activeCaptureSource)} nsAgcReq=$enabled aecReq=$echoCancellationRequired ${report.summaryString()}")
+            onEffectsReported(report)
+        }
     }
 
     /** Enables/disables platform AEC (should be on for loudspeaker, optional for headset). */
     fun setEchoCancellationRequired(required: Boolean) {
         if (echoCancellationRequired == required) return
         echoCancellationRequired = required
-        val existing = echoCanceler
-        if (existing != null) {
-            runCatching {
-                existing.enabled = required
-                if (!required) {
-                    runCatching { existing.release() }
-                    echoCanceler = null
-                }
-            }.onFailure { Log.w(TAG, "Failed to toggle AcousticEchoCanceler: ${it.message}") }
-            return
-        }
-        if (required) {
-            val sessionId = audioRecord?.audioSessionId ?: return
-            attachAecOnly(sessionId)
+        synchronized(effectsLock) {
+            val existing = echoCanceler
+            val rec = audioRecord
+            if (existing != null) {
+                runCatching {
+                    existing.enabled = required
+                    if (!required) {
+                        runCatching { existing.release() }
+                        echoCanceler = null
+                    }
+                }.onFailure { Log.w(TAG, "Failed to toggle AcousticEchoCanceler: ${it.message}") }
+            } else if (required && rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
+                attachAecOnly(rec.audioSessionId)
+            }
+            if (rec != null && rec.state == AudioRecord.STATE_INITIALIZED) {
+                val report = buildEffectsReport(rec.audioSessionId)
+                lastEffectsReport.set(report)
+                VoiceDiagnostics.logVoice('I', "audio_effects_aec_toggled source=${sourceName(activeCaptureSource)} aecReq=$required nsAgcReq=$platformNsAgcEnabled ${report.summaryString()}")
+                onEffectsReported(report)
+            }
         }
     }
 
@@ -239,7 +262,8 @@ class AudioRecorder(
             record.startRecording()
             audioRecord = record
             isRecording.set(true)
-            Log.i(TAG, "AudioRecorder started source=${sourceName(activeCaptureSource)} session=${record.audioSessionId}")
+            Log.i(TAG, "AudioRecorder started source=${sourceName(activeCaptureSource)} session=${record.audioSessionId} aecReq=$echoCancellationRequired nsAgcReq=$platformNsAgcEnabled")
+            VoiceDiagnostics.logVoice('I', "audio_capture_start source=${sourceName(activeCaptureSource)} sid=${record.audioSessionId} aecReq=$echoCancellationRequired nsAgcReq=$platformNsAgcEnabled")
 
             // Consumer coroutine decouples DSP/VAD/network work from the real-time AudioRecord read thread.
             consumerJob = scope.launch(Dispatchers.Default) {
@@ -364,11 +388,14 @@ class AudioRecorder(
         echoCanceler = null
     }
 
-    private fun attachEffects(sessionId: Int) {
-        releaseEffects()
+    private fun releaseNsAgcOnly() {
+        try { noiseSuppressor?.release() } catch (_: Exception) {}
+        noiseSuppressor = null
+        try { automaticGainControl?.release() } catch (_: Exception) {}
+        automaticGainControl = null
+    }
 
-        val aecAvail = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
-        val aecOn = attachAecOnly(sessionId)
+    private fun attachNsAgcOnly(sessionId: Int): Pair<Boolean, Boolean> {
         val nsAvail = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)
         val agcAvail = runCatching { AutomaticGainControl.isAvailable() }.getOrDefault(false)
         // Spec: AEC + NS + AGC on the call/phone-mic path for clear duplex audio. Near-field
@@ -407,29 +434,47 @@ class AudioRecorder(
                 }.onFailure { Log.w(TAG, "Failed to attach AutomaticGainControl: ${it.message}") }
             }
         }
+        return nsOn to agcOn
+    }
 
-        val report = AudioEffectsReport(
-            sessionId = sessionId,
-            aecAvailable = aecAvail,
-            aecEnabled = aecOn,
-            nsAvailable = nsAvail,
-            nsEnabled = nsOn,
-            agcAvailable = agcAvail,
-            agcEnabled = agcOn
-        )
-        lastEffectsReport.set(report)
+    private fun buildEffectsReport(
+        sessionId: Int,
+        aecOn: Boolean = runCatching { echoCanceler?.enabled == true }.getOrDefault(false),
+        nsOn: Boolean = runCatching { noiseSuppressor?.enabled == true }.getOrDefault(false),
+        agcOn: Boolean = runCatching { automaticGainControl?.enabled == true }.getOrDefault(false)
+    ): AudioEffectsReport = AudioEffectsReport(
+        sessionId = sessionId,
+        aecAvailable = runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false),
+        aecEnabled = aecOn,
+        nsAvailable = runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false),
+        nsEnabled = nsOn,
+        agcAvailable = runCatching { AutomaticGainControl.isAvailable() }.getOrDefault(false),
+        agcEnabled = agcOn
+    )
+
+    private fun attachEffects(sessionId: Int) {
+        val report = synchronized(effectsLock) {
+            releaseEffectsUnlocked()
+            val aecOn = attachAecOnly(sessionId)
+            val (nsOn, agcOn) = attachNsAgcOnly(sessionId)
+            buildEffectsReport(sessionId, aecOn = aecOn, nsOn = nsOn, agcOn = agcOn).also {
+                lastEffectsReport.set(it)
+            }
+        }
         Log.i(TAG, "AudioEffects attached (source=${sourceName(activeCaptureSource)}): ${report.summaryString()}")
-        VoiceDiagnostics.logVoice('I', "audio_effects source=${sourceName(activeCaptureSource)} ${report.summaryString()}")
+        VoiceDiagnostics.logVoice('I', "audio_effects source=${sourceName(activeCaptureSource)} aecReq=$echoCancellationRequired nsAgcReq=$platformNsAgcEnabled ${report.summaryString()}")
         onEffectsReported(report)
     }
 
+    private fun releaseEffectsUnlocked() {
+        releaseAecOnly()
+        releaseNsAgcOnly()
+    }
+
     private fun releaseEffects() {
-        try { echoCanceler?.release() } catch (_: Exception) {}
-        echoCanceler = null
-        try { noiseSuppressor?.release() } catch (_: Exception) {}
-        noiseSuppressor = null
-        try { automaticGainControl?.release() } catch (_: Exception) {}
-        automaticGainControl = null
+        synchronized(effectsLock) {
+            releaseEffectsUnlocked()
+        }
     }
 
     fun stop() {

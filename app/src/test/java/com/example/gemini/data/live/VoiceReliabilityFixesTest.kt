@@ -166,7 +166,7 @@ class VoiceReliabilityFixesTest {
         assertEquals(0, ws.ends)
         assertEquals(0, ws.chunks.size)
 
-        // Brief 5-frame noise spike (100ms < 120ms MIN_SPEECH_MS_TO_START_TURN) must also emit zero frames
+        // Brief 5-frame noise spike (100ms < 140ms MIN_SPEECH_MS_TO_START_TURN) must also emit zero frames
         repeat(5) { idx ->
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(speechFrame(idx), 0.3f, AudioFrequencyData()))
@@ -187,6 +187,79 @@ class VoiceReliabilityFixesTest {
         assertTrue(ws.chunks.size >= VoiceConfig.PRE_ROLL_FRAMES)
 
         repeat(42) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
+        }
+        assertEquals(1, ws.ends)
+    }
+
+    @Test
+    fun `manual activity path runs acoustic soft boost and streams boosted quiet speech with zero idle frames`() {
+        VoiceDiagnostics.debugEnabled = false
+        var now = 4_000L
+        val openGate = DefaultSpeakerGate(enabledProvider = { false })
+        val controller = VoiceSessionController(
+            speakerGate = openGate,
+            clockMs = { now },
+            softSpeechBoostProvider = { true }
+        )
+
+        val ws = object : VoiceAudioTransport {
+            var starts = 0
+            var ends = 0
+            val chunks = mutableListOf<ByteArray>()
+            override fun isSessionReady(): Boolean = true
+            override fun isManualActivityControl(): Boolean = true
+            override fun sendActivityStart() { starts++ }
+            override fun sendActivityEnd() { ends++ }
+            override fun sendAudioChunk(pcm16k: ByteArray) { chunks.add(pcm16k) }
+            override fun sendExactDirective(prompt: String, turnComplete: Boolean) {}
+        }
+
+        controller.startSessionForTest(ws)
+
+        // Idle silence sends zero frames
+        repeat(20) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
+        }
+        assertEquals(0, ws.starts)
+        assertEquals(0, ws.chunks.size)
+
+        // Quiet speech (~ -41 dBFS, amp = 0.020f): acoustic filter should soft-boost it and manual path should send it
+        val rawFrames = (0 until 20).map { speechFrame(it, amp = 0.020f) }
+        val rawRms = run {
+            val f = rawFrames.first()
+            var sumSq = 0.0
+            for (i in 0 until f.size / 2) {
+                val lo = f[i * 2].toInt() and 0xFF
+                val hi = f[i * 2 + 1].toInt()
+                val s = ((hi shl 8) or lo).toShort() / 32768.0
+                sumSq += s * s
+            }
+            kotlin.math.sqrt(sumSq / (f.size / 2))
+        }
+
+        for (raw in rawFrames) {
+            now += 20L
+            controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(raw, 0.15f, AudioFrequencyData()))
+        }
+        assertEquals(1, ws.starts)
+        assertTrue("Expected boosted speech frames to be streamed", ws.chunks.isNotEmpty())
+        val maxSentRms = ws.chunks.maxOf { f ->
+            var sumSq = 0.0
+            for (i in 0 until f.size / 2) {
+                val lo = f[i * 2].toInt() and 0xFF
+                val hi = f[i * 2 + 1].toInt()
+                val s = ((hi shl 8) or lo).toShort() / 32768.0
+                sumSq += s * s
+            }
+            kotlin.math.sqrt(sumSq / (f.size / 2))
+        }
+        assertTrue("Manual path must send soft-boosted PCM (maxSentRms=$maxSentRms > rawRms=$rawRms)", maxSentRms > rawRms * 1.15)
+
+        // Trailing silence closes turn cleanly
+        repeat(45) {
             now += 20L
             controller.driveEventForTest(VoiceSessionController.VoiceEvent.MicFrameCaptured(ByteArray(VoiceConfig.FRAME_BYTES), 0f, AudioFrequencyData()))
         }
@@ -289,16 +362,26 @@ class VoiceReliabilityFixesTest {
             assertEquals("normal", JarvisPreferences.noiseFilterStrength.value)
             assertFalse(JarvisPreferences.offerResumeAfterInterrupt.value)
             assertFalse(JarvisPreferences.showVoiceDebugOverlay.value)
+            assertTrue(JarvisPreferences.autoSkipAdReels.value)
+            assertTrue(JarvisPreferences.autoSkipYouTubeAds.value)
+            assertEquals(
+                JarvisPreferences.AUTO_SKIP_DEFAULTS_MIGRATION_VERSION,
+                prefs.getInt(JarvisPreferences.KEY_AUTO_SKIP_DEFAULTS_MIGRATION_VERSION, 0)
+            )
 
             // Simulate user manually customizing preferences after migration
             JarvisPreferences.micSensitivityLevel.set(0.85f)
             JarvisPreferences.liveVoice.set("Aoede")
+            JarvisPreferences.autoSkipAdReels.set(false)
+            JarvisPreferences.autoSkipYouTubeAds.set(false)
 
             // Second init must NOT overwrite manual choices
             JarvisPreferences.resetForTest()
             JarvisPreferences.initForTest(prefs)
             assertEquals(0.85f, JarvisPreferences.micSensitivityLevel.value, 0.001f)
             assertEquals("Aoede", JarvisPreferences.liveVoice.value)
+            assertFalse(JarvisPreferences.autoSkipAdReels.value)
+            assertFalse(JarvisPreferences.autoSkipYouTubeAds.value)
         } finally {
             JarvisPreferences.resetForTest()
         }

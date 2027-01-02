@@ -52,12 +52,15 @@ object VoiceConfig {
     const val CAPTURE_RING_CAPACITY_FRAMES = 100 // 2 seconds safety ring buffer
 
     // --- Local VAD & Ambient Noise Gating ---
-    const val SPEECH_PROB_THRESHOLD_IDLE = 0.60f
+    const val SPEECH_PROB_THRESHOLD_IDLE = 0.50f
+    const val SPEECH_PROB_THRESHOLD_IDLE_EXIT = 0.36f
     const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING = 0.68f
-    // Spec: ignore speech shorter than ~250ms.
-    const val MIN_SPEECH_MS_TO_START_TURN = 250L
+    const val SPEECH_PROB_THRESHOLD_WHILE_SPEAKING_EXIT = 0.56f
+    // Fast idle onset (~140ms = 7 frames) keeps short Hindi commands responsive while still
+    // rejecting brief clicks/pops (< 140ms).
+    const val MIN_SPEECH_MS_TO_START_TURN = 140L
     // Short verified words ("haan", "ruko", "chup") use a lighter speaker segment requirement.
-    const val SHORT_COMMAND_MIN_SPEECH_MS = 180L
+    const val SHORT_COMMAND_MIN_SPEECH_MS = 140L
     const val SPEAKER_SHORT_WORD_MIN_SEGMENT_MS = 200L
     // Local fallback barge-in confirm (only gates streaming/interrupt after local + owner confirm).
     const val MIN_SPEECH_MS_TO_BARGE_IN = 260L
@@ -83,16 +86,20 @@ object VoiceConfig {
     const val RMS_MARGIN_OVER_NOISE_FLOOR_DB = 7.0f
     const val INITIAL_NOISE_FLOOR_DB = -52.0f
     const val MIN_NOISE_FLOOR_DB = -72.0f
-    const val MAX_NOISE_FLOOR_DB = -22.0f
+    const val MAX_NOISE_FLOOR_DB = -30.0f
     const val NOISE_FLOOR_EMA_ALPHA = 0.04f
-    // Ambient noise can be misclassified as speech by the lightweight DSP VAD. Frames below
-    // confident-speech probability still adapt the floor, while confident speech barely moves it.
-    // Downward tracking stays slow through brief (<300ms) gaps so ambient bursts cannot keep
-    // pulling the floor back down, while real inter-utterance pauses still recover quickly so
-    // soft speech after a cough/noise burst is never rejected as low-SNR.
+    // Soft SNR cue: when SNR drops below the target margin, raise the required VAD probability
+    // smoothly so steady misclassified ambient noise closes cleanly, while confident speech
+    // (high VAD probability) still opens and sustains a turn even with a raised floor.
+    const val VAD_LOW_SNR_PROB_PENALTY_MAX = 0.45f
+    const val VAD_LOW_SNR_HYSTERESIS_MIN = 0.03f
+    // Ambient noise can be misclassified as speech by the lightweight DSP VAD. Freeze upward
+    // adaptation during genuine/confident speech and brief candidate/active turns; only allow
+    // misclassified upward tracking after sustained low-confidence frames (NOISE_FLOOR_MISCLASSIFIED_CONFIRM_MS).
     const val NOISE_FLOOR_CONFIDENT_SPEECH_PROB = 0.90f
+    const val NOISE_FLOOR_MISCLASSIFIED_CONFIRM_MS = 200L
     const val NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA = 0.06f
-    const val NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA = 0.001f
+    const val NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA = 0.0f
     const val NOISE_FLOOR_DOWN_ALPHA = 0.005f
     const val NOISE_FLOOR_FAST_DOWN_ALPHA = 0.12f
     const val NOISE_FLOOR_QUIET_RESET_MS = 300L
@@ -100,12 +107,14 @@ object VoiceConfig {
     // Last-resort closure so persistent misclassified noise can never hold a turn open until
     // the 25s state watchdog fires and drops the utterance.
     const val MAX_ACTIVE_TURN_DURATION_MS = 12_000L
-    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -49.0f
+    // Very low silence sanity floors so quiet speech (-45..-35 dBFS and softer) is never rejected
+    // solely for RMS; VAD probability is the primary detector.
+    const val MIN_ABSOLUTE_SPEECH_RMS_DB = -68.0f
     const val SOFT_SPEECH_ABS_FLOOR_DB = -49.0f
     // Earbud / Bluetooth-mic near-field path: the mic sits millimeters from the mouth, so very quiet
     // speech must pass without loosening the phone-mic (far-field TV/room rejection) thresholds above.
     const val HEADSET_SOFT_SPEECH_ABS_FLOOR_DB = -64.0f
-    const val HEADSET_MIN_ABSOLUTE_SPEECH_RMS_DB = -63.0f
+    const val HEADSET_MIN_ABSOLUTE_SPEECH_RMS_DB = -74.0f
     const val HEADSET_RMS_MARGIN_OVER_NOISE_FLOOR_DB = 3.0f
     const val HEADSET_INITIAL_NOISE_FLOOR_DB = -66.0f
     const val HEADSET_SOFT_SPEECH_TRIGGER_DB = -64.0f
@@ -115,6 +124,7 @@ object VoiceConfig {
     const val HEADSET_GATE_LOW_RMS_CUTOFF_DB = -62.0f
     const val CLASS_A_BRIEF_SOUND_MAX_MS = 150L
     const val DIAGNOSTIC_VAD_LOG_INTERVAL_MS = 100L
+    const val VAD_SAMPLE_LOG_INTERVAL_MS = 500L
 
     // --- Server Activity Detection Timing ---
     const val SERVER_VAD_PREFIX_PADDING_MS = 300
@@ -206,4 +216,10 @@ object VoiceConfig {
     // --- WebSocket & Reconnect ---
     const val SESSION_RECONNECT_MAX_ATTEMPTS = 5
     const val SESSION_RECONNECT_BASE_DELAY_MS = 1000L
+
+    // --- Music Ducking & Verified Assistant Turn Safeguard (Option B) ---
+    const val SAFE_DUCK_DELAY_MS = 10_000L
+    const val MUSIC_DUCK_TARGET_RATIO = 0.12f
+    const val MUSIC_DUCK_RAMP_STEPS = 4
+    const val MUSIC_DUCK_RAMP_STEP_MS = 25L
 }

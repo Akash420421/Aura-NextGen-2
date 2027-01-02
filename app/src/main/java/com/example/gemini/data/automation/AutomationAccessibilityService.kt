@@ -179,11 +179,14 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile private var adSkipWatcherJob: Job? = null
+    @Volatile private var ytForegroundWatcherJob: Job? = null
+    @Volatile private var igForegroundWatcherJob: Job? = null
     @Volatile var autoSkipYouTubeAdsEnabled: Boolean = true
     @Volatile private var lastEventAdCheckAtMs = 0L
     @Volatile private var lastAdSkipClickAtMs = 0L
     @Volatile private var lastEventReelAdCheckAtMs = 0L
     @Volatile private var lastReelAdSkipAtMs = 0L
+    @Volatile private var lastIgFeedAdSkipAtMs = 0L
     private val adSkipScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     @Volatile var lastEventAt = 0L
         private set
@@ -220,6 +223,29 @@ class AutomationAccessibilityService : AccessibilityService() {
             Log.w(TAG, "Stale AutomationAccessibilityService instance detected; cleaning old reference")
             runCatching { prev.releaseServiceResources(clearInstance = true) }
         }
+        com.example.gemini.data.payment.PaymentAppGuard.init(applicationContext)
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            Log.i(TAG, "onServiceConnected while payment guard active (${com.example.gemini.data.payment.PaymentAppGuard.currentPackage()}) -> disabling self without altering currentPackage")
+            if (instance === this) {
+                instance = null
+            }
+            _isConnected.value = false
+            runCatching { disableSelf() }
+            return
+        }
+        val initialPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        if (com.example.gemini.data.payment.PaymentAppPolicy.isProtectedPaymentPackage(initialPkg, applicationContext.packageName)) {
+            Log.i(TAG, "onServiceConnected during protected payment app ($initialPkg) -> entering payment guard immediately")
+            instance = this
+            _isConnected.value = false
+            com.example.gemini.data.payment.PaymentAppGuard.onPaymentAppDetected(applicationContext, initialPkg!!)
+            if (instance === this) {
+                instance = null
+            }
+            _isConnected.value = false
+            runCatching { disableSelf() }
+            return
+        }
         instance = this
         _isConnected.value = true
         cancelWatchdogNotification(applicationContext)
@@ -242,6 +268,18 @@ class AutomationAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
+        val rawEventPkg = event.packageName?.toString()
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            event.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        ) {
+            if (com.example.gemini.data.payment.PaymentAppPolicy.isProtectedPaymentPackage(rawEventPkg, applicationContext.packageName)) {
+                com.example.gemini.data.payment.PaymentAppGuard.onPaymentAppDetected(applicationContext, rawEventPkg!!)
+                return
+            }
+        }
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            return
+        }
         val now = System.currentTimeMillis()
         val display = if (Build.VERSION.SDK_INT >= 33) event.displayId else Display.DEFAULT_DISPLAY
         if (display != Display.DEFAULT_DISPLAY && display >= 0) {
@@ -267,6 +305,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     event.className?.toString()?.let { foregroundClass = it }
                 }
                 AuraScreenObserver.processAccessibilityEvent(event)
+                syncForegroundAdSkipWatchers(foregroundPackage ?: eventPkg)
                 maybeTriggerEventYouTubeAdSkip(eventPkg)
                 maybeTriggerEventReelAdSkip(eventPkg)
             }
@@ -278,6 +317,7 @@ class AutomationAccessibilityService : AccessibilityService() {
                     }
                 }
                 AuraScreenObserver.scheduleContentCheck(eventPkg)
+                syncForegroundAdSkipWatchers(foregroundPackage ?: eventPkg)
                 maybeTriggerEventYouTubeAdSkip(eventPkg)
                 maybeTriggerEventReelAdSkip(eventPkg)
             }
@@ -304,6 +344,10 @@ class AutomationAccessibilityService : AccessibilityService() {
         stopContinuousScroll("service_disconnected")
         adSkipWatcherJob?.cancel()
         adSkipWatcherJob = null
+        ytForegroundWatcherJob?.cancel()
+        ytForegroundWatcherJob = null
+        igForegroundWatcherJob?.cancel()
+        igForegroundWatcherJob = null
         mainHandler.removeCallbacksAndMessages(null)
         if (clearInstance && instance === this) {
             instance = null
@@ -321,6 +365,15 @@ class AutomationAccessibilityService : AccessibilityService() {
         val voiceActive = runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.isLive() }.getOrDefault(false)
         Log.w(TAG, "$reason ts=$nowMs enabled=$enabledInSettings connected=${!clearInstance && instance === this} voiceActive=$voiceActive")
         releaseServiceResources(clearInstance = clearInstance)
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            // Intentional pause for payment safety: keep voice silently paused without clearing guard.
+            if (wasFirst && voiceActive) {
+                runCatching {
+                    com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceDropped(app, "payment_guard_$reason")
+                }
+            }
+            return
+        }
         if (wasFirst && voiceActive) {
             runCatching {
                 com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceDropped(app, reason)
@@ -344,7 +397,31 @@ class AutomationAccessibilityService : AccessibilityService() {
         deathHandled = false
         unbindGraceRunnable?.let { mainHandler.removeCallbacks(it) }
         unbindGraceRunnable = null
+        com.example.gemini.data.payment.PaymentAppGuard.init(applicationContext)
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            Log.i(TAG, "onRebind while payment guard active (${com.example.gemini.data.payment.PaymentAppGuard.currentPackage()}) -> disabling self without altering currentPackage")
+            if (instance === this) {
+                instance = null
+            }
+            _isConnected.value = false
+            runCatching { disableSelf() }
+            return
+        }
+        val reboundPkg = runCatching { rootInActiveWindow?.packageName?.toString() }.getOrNull()
+        if (com.example.gemini.data.payment.PaymentAppPolicy.isProtectedPaymentPackage(reboundPkg, applicationContext.packageName)) {
+            Log.i(TAG, "onRebind during protected payment app ($reboundPkg) -> entering payment guard immediately")
+            instance = this
+            _isConnected.value = false
+            com.example.gemini.data.payment.PaymentAppGuard.onPaymentAppDetected(applicationContext, reboundPkg!!)
+            if (instance === this) {
+                instance = null
+            }
+            _isConnected.value = false
+            runCatching { disableSelf() }
+            return
+        }
         instance = this
+        _isConnected.value = true
         cancelWatchdogNotification(this)
         runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onAccessibilityServiceRestored() }
         Log.i(TAG, "AutomationAccessibilityService rebound cleanly.")
@@ -3018,8 +3095,187 @@ class AutomationAccessibilityService : AccessibilityService() {
         return false
     }
 
+    private fun isYouTubeAutoSkipEnabled(): Boolean =
+        autoSkipYouTubeAdsEnabled && com.example.gemini.data.jarvis.JarvisPreferences.autoSkipYouTubeAds.value
+
+    private fun isNativeYouTubePackage(pkg: String?): Boolean {
+        val p = pkg?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        return p == "com.google.android.youtube" || p == "app.revanced.android.youtube"
+    }
+
+    private fun isChromeOnYouTubeUrl(root: AccessibilityNodeInfo? = null): Boolean {
+        val r = root ?: getActiveRootNode() ?: return false
+        val urlHint = r.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar")
+            ?.firstOrNull()
+            ?.text
+            ?.toString()
+            .orEmpty()
+        return urlHint.contains("youtube", ignoreCase = true) || urlHint.contains("youtu.be", ignoreCase = true)
+    }
+
+    private fun collectMappedReelNodes(root: AccessibilityNodeInfo): List<com.example.gemini.data.vision.AdReelDetector.ReelNodeText> {
+        val a11yNodes = mutableListOf<AccessibilityNodeInfo>()
+        collectAllNodes(root, a11yNodes, maxNodes = 400)
+        return a11yNodes.map { n ->
+            com.example.gemini.data.vision.AdReelDetector.ReelNodeText(
+                text = n.text?.toString().orEmpty(),
+                contentDescription = n.contentDescription?.toString().orEmpty(),
+                viewId = n.viewIdResourceName.orEmpty()
+            )
+        }
+    }
+
+    private fun computeCompactScreenSignature(nodes: List<com.example.gemini.data.vision.AdReelDetector.ReelNodeText>): String =
+        nodes.asSequence()
+            .map { "${it.viewId}|${it.text.trim()}|${it.contentDescription.trim()}" }
+            .filter { it.length > 2 }
+            .take(40)
+            .joinToString(";;")
+
+    private fun syncForegroundAdSkipWatchers(pkg: String?) {
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            ytForegroundWatcherJob?.cancel()
+            ytForegroundWatcherJob = null
+            igForegroundWatcherJob?.cancel()
+            igForegroundWatcherJob = null
+            return
+        }
+        val clean = pkg?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        val lower = clean.lowercase(Locale.ROOT)
+        val isYtCandidate = lower.contains("youtube") || lower.contains("chrome")
+        val isIg = lower == "com.instagram.android"
+
+        if (isYtCandidate && isYouTubeAutoSkipEnabled()) {
+            if (ytForegroundWatcherJob?.isActive != true) {
+                ytForegroundWatcherJob = adSkipScope.launch {
+                    try {
+                        while (isActive && isYouTubeAutoSkipEnabled()) {
+                            val active = (foregroundPackage ?: getActiveRootNode()?.packageName?.toString()).orEmpty()
+                            val activeLower = active.lowercase(Locale.ROOT)
+                            val inYt = activeLower.contains("youtube") ||
+                                (activeLower.contains("chrome") && isChromeOnYouTubeUrl())
+                            if (!inYt) {
+                                // Give Chrome a quick moment during navigation; exit immediately for other apps.
+                                if (!activeLower.contains("chrome")) break
+                                delay(650L)
+                                continue
+                            }
+                            val acted = runCatching { attemptYouTubeAdSkipAndVerify(active) }.getOrDefault(false)
+                            delay(if (acted) 1_400L else 580L)
+                        }
+                    } catch (_: CancellationException) {
+                    } finally {
+                        ytForegroundWatcherJob = null
+                    }
+                }
+            }
+        } else {
+            ytForegroundWatcherJob?.cancel()
+            ytForegroundWatcherJob = null
+        }
+
+        if (isIg && com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value) {
+            if (igForegroundWatcherJob?.isActive != true) {
+                igForegroundWatcherJob = adSkipScope.launch {
+                    try {
+                        while (isActive && com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value) {
+                            val active = (foregroundPackage ?: getActiveRootNode()?.packageName?.toString()).orEmpty()
+                            if (!active.equals("com.instagram.android", ignoreCase = true)) break
+                            runCatching { attemptReelOrFeedAdSkip(active) }
+                            delay(1_100L)
+                        }
+                    } catch (_: CancellationException) {
+                    } finally {
+                        igForegroundWatcherJob = null
+                    }
+                }
+            }
+        } else {
+            igForegroundWatcherJob?.cancel()
+            igForegroundWatcherJob = null
+        }
+    }
+
+    private suspend fun attemptYouTubeAdSkipAndVerify(activePkg: String): Boolean {
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) return false
+        if (!isYouTubeAutoSkipEnabled()) return false
+        val now = System.currentTimeMillis()
+        if (now - lastAdSkipClickAtMs < 1_200L) return false
+        if (activePkg.contains("chrome", ignoreCase = true) && !isChromeOnYouTubeUrl()) return false
+
+        if (skipYouTubeAd()) {
+            lastAdSkipClickAtMs = System.currentTimeMillis()
+            delay(550L)
+            val skipStillVisible = runCatching { hasVisibleYouTubeSkipAdButton() }.getOrDefault(false)
+            Log.i(TAG, "YouTube Auto Ad-Skip clicked Skip Ad in $activePkg (verified=${!skipStillVisible})")
+            return true
+        }
+
+        if (isNativeYouTubePackage(activePkg)) {
+            return attemptReelOrFeedAdSkip(activePkg)
+        }
+        return false
+    }
+
+    private suspend fun attemptReelOrFeedAdSkip(eventPkg: String): Boolean {
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) return false
+        val isYtPkg = isNativeYouTubePackage(eventPkg)
+        val enabled = if (isYtPkg) {
+            isYouTubeAutoSkipEnabled()
+        } else {
+            com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value
+        }
+        if (!enabled) return false
+        if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(eventPkg)) return false
+
+        val root = getActiveRootNode(forceRefresh = false) ?: return false
+        val activePkg = root.packageName?.toString().orEmpty()
+        if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(activePkg)) return false
+
+        val mapped = collectMappedReelNodes(root)
+        val now = System.currentTimeMillis()
+        if (com.example.gemini.data.vision.AdReelDetector.isPassiveReelsSurface(activePkg, mapped) &&
+            com.example.gemini.data.vision.AdReelDetector.isSponsoredOrAdReel(mapped)
+        ) {
+            if (now - lastReelAdSkipAtMs < 2_200L) return false
+            val beforeSig = computeCompactScreenSignature(mapped)
+            val skipped = performReelSwipeAndAwait(upward = true, attempt = 1)
+            if (skipped) {
+                delay(450L)
+                val afterMapped = getActiveRootNode(forceRefresh = true)?.let(::collectMappedReelNodes).orEmpty()
+                val afterSig = computeCompactScreenSignature(afterMapped)
+                val adGone = !com.example.gemini.data.vision.AdReelDetector.isSponsoredOrAdReel(afterMapped)
+                val verified = adGone || afterSig != beforeSig
+                Log.i(TAG, "Passive Ad-Reel Auto-Skip swiped sponsored reel in $activePkg (verified=$verified, adGone=$adGone)")
+                return true
+            }
+            return false
+        }
+
+        if (activePkg.equals("com.instagram.android", ignoreCase = true) &&
+            com.example.gemini.data.vision.AdReelDetector.isPassiveInstagramFeedAdSurface(activePkg, mapped)
+        ) {
+            if (now - lastIgFeedAdSkipAtMs < 3_500L) return false
+            lastIgFeedAdSkipAtMs = now
+            val beforeSig = computeCompactScreenSignature(mapped)
+            val scrolled = performSmartScrollAndAwait("down", "large")
+            if (scrolled) {
+                delay(500L)
+                val afterMapped = getActiveRootNode(forceRefresh = true)?.let(::collectMappedReelNodes).orEmpty()
+                val afterSig = computeCompactScreenSignature(afterMapped)
+                val adGone = !com.example.gemini.data.vision.AdReelDetector.isSponsoredOrAdReel(afterMapped)
+                val verified = adGone || afterSig != beforeSig
+                Log.i(TAG, "Instagram Feed Ad Auto-Skip scrolled past sponsored post (verified=$verified, adGone=$adGone)")
+                return true
+            }
+        }
+        return false
+    }
+
     private fun maybeTriggerEventYouTubeAdSkip(eventPkg: String?) {
-        if (!autoSkipYouTubeAdsEnabled || eventPkg.isNullOrBlank()) return
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) return
+        if (!isYouTubeAutoSkipEnabled() || eventPkg.isNullOrBlank()) return
         val isYtOrChrome = eventPkg.contains("youtube", ignoreCase = true) ||
             eventPkg.contains("chrome", ignoreCase = true)
         if (!isYtOrChrome) return
@@ -3030,57 +3286,31 @@ class AutomationAccessibilityService : AccessibilityService() {
 
         adSkipScope.launch {
             runCatching {
-                if (eventPkg.contains("chrome", ignoreCase = true)) {
-                    val urlHint = getActiveRootNode()
-                        ?.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar")
-                        ?.firstOrNull()
-                        ?.text
-                        ?.toString()
-                        .orEmpty()
-                    if (!urlHint.contains("youtube", ignoreCase = true) && !urlHint.contains("youtu.be", ignoreCase = true)) {
-                        return@runCatching
-                    }
-                }
-                if (skipYouTubeAd()) {
-                    lastAdSkipClickAtMs = System.currentTimeMillis()
-                    Log.i(TAG, "Event-driven Auto Ad-Skip clicked Skip Ad in $eventPkg!")
-                }
+                attemptYouTubeAdSkipAndVerify(eventPkg)
             }
         }
     }
 
     private fun maybeTriggerEventReelAdSkip(eventPkg: String?) {
-        if (!com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value) return
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) return
+        if (eventPkg.isNullOrBlank()) return
+        val isYtPkg = isNativeYouTubePackage(eventPkg)
+        val enabled = if (isYtPkg) {
+            isYouTubeAutoSkipEnabled()
+        } else {
+            com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value
+        }
+        if (!enabled) return
         if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(eventPkg)) return
 
         val now = System.currentTimeMillis()
-        if (now - lastReelAdSkipAtMs < 2_200L || now - lastEventReelAdCheckAtMs < 1_000L) return
+        if (now - lastEventReelAdCheckAtMs < 900L) return
+        if (now - lastReelAdSkipAtMs < 2_200L && now - lastIgFeedAdSkipAtMs < 3_500L) return
         lastEventReelAdCheckAtMs = now
 
         adSkipScope.launch {
             runCatching {
-                val root = getActiveRootNode(forceRefresh = false) ?: return@runCatching
-                val activePkg = root.packageName?.toString()
-                if (!com.example.gemini.data.vision.AdReelDetector.isShortVideoPackage(activePkg)) {
-                    return@runCatching
-                }
-                val a11yNodes = mutableListOf<AccessibilityNodeInfo>()
-                collectAllNodes(root, a11yNodes, maxNodes = 400)
-                val mapped = a11yNodes.map { n ->
-                    com.example.gemini.data.vision.AdReelDetector.ReelNodeText(
-                        text = n.text?.toString().orEmpty(),
-                        contentDescription = n.contentDescription?.toString().orEmpty(),
-                        viewId = n.viewIdResourceName.orEmpty()
-                    )
-                }
-                if (com.example.gemini.data.vision.AdReelDetector.isPassiveReelsSurface(activePkg, mapped) &&
-                    com.example.gemini.data.vision.AdReelDetector.isSponsoredOrAdReel(mapped)
-                ) {
-                    val skipped = performReelSwipeAndAwait(upward = true, attempt = 1)
-                    if (skipped) {
-                        Log.i(TAG, "Passive Ad-Reel Auto-Skip swiped sponsored reel in $activePkg")
-                    }
-                }
+                attemptReelOrFeedAdSkip(eventPkg)
             }
         }
     }
@@ -3092,24 +3322,74 @@ class AutomationAccessibilityService : AccessibilityService() {
             try {
                 delay(700L)
                 while (isActive && System.currentTimeMillis() < deadline) {
-                    val pkg = foregroundPackage ?: getActiveRootNode()?.packageName?.toString().orEmpty()
-                    val isYtContext = pkg.contains("youtube", ignoreCase = true) ||
-                        (pkg.contains("chrome", ignoreCase = true) && getActiveRootNode()
-                            ?.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar")
-                            ?.firstOrNull()?.text?.toString()?.contains("youtube", ignoreCase = true) == true)
-                    if (isYtContext && skipYouTubeAd()) {
-                        lastAdSkipClickAtMs = System.currentTimeMillis()
-                        Log.i(TAG, "Auto Ad-Skip Watcher clicked YouTube Skip Ad button!")
-                        delay(2_200L) // Fast re-check in case of double pre-roll ad
+                    if (!isYouTubeAutoSkipEnabled()) {
+                        delay(580L)
                         continue
                     }
-                    delay(550L)
+                    val pkg = foregroundPackage ?: getActiveRootNode()?.packageName?.toString().orEmpty()
+                    val isYtContext = pkg.contains("youtube", ignoreCase = true) ||
+                        (pkg.contains("chrome", ignoreCase = true) && isChromeOnYouTubeUrl())
+                    if (isYtContext && runCatching { attemptYouTubeAdSkipAndVerify(pkg) }.getOrDefault(false)) {
+                        delay(1_600L) // Fast re-check in case of double pre-roll ad
+                        continue
+                    }
+                    delay(580L)
                 }
             } catch (_: CancellationException) {
             } finally {
                 adSkipWatcherJob = null
             }
         }
+    }
+
+    private fun hasVisibleYouTubeSkipAdButton(): Boolean {
+        val roots = getAllApplicationWindowsRootNodes().ifEmpty { listOfNotNull(getActiveRootNode()) }
+        val skipIds = listOf(
+            "com.google.android.youtube:id/skip_ad_button",
+            "com.google.android.youtube:id/skip_ad_button_text",
+            "com.google.android.youtube:id/skip_ad_button_container",
+            "com.google.android.youtube:id/modern_skip_ad_text",
+            "com.google.android.youtube:id/modern_skip_ad_button",
+            "com.google.android.youtube:id/ad_skip_button",
+            "com.google.android.youtube:id/skip_button",
+            "app.revanced.android.youtube:id/skip_ad_button"
+        )
+        val bounds = Rect()
+        for (root in roots) {
+            for (id in skipIds) {
+                val found = root.findAccessibilityNodeInfosByViewId(id).any { n ->
+                    n.getBoundsInScreen(bounds)
+                    val ownOrChildText = n.text?.toString().orEmpty().ifBlank { collectDescendantText(n, 2) }
+                    val ownOrChildDesc = n.contentDescription?.toString().orEmpty()
+                    YouTubeSearchHelper.isSkippableAdButton(
+                        viewId = id,
+                        text = ownOrChildText,
+                        contentDescription = ownOrChildDesc,
+                        isVisible = n.isVisibleToUser,
+                        isEnabled = n.isEnabled,
+                        widthPx = bounds.width(),
+                        heightPx = bounds.height()
+                    )
+                }
+                if (found) return true
+            }
+            val nodes = mutableListOf<AccessibilityNodeInfo>()
+            collectAllNodes(root, nodes, maxNodes = 650)
+            if (nodes.any { n ->
+                    n.getBoundsInScreen(bounds)
+                    YouTubeSearchHelper.isSkippableAdButton(
+                        viewId = n.viewIdResourceName.orEmpty(),
+                        text = n.text?.toString().orEmpty(),
+                        contentDescription = n.contentDescription?.toString().orEmpty(),
+                        isVisible = n.isVisibleToUser,
+                        isEnabled = n.isEnabled,
+                        widthPx = bounds.width(),
+                        heightPx = bounds.height()
+                    )
+                }
+            ) return true
+        }
+        return false
     }
 
     fun skipYouTubeAd(): Boolean {

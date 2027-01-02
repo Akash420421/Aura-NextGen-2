@@ -136,6 +136,8 @@ class VoiceSessionController(
         data class IgnoreInput(val reason: String, val interrupted: Boolean) : VoiceEvent()
         /** User said "aage bolo"/"continue": resume the interrupted answer from same point, else treat as normal transcript. */
         data class ResumeInterrupted(val normalizedText: String, val rawText: String) : VoiceEvent()
+        /** Optional offline TinyASR transcript for the latest accepted user utterance. */
+        data class LocalAsrTranscript(val text: String, val utteranceEpoch: Long) : VoiceEvent()
     }
 
     private val _state = MutableStateFlow(VoiceState.IDLE)
@@ -172,6 +174,13 @@ class VoiceSessionController(
     private val acousticFilter = NonSpeechAcousticFilter()
     private val launchAudioGuard = LaunchAudioGuard()
     private val liveReplyGate = LiveReplyGate()
+    private val assistantTurnGate = AssistantTurnGate(safeDuckDelayMs = VoiceConfig.SAFE_DUCK_DELAY_MS)
+    private var duckRequestedForCurrentTurn: Boolean = false
+    private val localTinyAsrEngine = com.example.gemini.data.asr.tinyasr.TinyAsrEngine()
+    private var localAsrScope: CoroutineScope? = null
+    @Volatile
+    private var localAsrJob: Job? = null
+    private var lastAcceptedUtteranceEpoch: Long = 0L
     @Volatile
     private var lastPlaybackAmplitude: Float = 0f
 
@@ -201,6 +210,7 @@ class VoiceSessionController(
     private val continuousPreRollRing = ArrayDeque<ByteArray>(VoiceConfig.PRE_ROLL_FRAMES + 2)
     private var lastModelAudioEnqueueMs: Long = 0L
     private var lastModelAudioBurstStartMs: Long = 0L
+    private var lastVadSummaryLogAtMs: Long = 0L
     // True once barge-in candidate frames were already streamed live during SPEAKING
     // (auto mode), so a later local confirm must not re-send them (duplicate onset).
     private var streamedFramesDuringAssistantTurn: Boolean = false
@@ -314,6 +324,11 @@ class VoiceSessionController(
         dispatch(VoiceEvent.FlushPlaybackForAction(reason))
     }
 
+    /** Authorizes the next model turn triggered directly via WebSocket directives/user text sends. */
+    fun authorizeNextAssistantTurn() {
+        assistantTurnGate.onExplicitAuthorizedTurn()
+    }
+
     /** Instantly stops Aura's current speech locally without ending the session or cancelling a task. */
     fun localStopSpeaking(reason: String = "voice_stop_phrase") {
         dispatch(VoiceEvent.LocalStopSpeaking(reason))
@@ -412,8 +427,15 @@ class VoiceSessionController(
             is VoiceEvent.AudioRouteChanged -> {
                 lastRouteInfo = event.routeInfo
                 applyPreferredAudioDevices()
+                val isHeadset = event.routeInfo.isHeadsetConnected == true
                 // AEC is needed on loudspeaker to prevent self-echo, but can be relaxed on a headset.
-                audioRecorder?.setEchoCancellationRequired(event.routeInfo.isHeadsetConnected != true)
+                audioRecorder?.setEchoCancellationRequired(!isHeadset)
+                // Near-field headset mics disable platform NS/AGC so soft speech is not crushed.
+                audioRecorder?.setPlatformNsAgcEnabled(!isHeadset)
+                VoiceSessionLog.record(
+                    "ROUTE",
+                    "type=${event.routeInfo.routeType.name} name=${event.routeInfo.deviceName} headset=$isHeadset aecReq=${!isHeadset} nsAgc=${!isHeadset}"
+                )
                 evaluateAecBanner()
             }
             is VoiceEvent.AudioEffectsChanged -> {
@@ -471,6 +493,7 @@ class VoiceSessionController(
             is VoiceEvent.PhoneCallStateChanged -> handlePhoneCallStateChanged(event.inPhoneCall)
             is VoiceEvent.IgnoreInput -> handleIgnoreInput(event.reason, event.interrupted)
             is VoiceEvent.ResumeInterrupted -> handleResumeInterrupted(event.normalizedText, event.rawText)
+            is VoiceEvent.LocalAsrTranscript -> handleLocalAsrTranscript(event.text, event.utteranceEpoch)
         }
     }
 
@@ -501,6 +524,7 @@ class VoiceSessionController(
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
         lastModelAudioBurstStartMs = 0L
+        lastVadSummaryLogAtMs = 0L
         bargeInCapturedSpeechMs = 0L
         bargeInCooldownUntilMs = 0L
         lastUserSpeechEndedAtMs = 0L
@@ -508,6 +532,8 @@ class VoiceSessionController(
         lastPlaybackAmplitude = 0f
         launchAudioGuard.arm(clockMs())
         liveReplyGate.reset()
+        assistantTurnGate.reset()
+        duckRequestedForCurrentTurn = false
         bargeInPolicy.reset()
         bargeInPolicy.resetEchoModel()
         pendingSpeechTracker.clearRemainder()
@@ -579,13 +605,25 @@ class VoiceSessionController(
         ownerVerifiedLeaseExpiresAtMs = 0L
         lastModelAudioEnqueueMs = 0L
         lastModelAudioBurstStartMs = 0L
+        lastVadSummaryLogAtMs = 0L
         bargeInCapturedSpeechMs = 0L
         bargeInCooldownUntilMs = 0L
         lastUserSpeechEndedAtMs = 0L
         awaitingFirstAudioAfterSpeech = false
         lastPlaybackAmplitude = 0f
+        localAsrJob?.cancel()
+        localAsrJob = null
+        localAsrScope?.cancel()
+        localAsrScope = null
+        runCatching {
+            val eng = localTinyAsrEngine
+            CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { runCatching { eng.close() } }
+        }
         launchAudioGuard.reset()
         liveReplyGate.reset()
+        assistantTurnGate.reset()
+        duckRequestedForCurrentTurn = false
+        headsetRouter?.endAssistantPlayback()
         bargeInPolicy.reset()
         bargeInPolicy.resetEchoModel()
         resetSpeakerPreStream()
@@ -646,6 +684,8 @@ class VoiceSessionController(
         val wasUserSpeaking = currentState == VoiceState.USER_SPEAKING
         lastPlaybackAmplitude = 0f
         liveReplyGate.reset()
+        assistantTurnGate.onAssistantTurnEnded()
+        duckRequestedForCurrentTurn = false
         audioPlayer?.flush()
         headsetRouter?.endAssistantPlayback()
         localVadGate.forceCloseOpenTurn()
@@ -654,6 +694,7 @@ class VoiceSessionController(
         bargeInPolicy.reset()
         resetSpeakerPreStream()
         if (wasUserSpeaking && transport?.isManualActivityControl() == true) {
+            VoiceSessionLog.record("ACT", "activityEnd reason=cancel_turn_$reason")
             transport?.sendActivityEnd()
         }
         pendingSpeechTracker.clearRemainder()
@@ -689,6 +730,9 @@ class VoiceSessionController(
             return
         }
         applyPreferredAudioDevices()
+        val isHeadsetOnReady = isHeadsetRoute()
+        audioRecorder?.setEchoCancellationRequired(!isHeadsetOnReady)
+        audioRecorder?.setPlatformNsAgcEnabled(!isHeadsetOnReady)
         val started = actorScope?.let {
             val rec = audioRecorder ?: return@let false
             rec.ensureCapturing(it) || rec.start(it)
@@ -738,8 +782,13 @@ class VoiceSessionController(
             VoiceDiagnostics.logVoice('I', "phone_call_active -> pausing Voice Mode mic/playback cleanly")
             if (currentState == VoiceState.USER_SPEAKING) {
                 localVadGate.forceCloseOpenTurn()
+                if (transport?.isManualActivityControl() == true) {
+                    VoiceSessionLog.record("ACT", "activityEnd reason=phone_call_active")
+                }
                 transport?.sendActivityEnd()
             }
+            assistantTurnGate.onAssistantTurnEnded()
+            duckRequestedForCurrentTurn = false
             audioPlayer?.flush()
             headsetRouter?.endAssistantPlayback()
             audioRecorder?.stop()
@@ -813,8 +862,13 @@ class VoiceSessionController(
         if (muted) {
             if (currentState == VoiceState.USER_SPEAKING) {
                 localVadGate.forceCloseOpenTurn()
+                if (transport?.isManualActivityControl() == true) {
+                    VoiceSessionLog.record("ACT", "activityEnd reason=muted_by_user")
+                }
                 transport?.sendActivityEnd()
             }
+            assistantTurnGate.onAssistantTurnEnded()
+            duckRequestedForCurrentTurn = false
             audioPlayer?.flush()
             headsetRouter?.endAssistantPlayback()
             bargeInPolicy.reset()
@@ -838,6 +892,8 @@ class VoiceSessionController(
         if (silentStandby == enabled) return
         silentStandby = enabled
         if (enabled) {
+            assistantTurnGate.onAssistantTurnEnded()
+            duckRequestedForCurrentTurn = false
             audioPlayer?.flush()
             headsetRouter?.endAssistantPlayback()
             bargeInPolicy.reset()
@@ -973,12 +1029,16 @@ class VoiceSessionController(
         val softBoost = softSpeechBoostProvider()
         val manualControl = (transport?.isManualActivityControl() == true)
         val isHeadset = isHeadsetRoute()
-        val acoustic = if (manualControl) null else acousticFilter.analyzeFrame(
+        // Run the acoustic pre-filter in BOTH manual and non-manual paths so quiet speech gets
+        // soft gain boost and coughs/transients are identified consistently. Treat SILENCE_OR_AMBIENT
+        // as a gain/transient helper only, never as a hard gate blocking VAD-confirmed speech.
+        val acoustic = acousticFilter.analyzeFrame(
             event.pcm16k,
             softBoostEnabled = softBoost,
             headsetMic = isHeadset
         )
-        val isCough = acoustic?.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT
+        val isCough = acoustic.verdict == NonSpeechAcousticFilter.FrameVerdict.COUGH_OR_TRANSIENT
+        val frameForVad = acoustic.processedPcm
 
         // Only stream barge-in audio AFTER local speech confirmation AND owner verification.
         // Streaming raw room/speakerphone audio during assistant playback causes echo self-interrupts.
@@ -995,20 +1055,32 @@ class VoiceSessionController(
             val withinAedp = !isHeadset && (nowMs - lastModelAudioBurstStartMs) < VoiceConfig.LOUDSPEAKER_AEDP_MS
             suppressLocalBargeEval = withinAedp &&
                 currentState != VoiceState.SPEAKING_BARGE_IN_PENDING &&
-                acoustic != null && acoustic.harmonicVoicingRatio < 0.36f
+                acoustic.harmonicVoicingRatio < 0.36f
         }
 
         val vadDecision = localVadGate.processFrame(
-            pcm16kFrame = acoustic?.processedPcm ?: event.pcm16k,
-            length = (acoustic?.processedPcm ?: event.pcm16k).size,
+            pcm16kFrame = frameForVad,
+            length = frameForVad.size,
             isAssistantSpeaking = assistantTalking,
             stateLabel = currentState.name,
             extraStrictEcho = assistantTalking && !isHeadset,
             headsetMic = isHeadset
         )
 
+        if (nowMs - lastVadSummaryLogAtMs >= VoiceConfig.VAD_SAMPLE_LOG_INTERVAL_MS) {
+            lastVadSummaryLogAtMs = nowMs
+            val rmsStr = String.format(Locale.US, "%.1f", vadDecision.rmsDb)
+            val probStr = String.format(Locale.US, "%.2f", vadDecision.vadProb)
+            val thrStr = String.format(Locale.US, "%.2f", vadDecision.probThreshold)
+            val floorStr = String.format(Locale.US, "%.1f", vadDecision.noiseFloorDb)
+            val boosted = frameForVad !== event.pcm16k
+            VoiceSessionLog.record(
+                "VAD_SAMPLE",
+                "state=${currentState.name} rms=${rmsStr}dB prob=$probStr thr=$thrStr floor=${floorStr}dB speech=${vadDecision.isFrameSpeech} turn=${vadDecision.inActiveSpeechTurn} verdict=${acoustic.verdict.name} boost=$boosted headset=$isHeadset manual=$manualControl"
+            )
+        }
+
         if (assistantTalking) {
-            val frameForBarge = acoustic?.processedPcm ?: event.pcm16k
             if (nowMs < bargeInCooldownUntilMs) {
                 localVadGate.resetSpeakingCandidate()
                 return
@@ -1017,7 +1089,7 @@ class VoiceSessionController(
                 return
             }
             val adaptiveEchoFrame = if (speakerRms > 0.0) {
-                val (micRms, micZcr) = AdaptiveBargeIn.computePcm16RmsAndZcr(frameForBarge, frameForBarge.size)
+                val (micRms, micZcr) = AdaptiveBargeIn.computePcm16RmsAndZcr(frameForVad, frameForVad.size)
                 AdaptiveEchoFrame(
                     micRms = micRms,
                     micZcr = micZcr,
@@ -1028,7 +1100,7 @@ class VoiceSessionController(
             } else null
             val action = bargeInPolicy.evaluateFrameWhileSpeaking(
                 inPendingState = (currentState == VoiceState.SPEAKING_BARGE_IN_PENDING),
-                frame = frameForBarge,
+                frame = frameForVad,
                 decision = vadDecision,
                 nowMs = nowMs,
                 adaptiveEcho = adaptiveEchoFrame
@@ -1064,8 +1136,8 @@ class VoiceSessionController(
             return
         }
 
-        // Cough/transient while not talking: never stream unconfirmed noise or open a local turn.
-        if (isCough) {
+        // Cough/transient while not in an active speech turn: never stream unconfirmed noise or open a turn.
+        if (isCough && !vadDecision.inActiveSpeechTurn && vadDecision.events.none { it is VadGateEvent.SpeechEnded }) {
             if (speakerPreStreamState == SpeakerPreStreamState.VERIFYING) {
                 pendingSpeakerFrames.clear()
                 pendingSpeakerFrameCount = 0
@@ -1088,11 +1160,7 @@ class VoiceSessionController(
                 ws = ws,
                 rawFrame = event.pcm16k,
                 amplitude = event.amplitude,
-                acoustic = acoustic ?: acousticFilter.analyzeFrame(
-                    event.pcm16k,
-                    softBoostEnabled = softBoost,
-                    headsetMic = isHeadset
-                ),
+                acoustic = acoustic,
                 vadDecision = vadDecision,
                 speakerLockActive = speakerLockActive,
                 effectiveRmsDb = vadDecision.rmsDb,
@@ -1108,10 +1176,12 @@ class VoiceSessionController(
                     spokenSentenceBuf.clear()
                     uiCallbacks?.onSpokenSentenceUpdated("")
                     if (!speakerLockActive) {
+                        assistantTurnGate.onUserSpeechAccepted()
                         resetSpeakerPreStream()
                         speakerPreStreamState = SpeakerPreStreamState.ALLOWED
                         uiCallbacks?.onUserTurnStarted()
                         transitionTo(VoiceState.USER_SPEAKING, "local_vad_speech_started")
+                        VoiceSessionLog.record("ACT", "activityStart preRoll=${vadEvent.preRollFrames.size} onset=${vadEvent.onsetFrames.size} rms=${String.format(Locale.US, "%.1f", vadEvent.rmsDb)}dB prob=${String.format(Locale.US, "%.2f", vadEvent.avgProb)}")
                         ws.sendActivityStart()
                         for (pre in vadEvent.preRollFrames) ws.sendAudioChunk(pre)
                         for (on in vadEvent.onsetFrames) ws.sendAudioChunk(on)
@@ -1173,7 +1243,9 @@ class VoiceSessionController(
                                 transitionTo(VoiceState.LISTENING, "speaker_gate_rejected")
                             } else {
                                 speakerTurnRejected = false
+                                assistantTurnGate.onUserSpeechAccepted()
                                 uiCallbacks?.onUserTurnStarted()
+                                VoiceSessionLog.record("ACT", "activityStart speaker_verified_end preRoll=${preRollCopy.size} buffered=${bufferedCopy.size}")
                                 ws.sendActivityStart()
                                 for (pre in preRollCopy) ws.sendAudioChunk(pre)
                                 if (bufferedCopy.isNotEmpty()) {
@@ -1182,6 +1254,7 @@ class VoiceSessionController(
                                     ws.sendAudioChunk(vadEvent.capturedPcm)
                                 }
                                 if (ws.isManualActivityControl()) {
+                                    VoiceSessionLog.record("ACT", "activityEnd speechMs=${vadEvent.totalSpeechMs} bytes=${vadEvent.capturedPcm.size}")
                                     ws.sendActivityEnd()
                                 } else {
                                     ws.sendAudioChunk(ByteArray(VoiceConfig.FRAME_BYTES * 8))
@@ -1189,12 +1262,14 @@ class VoiceSessionController(
                                 uiCallbacks?.onAmplitudeChanged(0f)
                                 lastUserSpeechEndedAtMs = clockMs()
                                 awaitingFirstAudioAfterSpeech = true
+                                scheduleLocalTinyAsrVerify(vadEvent.capturedPcm)
                                 transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
                             }
                         }
                         else -> {
                             resetSpeakerPreStream()
                             if (ws.isManualActivityControl()) {
+                                VoiceSessionLog.record("ACT", "activityEnd speechMs=${vadEvent.totalSpeechMs} bytes=${vadEvent.capturedPcm.size}")
                                 ws.sendActivityEnd()
                             } else {
                                 // Server fallback VAD needs short silence pad to close utterance promptly
@@ -1205,6 +1280,7 @@ class VoiceSessionController(
                             uiCallbacks?.onAmplitudeChanged(0f)
                             lastUserSpeechEndedAtMs = clockMs()
                             awaitingFirstAudioAfterSpeech = true
+                            scheduleLocalTinyAsrVerify(vadEvent.capturedPcm)
                             transitionTo(VoiceState.PROCESSING, "local_vad_speech_ended")
                         }
                     }
@@ -1218,6 +1294,9 @@ class VoiceSessionController(
         val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
         liveReplyGate.interrupt(now)
         launchAudioGuard.confirmSpeech(now)
+        assistantTurnGate.onAssistantTurnEnded()
+        assistantTurnGate.onUserSpeechAccepted()
+        duckRequestedForCurrentTurn = false
         lastPlaybackAmplitude = 0f
         audioPlayer?.flush()
         headsetRouter?.endAssistantPlayback()
@@ -1244,6 +1323,7 @@ class VoiceSessionController(
         transitionTo(VoiceState.USER_SPEAKING, "class_c_barge_in_${action.reason}")
         transport?.let { ws ->
             if (ws.isManualActivityControl()) {
+                VoiceSessionLog.record("ACT", "activityStart reason=class_c_barge_in seedFrames=${seedFrames.size}")
                 ws.sendActivityStart()
             }
             for (frame in seedFrames) {
@@ -1261,6 +1341,8 @@ class VoiceSessionController(
             audioPlayer?.isPlaying() == true
         if (!wasTalking) return
         liveReplyGate.interrupt(now)
+        assistantTurnGate.onAssistantTurnEnded()
+        duckRequestedForCurrentTurn = false
         lastPlaybackAmplitude = 0f
         audioPlayer?.flush()
         headsetRouter?.endAssistantPlayback()
@@ -1302,6 +1384,8 @@ class VoiceSessionController(
             liveReplyGate.reset()
         }
         val playedMs = audioPlayer?.getTurnPlaybackDurationMs() ?: 0L
+        assistantTurnGate.onAssistantTurnEnded()
+        duckRequestedForCurrentTurn = false
         lastPlaybackAmplitude = 0f
         audioPlayer?.flush()
         headsetRouter?.endAssistantPlayback()
@@ -1343,6 +1427,14 @@ class VoiceSessionController(
             VoiceDiagnostics.logPlayback("stale_discarded", "reason=live_reply_gate")
             return
         }
+        val turnDecision = assistantTurnGate.evaluateAudioChunk(nowAudioMs)
+        if (turnDecision == AssistantTurnGate.TurnAudioDecision.SUPPRESS) {
+            duckRequestedForCurrentTurn = false
+            VoiceDiagnostics.logPlayback("suppressed_unverified", "reason=no_fresh_user_speech")
+            VoiceSessionLog.record("DUCK", "suppress_audio unverified_turn")
+            headsetRouter?.endAssistantPlayback()
+            return
+        }
         val gapSinceLastAudioMs = if (lastModelAudioEnqueueMs > 0L) nowAudioMs - lastModelAudioEnqueueMs else Long.MAX_VALUE
         lastModelAudioEnqueueMs = nowAudioMs
         if (gapSinceLastAudioMs > 250L || (
@@ -1359,6 +1451,7 @@ class VoiceSessionController(
                 VoiceDiagnostics.recordFirstAudioLatency(lastModelAudioEnqueueMs - lastUserSpeechEndedAtMs)
             }
         }
+        val shouldDuckNow = (turnDecision == AssistantTurnGate.TurnAudioDecision.ALLOW_AND_DUCK)
         if (currentState != VoiceState.SPEAKING &&
             currentState != VoiceState.NOTIFICATION_READOUT &&
             currentState != VoiceState.SPEAKING_BARGE_IN_PENDING
@@ -1367,13 +1460,20 @@ class VoiceSessionController(
             continuousPreRollRing.clear()
             continuousSilenceRunFrames = 0
             player.resetTurnProgress()
-            headsetRouter?.beginAssistantPlayback()
+            duckRequestedForCurrentTurn = shouldDuckNow
+            headsetRouter?.beginAssistantPlayback(duckMusic = shouldDuckNow)
+            VoiceSessionLog.record("DUCK", "turn_audio_start auth=${assistantTurnGate.authState.name} duck=$shouldDuckNow")
             val isNotif = currentTurnIsNotificationReadout
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
             transitionTo(
                 if (isNotif) VoiceState.NOTIFICATION_READOUT else VoiceState.SPEAKING,
                 "model_audio_started"
             )
+        } else if (shouldDuckNow && !duckRequestedForCurrentTurn) {
+            duckRequestedForCurrentTurn = true
+            headsetRouter?.beginAssistantPlayback(duckMusic = true)
+            VoiceDiagnostics.logVoice('I', "music_duck_triggered auth=${assistantTurnGate.authState.name}")
+            VoiceSessionLog.record("DUCK", "duck_promoted auth=${assistantTurnGate.authState.name}")
         }
         pendingSpeechTracker.recordEnqueuedAudioBytes(pcm24k.size)
         player.enqueueAudio(pcm24k)
@@ -1382,6 +1482,10 @@ class VoiceSessionController(
     private fun handleModelText(textChunk: String) {
         if (!sessionActive || speakerTurnRejected) return
         if (!liveReplyGate.acceptOutput(clockMs())) return
+        if (!assistantTurnGate.shouldAcceptText()) {
+            VoiceSessionLog.record("DUCK", "suppress_text unverified_turn")
+            return
+        }
         pendingSpeechTracker.appendModelTextChunk(textChunk)
         spokenSentenceBuf.append(textChunk)
         uiCallbacks?.onSpokenSentenceUpdated(spokenSentenceBuf.toString())
@@ -1406,7 +1510,7 @@ class VoiceSessionController(
     private fun handlePlaybackStateChanged(isPlaying: Boolean) {
         if (!sessionActive || silentStandby) return
         if (isPlaying) {
-            headsetRouter?.beginAssistantPlayback()
+            headsetRouter?.beginAssistantPlayback(duckMusic = duckRequestedForCurrentTurn)
         }
         if (isPlaying && currentState != VoiceState.SPEAKING &&
             currentState != VoiceState.NOTIFICATION_READOUT &&
@@ -1419,6 +1523,7 @@ class VoiceSessionController(
         } else if (!isPlaying &&
             (currentState == VoiceState.SPEAKING || currentState == VoiceState.NOTIFICATION_READOUT)
         ) {
+            duckRequestedForCurrentTurn = false
             headsetRouter?.endAssistantPlayback()
             uiCallbacks?.onAmplitudeChanged(0f)
         }
@@ -1427,6 +1532,7 @@ class VoiceSessionController(
     private fun handlePlaybackCompleted() {
         if (!sessionActive || silentStandby) return
         lastPlaybackAmplitude = 0f
+        duckRequestedForCurrentTurn = false
         headsetRouter?.endAssistantPlayback()
         finalizeCompletedAssistantTurn()
     }
@@ -1436,6 +1542,8 @@ class VoiceSessionController(
             bargeInPolicy.reset()
             audioPlayer?.restoreFullVolume()
         }
+        assistantTurnGate.onAssistantTurnEnded()
+        duckRequestedForCurrentTurn = false
         headsetRouter?.endAssistantPlayback()
         lastTurnEndedAtMs = clockMs()
         ownerVerifiedLeaseExpiresAtMs = 0L
@@ -1458,6 +1566,7 @@ class VoiceSessionController(
             pendingResumeAfterBackchannel = false
             val rem = pendingSpeechTracker.consumeRemainder()
             if (!rem.isNullOrBlank()) {
+                assistantTurnGate.onExplicitAuthorizedTurn()
                 transitionTo(VoiceState.PROCESSING, "auto_resume_after_backchannel")
                 transport?.sendExactDirective(
                     "[RESUME_INTERRUPTED_SPEECH] Continue naturally from where you paused: $rem",
@@ -1477,6 +1586,19 @@ class VoiceSessionController(
         userInteractionEpoch++
         purgeStaleQueuedOutput()
         VoiceDiagnostics.logTranscript("IN", normalizedText)
+        val prevAuth = assistantTurnGate.authState
+        val freshTranscript = rawText.ifBlank { normalizedText }
+        assistantTurnGate.onUserTranscript(freshTranscript)
+        if (prevAuth != AssistantTurnGate.TurnAuthState.VERIFIED &&
+            assistantTurnGate.authState == AssistantTurnGate.TurnAuthState.VERIFIED &&
+            !duckRequestedForCurrentTurn &&
+            (currentState == VoiceState.SPEAKING || currentState == VoiceState.NOTIFICATION_READOUT)
+        ) {
+            duckRequestedForCurrentTurn = true
+            headsetRouter?.beginAssistantPlayback(duckMusic = true)
+            VoiceDiagnostics.logVoice('I', "music_duck_promoted_on_transcript")
+            VoiceSessionLog.record("DUCK", "duck_promoted_verified_transcript")
+        }
         val lower = normalizedText.lowercase(Locale.ROOT).trim()
 
         if (bargeInTurnAwaitingTranscript) {
@@ -1494,6 +1616,55 @@ class VoiceSessionController(
             if (cls == BargeInClass.BACKCHANNEL && pendingSpeechTracker.hasUnspokenRemainder()) {
                 pendingResumeAfterBackchannel = true
                 VoiceDiagnostics.logBargeIn("rejected", "BACKCHANNEL", "phrase=$lower speechMs=$speechDurationMs")
+            }
+        }
+    }
+
+    private fun scheduleLocalTinyAsrVerify(capturedPcm: ByteArray) {
+        if (!sessionActive || capturedPcm.isEmpty()) return
+        val enabled = runCatching { JarvisPreferences.tinyAsrOfflineEnabled.value }.getOrDefault(false)
+        if (!enabled) return
+        if (!com.example.gemini.data.asr.tinyasr.TinyAsrNative.isAvailable) return
+        val paths = com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.modelPaths() ?: return
+        val epoch = ++lastAcceptedUtteranceEpoch
+        val pcmCopy = capturedPcm.copyOf()
+        val scope = localAsrScope ?: CoroutineScope(SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).also {
+            localAsrScope = it
+        }
+        localAsrJob?.cancel()
+        localAsrJob = scope.launch {
+            runCatching {
+                if (!localTinyAsrEngine.isLoaded) {
+                    val loaded = localTinyAsrEngine.loadModels(paths.first, paths.second, threads = 2)
+                    if (!loaded) return@runCatching
+                }
+                val text = localTinyAsrEngine.transcribePcm16k(pcmCopy, lang = "hi").trim()
+                if (text.isNotBlank()) {
+                    dispatch(VoiceEvent.LocalAsrTranscript(text, epoch))
+                }
+            }
+        }
+    }
+
+    private fun handleLocalAsrTranscript(localText: String, utteranceEpoch: Long) {
+        if (!sessionActive || silentStandby || localText.isBlank()) return
+        if (utteranceEpoch != lastAcceptedUtteranceEpoch) return
+        VoiceSessionLog.record("TINYASR_IN", localText.take(220))
+        VoiceDiagnostics.logVoice('I', "tinyasr_in text=\"${localText.take(120)}\"")
+        // Only act as a truth aid when the current turn still lacks a fresh transcript;
+        // never override an already-rejected background turn.
+        if (speakerTurnRejected) return
+        if (assistantTurnGate.authState == AssistantTurnGate.TurnAuthState.UNCERTAIN ||
+            assistantTurnGate.authState == AssistantTurnGate.TurnAuthState.UNVERIFIED
+        ) {
+            assistantTurnGate.onUserTranscript(localText)
+            if (assistantTurnGate.authState == AssistantTurnGate.TurnAuthState.VERIFIED &&
+                !duckRequestedForCurrentTurn &&
+                (currentState == VoiceState.SPEAKING || currentState == VoiceState.NOTIFICATION_READOUT)
+            ) {
+                duckRequestedForCurrentTurn = true
+                headsetRouter?.beginAssistantPlayback(duckMusic = true)
+                VoiceSessionLog.record("DUCK", "duck_promoted_tinyasr_transcript")
             }
         }
     }
@@ -1518,6 +1689,7 @@ class VoiceSessionController(
             if (!rem.isNullOrBlank()) {
                 Log.i(TAG, "aage_bolo -> resuming interrupted answer from same point")
                 VoiceDiagnostics.logActionEvent("resume_interrupted", "resume", "remainder=${rem.length}")
+                assistantTurnGate.onExplicitAuthorizedTurn()
                 transitionTo(VoiceState.PROCESSING, "resume_interrupted_aage_bolo")
                 transport?.sendExactDirective(
                     "[RESUME_INTERRUPTED_SPEECH] User said continue/aage bolo. Continue naturally from exactly where you stopped: $rem",
@@ -1537,6 +1709,7 @@ class VoiceSessionController(
             } else ""
             Log.i(TAG, "ignore_input interrupted=true reason=$reason -> resume interrupted answer (remainder=${rem.length})")
             VoiceDiagnostics.logActionEvent("ignore_input", "resume_interrupted", "reason=$reason remainder=${rem.length}")
+            assistantTurnGate.onExplicitAuthorizedTurn()
             transitionTo(VoiceState.PROCESSING, "ignore_input_resume")
             val directive = if (rem.isNotBlank()) {
                 "[IGNORE_INPUT] reason=$reason. Ignore that background turn completely and continue finishing your interrupted answer naturally from here: $rem"
@@ -1630,6 +1803,7 @@ class VoiceSessionController(
             val nextDir = directiveQueue.removeFirst()
             currentTurnIsNotificationReadout = false
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = nextDir.isInformational)
+            assistantTurnGate.onExplicitAuthorizedTurn()
             transitionTo(VoiceState.PROCESSING, "dispatch_serialized_directive")
             ws.sendExactDirective(nextDir.prompt, turnComplete = nextDir.turnComplete)
             return
@@ -1646,6 +1820,7 @@ class VoiceSessionController(
             VoiceDiagnostics.logNotificationEvent("spoken", "id=${nextNotif.id} label=${nextNotif.summaryLabel}")
             currentTurnIsNotificationReadout = true
             pendingSpeechTracker.startNewTurn(isInformationalOrNotification = true)
+            assistantTurnGate.onExplicitAuthorizedTurn()
             transitionTo(VoiceState.NOTIFICATION_READOUT, "dispatch_notification_${nextNotif.id}")
             ws.sendExactDirective(nextNotif.promptForModel, turnComplete = true)
         }
@@ -1777,6 +1952,7 @@ class VoiceSessionController(
             if (!continuousStreamedAnySpeech) {
                 speakerTurnRejected = false
                 bargeInTurnAwaitingTranscript = false
+                assistantTurnGate.onUserSpeechAccepted()
                 spokenSentenceBuf.clear()
                 uiCallbacks?.onSpokenSentenceUpdated("")
                 uiCallbacks?.onUserTurnStarted()
@@ -1864,9 +2040,11 @@ class VoiceSessionController(
             )
             if (dec.allowed) {
                 speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                assistantTurnGate.onUserSpeechAccepted()
                 uiCallbacks?.onUserTurnStarted()
                 transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified")
                 uiCallbacks?.onAmplitudeChanged(amplitude)
+                VoiceSessionLog.record("ACT", "activityStart reason=speaker_verified_stage1 preRoll=${pendingSpeakerPreRoll.size} buffered=${pendingSpeakerFrames.size}")
                 ws.sendActivityStart()
                 for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
                 for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
@@ -1912,9 +2090,11 @@ class VoiceSessionController(
             )
             if (dec.allowed) {
                 speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+                assistantTurnGate.onUserSpeechAccepted()
                 uiCallbacks?.onUserTurnStarted()
                 transitionTo(VoiceState.USER_SPEAKING, "local_vad_speaker_verified_stage2")
                 uiCallbacks?.onAmplitudeChanged(amplitude)
+                VoiceSessionLog.record("ACT", "activityStart reason=speaker_verified_stage2 preRoll=${pendingSpeakerPreRoll.size} buffered=${pendingSpeakerFrames.size}")
                 ws.sendActivityStart()
                 for (pre in pendingSpeakerPreRoll) ws.sendAudioChunk(pre)
                 for (buf in pendingSpeakerFrames) ws.sendAudioChunk(buf)
@@ -1944,6 +2124,7 @@ class VoiceSessionController(
         continuousTurnRejected = false
         speakerTurnRejected = false
         speakerPreStreamState = SpeakerPreStreamState.ALLOWED
+        assistantTurnGate.onUserSpeechAccepted()
         ownerStage1Tried = false
         spokenSentenceBuf.clear()
         uiCallbacks?.onSpokenSentenceUpdated("")
@@ -1997,6 +2178,9 @@ class VoiceSessionController(
             }
             VoiceState.USER_SPEAKING -> {
                 localVadGate.forceCloseOpenTurn()
+                if (transport?.isManualActivityControl() == true) {
+                    VoiceSessionLog.record("ACT", "activityEnd reason=user_speaking_timeout")
+                }
                 transport?.sendActivityEnd()
                 transitionTo(VoiceState.PROCESSING, "user_speaking_timeout")
             }

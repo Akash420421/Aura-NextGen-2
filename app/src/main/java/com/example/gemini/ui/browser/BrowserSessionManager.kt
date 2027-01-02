@@ -726,6 +726,78 @@ class BrowserSessionManager private constructor() {
         }
     }
 
+    @Volatile
+    private var desiredPlaybackDuckRatio: Float = 1f
+
+    private fun buildDuckApplyJs(ratio: Float): String {
+        val r = ratio.coerceIn(0f, 1f)
+        return """
+            (function(){
+              try {
+                if (typeof window.__auraApplyDuck !== 'function') {
+                  window.__auraDuckState = { ratio: 1, orig: new WeakMap(), timer: null };
+                  window.__auraApplyDuck = function(nextRatio){
+                    try {
+                      var st = window.__auraDuckState || (window.__auraDuckState = { ratio: 1, orig: new WeakMap(), timer: null });
+                      var r = Math.max(0, Math.min(1, Number(nextRatio)));
+                      if (!isFinite(r)) r = 1;
+                      st.ratio = r;
+                      function applyAll(){
+                        try {
+                          var els = document.querySelectorAll('video,audio');
+                          for (var i = 0; i < els.length; i++) {
+                            var el = els[i];
+                            if (!el) continue;
+                            if (!st.orig.has(el)) {
+                              var cur = Number(el.volume);
+                              st.orig.set(el, isFinite(cur) ? cur : 1);
+                            }
+                            var base = st.orig.get(el);
+                            var target = Math.max(0, Math.min(1, base * st.ratio));
+                            if (Math.abs(el.volume - target) > 0.005) {
+                              el.volume = target;
+                            }
+                          }
+                        } catch(e) {}
+                      }
+                      applyAll();
+                      if (r < 0.999) {
+                        if (!st.timer) {
+                          st.timer = setInterval(applyAll, 400);
+                        }
+                      } else {
+                        if (st.timer) {
+                          clearInterval(st.timer);
+                          st.timer = null;
+                        }
+                        st.orig = new WeakMap();
+                      }
+                    } catch(e) {}
+                  };
+                }
+                window.__auraApplyDuck($r);
+              } catch(e) {}
+            })();
+        """.trimIndent()
+    }
+
+    /**
+     * Ducks/restores all in-built browser HTML5 `video,audio` elements without lowering global
+     * `STREAM_MUSIC`, keeping Aura's AI voice loud while browser music plays quietly underneath.
+     */
+    fun setPlaybackDuckRatio(ratio: Float) {
+        val clamped = ratio.coerceIn(0f, 1f)
+        desiredPlaybackDuckRatio = clamped
+        val js = buildDuckApplyJs(clamped)
+        mainHandler.post {
+            runCatching {
+                tabs.toList().mapNotNull { it.webView }.forEach { wv ->
+                    runCatching { wv.evaluateJavascript(js, null) }
+                }
+            }
+        }
+    }
+
     private fun injectBackgroundMediaBridge(view: WebView?, url: String?) {
         if (view == null || url.isNullOrBlank() || BrowserIdentity.isGoogleSignInUrl(url)) return
         val js = """
@@ -870,6 +942,7 @@ class BrowserSessionManager private constructor() {
             })();
         """.trimIndent()
         runCatching { view.evaluateJavascript(js, null) }
+        runCatching { view.evaluateJavascript(buildDuckApplyJs(desiredPlaybackDuckRatio), null) }
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -1832,9 +1905,7 @@ class BrowserSessionManager private constructor() {
                         injectDesktopSpoofing(view, url)
                     }
                     injectBackgroundMediaBridge(view, url)
-                    if (url != null && (url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true))) {
-                        injectYouTubeAutoAdSkip(view)
-                    }
+                    syncBrowserAutoSkipScripts(view, url)
                     setAutomationInput(tab, tab.aiBusy)
                 }
 
@@ -1845,9 +1916,7 @@ class BrowserSessionManager private constructor() {
                     }
                     injectBackgroundMediaBridge(view, url)
                     view?.evaluateJavascript("if(window.__auraScanMedia)window.__auraScanMedia();", null)
-                    if (url != null && (url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true))) {
-                        injectYouTubeAutoAdSkip(view)
-                    }
+                    syncBrowserAutoSkipScripts(view, url)
                 }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
@@ -1888,9 +1957,7 @@ class BrowserSessionManager private constructor() {
                     }
                     setAutomationInput(tab, tab.aiBusy)
                     if (tab.agentInputLock) view?.evaluateJavascript(BrowserAutomationScripts.agentInputLock(true, tab.agentZoomPinned), null)
-                    if (url != null && (url.contains("youtube.com", ignoreCase = true) || url.contains("youtu.be", ignoreCase = true))) {
-                        injectYouTubeAutoAdSkip(view)
-                    }
+                    syncBrowserAutoSkipScripts(view, url)
                     view?.postDelayed({
                         tab.capturePreview()
                     }, 400)
@@ -2374,43 +2441,266 @@ class BrowserSessionManager private constructor() {
         }
     }
 
+    private fun isYouTubeHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { android.net.Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host == "youtube.com" || host.endsWith(".youtube.com") || host == "youtu.be" || host.endsWith(".youtu.be")
+    }
+
+    private fun isInstagramHost(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val host = runCatching { android.net.Uri.parse(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return host == "instagram.com" || host.endsWith(".instagram.com")
+    }
+
+    private fun syncBrowserAutoSkipScripts(view: WebView?, url: String?) {
+        if (view == null) return
+        if (isYouTubeHost(url)) {
+            val ytEnabled = com.example.gemini.data.jarvis.JarvisPreferences.autoSkipYouTubeAds.value
+            if (ytEnabled) {
+                injectYouTubeAutoAdSkip(view)
+            } else {
+                view.evaluateJavascript("window.__auraYtAdSkipEnabled = false;", null)
+            }
+        }
+        if (isInstagramHost(url)) {
+            val igEnabled = com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.value
+            if (igEnabled) {
+                injectInstagramAutoSkip(view)
+            } else {
+                view.evaluateJavascript("window.__auraIgAdSkipEnabled = false;", null)
+            }
+        }
+    }
+
     private fun injectYouTubeAutoAdSkip(view: WebView?) {
         val script = """
             (function(){
+              window.__auraYtAdSkipEnabled = true;
               if (window.__auraYtAdSkipInstalled) return;
               window.__auraYtAdSkipInstalled = true;
-              function isVisible(el){
+              window.__auraYtAdSkipCount = window.__auraYtAdSkipCount || 0;
+              var clickedButtons = (typeof WeakSet !== 'undefined') ? new WeakSet() : null;
+              var lastClickAt = 0;
+
+              function isVisibleAndEnabled(el){
                 if (!el) return false;
                 try {
+                  if (el.disabled) return false;
+                  var ariaDis = (el.getAttribute && el.getAttribute('aria-disabled') || '').toLowerCase();
+                  if (ariaDis === 'true') return false;
                   var r = el.getBoundingClientRect();
                   var st = window.getComputedStyle(el);
-                  return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none';
+                  return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.05;
                 } catch(e) { return el.offsetParent !== null; }
               }
-              function findSkipBtn(player){
-                var sel = '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, [aria-label*="Skip ad" i], [aria-label*="Skip ads" i], .ytm-ad-skip-button';
-                var btn = player.querySelector(sel);
-                if (btn && isVisible(btn)) return btn;
-                var btns = player.querySelectorAll('button');
+
+              function findSkipBtn(scope){
+                var sel = '.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button-container button, .ytm-ad-skip-button, [aria-label*="Skip ad" i], [aria-label*="Skip ads" i]';
+                var candidates = scope.querySelectorAll(sel);
+                for (var j = 0; j < candidates.length; j++) {
+                  var c = candidates[j];
+                  if (isVisibleAndEnabled(c)) return c;
+                }
+                var btns = scope.querySelectorAll('button');
                 for (var i = 0; i < btns.length; i++) {
                   var b = btns[i];
-                  if (!isVisible(b)) continue;
+                  if (!isVisibleAndEnabled(b)) continue;
                   var txt = (b.innerText || b.textContent || '').trim().toLowerCase();
                   if (txt === 'skip' || txt === 'skip ad' || txt === 'skip ads') return b;
                 }
                 return null;
               }
-              function trySkip(){
+
+              function isAdShowing(){
                 try {
                   var player = document.querySelector('#movie_player, .html5-video-player, ytm-player');
-                  if (!player) return;
-                  var btn = findSkipBtn(player);
-                  // Only click YouTube's real Skip Ad button; NEVER force-seek ad videos
-                  // (seeking v.currentTime triggers "Something went wrong" on Desktop YouTube).
-                  if (btn) { btn.click(); }
+                  return !!(player && (player.classList.contains('ad-showing') || player.classList.contains('ad-interrupting')));
+                } catch(e) { return false; }
+              }
+
+              function trySkip(){
+                try {
+                  if (!window.__auraYtAdSkipEnabled) return;
+                  var now = Date.now();
+                  if (now - lastClickAt < 700) return;
+                  var player = document.querySelector('#movie_player, .html5-video-player, ytm-player');
+                  var btn = (player ? findSkipBtn(player) : null) || findSkipBtn(document);
+                  if (!btn) return;
+                  if (clickedButtons && clickedButtons.has(btn)) return;
+                  // Only click YouTube's real Skip Ad button; NEVER force-seek or change playbackRate.
+                  if (clickedButtons) clickedButtons.add(btn);
+                  lastClickAt = now;
+                  btn.click();
+                  setTimeout(function(){
+                    try {
+                      var stillBtn = (player ? findSkipBtn(player) : null) || findSkipBtn(document);
+                      if (!stillBtn || !isAdShowing()) {
+                        window.__auraYtAdSkipCount = (window.__auraYtAdSkipCount || 0) + 1;
+                      }
+                    } catch(e) {}
+                  }, 700);
                 } catch(e) {}
               }
-              setInterval(trySkip, 600);
+
+              try {
+                var target = document.querySelector('#movie_player, .html5-video-player, ytm-player') || document.body || document.documentElement;
+                if (target && typeof MutationObserver !== 'undefined') {
+                  var mo = new MutationObserver(function(){ trySkip(); });
+                  mo.observe(target, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style', 'disabled', 'aria-disabled'] });
+                }
+              } catch(e) {}
+              setInterval(trySkip, 550);
+              trySkip();
+            })();
+        """.trimIndent()
+        view?.evaluateJavascript(script, null)
+    }
+
+    private fun injectInstagramAutoSkip(view: WebView?) {
+        val script = """
+            (function(){
+              window.__auraIgAdSkipEnabled = true;
+              if (window.__auraIgAdSkipInstalled) return;
+              window.__auraIgAdSkipInstalled = true;
+              window.__auraIgAdSkipCount = window.__auraIgAdSkipCount || 0;
+              var lastSkipAt = 0;
+              var lastReelKey = '';
+
+              var EXACT_BADGES = {
+                'sponsored': true,
+                'sponsored ad': true,
+                'paid partnership': true,
+                'ad': true,
+                '\u092a\u094d\u0930\u093e\u092f\u094b\u091c\u093f\u0924': true,
+                '\u0935\u093f\u091c\u094d\u091e\u093e\u092a\u0928': true
+              };
+
+              function isVisible(el){
+                if (!el) return false;
+                try {
+                  var r = el.getBoundingClientRect();
+                  var st = window.getComputedStyle(el);
+                  return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' && parseFloat(st.opacity || '1') > 0.05;
+                } catch(e) { return false; }
+              }
+
+              function normalizeBadge(raw){
+                return (raw || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+              }
+
+              function isExcludedContext(el){
+                try {
+                  if (el.closest('form, textarea, [contenteditable="true"], [role="textbox"], [data-testid*="comment" i]')) return true;
+                } catch(e) {}
+                return false;
+              }
+
+              function findSponsoredBadge(root){
+                var els = root.querySelectorAll('span, div, a, header span, header div');
+                for (var i = 0; i < els.length; i++) {
+                  var el = els[i];
+                  if (el.children && el.children.length > 2) continue;
+                  if (!isVisible(el) || isExcludedContext(el)) continue;
+                  var r = el.getBoundingClientRect();
+                  if (r.top < -20 || r.top > window.innerHeight + 40) continue;
+                  var txt = normalizeBadge(el.innerText || el.textContent);
+                  var lbl = normalizeBadge(el.getAttribute && el.getAttribute('aria-label'));
+                  if ((txt && txt.length <= 28 && EXACT_BADGES[txt]) || (lbl && lbl.length <= 28 && EXACT_BADGES[lbl])) {
+                    return el;
+                  }
+                }
+                return null;
+              }
+
+              function getActiveVideoSignature(){
+                try {
+                  var vids = document.querySelectorAll('video');
+                  for (var i = 0; i < vids.length; i++) {
+                    var v = vids[i];
+                    var r = v.getBoundingClientRect();
+                    if (r.width > 120 && r.height > 120 && r.bottom > 100 && r.top < window.innerHeight - 100) {
+                      return (v.currentSrc || v.src || '') + '|' + location.href;
+                    }
+                  }
+                } catch(e) {}
+                return location.href;
+              }
+
+              function trySkip(){
+                try {
+                  if (!window.__auraIgAdSkipEnabled) return;
+                  var now = Date.now();
+                  var path = (location.pathname || '').toLowerCase();
+                  var isReels = path.indexOf('/reels') === 0 || path.indexOf('/reel/') === 0;
+
+                  if (isReels) {
+                    if (now - lastSkipAt < 1000) return;
+                    var badge = findSponsoredBadge(document);
+                    if (!badge) return;
+                    var key = getActiveVideoSignature();
+                    if (key && key === lastReelKey) return;
+                    lastReelKey = key;
+                    lastSkipAt = now;
+                    var nextBtn = document.querySelector('button[aria-label*="Next" i], [aria-label*="Next reel" i]');
+                    if (nextBtn && isVisible(nextBtn) && !nextBtn.disabled) {
+                      nextBtn.click();
+                    } else {
+                      var opts = { key: 'ArrowDown', code: 'ArrowDown', keyCode: 40, which: 40, bubbles: true, cancelable: true };
+                      document.dispatchEvent(new KeyboardEvent('keydown', opts));
+                      document.dispatchEvent(new KeyboardEvent('keyup', opts));
+                      window.dispatchEvent(new KeyboardEvent('keydown', opts));
+                      window.dispatchEvent(new KeyboardEvent('keyup', opts));
+                    }
+                    setTimeout(function(){
+                      try {
+                        var afterKey = getActiveVideoSignature();
+                        if (afterKey !== key) {
+                          window.__auraIgAdSkipCount = (window.__auraIgAdSkipCount || 0) + 1;
+                        }
+                      } catch(e) {}
+                    }, 650);
+                    return;
+                  }
+
+                  // Feed posts
+                  if (now - lastSkipAt < 900) return;
+                  var articles = document.querySelectorAll('article');
+                  for (var a = 0; a < articles.length; a++) {
+                    var art = articles[a];
+                    if (art.dataset && art.dataset.auraIgSkipped === '1') continue;
+                    var rect = art.getBoundingClientRect();
+                    if (rect.height < 200 || rect.bottom <= 80 || rect.top >= window.innerHeight * 0.85) continue;
+                    var fBadge = findSponsoredBadge(art);
+                    if (!fBadge) continue;
+                    if (art.dataset) art.dataset.auraIgSkipped = '1';
+                    var prevTop = rect.top;
+                    lastSkipAt = now;
+                    window.scrollBy({ top: Math.max(rect.height + 24, 300), behavior: 'auto' });
+                    setTimeout((function(node, beforeTop){
+                      return function(){
+                        try {
+                          var afterRect = node.getBoundingClientRect();
+                          if (afterRect.top < beforeTop - 80) {
+                            window.__auraIgAdSkipCount = (window.__auraIgAdSkipCount || 0) + 1;
+                          }
+                        } catch(e) {}
+                      };
+                    })(art, prevTop), 350);
+                    return;
+                  }
+                } catch(e) {}
+              }
+
+              try {
+                var target = document.body || document.documentElement;
+                if (target && typeof MutationObserver !== 'undefined') {
+                  var mo = new MutationObserver(function(){ trySkip(); });
+                  mo.observe(target, { childList: true, subtree: true });
+                }
+              } catch(e) {}
+              setInterval(trySkip, 800);
+              trySkip();
             })();
         """.trimIndent()
         view?.evaluateJavascript(script, null)

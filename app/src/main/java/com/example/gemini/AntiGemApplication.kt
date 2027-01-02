@@ -134,6 +134,8 @@ class AntiGemApplication : Application(), coil.ImageLoaderFactory, androidx.work
             .onFailure { CrashLogger.recordNonFatal(this, "VoiceFeatureFlags.init", it) }
         runCatching { com.example.gemini.data.live.VoskModelManager.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "VoskModelManager.init", it) }
+        runCatching { com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.init(this) }
+            .onFailure { CrashLogger.recordNonFatal(this, "TinyAsrModelManager.init", it) }
         runCatching { com.example.gemini.data.memory.AuraMemoryV2.init(this) }
             .onFailure { CrashLogger.recordNonFatal(this, "AuraMemoryV2.init", it) }
         runCatching { com.example.gemini.data.memory.AgentMemory.init(this) }

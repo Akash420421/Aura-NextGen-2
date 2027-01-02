@@ -210,10 +210,10 @@ class LocalVadGateTest {
             noiseFilterStrength = VoiceConfig.NoiseFilterStrength.STRONG
         }
 
-        // 13 frames = 260ms (>= 250ms NORMAL hold, < 310ms STRONG hold)
+        // 8 frames = 160ms (>= 140ms NORMAL hold, < 200ms STRONG hold)
         var normalStarted = false
         var strongStarted = false
-        repeat(13) { idx ->
+        repeat(8) { idx ->
             val f = speechFormantFrame(frameIdx = idx)
             if (normalGate.processFrame(f, isAssistantSpeaking = false).events.any { it is VadGateEvent.SpeechStarted }) {
                 normalStarted = true
@@ -234,13 +234,13 @@ class LocalVadGateTest {
             sensitivityLevel = 0.72f
         }
         val started = mutableListOf<VadGateEvent.SpeechStarted>()
-        // 6 speech frames -> 1 brief dip -> 7 speech frames (260ms >= 250ms MIN_SPEECH_MS_TO_START_TURN)
-        repeat(6) { idx ->
+        // 4 speech frames -> 1 brief dip -> 4 speech frames (160ms >= 140ms MIN_SPEECH_MS_TO_START_TURN)
+        repeat(4) { idx ->
             started.addAll(gate.processFrame(speechFormantFrame(frameIdx = idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         started.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
-        repeat(7) { idx ->
-            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 7 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
+        repeat(4) { idx ->
+            started.addAll(gate.processFrame(speechFormantFrame(frameIdx = 5 + idx, amp = 0.08f), isAssistantSpeaking = false).events.filterIsInstance<VadGateEvent.SpeechStarted>())
         }
         assertEquals(1, started.size)
     }
@@ -336,6 +336,45 @@ class LocalVadGateTest {
             events.any { it is VadGateEvent.SpeechEnded }
         )
         assertFalse("Turn should already be closed on the max-duration frame", lastDecision?.inActiveSpeechTurn == true)
+    }
+
+    @Test
+    fun `quiet speech around -40 to -30 dBFS opens and closes turn cleanly even with raised noise floor`() {
+        VoiceDiagnostics.debugEnabled = false
+        var now = 20_000L
+        val gate = LocalVadGate(clockMs = { now })
+
+        // Raise ambient floor using steady loud fan noise (~ -34 dBFS)
+        repeat(60) { idx ->
+            now += VoiceConfig.FRAME_DURATION_MS
+            gate.processFrame(steadyFanNoiseFrame(amp = 0.04f, seed = idx), isAssistantSpeaking = false)
+        }
+        val raisedFloor = gate.noiseFloorDb
+        assertTrue("Expected raised floor > -45 dB, was $raisedFloor", raisedFloor > -45f)
+
+        // Quiet speech at ~ -39 dBFS (amp = 0.025f) must still open a turn and not raise the floor
+        val events = mutableListOf<VadGateEvent>()
+        repeat(20) { idx ->
+            now += VoiceConfig.FRAME_DURATION_MS
+            events.addAll(
+                gate.processFrame(
+                    speechFormantFrame(frameIdx = idx, amp = 0.025f),
+                    isAssistantSpeaking = false
+                ).events
+            )
+        }
+        val floorAfterSpeech = gate.noiseFloorDb
+        assertTrue("Quiet speech ~ -39 dBFS should open turn despite raised floor ($raisedFloor dB)", events.any { it is VadGateEvent.SpeechStarted })
+        assertTrue("Genuine speech must not raise noise floor (before=$raisedFloor after=$floorAfterSpeech)", floorAfterSpeech <= raisedFloor + 0.01f)
+
+        // Trailing silence closes turn cleanly and includes pre-roll + onset + speech
+        repeat(45) {
+            now += VoiceConfig.FRAME_DURATION_MS
+            events.addAll(gate.processFrame(silenceFrame(), isAssistantSpeaking = false).events)
+        }
+        val ended = events.filterIsInstance<VadGateEvent.SpeechEnded>().singleOrNull()
+        assertTrue("Expected SpeechEnded after silence tail", ended != null)
+        assertTrue("Captured PCM must include pre-roll + speech", ended!!.capturedPcm.size > VoiceConfig.FRAME_BYTES * VoiceConfig.PRE_ROLL_FRAMES)
     }
 
     @Test

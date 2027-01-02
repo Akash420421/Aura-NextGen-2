@@ -205,6 +205,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
         }
         if (announceToSocket && isLive() && (changed || source == "voice_command_immediate")) {
+            sessionController.authorizeNextAssistantTurn()
             webSocket?.sendExactDirectiveUpdate(buildVoiceBridgeModeDirective(normalizedMode, agentLabel), turnComplete = true)
         }
     }
@@ -554,6 +555,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (update.isCorrection) {
             VoiceDiagnostics.incCounter("anchor_corrections")
             VoiceDiagnostics.logActionEvent("anchor", "correction", "len=${update.anchor.length}")
+            sessionController.authorizeNextAssistantTurn()
             webSocket?.sendExactDirectiveUpdate(
                 taskAnchorPolicy.buildCorrectionDirective(update.anchor),
                 turnComplete = false
@@ -665,6 +667,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             _lastTranscript.value = cleanTrailing
             ChatContextBridge.recordVoiceUserTurn(cleanTrailing)
             setPhase(Phase.THINKING, "Thinking...")
+            sessionController.authorizeNextAssistantTurn()
             webSocket?.sendUserTextTurn(cleanTrailing, turnComplete = true)
         }
     }
@@ -850,6 +853,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     is ActionResult.Success -> {
                         if (res.data["deduped"] != true) {
                             ChatContextBridge.recordToolExecution(parsed.action, res.message)
+                            sessionController.authorizeNextAssistantTurn()
                             webSocket?.sendExactDirectiveUpdate(
                                 "[SYSTEM_ACTION_CONFIRMED] ACTION ALREADY EXECUTED LOCALLY via fast-path: ${res.message}. Confirm very briefly; do NOT call set_volume or scroll_screen again for this request.",
                                 turnComplete = false
@@ -1690,13 +1694,22 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 return tool("search_in_chrome", JSONObject().put("query", q), "Search kar diya.")
             }
         }
-        val ytPlay = Regex("""(?i)(?:youtube\s+(?:par|pe|me|mein)\s+)?(.+?)\s+(?:song\s+|video\s+)?(?:play\s+karo|play\s+kar\s+do|chalao|chala\s+do|bajao)$""").matchEntire(normalized)
+        val ytPlay = Regex("""(?i)(?:(?:in[-\s]?built\s+browser|inbuilt\s+browser|browser|youtube)\s+(?:par|pe|me|mein)\s+)?(.+?)\s+(?:song\s+|video\s+|gana\s+|gaana\s+)?(?:play\s+karo|play\s+kar\s+do|chalao|chala\s+do|bajao|baja\s+do)$""").matchEntire(normalized)
         if (ytPlay != null && !lower.contains("whatsapp")) {
-            val q = ytPlay.groupValues[1].trim()
-                .replace(Regex("""(?i)\b(youtube|par|pe|me|mein|please|zara)\b"""), " ").replace(Regex("""\s+"""), " ").trim()
-            if (q.isNotBlank()) {
-                return tool("search_and_play_youtube", JSONObject().put("query", q), "YouTube par $q play kar raha hoon.")
+            val cleaned = com.example.gemini.data.automation.YouTubeSearchHelper.cleanQuery(ytPlay.groupValues[1])
+            val wantsNative = YouTubeController.wantsNativeYouTubeApp(normalized)
+            val routeArgs = JSONObject()
+                .put("query", cleaned)
+                .put("target", if (wantsNative) "youtube_app" else "in_built_browser")
+                .put("in_built_browser", !wantsNative)
+            val spoken = if (cleaned.isNotBlank()) {
+                if (wantsNative) "YouTube app par $cleaned play kar raha hoon."
+                else "In-built browser mein $cleaned play kar raha hoon."
+            } else {
+                if (wantsNative) "YouTube app par gaana play kar raha hoon."
+                else "In-built browser mein gaana play kar raha hoon."
             }
+            return tool("search_and_play_youtube", routeArgs, spoken)
         }
 
         // Call contact
@@ -1856,6 +1869,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             JarvisSoundEffects.playWakeSound()
         }
         setPhase(Phase.LISTENING, "Listening...")
+        sessionController.authorizeNextAssistantTurn()
         webSocket?.sendExactDirectiveUpdate(
             "[STANDBY_RESUME_MODE] Wake/unmute phrase detected ($reason). Resume normal listening and respond to the user now.",
             turnComplete = false
@@ -2079,20 +2093,34 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     private val paymentGuardScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var paymentResumeJob: Job? = null
 
-    private val PAYMENT_APP_KEYWORDS = listOf(
-        "paisa", "paytm", "phonepe", "nbu.paisa", "tez", "bhim", "cred", "mobikwik",
-        "freecharge", "amazonpay", "slice", "jupiter", "fi.money", "yono", "hdfc",
-        "icici", "csam.icici", "sbi", "axis", "kotak", "pnb", "bobworld", "canara",
-        "indusind", "unionbank", "idfc", "gpay", "paypal", "razorpay", "bharatpe", "upi"
-    )
-
-    fun isPaymentOrBankingPackage(pkg: String?): Boolean {
-        val clean = pkg?.trim()?.lowercase(Locale.ROOT).orEmpty()
-        if (clean.isEmpty()) return false
-        return PAYMENT_APP_KEYWORDS.any { clean.contains(it) }
-    }
+    fun isPaymentOrBankingPackage(pkg: String?): Boolean =
+        com.example.gemini.data.payment.PaymentAppPolicy.isProtectedPaymentPackage(pkg, appContext?.packageName)
 
     fun isPausedForPaymentApp(): Boolean = pausedByPaymentApp
+
+    /**
+     * External hook invoked by [com.example.gemini.data.payment.PaymentAppGuard] when a protected
+     * payment/banking app becomes foreground. Reuses the existing payment standby logic cleanly
+     * without duplicating alerts.
+     */
+    fun onPaymentGuardEntered(context: Context, pkg: String?) {
+        appContext = context.applicationContext
+        enterPaymentStandby(pkg)
+    }
+
+    /**
+     * External hook invoked by [com.example.gemini.data.payment.PaymentAppGuard] after leaving
+     * the payment app and restoring Accessibility. Coordinates `pausedByPaymentApp` and
+     * `pausedByA11yDrop` so Voice Mode resumes exactly once.
+     */
+    fun onPaymentGuardExited() {
+        pausedByA11yDrop = false
+        if (pausedByPaymentApp) {
+            exitPaymentStandby(null)
+        } else if ((isLive() || keepSessionAliveByUser) && !silentStandbyActive) {
+            sessionController.setSilentStandby(false)
+        }
+    }
 
     /**
      * Announces the payment inactivity warning (local TTS, bypasses Gemini Live relay) and enters
@@ -2120,7 +2148,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             "[PAYMENT_APP_PAUSE_MODE] User opened a payment/banking app. Do not respond, do not call tools, and stay completely inactive until [PAYMENT_APP_RESUME_MODE] arrives.",
             turnComplete = false
         )
-        if (!silentStandbyActive) {
+        if (!silentStandbyActive && (isLive() || keepSessionAliveByUser)) {
             val ctx = appContext
             if (ctx != null) {
                 runCatching { com.example.gemini.data.jarvis.JarvisVoice.init(ctx.applicationContext) }
@@ -2143,7 +2171,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         if (!pausedByPaymentApp) return
         pausedByPaymentApp = false
         Log.i(TAG, "[PaymentGuard] Exited payment/banking app ($pkg) -> resuming Voice Mode")
-        if (!pausedByA11yDrop && !silentStandbyActive && isLive()) {
+        if (!pausedByA11yDrop && !silentStandbyActive && (isLive() || keepSessionAliveByUser)) {
             sessionController.setSilentStandby(false)
             webSocket?.sendExactDirectiveUpdate(
                 "[PAYMENT_APP_RESUME_MODE] Payment/banking app closed. Payment is done; resume normal listening and respond to the user now.",
@@ -2158,6 +2186,9 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
      */
     fun onForegroundPackageChanged(pkg: String?) {
         if (!isLive() && !keepSessionAliveByUser) return
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            return
+        }
         val inPaymentApp = isPaymentOrBankingPackage(pkg)
         if (inPaymentApp) {
             paymentResumeJob?.cancel()
@@ -2167,14 +2198,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             }
             return
         }
+        if (com.example.gemini.data.payment.PaymentAppPolicy.isTransientSystemPackage(pkg)) {
+            return
+        }
         if (!pausedByPaymentApp) return
         paymentResumeJob?.cancel()
         val exitPkg = pkg
         paymentResumeJob = paymentGuardScope.launch {
             delay(PAYMENT_EXIT_DEBOUNCE_MS)
-            if (!pausedByPaymentApp) return@launch
+            if (!pausedByPaymentApp || com.example.gemini.data.payment.PaymentAppGuard.isActive()) return@launch
             val livePkg = runCatching { resolveForegroundPackageSafe() }.getOrDefault("")
-            if (isPaymentOrBankingPackage(livePkg)) return@launch
+            if (isPaymentOrBankingPackage(livePkg) || com.example.gemini.data.payment.PaymentAppPolicy.isTransientSystemPackage(livePkg)) return@launch
             exitPaymentStandby(exitPkg)
         }
     }
@@ -2191,9 +2225,17 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
     }
 
     fun onAccessibilityServiceRestored() {
-        if (!pausedByA11yDrop) return
+        if (com.example.gemini.data.payment.PaymentAppGuard.isActive()) {
+            Log.i(TAG, "[A11yRestored] Payment guard still active; keeping Voice Mode paused")
+            return
+        }
+        if (!pausedByA11yDrop && !pausedByPaymentApp) return
         pausedByA11yDrop = false
-        if ((isLive() || keepSessionAliveByUser) && !pausedByPaymentApp && !silentStandbyActive) {
+        if (pausedByPaymentApp) {
+            exitPaymentStandby(null)
+            return
+        }
+        if ((isLive() || keepSessionAliveByUser) && !silentStandbyActive) {
             Log.i(TAG, "[A11yRestored] Accessibility back -> silently resuming Voice Mode")
             sessionController.setSilentStandby(false)
         }
@@ -3157,6 +3199,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             _lastTranscript.value = queued
                             ChatContextBridge.recordVoiceUserTurn(queued)
                             setPhase(Phase.THINKING, "Thinking...")
+                            sessionController.authorizeNextAssistantTurn()
                             webSocket?.sendUserTextTurn(queued, turnComplete = true)
                         }
                     }
@@ -3291,6 +3334,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             // and must never be swallowed into silence.
             sessionController.localStopSpeaking("foreign_language_drift")
             val langTag = com.example.gemini.data.voice.AgyVoicePreferences.language.value
+            sessionController.authorizeNextAssistantTurn()
             webSocket?.sendExactDirectiveUpdate(
                 "[LANGUAGE_LOCK_CORRECTION]: ${com.example.gemini.data.voice.AgyVoicePreferences.describeVoiceLanguageDirective(langTag)} " +
                     "Your previous reply drifted into a forbidden foreign language (Spanish/Italian/etc). " +
@@ -3431,6 +3475,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                 _lastTranscript.value = tail
                 ChatContextBridge.recordVoiceUserTurn(tail)
                 setPhase(Phase.THINKING, "Thinking...")
+                sessionController.authorizeNextAssistantTurn()
                 webSocket?.sendUserTextTurn(tail, turnComplete = true)
             }
             return
@@ -3612,6 +3657,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             VoiceCommandAction.MUTE_MIC -> {
                 mute()
                 _spokenSentence.value = "Mic muted"
+                sessionController.authorizeNextAssistantTurn()
                 webSocket?.sendExactDirectiveUpdate(
                     "[SYSTEM_ACTION_CONFIRMED] User asked to mute mic. Mic is now MUTED. Stay silent.",
                     turnComplete = false
@@ -3625,6 +3671,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             VoiceCommandAction.UNMUTE_MIC -> {
                 unmute()
                 _spokenSentence.value = "Listening"
+                sessionController.authorizeNextAssistantTurn()
                 webSocket?.sendExactDirectiveUpdate(
                     "[SYSTEM_ACTION_CONFIRMED] User unmuted/woke voice. Resume listening now.",
                     turnComplete = false
@@ -3675,6 +3722,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             if (isLive() && !silentStandbyActive) {
                 val prompt = "[SYSTEM_ACTION_CONFIRMED] User command '$utterance' was executed deterministically via media_playback_control(action=$toolAction). Result status=$status. Exact tool message: \"$msg\". Reply in ONE short Hinglish sentence stating exactly this result. Do NOT claim success if status is not success and do NOT invent playback details."
                 if (webSocket?.isSessionReady() == true) {
+                    sessionController.authorizeNextAssistantTurn()
                     webSocket?.sendExactDirectiveUpdate(prompt, turnComplete = true)
                 } else {
                     announceSerialized(prompt, turnComplete = true)
@@ -3794,6 +3842,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         currentAssistantTurnBuffer.clear()
                     }
                     _spokenSentence.value = "Mic muted"
+                    sessionController.authorizeNextAssistantTurn()
                     webSocket?.sendExactDirectiveUpdate(
                         "[SYSTEM_ACTION_CONFIRMED] User asked to mute mic. Mic is now MUTED. Stay silent.",
                         turnComplete = false
@@ -3813,6 +3862,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         currentAssistantTurnBuffer.clear()
                     }
                     _spokenSentence.value = "Listening"
+                    sessionController.authorizeNextAssistantTurn()
                     webSocket?.sendExactDirectiveUpdate(
                         "[SYSTEM_ACTION_CONFIRMED] User unmuted/woke voice. Resume listening now.",
                         turnComplete = false
@@ -4379,7 +4429,14 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
         "swipe" -> "swipe_reel" to JSONObject().put("direction", step.direction.ifBlank { "up" })
         "open_app" -> "open_app" to JSONObject().put("app_name", step.appName.ifBlank { step.text })
         "press_key" -> "press_key" to JSONObject().put("key", step.key.ifBlank { "back" })
-        "search_and_play" -> "search_and_play_youtube" to JSONObject().put("query", step.query.ifBlank { step.text })
+        "search_and_play" -> {
+            val qRaw = step.query.ifBlank { step.text }
+            val wantsNative = YouTubeController.wantsNativeYouTubeApp(qRaw)
+            "search_and_play_youtube" to JSONObject()
+                .put("query", com.example.gemini.data.automation.YouTubeSearchHelper.cleanQuery(qRaw))
+                .put("target", if (wantsNative) "youtube_app" else "in_built_browser")
+                .put("in_built_browser", !wantsNative)
+        }
         else -> "inspect_screen" to JSONObject()
     }
 
@@ -5037,6 +5094,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
             .ifBlank { if (failed) "Jiwa fast-path step failed." else "Done." }
         lastFastPathFiredAtMs = System.currentTimeMillis()
         ChatContextBridge.recordToolExecution("jiwa_fast_path", summary)
+        sessionController.authorizeNextAssistantTurn()
         webSocket?.sendExactDirectiveUpdate(
             "[SYSTEM_ACTION_CONFIRMED] ACTION ALREADY EXECUTED LOCALLY via Hinglish fast-path: $summary. Confirm very briefly; do NOT call open_app/type_text again for this request. If a follow-up action is needed, inspect_screen first.",
             turnComplete = false
@@ -5515,6 +5573,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 JarvisPreferences.ttsVoice.set(targetVoice)
                                 JarvisPreferences.persona.set(targetPersona)
                                 sessionController.flushPlaybackForAction("voice_call_control_set_voice")
+                                sessionController.authorizeNextAssistantTurn()
                                 webSocket?.switchVoiceAndReconnect(targetVoice)
                                 JSONObject().put("status", "success")
                                     .put("voice", targetVoice)
@@ -5735,14 +5794,12 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                             .put("target", "IN_APP_BROWSER")
                             .put("message", "Opened Aura In-Built Browser on screen. Ready for open_in_app_browser, browser_type, browser_click, and browser_scroll.")
                     } else if (appName.equals("youtube", true) || appName.equals("yt", true)) {
-                        val utterL = lastUserUtterance.lowercase(Locale.ROOT)
-                        val wantsNativeYouTube = utterL.contains("youtube app") ||
-                            utterL.contains("native youtube") ||
-                            utterL.contains("real youtube app") ||
-                            utterL.contains("external youtube") ||
-                            utterL.contains("external app") ||
-                            lastUserUtterance.contains("यूट्यूब ऐप") || lastUserUtterance.contains("यूट्यूब app")
+                        val targetArg = args.optString("target", "").lowercase(Locale.ROOT)
+                        val wantsNativeYouTube = YouTubeController.wantsNativeYouTubeApp(lastUserUtterance) ||
+                            targetArg == "youtube_app" || targetArg == "native"
                         val stayInBuiltBrowser = !wantsNativeYouTube
+                        Log.i(TAG, "open_app youtube route: stayInBuiltBrowser=$stayInBuiltBrowser targetArg='$targetArg' utter='${lastUserUtterance.take(60)}'")
+                        VoiceDiagnostics.logActionEvent("route", "open_app_youtube", "stayInBuiltBrowser=$stayInBuiltBrowser targetArg='$targetArg'")
                         if (stayInBuiltBrowser) {
                             withContext(Dispatchers.Main) {
                                 BrowserSessionManager.instance.openUrl("https://m.youtube.com", newTab = false)
@@ -6361,38 +6418,47 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                         sessionController.flushPlaybackForAction("youtube_play")
                         delay(80L)
                         val wasExternalMusicActiveBefore = YouTubeController.isExternalMusicActive(context)
-                        val utterLower = lastUserUtterance.lowercase(Locale.ROOT)
-                        val wantsPhysicalYouTubeApp = utterLower.contains("youtube app") ||
-                            utterLower.contains("external youtube") || utterLower.contains("native youtube") ||
-                            utterLower.contains("real youtube app") || utterLower.contains("youtube app me") ||
-                            utterLower.contains("youtube app mein") || utterLower.contains("external app") ||
-                            lastUserUtterance.contains("यूट्यूब ऐप") || lastUserUtterance.contains("यूट्यूब app")
-                        // Default to Aura In-Built Browser for music/video unless the user explicitly
-                        // asked for the physical YouTube app. This also keeps controls inside the browser.
+                        val targetArg = args.optString("target", "").trim().lowercase(Locale.ROOT)
+                        val explicitNativeInArgs = (args.has("in_built_browser") && !args.optBoolean("in_built_browser", true)) ||
+                            targetArg == "youtube_app" || targetArg == "native" || targetArg == "external"
+                        val wantsPhysicalYouTubeApp = YouTubeController.wantsNativeYouTubeApp(lastUserUtterance) ||
+                            explicitNativeInArgs
+                        // Deterministic route: ALL songs/YouTube requests go to Aura In-Built Browser on the
+                        // first attempt unless the user explicitly asked for the native/external YouTube app.
                         val keepInBuilt = !wantsPhysicalYouTubeApp
-                        val routedQuery = if (keepInBuilt) "$query in-built browser".trim() else query
-                        val playResult = YouTubeController.searchAndPlay(context, routedQuery)
-                        val preferInBuiltBrowser = playResult.message.orEmpty().contains("In-Built Browser", ignoreCase = true)
+                        val cleanQ = com.example.gemini.data.automation.YouTubeSearchHelper.cleanQuery(query)
+                        Log.i(TAG, "search_and_play_youtube route: keepInBuilt=$keepInBuilt targetArg='$targetArg' cleanQ='$cleanQ'")
+                        VoiceDiagnostics.logActionEvent(
+                            "route",
+                            "search_and_play_youtube",
+                            "keepInBuilt=$keepInBuilt targetArg='$targetArg' cleanQ='$cleanQ' utter='${lastUserUtterance.take(60)}'"
+                        )
+                        val playResult = if (keepInBuilt) {
+                            YouTubeController.playInBackgroundBrowserAndVerify(context, cleanQ)
+                        } else {
+                            YouTubeController.searchAndPlay(context, cleanQ, forceInBuiltBrowser = false)
+                        }
                         var verified = playResult.playbackVerified
-                        if (playResult.success && !verified) {
+                        if (playResult.success && !verified && !keepInBuilt) {
                             repeat(6) {
                                 delay(300L)
-                                if (YouTubeController.isPlaybackVerifiedAfterLaunch(context, wasExternalMusicActiveBefore, preferInBuiltBrowser)) {
+                                if (YouTubeController.isPlaybackVerifiedAfterLaunch(context, wasExternalMusicActiveBefore, preferInBuiltBrowser = false)) {
                                     verified = true
                                     return@repeat
                                 }
                             }
                         }
-                        val baseMsg = playResult.message ?: "Opened YouTube."
+                        val baseMsg = playResult.message ?: if (keepInBuilt) "Opened in Aura In-Built Browser." else "Opened YouTube."
                         val honestMsg = if (verified) {
                             baseMsg.replace("(playback start not yet verified)", "(playback verified active)")
                                 .replace("playback start not yet verified", "playback verified active")
                         } else {
-                            "$baseMsg NOTE: Playback start is NOT verified yet. Report honestly in Hinglish that YouTube was opened/play was requested, and do NOT claim the audio is already playing."
+                            "$baseMsg NOTE: Playback start is NOT verified yet. Report honestly in Hinglish that playback was requested, and do NOT claim the audio is already playing."
                         }
                         JSONObject().put("status", if (playResult.success) "SUCCESS" else "FAILED")
                             .put("verified", verified)
                             .put("playback_verified", verified)
+                            .put("target", if (keepInBuilt) "IN_APP_BROWSER" else "NATIVE_YOUTUBE")
                             .put("title", playResult.title.orEmpty())
                             .put("message", honestMsg)
                     }
@@ -7116,6 +7182,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                                 voiceState.value != VoiceState.SPEAKING
                             ) {
                                 lastWorkflowProgressMs = nowProg
+                                sessionController.authorizeNextAssistantTurn()
                                 webSocket?.sendSystemStatusUpdate(
                                     "Workflow '$workflowGoal': executing ${planStep.id} of ${planSteps.size} ($action).",
                                     turnComplete = true
@@ -9867,6 +9934,7 @@ object AuraLiveVoiceManager : GeminiLiveWebSocket.Listener {
                     _statusText.value = "Voice switched: $targetVoice"
                 }
                 sessionController.flushPlaybackForAction("switch_voice")
+                sessionController.authorizeNextAssistantTurn()
                 webSocket?.switchVoiceAndReconnect(
                     newVoice = targetVoice,
                     postSwitchDirective = "[VOICE_SWITCHED_CONFIRMATION] Live voice is now $targetVoice ($targetPersona persona). Confirm in one short natural Hinglish sentence using matching $targetPersona grammar without re-greeting."

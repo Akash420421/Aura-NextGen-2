@@ -16,11 +16,16 @@ object YouTubeSearchHelper {
     )
 
     private val CLEAN_PATTERNS = listOf(
+        Regex("""(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)?\s*(?:ब्राउज़र|ब्राउजर)(?:\s+में|\s+मे|\s+पर)?|(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)"""),
+        Regex("""\b(in\s+)?(the\s+)?(in[-\s]?built|inbuild|inbuilt)\s*(browser)?\s*(mein|me|par|pe)?\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(background\s*(browser)?|browser)\s*(mein|me|par|pe)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\b(in[-\s]?built|inbuild|inbuilt|background|browser)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(on|in|from|or|and)\s+(youtube|yt)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(youtube|yt)\s+(pe|par|mein|me|par\s+ja\s*kar|video|song|songs|audio)\b""", RegexOption.IGNORE_CASE),
         Regex("""\b(youtube|yt)\b""", RegexOption.IGNORE_CASE),
         Regex("""^\s*(play|open|search|listen\s+to|select)\b""", RegexOption.IGNORE_CASE),
-        Regex("""\b(chalao|chala\s+do|karo|kar\s+do|lagao|laga\s+do|sunao|suna\s+do|bajao|baja\s+do|dikhao|dikha\s+do|select\s+karo)\b""", RegexOption.IGNORE_CASE)
+        Regex("""\b(play\s+karo|play\s+kar\s+do|chalao|chala\s+do|karo|kar\s+do|lagao|laga\s+do|sunao|suna\s+do|bajao|baja\s+do|dikhao|dikha\s+do|select\s+karo)\b""", RegexOption.IGNORE_CASE),
+        Regex("""\s+play\s*$""", RegexOption.IGNORE_CASE)
     )
 
     fun cleanQuery(rawQuery: String): String {
@@ -28,7 +33,9 @@ object YouTubeSearchHelper {
         for (pattern in CLEAN_PATTERNS) {
             clean = pattern.replace(clean, " ")
         }
+        clean = clean.replace(Regex("""(?i)\b(please|zara|bhai)\b"""), " ")
         clean = clean.replace(Regex("""(?i)\s+(song|songs|video|videos|gana|gaana|gane|track)\s*(wala|wali|ka|ke|ki)?$"""), "")
+        clean = clean.replace(Regex("""(?i)^(song|songs|video|videos|gana|gaana|gane|track)$"""), "")
         clean = clean.replace(Regex("""(?i)\s+(ka|ke|ki)$"""), "")
         return clean.replace(Regex("""\s+"""), " ").trim(' ', ',', '.', '!', '?', '"', '\'')
     }

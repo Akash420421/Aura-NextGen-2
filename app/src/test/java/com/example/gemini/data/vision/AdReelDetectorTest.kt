@@ -46,4 +46,86 @@ class AdReelDetectorTest {
         )
         assertTrue(AdReelDetector.isPassiveReelsSurface("com.google.android.youtube", shortsNodes))
     }
+
+    @Test
+    fun `detects Hindi localized ad badges and expanded Instagram view ids without caption false positives`() {
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(text = "प्रायोजित")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(text = "विज्ञापन")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(text = "प्रायोजित · और जानें")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(contentDescription = "प्रायोजित • सीखें")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(viewId = "com.instagram.android:id/clips_sponsored_label")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(viewId = "com.instagram.android:id/reels_ad_label")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(viewId = "com.instagram.android:id/sponsored_badge")))
+        assertTrue(AdReelDetector.isReelAdNode(ReelNodeText(viewId = "com.instagram.android:id/ad_label")))
+
+        // Substring occurrences inside normal Hindi/English captions must NOT match.
+        assertFalse(AdReelDetector.isReelAdNode(ReelNodeText(text = "यह वीडियो प्रायोजित नहीं है")))
+        assertFalse(AdReelDetector.isReelAdNode(ReelNodeText(text = "इस विज्ञापन के बारे में मेरी राय")))
+        assertFalse(AdReelDetector.isReelAdNode(ReelNodeText(text = "Paid collaboration ideas for creators")))
+    }
+
+    @Test
+    fun `instagram feed ad guard matches sponsored home feed posts and excludes reels dms comments and non-ig apps`() {
+        val feedWithViewIds = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/row_feed_profile_header", text = "Brand"),
+            ReelNodeText(text = "Sponsored", viewId = "com.instagram.android:id/secondary_label"),
+            ReelNodeText(text = "Home", contentDescription = "Home"),
+            ReelNodeText(text = "Reels", contentDescription = "Reels"),
+            ReelNodeText(text = "Profile", contentDescription = "Profile")
+        )
+        assertTrue(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", feedWithViewIds))
+
+        // Bottom-nav cues alone + localized badge should still pass when not in Reels/DMs.
+        val feedWithNavOnly = listOf(
+            ReelNodeText(text = "प्रायोजित"),
+            ReelNodeText(contentDescription = "Home"),
+            ReelNodeText(contentDescription = "Search"),
+            ReelNodeText(contentDescription = "Profile")
+        )
+        assertTrue(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", feedWithNavOnly))
+
+        // Feed without any sponsored badge must NOT trigger.
+        val cleanFeed = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/row_feed_photo_imageview"),
+            ReelNodeText(contentDescription = "Home"),
+            ReelNodeText(contentDescription = "Profile")
+        )
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", cleanFeed))
+
+        // Reels viewer must be excluded from feed guard.
+        val reelsViewer = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/clips_video_container"),
+            ReelNodeText(text = "Sponsored"),
+            ReelNodeText(contentDescription = "Home"),
+            ReelNodeText(contentDescription = "Profile")
+        )
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", reelsViewer))
+
+        // DM inbox and comment sheets must be excluded.
+        val dmInbox = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/inbox_header", text = "Messages"),
+            ReelNodeText(text = "Sponsored"),
+            ReelNodeText(contentDescription = "Home"),
+            ReelNodeText(contentDescription = "Profile")
+        )
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", dmInbox))
+
+        val commentSheet = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/comment_composer_text_view"),
+            ReelNodeText(text = "Sponsored"),
+            ReelNodeText(viewId = "com.instagram.android:id/row_feed_profile_header")
+        )
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", commentSheet))
+
+        val profilePage = listOf(
+            ReelNodeText(viewId = "com.instagram.android:id/profile_header_container"),
+            ReelNodeText(text = "Sponsored"),
+            ReelNodeText(contentDescription = "Home"),
+            ReelNodeText(contentDescription = "Profile")
+        )
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.instagram.android", profilePage))
+
+        // Non-Instagram packages must never match.
+        assertFalse(AdReelDetector.isPassiveInstagramFeedAdSurface("com.google.android.youtube", feedWithViewIds))
+    }
 }

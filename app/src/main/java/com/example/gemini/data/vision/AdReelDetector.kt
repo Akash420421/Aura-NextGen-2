@@ -21,7 +21,9 @@ object AdReelDetector {
         "ad",
         "promoted",
         "paid partnership",
-        "advertisement"
+        "advertisement",
+        "प्रायोजित",
+        "विज्ञापन"
     )
 
     private val AD_PREFIXES = listOf(
@@ -35,7 +37,11 @@ object AdReelDetector {
         "ad •",
         "ad starts in",
         "promoted by ",
-        "paid partnership with "
+        "paid partnership with ",
+        "प्रायोजित ·",
+        "प्रायोजित •",
+        "विज्ञापन ·",
+        "विज्ञापन •"
     )
 
     private val AD_SUBSTRINGS = listOf(
@@ -52,7 +58,8 @@ object AdReelDetector {
         "ad_badge",
         "ad_label",
         "reels_ad_label",
-        "clips_sponsored"
+        "clips_sponsored",
+        "clips_ad_label"
     )
 
     private val REEL_VIEW_ID_HINTS = listOf(
@@ -61,6 +68,47 @@ object AdReelDetector {
         "reels_",
         "shorts_",
         "short_video"
+    )
+
+    private val IG_FEED_VIEW_ID_HINTS = listOf(
+        "row_feed",
+        "feed_",
+        "main_feed",
+        "media_group"
+    )
+
+    private val IG_REELS_VIEWER_EXCLUSION_HINTS = listOf(
+        "clips_",
+        "reel_viewer",
+        "reel_player",
+        "reels_viewer"
+    )
+
+    private val IG_NON_FEED_EXCLUSION_HINTS = listOf(
+        "inbox_",
+        "direct_",
+        "message_text",
+        "message_list",
+        "message_composer",
+        "comment_composer",
+        "layout_comment_thread",
+        "comment_thread",
+        "comments_list"
+    )
+
+    private val IG_NON_FEED_HEADERS = setOf(
+        "messages",
+        "direct messages",
+        "message requests",
+        "comments"
+    )
+
+    private val IG_BOTTOM_NAV_LABELS = setOf(
+        "home",
+        "search",
+        "explore",
+        "reels",
+        "profile"
     )
 
     private val SHORT_VIDEO_PACKAGES = listOf(
@@ -102,12 +150,51 @@ object AdReelDetector {
         val vid = node.viewId.trim().lowercase(Locale.ROOT)
         if (vid.isNotEmpty() && EXPLICIT_AD_VIEW_ID_TOKENS.any { vid.contains(it) }) {
             // Confirm badge view has visible label or is an explicit sponsored/ad badge container.
-            return fields.isNotEmpty() || vid.contains("sponsored_label") || vid.contains("ad_badge")
+            return fields.isNotEmpty() ||
+                vid.contains("sponsored_label") ||
+                vid.contains("sponsored_badge") ||
+                vid.contains("clips_sponsored") ||
+                vid.contains("clips_ad_label") ||
+                vid.contains("reels_ad_label") ||
+                vid.contains("ad_badge") ||
+                vid.contains("ad_label")
         }
         return false
     }
 
     fun isSponsoredOrAdReel(nodes: List<ReelNodeText>): Boolean = nodes.any(::isReelAdNode)
+
+    /**
+     * Conservative Instagram Home Feed ad guard: returns true ONLY when foreground package is
+     * `com.instagram.android`, a confident sponsored/ad badge is present, home/feed cues exist
+     * (feed row view IDs or bottom-nav labels), and the screen is NOT a Reels viewer, DM inbox,
+     * comment sheet, or profile view.
+     */
+    fun isPassiveInstagramFeedAdSurface(packageName: String?, nodes: List<ReelNodeText>): Boolean {
+        val pkg = packageName?.trim()?.lowercase(Locale.ROOT).orEmpty()
+        if (pkg != "com.instagram.android") return false
+        if (nodes.isEmpty()) return false
+        if (!isSponsoredOrAdReel(nodes)) return false
+
+        var hasFeedViewId = false
+        val matchedNavLabels = mutableSetOf<String>()
+        for (node in nodes) {
+            val vid = node.viewId.trim().lowercase(Locale.ROOT)
+            if (vid.isNotEmpty()) {
+                if (IG_REELS_VIEWER_EXCLUSION_HINTS.any { vid.contains(it) }) return false
+                if (IG_NON_FEED_EXCLUSION_HINTS.any { vid.contains(it) }) return false
+                // Exclude profile page headers while allowing feed post author headers (row_feed_profile_header).
+                if (vid.contains("profile_header") && !vid.contains("row_feed") && !vid.contains("feed_")) return false
+                if (IG_FEED_VIEW_ID_HINTS.any { vid.contains(it) }) hasFeedViewId = true
+            }
+            val t = node.text.replace('\u00A0', ' ').trim().lowercase(Locale.ROOT)
+            val d = node.contentDescription.replace('\u00A0', ' ').trim().lowercase(Locale.ROOT)
+            if (t in IG_NON_FEED_HEADERS || d in IG_NON_FEED_HEADERS) return false
+            if (t in IG_BOTTOM_NAV_LABELS) matchedNavLabels.add(t)
+            if (d in IG_BOTTOM_NAV_LABELS) matchedNavLabels.add(d)
+        }
+        return hasFeedViewId || matchedNavLabels.size >= 2
+    }
 
     /**
      * Passive observer guard: returns true only when [packageName] is a short-video app and

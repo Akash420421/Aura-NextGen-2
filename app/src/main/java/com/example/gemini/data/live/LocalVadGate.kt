@@ -87,9 +87,9 @@ class WebRtcStyleVadEngine : LocalVadEngine {
 
         val rms = sqrt(sumSq / sampleCount).toFloat()
         val rmsNorm = rms / 32768f
-        // Below ~ -70 dBFS is true digital/electronic silence. Earbud/Bluetooth near-field speech
-        // can sit around -63 dBFS, so keep spectral/pitch analysis alive down to that level.
-        if (rmsNorm < 0.0003f) return 0.01f
+        // Below ~ -74 dBFS is true digital/electronic silence. Keep spectral/pitch analysis alive
+        // for quiet near-field and soft indoor speech.
+        if (rmsNorm < 0.0002f) return 0.01f
 
         val crestFactor = peakAbs / max(rms, 1f)
         val zcr = zeroCrossings.toFloat() / max(sampleCount - 1, 1)
@@ -202,15 +202,17 @@ data class VadFrameDecision(
     val inActiveSpeechTurn: Boolean,
     val consecutiveSpeechMs: Long,
     val silenceTailMs: Long,
-    val events: List<VadGateEvent>
+    val events: List<VadGateEvent>,
+    val probThreshold: Float = 0f
 )
 
 /**
  * Stateful 20ms frame gate performing:
- * - Adaptive ambient noise floor tracking (dBFS)
+ * - VAD-probability-primary detection with entry/exit hysteresis
+ * - Adaptive ambient noise floor tracking (dBFS) that freezes during confident speech
  * - Noise filter strength presets (Normal / Strong)
  * - 300ms circular pre-roll buffer (no clipped first syllables)
- * - Minimum speech hold (250ms idle start / 400ms barge-in)
+ * - Fast idle onset (~140ms default / 400ms barge-in)
  * - Configurable end-of-speech hangover (default 800ms silence -> SpeechEnded)
  * Zero ambient/idle audio leaves the device until SpeechStarted triggers.
  */
@@ -257,6 +259,7 @@ class LocalVadGate(
     private var utteranceFrameCount = 0
     private var onsetDipFrames = 0
     private var quietBelowFloorMs = 0L
+    private var nonConfidentSpeechRunMs = 0L
 
     // Separate sustained-speech duration tracker for speaking/barge-in evaluation
     private var speakingCandidateMs = 0L
@@ -278,6 +281,7 @@ class LocalVadGate(
         utteranceFrameCount = 0
         onsetDipFrames = 0
         quietBelowFloorMs = 0L
+        nonConfidentSpeechRunMs = 0L
         speakingCandidateMs = 0L
         speakingCandidateDipFrames = 0
     }
@@ -308,36 +312,65 @@ class LocalVadGate(
 
         val echoProbBonus = if (extraStrictEcho) VoiceConfig.ASSISTANT_ECHO_GUARD_PROB_BONUS else 0f
         val echoMarginBonus = if (extraStrictEcho) VoiceConfig.ASSISTANT_ECHO_GUARD_MARGIN_DB else 0f
-        val probThreshold = if (isAssistantSpeaking) {
-            (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING + strength.speakingProbBoost + sliderOffset + echoProbBonus)
-                .coerceIn(0.65f, 0.96f)
-        } else {
-            (VoiceConfig.SPEECH_PROB_THRESHOLD_IDLE + strength.idleProbBoost + sliderOffset)
-                .coerceIn(0.42f, 0.90f)
-        }
-
         val baseMarginDb = if (headsetMic) {
             VoiceConfig.HEADSET_RMS_MARGIN_OVER_NOISE_FLOOR_DB
         } else {
             VoiceConfig.RMS_MARGIN_OVER_NOISE_FLOOR_DB
         }
-        val requiredMarginDb = baseMarginDb + strength.rmsMarginBonusDb + echoMarginBonus
-        val minAbsoluteSpeechDb = if (headsetMic) {
+        val targetSnrDb = baseMarginDb + strength.rmsMarginBonusDb + echoMarginBonus
+        val sanityFloorDb = if (headsetMic) {
             VoiceConfig.HEADSET_MIN_ABSOLUTE_SPEECH_RMS_DB
         } else {
             VoiceConfig.MIN_ABSOLUTE_SPEECH_RMS_DB
         }
         val activeNoiseFloorDb = effectiveNoiseFloorDb(headsetMic)
-        val energyThresholdDb = max(minAbsoluteSpeechDb, activeNoiseFloorDb + requiredMarginDb)
-        val isFrameSpeech = prob >= probThreshold && rmsDb >= energyThresholdDb
+        val snrDb = rmsDb - activeNoiseFloorDb
+
+        // VAD probability is the primary speech detector with separate entry/exit hysteresis.
+        // Absolute RMS is only a very low silence sanity floor, and relative SNR acts as a soft
+        // confidence cue so quiet speech still opens a turn even when the ambient floor is raised,
+        // while steady low-SNR noise misclassified by the DSP VAD is suppressed.
+        val probThreshold: Float
+        val isFrameSpeech: Boolean
+        if (isAssistantSpeaking) {
+            val entryProb = (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING +
+                strength.speakingProbBoost + sliderOffset + echoProbBonus).coerceIn(0.62f, 0.96f)
+            val baseExit = (VoiceConfig.SPEECH_PROB_THRESHOLD_WHILE_SPEAKING_EXIT +
+                strength.speakingProbBoost + sliderOffset + echoProbBonus).coerceIn(0.50f, entryProb)
+            val activeCandidate = speakingCandidateMs > 0L
+            probThreshold = if (activeCandidate) baseExit else entryProb
+            isFrameSpeech = prob >= probThreshold && rmsDb >= max(sanityFloorDb, activeNoiseFloorDb + targetSnrDb)
+        } else {
+            val baseEntry = (VoiceConfig.SPEECH_PROB_THRESHOLD_IDLE + strength.idleProbBoost + sliderOffset)
+                .coerceIn(0.38f, 0.88f)
+            val baseExit = (VoiceConfig.SPEECH_PROB_THRESHOLD_IDLE_EXIT + strength.idleProbBoost + sliderOffset)
+                .coerceIn(0.28f, baseEntry)
+            val lowSnrFraction = ((targetSnrDb - snrDb) / max(targetSnrDb, 1f)).coerceIn(0f, 1f)
+            val lowSnrPenalty = lowSnrFraction * VoiceConfig.VAD_LOW_SNR_PROB_PENALTY_MAX
+            val effectiveEntry = (baseEntry + lowSnrPenalty).coerceIn(0.38f, 0.88f)
+            val baseHysteresis = (baseEntry - baseExit).coerceAtLeast(VoiceConfig.VAD_LOW_SNR_HYSTERESIS_MIN)
+            val effectiveHysteresis = (baseHysteresis * (1f - lowSnrFraction) +
+                VoiceConfig.VAD_LOW_SNR_HYSTERESIS_MIN * lowSnrFraction)
+                .coerceAtLeast(VoiceConfig.VAD_LOW_SNR_HYSTERESIS_MIN)
+            val effectiveExit = (effectiveEntry - effectiveHysteresis).coerceIn(0.28f, effectiveEntry)
+            val inSpeechOrCandidate = inActiveTurn || speechActiveDurationMs > 0L
+            probThreshold = if (inSpeechOrCandidate) effectiveExit else effectiveEntry
+            isFrameSpeech = prob >= probThreshold && rmsDb >= sanityFloorDb
+        }
 
         val events = mutableListOf<VadGateEvent>()
 
-        // Track ambient noise even when the DSP VAD mistakenly labels steady room noise as
-        // speech. Previously that froze the floor forever, so noise never crossed the energy
-        // threshold and an active turn had no 750ms silence tail to emit SpeechEnded.
+        // Snapshot speech/candidate state before mutating turn state so noise floor tracking
+        // freezes upward adaptation during genuine/confident speech and brief candidate turns.
+        val wasInTurnOrCandidate = inActiveTurn || speechActiveDurationMs > 0L
         if (!isAssistantSpeaking) {
-            updateNoiseFloor(rmsDb, prob, isFrameSpeech, headsetMic)
+            updateNoiseFloor(
+                sampleDb = rmsDb,
+                vadProb = prob,
+                isFrameSpeech = isFrameSpeech,
+                inTurnOrCandidate = wasInTurnOrCandidate,
+                headsetMic = headsetMic
+            )
         }
 
         if (isAssistantSpeaking) {
@@ -405,7 +438,7 @@ class LocalVadGate(
                         speechActiveDurationMs = (speechActiveDurationMs - VoiceConfig.FRAME_DURATION_MS).coerceAtLeast(0L)
                     }
                 } else {
-                    // Discard transient (< 250ms) noises/clicks completely and roll pre-roll ring
+                    // Discard transient (< min speech start hold) noises/clicks completely and roll pre-roll ring
                     if (onsetFrames.isNotEmpty()) {
                         for (dropped in onsetFrames) pushPreRoll(dropped)
                         onsetFrames.clear()
@@ -447,6 +480,7 @@ class LocalVadGate(
                     speechActiveDurationMs = 0L
                     totalUtteranceSpeechMs = 0L
                     silenceTailMs = 0L
+                    onsetDipFrames = 0
                     utteranceRmsSumDb = 0.0
                     utteranceFrameCount = 0
                     utteranceStream.clear()
@@ -471,7 +505,8 @@ class LocalVadGate(
             inActiveSpeechTurn = inActiveTurn,
             consecutiveSpeechMs = if (isAssistantSpeaking) speakingCandidateMs else speechActiveDurationMs,
             silenceTailMs = silenceTailMs,
-            events = events
+            events = events,
+            probThreshold = probThreshold
         )
     }
 
@@ -518,6 +553,7 @@ class LocalVadGate(
         speechActiveDurationMs = 0L
         totalUtteranceSpeechMs = 0L
         silenceTailMs = 0L
+        onsetDipFrames = 0
         utteranceStream.clear()
         utteranceRmsSumDb = 0.0
         utteranceFrameCount = 0
@@ -531,11 +567,18 @@ class LocalVadGate(
         preRollRing.addLast(frame)
     }
 
-    private fun updateNoiseFloor(sampleDb: Float, vadProb: Float, isFrameSpeech: Boolean, headsetMic: Boolean) {
+    private fun updateNoiseFloor(
+        sampleDb: Float,
+        vadProb: Float,
+        isFrameSpeech: Boolean,
+        inTurnOrCandidate: Boolean,
+        headsetMic: Boolean
+    ) {
         val boundedSample = sampleDb.coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
         val currentFloor = if (headsetMic) headsetNoiseFloorDb else noiseFloorDb
         val updated: Float
         if (boundedSample < currentFloor) {
+            nonConfidentSpeechRunMs = 0L
             val dropDb = currentFloor - boundedSample
             if (dropDb >= VoiceConfig.NOISE_FLOOR_QUIET_DROP_DB) {
                 quietBelowFloorMs += VoiceConfig.FRAME_DURATION_MS
@@ -553,16 +596,31 @@ class LocalVadGate(
                 .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
         } else {
             quietBelowFloorMs = 0L
-            val alpha = when {
-                !isFrameSpeech -> VoiceConfig.NOISE_FLOOR_EMA_ALPHA
-                // Ambient noise misclassified as speech still raises the floor, but confident
-                // speech only nudges it so genuine speech cannot self-raise the floor and cut out.
-                vadProb < VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_PROB ->
-                    VoiceConfig.NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA
-                else -> VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA
+            val isConfidentSpeech = vadProb >= VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_PROB
+            if (isFrameSpeech && !isConfidentSpeech) {
+                nonConfidentSpeechRunMs += VoiceConfig.FRAME_DURATION_MS
+            } else {
+                nonConfidentSpeechRunMs = 0L
             }
-            updated = (currentFloor * (1f - alpha) + boundedSample * alpha)
-                .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
+            val alpha = when {
+                // Idle non-speech updates the ambient noise floor normally.
+                !isFrameSpeech && !inTurnOrCandidate -> VoiceConfig.NOISE_FLOOR_EMA_ALPHA
+                // Freeze upward adaptation during genuine/confident speech or active/candidate turns
+                // so speech can never self-raise the floor and swallow quiet utterances.
+                isConfidentSpeech -> VoiceConfig.NOISE_FLOOR_CONFIDENT_SPEECH_ALPHA
+                // Only sustained low-confidence misclassified ambient noise (no vowels for >= 200ms)
+                // is allowed to raise the floor so it can eventually close its own false turn.
+                nonConfidentSpeechRunMs >= VoiceConfig.NOISE_FLOOR_MISCLASSIFIED_CONFIRM_MS ->
+                    VoiceConfig.NOISE_FLOOR_MISCLASSIFIED_UP_ALPHA
+                !isFrameSpeech -> VoiceConfig.NOISE_FLOOR_EMA_ALPHA
+                else -> 0.0f
+            }
+            updated = if (alpha <= 0.0f) {
+                currentFloor
+            } else {
+                (currentFloor * (1f - alpha) + boundedSample * alpha)
+                    .coerceIn(VoiceConfig.MIN_NOISE_FLOOR_DB, VoiceConfig.MAX_NOISE_FLOOR_DB)
+            }
         }
         if (headsetMic) {
             headsetNoiseFloorDb = updated

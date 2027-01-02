@@ -22,6 +22,9 @@ jobs:
           # full history: the app's "What's new" page is generated from every commit of version.json
           fetch-depth: 0
 
+      - name: Fetch Termux terminal submodule
+        run: git submodule update --init --depth 1 termux-terminal-emulator
+
       - name: Set up Java 21
         uses: actions/setup-java@v4
         with:
@@ -31,7 +34,25 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
-          go-version: '1.22'
+          go-version-file: 'agy_ide_bridge/go.mod'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK 27.1.12297006
+        run: sdkmanager "ndk;27.1.12297006"
+
+      - name: Set up Rust toolchain for TinyASR
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Build TinyASR Android JNI libraries
+        run: |
+          chmod +x scripts/build_tinyasr_android.sh
+          bash scripts/build_tinyasr_android.sh
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
@@ -50,16 +71,29 @@ jobs:
 
       - name: Restore Keystore from Secret
         run: |
-          if [ -z "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
-            echo "Error: RELEASE_KEYSTORE_BASE64 secret is missing in GitHub repository settings."
-            exit 1
+          if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
+          else
+            echo "RELEASE_KEYSTORE_BASE64 secret not set; generating a temporary release keystore."
+            keytool -genkeypair -v -keystore app/release.jks -alias antigem \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass 123456 -keypass 123456 \
+              -dname "CN=Aura AI, OU=Aura, O=Aura, L=India, C=IN"
           fi
-          echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > app/release.jks
 
       - name: Build Release APKs
         run: |
           chmod +x gradlew scripts/build_all_apks.sh
           ./scripts/build_all_apks.sh --release
+
+      - name: Upload release APK artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Aura-AI-Termux-Release-APKs
+          path: output/*
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

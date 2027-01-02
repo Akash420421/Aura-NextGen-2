@@ -389,6 +389,7 @@ val bundleExtensionDocs by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("generated/extensionDocAssets/extension-docs"))
 }
 android.sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/extensionDocAssets").get().asFile)
+android.sourceSets.getByName("main").jniLibs.srcDir(layout.buildDirectory.dir("generated/tinyasrJniLibs").get().asFile)
 tasks.named("preBuild").configure { dependsOn(bundleExtensionDocs) }
 
 // Changelog: the app's "What's new" page is built from the git history of version.json, one entry per version_code

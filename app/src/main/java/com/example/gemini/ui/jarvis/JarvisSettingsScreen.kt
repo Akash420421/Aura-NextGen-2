@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.gemini.data.automation.WhatsAppAutoReplyHelper
 import com.example.gemini.data.automation.WhatsAppAutoReplyManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -1139,6 +1140,148 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     JHint("Tip: Say 'female voice mein baat karo' or 'male voice lagao' anytime in Voice Mode to switch live without restarting.")
                     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
                     com.example.gemini.ui.components.MicSensitivityControls()
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    val autoSkipYt by P.autoSkipYouTubeAds.state.collectAsState()
+                    val autoSkipReels by P.autoSkipAdReels.state.collectAsState()
+                    JSwitch(
+                        "Auto-skip YouTube Ads",
+                        "Taps Skip Ad in YouTube app/browser and skips sponsored Shorts.",
+                        autoSkipYt
+                    ) { P.autoSkipYouTubeAds.set(it) }
+                    JSwitch(
+                        "Auto-skip Sponsored Reels",
+                        "Skips Sponsored/Ad Reels & Instagram feed ads in app and instagram.com in browser.",
+                        autoSkipReels
+                    ) { P.autoSkipAdReels.set(it) }
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    val tinyAsrEnabled by P.tinyAsrOfflineEnabled.state.collectAsState()
+                    val tinyAsrStatus by com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.status.collectAsState()
+                    val tinyScope = rememberCoroutineScope()
+                    val appScope = remember(context) {
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
+                    }
+                    var tinyTestRunning by remember { mutableStateOf(false) }
+                    var tinyTestResult by remember { mutableStateOf<String?>(null) }
+                    var activeTestJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                    val tinyMicPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+                        if (!granted) tinyTestResult = "Microphone permission required for Test mic."
+                    }
+                    DisposableEffect(Unit) {
+                        onDispose {
+                            activeTestJob?.cancel()
+                            appScope.cancel()
+                        }
+                    }
+                    Text("Offline Hindi ASR (TinyASR)", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    JSwitch(
+                        "Use offline Hindi ASR as local truth aid",
+                        "Verifies local speech transcripts without sending audio to cloud.",
+                        tinyAsrEnabled
+                    ) { P.tinyAsrOfflineEnabled.set(it) }
+                    val statusLine = when (val st = tinyAsrStatus) {
+                        is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.NotDownloaded -> "Status: Not downloaded"
+                        is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.Downloading -> "Status: ${st.label} (${(st.progress * 100).toInt()}%)"
+                        is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.Ready -> "Status: Ready (hi-mr-ur + silero-vad)"
+                        is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.Error -> "Status: Error — ${st.message}"
+                    }
+                    JHint(statusLine)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        when (tinyAsrStatus) {
+                            is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.Ready -> {
+                                OutlinedButton(onClick = {
+                                    tinyScope.launch { com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.deleteModels() }
+                                }) { Text("Delete model", fontSize = 12.sp) }
+                                FilledTonalButton(
+                                    enabled = !tinyTestRunning,
+                                    onClick = {
+                                        val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                                            context, Manifest.permission.RECORD_AUDIO
+                                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        if (!granted) {
+                                            tinyMicPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                            return@FilledTonalButton
+                                        }
+                                        tinyTestRunning = true
+                                        tinyTestResult = "Listening for 4 seconds…"
+                                        activeTestJob = tinyScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                            var recorder: android.media.AudioRecord? = null
+                                            val engine = com.example.gemini.data.asr.tinyasr.TinyAsrEngine()
+                                            try {
+                                                val paths = com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.modelPaths()
+                                                if (paths == null) {
+                                                    withContext(Dispatchers.Main) { tinyTestResult = "Model files not ready." }
+                                                    return@launch
+                                                }
+                                                if (!engine.loadModels(paths.first, paths.second, threads = 2)) {
+                                                    val err = engine.lastError ?: "unknown error"
+                                                    withContext(Dispatchers.Main) { tinyTestResult = "Load failed: $err" }
+                                                    return@launch
+                                                }
+                                                val sampleRate = 16_000
+                                                val minBuf = android.media.AudioRecord.getMinBufferSize(
+                                                    sampleRate,
+                                                    android.media.AudioFormat.CHANNEL_IN_MONO,
+                                                    android.media.AudioFormat.ENCODING_PCM_16BIT
+                                                )
+                                                if (minBuf <= 0) {
+                                                    withContext(Dispatchers.Main) { tinyTestResult = "AudioRecord unavailable on this device." }
+                                                    return@launch
+                                                }
+                                                @Suppress("MissingPermission")
+                                                val localRecorder = android.media.AudioRecord(
+                                                    android.media.MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                                                    sampleRate,
+                                                    android.media.AudioFormat.CHANNEL_IN_MONO,
+                                                    android.media.AudioFormat.ENCODING_PCM_16BIT,
+                                                    maxOf(minBuf * 2, 16_000)
+                                                )
+                                                recorder = localRecorder
+                                                if (recorder.state != android.media.AudioRecord.STATE_INITIALIZED) {
+                                                    withContext(Dispatchers.Main) { tinyTestResult = "Could not initialize microphone." }
+                                                    return@launch
+                                                }
+                                                val out = java.io.ByteArrayOutputStream()
+                                                val buf = ByteArray(3_200)
+                                                recorder.startRecording()
+                                                val targetBytes = sampleRate * 2 * 4 // 4s PCM16 mono
+                                                val deadline = System.currentTimeMillis() + 4_500L
+                                                while (out.size() < targetBytes && System.currentTimeMillis() < deadline) {
+                                                    val n = recorder.read(buf, 0, buf.size)
+                                                    if (n > 0) out.write(buf, 0, n)
+                                                }
+                                                withContext(Dispatchers.Main) { tinyTestResult = "Transcribing…" }
+                                                val text = engine.transcribePcm16k(out.toByteArray(), lang = "hi")
+                                                withContext(Dispatchers.Main) {
+                                                    tinyTestResult = if (text.isNotBlank()) "Transcript: $text" else "No speech recognized."
+                                                }
+                                            } catch (e: Exception) {
+                                                val msg = e.message ?: e.javaClass.simpleName
+                                                withContext(Dispatchers.Main) { tinyTestResult = "Test failed: $msg" }
+                                            } finally {
+                                                runCatching { recorder?.stop() }
+                                                runCatching { recorder?.release() }
+                                                runCatching { engine.close() }
+                                                withContext(Dispatchers.Main) { tinyTestRunning = false }
+                                            }
+                                        }
+                                    }
+                                ) { Text(if (tinyTestRunning) "Testing…" else "Test mic", fontSize = 12.sp) }
+                            }
+                            is com.example.gemini.data.asr.tinyasr.TinyAsrModelStatus.Downloading -> {
+                                OutlinedButton(enabled = false, onClick = {}) { Text("Downloading…", fontSize = 12.sp) }
+                            }
+                            else -> {
+                                Button(onClick = {
+                                    com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.init(context)
+                                    com.example.gemini.data.asr.tinyasr.TinyAsrModelManager.downloadHindiModel(appScope)
+                                }) { Text("Download model (≈34 MB)", fontSize = 12.sp) }
+                            }
+                        }
+                    }
+                    tinyTestResult?.let { JHint(it) }
                 }
 
                 JCard(cardBg, cardBorder, "Voice Session · Sleep, Wake, Focus & Owner Voice") {
@@ -1148,7 +1291,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     val focusRule by P.voiceFocusRule.state.collectAsState()
                     val liveTokenUrl by P.liveTokenEndpoint.state.collectAsState()
                     val wakeWord by P.wakePhrase.state.collectAsState()
-                    var logLines by remember { mutableStateOf(com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(12)) }
+                    var logLines by remember { mutableStateOf(com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(200)) }
                     val sessionLabel by com.example.gemini.data.live.AuraLiveVoiceManager.sessionState.collectAsState()
                     Text(
                         "Current state: ${if (sessionLabel == com.example.gemini.data.live.VoiceSessionState.SLEEPING) "Sleeping — say \"${wakeWord.ifBlank { "Jago Jarvis" }}\" to wake" else sessionLabel.notificationText}",
@@ -1165,7 +1308,7 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                         P.voiceSilenceDurationMs.set(v.toInt().coerceIn(500, 1600))
                         com.example.gemini.data.live.AuraLiveVoiceManager.refreshVadSettings()
                     }
-                    JHint("Pre-roll 300 ms, ignore speech under 250 ms. Screen-off mic needs battery optimization off (Battery guidance already prompted at start).")
+                    JHint("Pre-roll 300 ms, ignore speech under ${com.example.gemini.data.live.VoiceConfig.MIN_SPEECH_MS_TO_START_TURN} ms. Screen-off mic needs battery optimization off (Battery guidance already prompted at start).")
                     JSlider(
                         label = "Owner speaker threshold",
                         value = ownerThreshold,
@@ -1197,10 +1340,30 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     }
                     JField("Ephemeral token endpoint (optional backend URL)", liveTokenUrl) { P.liveTokenEndpoint.set(it.trim()) }
                     JHint("Security: without a token backend the Gemini API key is stored/used on-device. For production, point this to your backend that returns short-lived ephemeral tokens; the key is never hardcoded in the APK.")
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         OutlinedButton(onClick = {
-                            logLines = com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(12)
+                            logLines = com.example.gemini.data.live.VoiceSessionLog.snapshot().takeLast(200)
                         }) { Text("Refresh voice logs", fontSize = 12.sp) }
+                        OutlinedButton(onClick = {
+                            val fullLog = com.example.gemini.data.live.VoiceSessionLog.snapshot().joinToString("\n")
+                            if (fullLog.isBlank()) {
+                                Toast.makeText(context, "No voice logs to share yet.", Toast.LENGTH_SHORT).show()
+                            } else {
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_SUBJECT, "Aura Voice Session Log")
+                                    putExtra(Intent.EXTRA_TEXT, fullLog)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share voice log"))
+                                }.onFailure {
+                                    Toast.makeText(context, "Unable to share log: ${it.message}", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }) { Text("Share full log", fontSize = 12.sp) }
                         OutlinedButton(onClick = {
                             com.example.gemini.data.live.VoiceSessionLog.clear()
                             logLines = emptyList()
@@ -1209,7 +1372,13 @@ fun JarvisSettingsSectionPage(page: JarvisSettingsPage, cardBg: Color, cardBorde
                     if (logLines.isEmpty()) {
                         JHint("No voice events yet. State/VAD/speaker/tool/reconnect logs show here (no raw audio saved).")
                     } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             logLines.forEach { line ->
                                 Text(line, fontSize = 10.sp, lineHeight = 13.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f))
                             }

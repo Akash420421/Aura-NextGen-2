@@ -935,6 +935,17 @@ class MainActivity : SafeComponentActivity() {
         }
         com.example.gemini.data.live.ChatContextBridge.isMainActivityResumed = true
         runCatching { com.example.gemini.data.live.AuraLiveVoiceManager.onAppForegrounded(this) }
+        runCatching {
+            val appCtx = applicationContext
+            com.example.gemini.data.payment.PaymentAppGuard.init(appCtx)
+            if (com.example.gemini.data.payment.PaymentAppGuard.hasPendingRestore(appCtx) ||
+                com.example.gemini.data.payment.PaymentAppGuard.isActive()
+            ) {
+                lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.gemini.data.payment.PaymentAppGuard.attemptPendingRestore(appCtx)
+                }
+            }
+        }
         if (com.example.gemini.ui.components.PermissionUtils.hasNotificationPermission(this)) {
             com.example.gemini.data.service.TermuxService.start(this)
         }

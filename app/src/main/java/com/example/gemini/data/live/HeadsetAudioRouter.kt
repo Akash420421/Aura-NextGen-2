@@ -23,7 +23,8 @@ internal class AssistantAudioFocusPolicy(
     private val requestTransientDuckFocus: () -> Boolean,
     private val abandonTransientFocus: () -> Unit,
     private val modeNormalValue: Int = AudioManager.MODE_NORMAL,
-    private val modeInCommValue: Int = AudioManager.MODE_IN_COMMUNICATION
+    private val modeInCommValue: Int = AudioManager.MODE_IN_COMMUNICATION,
+    private val preserveModeInComm: Boolean = false
 ) {
     var savedPreviousMode: Int? = null
         private set
@@ -35,13 +36,13 @@ internal class AssistantAudioFocusPolicy(
         if (savedPreviousMode == null) {
             savedPreviousMode = current
         }
-        if (current == modeInCommValue) {
+        if (!preserveModeInComm && current == modeInCommValue) {
             setMode(modeNormalValue)
         }
     }
 
     fun beginAssistantPlayback(): Boolean {
-        if (getMode() == modeInCommValue) {
+        if (!preserveModeInComm && getMode() == modeInCommValue) {
             setMode(modeNormalValue)
         }
         if (!isPlaybackFocusHeld) {
@@ -55,7 +56,7 @@ internal class AssistantAudioFocusPolicy(
             abandonTransientFocus()
             isPlaybackFocusHeld = false
         }
-        if (getMode() == modeInCommValue) {
+        if (!preserveModeInComm && getMode() == modeInCommValue) {
             setMode(modeNormalValue)
         }
     }
@@ -203,7 +204,8 @@ class HeadsetAudioRouter(
         getMode = { runCatching { audioManager.mode }.getOrDefault(AudioManager.MODE_NORMAL) },
         setMode = { m -> runCatching { audioManager.mode = m } },
         requestTransientDuckFocus = { requestTransientAssistantFocus() },
-        abandonTransientFocus = { abandonVoiceFocus() }
+        abandonTransientFocus = { abandonVoiceFocus() },
+        preserveModeInComm = true
     )
 
     @Volatile
@@ -354,19 +356,29 @@ class HeadsetAudioRouter(
 
     fun currentRouteInfo(): AudioRouteInfo = cachedRouteInfo
 
-    /** Part 7 media coexistence: never snatch transient audio focus from Reels/YouTube unless explicitly enabled. */
+    /** Acquires transient duck focus and ducks STREAM_MUSIC while Aura actively speaks. */
     @Volatile
-    var requestTransientFocusDuringPlayback: Boolean = false
+    var requestTransientFocusDuringPlayback: Boolean = true
 
-    fun beginAssistantPlayback() {
+    fun beginAssistantPlayback(duckMusic: Boolean = true) {
         runCatching {
             if (isSessionActive) ensureCommunicationModeAndDevice()
             routeToOptimalAudio()
-        }
+            if (duckMusic) {
+                if (requestTransientFocusDuringPlayback) {
+                    focusPolicy.beginAssistantPlayback()
+                }
+                MusicDuckController.duckIfMusicPlaying(context, "assistant_speaking")
+            }
+        }.onFailure { Log.w(TAG, "beginAssistantPlayback error: ${it.message}") }
     }
 
     fun endAssistantPlayback() {
         // Keep MODE_IN_COMMUNICATION while the call session is alive; restored on release().
+        runCatching {
+            focusPolicy.endAssistantPlayback()
+            MusicDuckController.restoreIfDucked(context, "assistant_stopped")
+        }.onFailure { Log.w(TAG, "endAssistantPlayback error: ${it.message}") }
     }
 
     @Suppress("DEPRECATION")
@@ -630,6 +642,7 @@ class HeadsetAudioRouter(
     @Suppress("DEPRECATION")
     fun release() {
         try {
+            endAssistantPlayback()
             if (isRegistered) {
                 try { context.unregisterReceiver(headsetReceiver) } catch (_: Exception) {}
                 try { audioManager.unregisterAudioDeviceCallback(audioDeviceCallback) } catch (_: Exception) {}

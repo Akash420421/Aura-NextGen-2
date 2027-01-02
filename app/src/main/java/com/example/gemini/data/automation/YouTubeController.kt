@@ -11,7 +11,11 @@ import android.net.Uri
 import android.util.Log
 import android.view.KeyEvent
 import com.example.gemini.data.live.ChatContextBridge
+import com.example.gemini.data.live.VoiceDiagnostics
 import com.example.gemini.ui.browser.BrowserSessionManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 /**
@@ -106,13 +110,29 @@ object YouTubeController {
         """(?iu)(?:\b(?:in[-\s]?built|inbuild|inbuilt|browser|background)\b|ब्राउज़र|ब्राउजर|इनबिल्ट|इनबिल्ड|इन-बिल्ट|इनबिल्ट)"""
     )
 
-    fun searchAndPlay(context: Context, query: String, explicitApiKey: String? = null): PlayResult {
-        val isBackground = IN_BUILT_BROWSER_HINT_REGEX.containsMatchIn(query)
+    private val NATIVE_YOUTUBE_APP_REGEX = Regex(
+        """(?iu)(?:\b(?:youtube\s+app|external\s+youtube|native\s+youtube|real\s+youtube\s+app|physical\s+youtube(?:\s+app)?|external\s+app|native\s+app)\b|यूट्यूब\s+ऐप|यूट्यूब\s+app)"""
+    )
+
+    /** Returns true ONLY when the user explicitly requests the native/external/physical YouTube app. */
+    fun wantsNativeYouTubeApp(utterance: String): Boolean {
+        if (utterance.isBlank()) return false
+        return NATIVE_YOUTUBE_APP_REGEX.containsMatchIn(utterance)
+    }
+
+    fun searchAndPlay(
+        context: Context,
+        query: String,
+        explicitApiKey: String? = null,
+        forceInBuiltBrowser: Boolean = true
+    ): PlayResult {
+        val hasInBuiltHint = IN_BUILT_BROWSER_HINT_REGEX.containsMatchIn(query)
+        val isBackground = forceInBuiltBrowser || hasInBuiltHint
 
         val cleanedInput = query
-            .replace(Regex("""(?iu)\b(in\s+)?(the\s+)?(in[-\s]?built|inbuild|inbuilt)\s*(browser)?\b"""), " ")
-            .replace(Regex("""(?iu)\b(background\s*(browser)?|browser\s+mein|browser\s+me|browser\s+par)\b"""), " ")
-            .replace(Regex("""(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)?\s*(?:ब्राउज़र|ब्राउजर)(?:\s+में|\s+मे)?|(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)"""), " ")
+            .replace(Regex("""(?iu)\b(in\s+)?(the\s+)?(in[-\s]?built|inbuild|inbuilt)\s*(browser)?\s*(mein|me|par|pe)?\b"""), " ")
+            .replace(Regex("""(?iu)\b(background\s*(browser)?|browser\s+(mein|me|par|pe)|browser)\b"""), " ")
+            .replace(Regex("""(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)?\s*(?:ब्राउज़र|ब्राउजर)(?:\s+में|\s+मे|\s+पर)?|(?:अपने\s+)?(?:इनबिल्ट|इनबिल्ड|इन-बिल्ट)"""), " ")
             .trim()
         val rawCleanQ = cleanQuery(cleanedInput)
 
@@ -123,6 +143,8 @@ object YouTubeController {
             rawCleanQ.equals("youtube app", ignoreCase = true)
         )
         if (isJustOpenYouTube && !isBackground) {
+            Log.i(TAG, "Route decision: native YouTube app (explicit open, forceInBuiltBrowser=$forceInBuiltBrowser)")
+            VoiceDiagnostics.logActionEvent("route", "youtube_search_and_play", "target=native_app reason=explicit_open query='$query'")
             val launchIntent = context.packageManager.getLaunchIntentForPackage("com.google.android.youtube")?.apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
             }
@@ -143,7 +165,12 @@ object YouTubeController {
         }
 
         val apiKey = explicitApiKey.orEmpty()
-        Log.i(TAG, "searchAndPlay requested for: \"$query\" -> effectiveQuery: \"$effectiveQuery\" (inBrowser=$isBackground)")
+        Log.i(TAG, "searchAndPlay query=\"$query\" -> effectiveQuery=\"$effectiveQuery\" (inBrowser=$isBackground forceInBuilt=$forceInBuiltBrowser)")
+        VoiceDiagnostics.logActionEvent(
+            "route",
+            "youtube_search_and_play",
+            "target=${if (isBackground) "in_built_browser" else "native_app"} forceInBuilt=$forceInBuiltBrowser effectiveQuery='$effectiveQuery'"
+        )
 
         // Zero-quota direct HTML lookup + optional Data API resolution
         val resolved = YouTubeApiClient.searchTopVideo(apiKey, effectiveQuery)
@@ -197,6 +224,7 @@ object YouTubeController {
             "https://m.youtube.com/results?search_query=${Uri.encode(cleanQ)}"
         }
         val title = resolved?.title?.takeIf { it.isNotBlank() } ?: cleanQ
+        Log.i(TAG, "playInBackgroundBrowser route=in_built_browser title=\"$title\" url=$url")
         return try {
             BrowserSessionManager.instance.openUrl(url, newTab = false)
             ChatContextBridge.requestViewMode("BROWSER")
@@ -205,6 +233,128 @@ object YouTubeController {
             Log.e(TAG, "In-built browser playback failed", e)
             PlayResult(false, title, "Could not play in Aura In-Built Browser: ${e.message}")
         }
+    }
+
+    /**
+     * Deterministic single-attempt In-Built Browser playback:
+     * 1) Opens & foregrounds the watch URL in Aura In-Built Browser (never falls back to native YouTube).
+     * 2) Waits for the video page to load and checks playback via MediaSession / JS video state.
+     * 3) If not playing yet, attempts WebView autoplay (unmute + click play + video.play()).
+     * 4) Retries once inside the in-built browser only if still not playing.
+     */
+    suspend fun playInBackgroundBrowserAndVerify(
+        context: Context,
+        query: String,
+        preResolved: YouTubeApiClient.VideoResult? = null
+    ): PlayResult {
+        val cleanQ = cleanQuery(query).ifBlank { pickCuratedSongQuery() }
+        val resolved = preResolved ?: YouTubeApiClient.searchTopVideo("", cleanQ)
+        val url = if (!resolved?.videoId.isNullOrBlank()) {
+            "https://m.youtube.com/watch?v=${resolved!!.videoId}"
+        } else {
+            "https://m.youtube.com/results?search_query=${Uri.encode(cleanQ)}"
+        }
+        val title = resolved?.title?.takeIf { it.isNotBlank() } ?: cleanQ
+        VoiceDiagnostics.logActionEvent("route", "play_in_built_browser", "title='$title' url='$url'")
+
+        val tab = try {
+            withContext(Dispatchers.Main) {
+                val opened = BrowserSessionManager.instance.openUrl(url, newTab = false)
+                ChatContextBridge.requestViewMode("BROWSER")
+                opened
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "In-built browser open failed", e)
+            return PlayResult(false, title, "Could not open Aura In-Built Browser: ${e.message}", playbackVerified = false)
+        }
+
+        val checkPlayingJs = """
+            (function(){
+              var v = document.querySelector('video');
+              if (!v) return 'NO_VIDEO';
+              if (!v.paused && !v.ended && v.readyState >= 2) return 'PLAYING';
+              return 'PAUSED';
+            })()
+        """.trimIndent()
+
+        val autoPlayJs = """
+            (function(){
+              try {
+                var v = document.querySelector('video');
+                if (v) {
+                  v.muted = false;
+                  if (v.paused) {
+                    var p = v.play();
+                    if (p && p.catch) p.catch(function(){});
+                  }
+                }
+                var btns = document.querySelectorAll('.ytp-large-play-button, .ytp-play-button, .icon-button.player-middle-play-button, button[aria-label*="Play" i]');
+                for (var i = 0; i < btns.length; i++) {
+                  var b = btns[i];
+                  if (b && b.offsetParent !== null && (!v || v.paused)) {
+                    b.click();
+                    break;
+                  }
+                }
+                if (location.pathname.indexOf('/results') === 0) {
+                  var first = document.querySelector('ytm-video-with-context-renderer a[href*="/watch?v="], ytd-video-renderer a#thumbnail[href*="/watch?v="], a[href*="/watch?v="]');
+                  if (first) { first.click(); return 'CLICKED_RESULT'; }
+                }
+                return v ? (v.paused ? 'TRIGGERED_PLAY' : 'ALREADY_PLAYING') : 'NO_VIDEO';
+              } catch(e) { return 'ERR:' + e.message; }
+            })()
+        """.trimIndent()
+
+        suspend fun checkPlayingNow(): Boolean {
+            val msPlaying = runCatching {
+                com.example.gemini.data.media.YouTubeMediaSessionManager.playbackState.value?.isPlaying == true
+            }.getOrDefault(false)
+            if (msPlaying) return true
+            val state = BrowserSessionManager.instance.evaluateJs(tab.id, checkPlayingJs).getOrNull().orEmpty()
+            return state == "PLAYING"
+        }
+
+        // Wait up to ~4.5s for the page & video element to appear.
+        var verified = false
+        for (attempt in 0 until 9) {
+            delay(500L)
+            if (checkPlayingNow()) {
+                verified = true
+                break
+            }
+            val ready = BrowserSessionManager.instance.evaluateJs(tab.id, "document.readyState").getOrNull().orEmpty()
+            if (!tab.isLoading && (ready == "complete" || ready == "interactive" || attempt >= 3)) {
+                BrowserSessionManager.instance.evaluateJs(tab.id, autoPlayJs)
+                delay(650L)
+                if (checkPlayingNow()) {
+                    verified = true
+                    break
+                }
+            }
+        }
+
+        // Retry ONCE inside the in-built browser only — never fall back to the native YouTube app.
+        if (!verified) {
+            Log.i(TAG, "In-built browser playback not started on first pass; retrying once inside browser ($url)")
+            VoiceDiagnostics.logActionEvent("retry", "play_in_built_browser", "url='$url'")
+            withContext(Dispatchers.Main) {
+                BrowserSessionManager.instance.openUrl(url, tabId = tab.id, newTab = false)
+                ChatContextBridge.requestViewMode("BROWSER")
+            }
+            delay(1_200L)
+            BrowserSessionManager.instance.evaluateJs(tab.id, autoPlayJs)
+            delay(750L)
+            verified = checkPlayingNow()
+        }
+
+        val statusSuffix = if (verified) "playback verified active" else "playback start not yet verified"
+        VoiceDiagnostics.logActionEvent("result", "play_in_built_browser", "title='$title' verified=$verified")
+        return PlayResult(
+            success = true,
+            title = title,
+            message = "Opened \"$title\" in Aura In-Built Browser ($statusSuffix).",
+            playbackVerified = verified
+        )
     }
 
     fun searchYouTube(context: Context, query: String): PlayResult {

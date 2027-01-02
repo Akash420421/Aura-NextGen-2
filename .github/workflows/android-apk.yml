@@ -34,6 +34,16 @@ jobs:
       - name: Install Termux terminal library NDK
         run: sdkmanager "ndk;27.1.12297006"
 
+      - name: Set up Rust toolchain for TinyASR
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Build TinyASR Android JNI libraries
+        run: |
+          chmod +x scripts/build_tinyasr_android.sh
+          bash scripts/build_tinyasr_android.sh
+
       - name: Set up Go
         uses: actions/setup-go@v5
         with:
@@ -108,6 +118,12 @@ jobs:
             --tests "com.example.gemini.data.live.OwnerVoiceAndFilterTest.*acoustic*" \
             --tests "com.example.gemini.data.live.SessionStateMachineTest" \
             --tests "com.example.gemini.data.live.VoiceAccessPolicyTest" \
+            --tests "com.example.gemini.data.live.MusicDuckControllerTest" \
+            --tests "com.example.gemini.data.automation.YouTubeInBuiltRoutingTest" \
+            --tests "com.example.gemini.data.payment.PaymentAppPolicyTest" \
+            --tests "com.example.gemini.data.payment.PaymentGuardStateMachineTest" \
+            --tests "com.example.gemini.data.payment.AccessibilityToggleHelperTest" \
+            --tests "com.example.gemini.data.asr.tinyasr.TinyAsrEventParserTest" \
             :app:assembleStandardDebug
 
       - name: Summarize executed unit tests

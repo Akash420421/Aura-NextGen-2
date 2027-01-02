@@ -53,9 +53,18 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
     val activePkg by AutomationAccessibilityService.activePackage.collectAsState()
     val running = serviceConnected || AndroidAutomation.isServiceRunning()
     var enabledInSettings by remember { mutableStateOf(AndroidAutomation.isServiceEnabledInSettings(context)) }
+    var hasSecureSettings by remember { mutableStateOf(com.example.gemini.data.payment.AccessibilityToggleHelper.hasWriteSecureSettings(context)) }
+    var hasUsageStats by remember { mutableStateOf(com.example.gemini.data.payment.AccessibilityToggleHelper.hasUsageStatsAccess(context)) }
+    val paymentGuardActive by com.example.gemini.data.payment.PaymentAppGuard.isGuardActive.collectAsState()
+    val paymentGuardPkg by com.example.gemini.data.payment.PaymentAppGuard.activePaymentPackage.collectAsState()
+    var grantingPaymentSetup by remember { mutableStateOf(false) }
+    var paymentSetupError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(running) {
+        com.example.gemini.data.payment.PaymentAppGuard.init(context)
         while (true) {
             enabledInSettings = AndroidAutomation.isServiceEnabledInSettings(context)
+            hasSecureSettings = com.example.gemini.data.payment.AccessibilityToggleHelper.hasWriteSecureSettings(context)
+            hasUsageStats = com.example.gemini.data.payment.AccessibilityToggleHelper.hasUsageStatsAccess(context)
             delay(1500)
         }
     }
@@ -216,6 +225,154 @@ fun AndroidAutomationScreen(cardBg: Color, cardBorder: BorderStroke, onOpenAdbCo
                         }
                     }
                 }
+            }
+        }
+
+        // Payment App Protection (auto-pause Accessibility during UPI/banking apps & auto-restore)
+        val paymentSetupComplete = hasSecureSettings && hasUsageStats
+        val pkgName = context.packageName
+        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Payment App Protection", fontSize = 14.5.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = (if (paymentSetupComplete) QuotaGreen else Amber).copy(alpha = 0.14f)
+                    ) {
+                        Text(
+                            if (paymentSetupComplete) "Ready" else "Setup",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (paymentSetupComplete) QuotaGreen else Amber,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+                Hint(
+                    "Paytm, PhonePe, GPay and banking apps block payments when Accessibility is ON. " +
+                        "Aura automatically turns its Accessibility OFF while a payment/banking app is open and turns it back ON automatically after you leave, so all Aura features keep working normally."
+                )
+                CheckRow("WRITE_SECURE_SETTINGS", hasSecureSettings)
+                CheckRow("Usage Access (foreground detect)", hasUsageStats)
+                if (paymentGuardActive) {
+                    Text(
+                        "Payment mode active — Aura paused for ${paymentGuardPkg ?: "payment app"}.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Amber
+                    )
+                } else if (paymentSetupComplete) {
+                    Text(
+                        "Ready — automatic payment protection on (Accessibility: ${if (running) "active" else "not running"}).",
+                        fontSize = 12.sp,
+                        color = QuotaGreen
+                    )
+                } else {
+                    Text("One-time setup needed for automatic restore:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (accessReady) {
+                            Button(
+                                enabled = !grantingPaymentSetup,
+                                onClick = {
+                                    grantingPaymentSetup = true
+                                    paymentSetupError = null
+                                    scope.launch {
+                                        com.example.gemini.data.payment.PaymentAppGuard.grantSetupViaShell(context)
+                                            .onSuccess {
+                                                hasSecureSettings = com.example.gemini.data.payment.AccessibilityToggleHelper.hasWriteSecureSettings(context)
+                                                hasUsageStats = com.example.gemini.data.payment.AccessibilityToggleHelper.hasUsageStatsAccess(context)
+                                            }
+                                            .onFailure { paymentSetupError = it.message }
+                                        grantingPaymentSetup = false
+                                    }
+                                }
+                            ) { Text(if (grantingPaymentSetup) "Granting…" else "Grant via ${accessMode.label}") }
+                        }
+                        OutlinedButton(onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }
+                        }) { Text("Open Usage Access Settings") }
+                    }
+                    paymentSetupError?.let {
+                        Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text("Manual ADB commands:", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "pm grant $pkgName android.permission.WRITE_SECURE_SETTINGS\nappops set $pkgName GET_USAGE_STATS allow",
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 10.5.sp,
+                                lineHeight = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                            )
+                        }
+                    }
+                    Hint("Even without setup, opening a payment app still disables Aura accessibility immediately so payment is never blocked; automatic re-enable needs this one-time setup (without it, tap the notification to restore Aura).")
+                }
+            }
+        }
+
+        // Auto-Skip Ads (YouTube & Instagram)
+        val autoSkipYt by com.example.gemini.data.jarvis.JarvisPreferences.autoSkipYouTubeAds.state.collectAsState()
+        val autoSkipIg by com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.state.collectAsState()
+        Card(shape = RoundedCornerShape(14.dp), colors = CardDefaults.cardColors(containerColor = cardBg), border = cardBorder) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Auto-Skip Ads (YouTube & Instagram)", fontSize = 14.5.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("YouTube ads", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Automatically taps Skip Ad on YouTube in the app and in Aura's in-app browser; skips sponsored YouTube Shorts.",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                    Switch(
+                        checked = autoSkipYt,
+                        onCheckedChange = { com.example.gemini.data.jarvis.JarvisPreferences.autoSkipYouTubeAds.set(it) }
+                    )
+                }
+                HorizontalDivider(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Instagram & Reels ads", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            "Automatically swipes past Sponsored/Ad Reels and feed ads in Instagram (also YouTube Shorts/Facebook/Snapchat reels) and skips sponsored posts/reels on instagram.com inside Aura's in-app browser.",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                        )
+                    }
+                    Switch(
+                        checked = autoSkipIg,
+                        onCheckedChange = { com.example.gemini.data.jarvis.JarvisPreferences.autoSkipAdReels.set(it) }
+                    )
+                }
+                Hint(
+                    "Native app auto-skip requires the Accessibility service above (" +
+                        (if (running) "currently active" else "currently not running") +
+                        "). In-app browser auto-skip works automatically whenever Aura's browser is used."
+                )
             }
         }
 
